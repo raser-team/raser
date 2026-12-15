@@ -39,7 +39,7 @@ $$V_{r,m} = V_r(t_j) + \frac{t_m - t_j}{t_{j+1} - t_j}\bigl[V_r(t_{j+1}) - V_r(t
 - $V_r(t_j)$：第 $r$ 个读出通道输出节点（链中含放大级时为末级放大器输出与负载输入共用的节点 `out<r>`，无放大级仅含负载时为器件输出节点 `circuit.outputs`）在时刻 $t_j$ 的瞬态电压，$\text{V}$；
 - $V_{r,m}$：线性插值到第 $m$ 个时间箱中心 $t_m$ 处的通道输出电压，$\text{V}$。
 
-级联网表构建与瞬态求解由 `spice.py` 中的 `_chain`、`write_netlist`、`_transient`、`_run` 与 `solve` 实现；另由 `write_short_circuit_netlist` 与 `short_circuit_currents` 提供将器件各输出端经零电压源 `Vshort<r> <output> 0 0` 对地短路的瞬态短路电流求解（命令行流程不出短路电流，两函数留作脚本与物理契约测试直接使用）。前端放大器链由 `circuit.py` 的 `named_chain` 从 [前端读出电路组件](../components/readout.md) 加载，示例 `config.json` 里 `readout.amplifier` 写的放大器链为 `"SantaCruz+Gali52+Termination50"`（见 [../stages/readout.md](../stages/readout.md)）。SPICE 改进节点分析与瞬态数值积分见文献 [2, 3]。瞬态积分用 `ngspice` 的二阶 Gear 法（`.options method=gear`），不用默认的梯形法：耗尽电容接共用节点、该节点经电阻接地时，`ngspice` 41 的梯形法步长塌缩、求解不返回。最大步长取四分之一个时间箱：每个时间箱中心都是感应电流源的拐点，`ngspice` 在拐点后以低阶重新起步，求解的误差落在这些拐点上；以 $10\ \text{pF}$ 接 $1\ \text{k}\Omega$ 的单极点（时间常数 $10\ \text{ns}$）、$100\ \text{ps}$ 时间箱为例，按 `ngspice` 默认的一整个时间箱，输出与精确解之差最大为峰值的 $4\times10^{-4}$，取四分之一时为 $5\times10^{-5}$。
+级联网表构建与瞬态求解由 `spice.py` 中的 `_chain`、`write_netlist`、`_transient`、`_run` 与 `solve` 实现；另由 `write_short_circuit_netlist` 与 `short_circuit_currents` 提供将器件各输出端经零电压源 `Vshort<r> <output> 0 0` 对地短路的瞬态短路电流求解（命令行流程不出短路电流，两函数留作脚本与物理契约测试直接使用）。前端放大器链由 `circuit.py` 的 `named_chain` 从 [前端读出电路组件](../components/readout.md) 加载，示例 `config.json` 里 `readout.amplifier` 写的放大器链为 `"SantaCruz+Gali52+Termination50"`（见 [../stages/readout.md](../stages/readout.md)）。SPICE 改进节点分析与瞬态数值积分见文献 [2, 3]。瞬态积分用 `ngspice` 的二阶 Gear 法（`.options method=gear`），不用默认的梯形法：耗尽电容接共用节点、该节点经电阻接地时，`ngspice` 41 的梯形法步长塌缩、求解不返回。最大步长取四分之一个时间箱：保留的 PWL 点可能是感应电流源的拐点，`ngspice` 在拐点后以低阶重新起步，求解的误差落在这些拐点上；以 $10\ \text{pF}$ 接 $1\ \text{k}\Omega$ 的单极点（时间常数 $10\ \text{ns}$）、$100\ \text{ps}$ 时间箱为例，按 `ngspice` 默认的一整个时间箱，输出与精确解之差最大为峰值的 $4\times10^{-4}$，取四分之一时为 $5\times10^{-5}$。
 
 ### 阻性层网络对一点冲击的响应
 
@@ -86,7 +86,7 @@ $$Y_{ij}(f) = \left.\frac{I_i}{V_j}\right|_{V_{k \ne j} = 0} \tag{8}$$
 - $V_j$：第 $j$ 个读出端口上的交流电压，$\text{V}$；
 - $f$：频率，$\text{Hz}$。
 
-`network.py` 的 `admittance(circuit, frequencies_hz)` 用 `ngspice` 的交流小信号分析逐列求得：对每个 $j$，在器件电路网表上给每个读出端口 $k$ 接一个电压源 `Vport<k> <节点> 0 dc 0 ac <1 或 0>`，仅第 $j$ 个的交流幅度为 $1$，在每个给定频率上读各电压源电流的复数值，其相反数即流进器件的电流。返回形状 `(frequencies, outputs, outputs)` 的复数数组，读出端口次序同 `circuit.outputs`；`frequencies_hz` 为空、含非正数或不递增时抛出 `ValueError`。命令行噪声谱不调用该函数，噪声按各通道自身谱独立抽取；`admittance` 留作库函数，供脚本与测试直接使用。
+`network.py` 的 `admittance(circuit, frequencies_hz)` 用 `ngspice` 的交流小信号分析逐列求得：对每个 $j$，在器件电路网表上给每个读出端口 $k$ 接一个电压源 `Vport<k> <节点> 0 dc 0 ac <1 或 0>`，仅第 $j$ 个的交流幅度为 $1$，在每个给定频率上读各电压源电流的复数值，其相反数即流进器件的电流。返回形状 `(frequencies, outputs, outputs)` 的复数数组，读出端口次序同 `circuit.outputs`；`frequencies_hz` 为空、含非有限值、非正数或不递增时抛出 `ValueError`。AC 控制块在写出前执行 `unset wr_singlescale wr_vecnames`。每个频点的表格必须恰有一行，每个端口占频率、实部、虚部三列，所有值必须有限，各端口频率须相同，与请求值的差不得超过 `wrdata` 默认九位有效数字的末位半个单位，再加上十进制读写舍入所需的 4 个浮点间隔。数值表不符合要求时抛出 `RuntimeError`。命令行噪声谱不调用该函数，噪声按各通道自身谱独立抽取；`admittance` 留作库函数，供脚本与测试直接使用。
 
 ### 给定谱的频域热噪声与时域合成
 
@@ -153,7 +153,7 @@ $$A_j = 8.686\,(a_s \sqrt{f_j} + a_d f_j) \quad (j = 1, 2) \tag{16}$$
 - 介质损耗按常数损耗角处理，略去它带来的很小的相移修正。
 - 放大器噪声经过电缆，输出噪声谱密度乘 $|H_r(f)|$，电缆自身的热噪声不计。
 
-例子：Belden 8259（RG58，$Z_0 = 50\ \Omega$，$\text{VF} = 0.66$）产品数据表给出 $100\ \text{MHz}$ 处衰减为 $17.7\ \text{dB}/100\ \text{m}$、$1000\ \text{MHz}$ 处为 $74.8\ \text{dB}/100\ \text{m}$，由式 (16) 解得 $a_s = 1.72\times 10^{-6}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1/2}$、$a_d = 3.17\times 10^{-11}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1}$；回算 $400\ \text{MHz}$ 为 $40.9\ \text{dB}/100\ \text{m}$，与数据表 $40.7\ \text{dB}/100\ \text{m}$（$12.4\ \text{dB}/100\ \text{ft}$）相符。其单位长度参数为 $L' = 2.53\times 10^{-7}\ \text{H/m}$、$C' = 101\ \text{pF/m}$（数据表 $30.8\ \text{pF/ft}$，一致），$1\ \text{m}$ 纯延迟为 $5.05\ \text{ns}$（`ngspice` 实测 $5.06\ \text{ns}$）。见文献 [7]。
+例子：Belden 8259（RG58，$Z_0 = 50\ \Omega$，$\text{VF} = 0.66$）产品数据表给出 $100\ \text{MHz}$ 处衰减为 $17.7\ \text{dB}/100\ \text{m}$、$1000\ \text{MHz}$ 处为 $74.8\ \text{dB}/100\ \text{m}$，由式 (16) 解得 $a_s = 1.72\times 10^{-6}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1/2}$、$a_d = 3.17\times 10^{-11}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1}$；回算 $400\ \text{MHz}$ 为 $40.9\ \text{dB}/100\ \text{m}$，与数据表 $40.7\ \text{dB}/100\ \text{m}$（$12.4\ \text{dB}/100\ \text{ft}$）相符。其单位长度参数为 $L' = 2.53\times 10^{-7}\ \text{H/m}$、$C' = 101\ \text{pF/m}$（数据表 $30.8\ \text{pF/ft}$，一致），$1\ \text{m}$ 纯延迟为 $5.05\ \text{ns}$（`ngspice` 实测 $5.06\ \text{ns}$）。见文献 [7]。10 pF 器件经 1 m 线缆直连 50 Ω 负载时，5 ps 分箱、衰减时间为 1 ns 的指数脉冲在陡峭前沿到达处的无损线电压误差约为参考峰值的 1.7×10⁻⁴（参考解使用稠密 PWL 和 `dt/32` 最大步长）。
 
 ### 输出脉冲的极性
 
@@ -227,6 +227,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | 原理图排布与导出参数 | 默认跨度 `2.0`, 旁路横移步距 `1.5`, `dpi = 160` | 网格步, 网格步, $\text{dpi}$ | `schematic.py`，元件默认跨度、并联支路避碰平移步长及 `savefig` 导出分辨率 |
 | `MAX_SCHEMATIC_1D_NODES`, `MAX_SCHEMATIC_2D_NODES`, `MAX_SCHEMATIC_ELEMENTS` | `40`, `16`, `80` | 个 | `draw_network.py`，`schematic` 绘制器件网络电路图的 RC 格点数（一维条阵、二维网格，按是否含 `Rylayer_` 区分）与元件数上限；超过时打印一行 INFO 并跳过 |
 | `WAVEFORM_LINESTYLES` | `("-", "--", "-.", ":")` | 无 | `draw_network.py`，`waveforms` 按读出电极序号每 4 个一循环取用的线型，有助于辨认线型不同的重合波形（与 8 色 Okabe–Ito 色板组合时，每 8 个电极颜色与线型同时重复） |
+| `NETWORK_DT_S`, `NETWORK_BINS`, `NETWORK_CHARGE_C` | `10e-12`, `2000`, `1e-15` | $\text{s}$, 箱, $\text{C}$ | `network.py`，`--draw network` 阻性层冲激响应求解的时间箱宽度、箱数与注入电荷量 |
 
 ### 子电路链解析与网表拼接
 
@@ -240,7 +241,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `"E"` 且 `len(words) == 6`：`{"between": words[1:3], "follows": words[3:5], "gain": spice_number(words[5])}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4].lower() == "noisy=0"`：`{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4]` 以 `dtemp=` 开头（不分大小写）：`{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<等号后>)}`；
-     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且 `len(words) >= 4`（电阻须 `len(words) == 4`，多出的写法如 `dtemp = -46.15`、`dtemp 73` 无法识别）：`{"between": words[1:3], <quantity>: spice_number(words[-1])}`（允许电压源在数值前带 `dc`）。
+     - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且恰有四个词。`V` 也允许五个词，此时第四个词必须是 `dc`（不区分大小写）。解析结果为 `{"between": words[1:3], <quantity>: spice_number(words[-1])}`。程序拒绝 `V1 rail 0 DC 5 AC 1` 这样的混合源。
      - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
    - 读完文件后检查主子电路端口列表 `ports`：若未找到 `.subckt <name>` 或 `len(ports) not in (1, 2)`，抛出 `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`。将 `ports` 映射为 `dict(zip(("in", "out"), ports))` 返回。
 2. **组装放大级与末级负载链（`named_chain`、`read_chain`）**：
@@ -262,12 +263,12 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 若 `stages` 非空，构造节点序列 `nodes = [output, "in<k>_2", ..., "in<k>_<N_stages>", "out<k>"]`，依次实例化 `X<k>_<j> <nodes[j-1]> <nodes[j]> <stage_name>`（$j = 1, \dots, N_{\text{stages}}$）；若 `stages` 为空，`nodes = [output]`；
      - 若配置了读出线缆且该通道线长 $\ell_r > 0$，在末级负载之前插入一段无损传输线（`ngspice` 的 `T` 元件，参数 `Z0` $= Z_0$ 与 `TD` $= \tau_r$，`T<k> <nodes[-1]> 0 <cable_out> 0 Z0=<Z_0> TD=<tau_r>`），并将 `<cable_out>` 作为接向末级负载的节点（$\ell_r = 0$ 的通道不插 `T` 元件）；
      - 实例化末级负载 `Xload<k> <nodes[-1]> load`（接入传输线时为 `Xload<k> <cable_out> load`），并将该输入节点记录为该通道待测输出节点。
-   - **器件等效电路与 PWL 电流源**：`_chain` 末尾追加 `circuit.lines`，其后接 `_current_sources(electrodes, dt, currents, circuit)` 生成的电流源行（该函数在 `_chain` 之前已被调用）：
+   - **器件等效电路与 PWL 电流源**：`_chain` 末尾追加 `circuit.lines`，其后接 `_current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False)` 生成的电流源行（该函数在 `_chain` 之前已被调用）：
      - 若 `not dt > 0`，抛出 `ValueError("The bin width must be positive, not <dt> s")`；
      - 若 `currents.shape[1] == 0`，抛出 `ValueError("The currents have no time bin")`；
      - 若 `len(electrodes) != len(currents)`，抛出 `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`；
      - 若 `sorted(electrodes) != sorted(circuit.sources)`，抛出 `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`；
-     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_0:.9g> <i_0:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。
+     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_m:.9g> <i_m:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。只有 `job._solve` 求解事例电流时才通过 `solve` 和 `write_netlist` 传入 `compress_zeros=True`，合并连续零电流段。前置零点之后保留所有非零箱及其左右相邻箱。点间线性插值，末点之后保持末值，整个窗口内的注入电流保持不变。默认逐箱写入 PWL，回落和极性探针、阻性层冲激响应、放大器链绘图和短路电流求解都保留每个箱中心，避免改变探针的积分步序和后窗箱数。
    - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`unset wr_singlescale wr_vecnames`、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。`wr_singlescale`（只写一列时间）与 `wr_vecnames`（加一行向量名）是 `ngspice` 里改变 `wrdata` 表格的两个变量，使用者的 `.spiceinit` 可能设了它们，这里取消。
 
 短路电流网表 `write_short_circuit_netlist` 只含器件电路与短路支路，首行写 `device > short`，在电流源后对每个器件输出节点接入零电压源 `Vshort<k> <output> 0 0`，并在 `_transient` 中保存和导出支路电流向量 `i(Vshort<k>)`（命令行不出短路电流，留作脚本与物理契约测试使用）。
@@ -297,17 +298,17 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 1. **对称通道分组与噪声网表求解（`noise_spectra`、`write_noise_netlist`、`output_noise_spectrum`）**：
    - 遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。按 `circuit.outputs` 顺序去重得到实际需要调用 `ngspice` 分析的通道列表 `analysed`。
    - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。器件电路与放大级的元件行原样写入，网表另加一行 `.temp 27` 定下电路温度。器件电阻的温度已在它自己的行里：`ngspice` 41 的电阻热噪声只认实例参数 `dtemp`（相对电路温度的差，°C）[8, 9]，`temp=` 不改变它的噪声。脚本里直接用 `DeviceCircuit(lines=...)` 给手写元件行时，行照原样进网表；电阻不在电路温度上的，由写的人在行内给 `dtemp=<T - 300.15>`。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
-   - 在 `.control` 块中，对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
+   - 在 `.control` 块中先执行 `unset wr_singlescale wr_vecnames`，再对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
      - `noise v(<node>) I1 dec 50 <lowest_hz:.9g> <highest_hz:.9g>`，其中 $f_{\min} = \text{LOWEST\_NOISE\_HZ} = 10^3\ \text{Hz}$，$f_{\max} = 0.5 / \Delta t$；
      - `setplot noise<2*k - 1>`（每次 `noise` 命令生成两个 plot，奇数号为谱密度，偶数号为积分总噪声）；
      - `wrdata <raw_k> onoise_spectrum`。
-   - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。
+   - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。每张表必须恰有两列，所有值都必须有限，各通道的频率列必须相同。数值表为空或不符合要求时抛出 `RuntimeError`。
    - `ngspice` 频域噪声分析采用上述电阻温度，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
 2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
    - `band_power(frequencies_hz, power_density, edges_hz)` 在谱的采样点处切分频格，对重叠的各段求梯形面积并在格内相加。
    - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频格边界，按式 (10)、(11) 求 `in_band` 与 `sigma`。
    - 按式 (12) 用传入的 `generator` 先对全部频率点抽取实部 `generator.normal(0.0, sigma)` 与虚部 `generator.normal(0.0, sigma)`，再用 `generator.normal(0.0, record * np.sqrt(in_band[0]))` 覆写直流项 `spectrum[0]`，且当 `record % 2 == 0` 时用 `generator.normal(0.0, record * np.sqrt(in_band[-1]))` 覆写奈奎斯特项 `spectrum[-1]`。
-   - 按式 (13) 返回 `np.fft.irfft(spectrum, n=record)[:bins]`。
+   - 按式 (13) 返回 `np.fft.irfft(spectrum, n=record)[:bins].copy()`。复制这段波形后，程序就能释放扩展记录占用的内存。
 3. **每事例每通道独立随机流（`write_waveforms`）**：
    - 对事例 `event` 中被保留的第 `name` 号输出通道，使用三维整数种子列表构造独立的 NumPy 随机数生成器：
      $$\text{generator} = \text{np.random.default\_rng}\bigl([\text{noise\_seed},\, \text{event.event},\, \text{place}[\text{name}]]\bigr)$$
@@ -321,12 +322,12 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - `chain_sign(chain)` 构造 $\Delta t = 10^{-11}\ \text{s}$、形状 `(1, 2000)` 的全零电流数组，置 `current[0, 5] = 1e-15 / dt`（$10^{-4}\ \text{A}$），在 `planar_circuit("probe", 1e-12)` 上调用 `solve` 求输出电压 `voltage`。计算相对首箱的摆动 `swing = voltage - voltage[0]`，取最大绝对偏离处的带符号值 `largest = swing[np.argmax(np.abs(swing))]`：若 `abs(largest) < NO_ANSWER_V`（$10^{-9}\ \text{V}$），抛出 `ValueError("The chain moves its output by <largest:.3g> V for 1 fC: it does not answer, so the way its pulses go is not known")`；否则 `largest > 0` 返回 `+1`，`largest < 0` 返回 `-1`。报这条错时，检查自定义放大级的信号能否从 `in` 端口经各元件到达 `out` 端口（节点名是否接对、压控源 `E` 的跟随节点是否接在信号节点上、增益是否为 `0`、输出是否被接到地），以及输出在探针的 $2000 \times 10\ \text{ps} = 20\ \text{ns}$ 窗口内能否摆动 $10^{-9}\ \text{V}$ 以上。
    - 对每个 `contact`，`collected_charge_sign(my_d, contact)` 按式 (17) 计算 `above`：若 `above == 0`，抛出 `ValueError("<electrode> of <det_name> and its other electrode are at one potential")`；`above > 0` 返回 `-1`，`above < 0` 返回 `+1`。按式 (19) 将两者乘积大于 `0` 记为 `"rising"`、小于 `0` 记为 `"falling"`。
 2. **事例循环、通道摆幅筛选与叠加噪声（`write_waveforms`）**：
-   - 调用 `read_currents(currents_path)` 读入整批感应电流；若目标 `waveforms_path` 已存在，先调用 `os.remove(waveforms_path)` 删除旧文件。
+   - 调用 `read_currents(currents_path)` 读取整批感应电流。进入事例循环前，程序先按设置计算噪声谱、检查各通道的线缆长度并计算时间窗箱数。换算箱数前，`write_waveforms` 会检查 `pre_window_s` 和 `post_window_s`，任一时长为负或非有限值时抛出 `ValueError`，即使所有事例都没有信号。检查通过后，程序调用 `create_waveforms` 写入文件头和空数据集，替换原有的 `waveforms_path`。
    - 对本作业的放大器链算一次回落时间 $T_{\text{settle}}$，按式 (20)、(21) 得后段长度 $T_{\text{post}}$ 与时间箱数 $n_{\text{pre}}$、$n_{\text{post}}$（见“读出的时间窗”）；链对 $1\ \text{fC}$ 没有响应时沿用 `chain_sign` 的报错，后段被 `readout.max_post_window_ns` 截断时打印 INFO。
    - 遍历 `currents.events` 中的每个事例 `event`：
      - 找出存在非零电流的电极列表 `hit = [name for name, current in zip(currents.electrodes, event.current, strict=True) if np.any(current)]`；
      - 补长求解窗口：在 `current` 的窗前补 $n_{\text{pre}}$ 个时间箱、窗后补 $n_{\text{post}}$ 个时间箱，感应电流在这两段为零；若配置了读出线缆，取本事例存储通道的最大延迟 $\tau_{\max}$，再在最后加 $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$ 个时间箱，感应电流同样置零。次序为前段、`current` 的窗、后段，线缆的 $n_{\text{extra}}$ 加在最后，总箱数为式 (22) 的 $n_{\text{tot}}$；
-     - 若 `hit` 为空（无信号事例），令 `solved = {}`；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
+     - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
      - 计算已求解通道的最大绝对电压摆幅 `swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}` 与最大值 `largest = max(swing.values(), default=0.0)`；
      - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装形状为 `(len(names), bins)` 的电压矩阵 `voltage`（无信号事例时 `names = []`，`voltage` 形状为 `(0, bins)`）；
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
@@ -336,11 +337,12 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - **输入参数校验**：`append_waveforms` 取 `names = electrodes if record.electrodes is None else list(record.electrodes)`。若 `names` 含有不在 `electrodes` 中的名字或存在重复名字，抛出 `ValueError("the event <event> has traces of <names>, not each once of the electrodes <electrodes>")`。将 `record.voltage` 转为 `float64` 数组：若 `voltage.ndim != 2 or voltage.shape[0] != len(names)`，抛出 `ValueError("voltage has shape <shape>, expected (<len(names)>, bins)")`。若 `pulse_edge is not None` 且（`len(pulse_edge) != len(electrodes)` 或元素不全属于 `{"rising", "falling"}`），抛出 `ValueError("pulse_edge <pulse_edge> is not one of rising and falling for each of the electrodes <electrodes>")`。
    - **建表或校验已有文件结构**：若文件尚不存在，创建 HDF5 文件，写入属性 `electrodes`、`dt`、`pre_window`（$n_{\text{pre}}\Delta t$）、可选 `device_circuit`（`json.dumps(circuit_values)`）和可选 `pulse_edge`，并创建一维可扩展数据集 `event`、`t0`、`count`、`stored`、`index` 与启用 `compression="gzip"` 的 `voltage`。若文件已存在，先调用 `_check_layout` 检查 `DATASETS = ("event", "t0", "count", "stored", "index", "voltage")` 是否齐全且 `file["voltage"].ndim == 1`，不满足时抛出 `ValueError("<path> is a readout file of an older layout (no ...): run the readout again")`；再核对文件属性 `electrodes`、`dt` 与 `pre_window` 是否与本次传入一致，不一致时抛出 `ValueError("<path> holds waveforms of electrodes <in_file> with dt <dt_file> s and pre_window <pre_window_file> s, not of <electrodes> with dt <dt> s and pre_window <pre_window> s")`。
    - **追加数据行**：将当事例的 `event`、`t0`、`count = voltage.shape[1]`、`stored = len(names)` 追加到对应数据集末尾，将 `[electrodes.index(name) for name in names]` 追加到 `index`，将 `voltage.reshape(-1)` 展平追加到 `voltage`。
-   - **读取还原（`read_waveforms`）**：先执行 `_check_layout`，若文件属性缺少 `"pulse_edge"`，抛出 `ValueError("<path> has no pulse_edge: the readout of this version did not write it; run the readout again")`；缺少 `"pre_window"` 时抛出 `ValueError("<path> has no pre_window: the readout of this version did not write it; run the readout again")`。遇到这几条或旧布局的报错，按[片与重跑](../lifecycle/slices.md)让 `readout` 片重算，新文件替换同路径的旧文件。随后按每个事例的 `stored` 与 `count` 游标切分一维 `index` 与 `voltage`，还原各事例的 `EventWaveforms` 列表并返回 `Waveforms`。
+   - **读取还原（`read_waveforms`）**：先执行 `_check_layout`，若文件属性缺少 `"pulse_edge"`，抛出 `ValueError("<path> has no pulse_edge: the readout of this version did not write it; run the readout again")`；缺少 `"pre_window"` 时抛出 `ValueError("<path> has no pre_window: the readout of this version did not write it; run the readout again")`。遇到这几条或旧布局的报错，按[片与重跑](../lifecycle/slices.md)让 `readout` 片重算，新文件替换同路径的旧文件。`event` 须是一维整数列（布尔、浮点都不算），否则抛出 `ValueError: <path>: event is <dtype> of shape <shape>, not a column of integers`。随后按每个事例的 `stored` 与 `count` 游标切分一维 `index` 与 `voltage`，还原各事例的 `EventWaveforms` 列表并返回 `Waveforms`。`count` 和 `stored` 必须非负。每个事例必须有 `stored` 个互不重复的下标，范围为 `[0, len(electrodes))`，允许乱序和空事例。计数或下标无效、下标或电压数据截断或多余时，程序抛出 `ValueError`。
+   - **只读窗口（`read_windows`）**：执行 `_check_layout` 后只读属性 `dt`、数据集 `event`、`t0`、`count`、`stored` 以及 `index` 与 `voltage` 的长度，返回 `(dt, event, t0, count)`，不读 `voltage` 的样点；数字化用它从别的位置的读出文件取本位置未命中事例的窗。`event`、`count`、`stored` 不是整数类型，这四列或 `index` 不是一维数据集（标量、多维和无形状的 `h5py.Empty` 都不是），这四列行数不同，`count` 或 `stored` 有负值或大于 int64 的最大值，`stored` 之和不等于 `index` 的长度，或 `stored` 与 `count` 逐行乘积之和不等于 `voltage` 的长度时（乘积与求和用不回绕的 Python 整数），抛出写明文件路径与出问题的列的 `ValueError`。
 
 ### 放大级原理图网格排布与绘制
 
-`schematic.py` 中的 `draw(path, figure_path)` 从 `.cir` 文件生成放大级或负载的原理图：
+`schematic.py` 中的 `draw(path, figure_path, stage=None)` 从 `.cir` 文件生成放大级或负载的原理图（传入已覆写的 `stage` 字典时使用其中的元件数值，仍从 `path` 读取布局提示）：
 
 1. **提取行尾布局提示（`read_hints`）**：读取主子电路 `.subckt <stem>` 块内每行 `;` 后的文本，存入字典 `hints[designator]`。
 2. **自动推断未给定元件的排布提示（`arrange`、`_main_path`）**：
@@ -359,18 +361,17 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 模块与函数分工
 
-- `cable.py`：负责读出线缆组件的读取与频域损耗。`read_cable` 读取 `afe/<线缆名>.json` 并校验 `impedance_ohm`、`velocity_factor`、`attenuation_db_per_m`、`source` 四个键；`read_cable_snapshot` 另对文件字节流算 SHA-256 摘要，返回 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进）；`component_of_snapshot` 把快照还原为 `CableComponent`；`loss_coefficients` 由两个频率处的衰减解出 $a_s$、$a_d$；`attenuation_db_per_m`、`transfer_factor` 与 `through_cable` 给出单位长度衰减、频域传递因子与时域波形。
-- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
+- `cable.py`：负责读出线缆组件的读取与频域损耗。`read_cable` 读取 `afe/<线缆名>.json` 并校验 `impedance_ohm`、`velocity_factor`、`attenuation_db_per_m`、`source` 四个键；`read_cable_snapshot` 另对文件字节流算 SHA-256 摘要，返回 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进）；`component_of_snapshot` 把快照还原为 `CableComponent`；`cable_of` 校验 `readout.cable` 与 `length_m` 并构造 `Cable`；`loss_coefficients` 由两个频率处的衰减解出 $a_s$、$a_d$；`attenuation_db_per_m`、`transfer_factor` 与 `through_cable` 给出单位长度衰减、频域传递因子与时域波形。
+- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析、元件数值覆写与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`afe_element_value` 与 `set_afe_element_value` 按 `<级名>.<元件名>`（末级负载可用其 `.cir` 文件名词干或 `"load"`）读写快照中对应元件唯一的国际单位制数值；`finite` 与 `amplifier_overrides` 校验有限数值并按 `readout.amplifier.<级>.<元件>` 经 `set_afe_element_value` 覆盖子电路元件值（元件值为 `None`/JSON `null` 时经 `afe_element_value` 校验地址后保留组件默认值）；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `spice.py`：负责拼接完整网表并驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
 - `spectral_noise.py`：`fft_bin_edges` 生成频格边界，`band_power` 直接积分各格功率，`noise_from_spectrum` 抽取复高斯频谱并经 `irfft` 生成时域噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
 - `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`write_waveforms` 完成逐事例求解、通道筛选、独立随机流噪声叠加与写出。
-- `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`append_waveforms`、`read_waveforms`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取（其中 `read_circuit_values` 命令行不回读，留作脚本与测试读取器件电路取值）。
+- `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`create_waveforms`（写文件头和空数据集，`write_waveforms` 一开始就调用，电流文件不含事例时文件也在）、`append_waveforms`、`read_waveforms`、`read_windows`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取（其中 `read_circuit_values` 命令行不回读，留作脚本与测试读取器件电路取值），以及 `write_noise_spectra`、`read_noise_spectra`：写入与读回各输出在电缆之后的噪声幅度谱密度（数据集 `noise_frequency`、`noise_density`），供数字化给未命中的事例抽纯噪声。
 - `schematic.py`：提供 `read_hints`、`arrange`、`layout`、`value_text` 与 `draw`，将 `.cir` 子电路文件绘制为原理图图像。
-- `draw.py`：提供 `draw_waveform`，使用 `raser.supports.figures` 绘制单事例的输入感应电流与放大器输出电压波形图并保存为 `.png` 与 `.pdf`。
-- `network.py`：计算阻性层网络对点冲击的响应。`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）；命令行噪声谱不调 `admittance`，噪声按各通道自身谱独立抽取，该函数留作脚本与测试接口。
-- `draw_network.py`：绘制阻性层的物理布局、网络冲击响应图与器件网络电路图。`layout_geometry` 返回居中 RC 格点阵列、读出条/焊盘与接地接触的物理坐标矩形（$\mu\text{m}$）；`layout` 绘出阻性层俯视图（遵循 [出图](../supports/figures.md) 规范，不写总标题，在图右侧图例下方以 10 pt 注记尺寸、网格、方阻、耦合介质与接地情况，长宽比大于 `2.5` 的细长条阵不强行等比例），经 `raser.supports.figures.save` 在 `folder` 下存为 `network_layout.png` 与 `.pdf`；`sharing` 绘制各读出电极波形最大绝对值及积分随冲击点 $x$ 的变化，经 `raser.supports.figures.save` 在 `folder` 下存为 `network_sharing.png` 与 `.pdf`；`waveforms` 绘制单个冲击点上各读出电极的输出波形，各电极按 Okabe–Ito 色板取色并按 `WAVEFORM_LINESTYLES` 的 `-`、`--`、`-.`、`:` 每 4 个电极循环线型，有助于辨认线型不同的重合波形（每 4 个电极线型重复、每 8 个电极颜色与线型同时重复），经 `raser.supports.figures.save` 存为 `network_waveforms.png` 与 `.pdf`；`schematic` 以 `circuit.outputs` 前两个读出节点为端口生成临时 `.cir` 子电路，按元件名前缀添加布局提示（`Rxlayer_`、`Rlayer_` 标 `; right`，`Rylayer_`、`Cpad_` 标 `; up`，`Clayer_` 标 `; down`），调用 `schematic.draw` 绘成 `network_schematic.png`；RC 格点数超过 `MAX_SCHEMATIC_1D_NODES`（一维条阵）或 `MAX_SCHEMATIC_2D_NODES`（二维网格，按含 `Rylayer_` 判定），或元件数超过 `MAX_SCHEMATIC_ELEMENTS` 时，打印一行 INFO 并返回 `None`，不进入 `schematic.draw`；`schematic_drawn(circuit)` 按同一上限返回 `schematic` 是否会画这张图。
-- `draw_chain.py`：放大器链的原理图与冲激响应。`impulse_response` 用 `planar_circuit` 在链的输入端接一个电容，在第一个时间箱置入非零电流并经 `spice.solve` 的箱中心 PWL 电流源注入（峰值 $Q/\Delta t$、底宽 $2\Delta t$、面积为 $Q$ 的对称三角电流脉冲），求负载上的输出电压；`schematic` 把链上各部件的 `schematic.draw` 并排画成 `schematic.png`；`impulse_responses` 画 `impulse_response.png` 和 `impulse_response_<器件>.png`。
+- `network.py`：计算阻性层网络对点冲击的响应，并将结果写入文件。`NETWORK_DT_S`、`NETWORK_BINS` 与 `NETWORK_CHARGE_C` 给出默认时间箱宽度、箱数与注入电荷量；`impulse_point` 与 `scan_points` 解析 `--at` 单点坐标并生成中线扫描点数组；`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`write_network_file` 将冲击点、输出电压与电路参数写出 `network.h5`；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）；命令行噪声谱不调 `admittance`，噪声按各通道自身谱独立抽取，该函数留作脚本与测试接口。
+- `draw_network.py`：绘制阻性层的物理布局、网络冲击响应图与器件网络电路图。`layout_geometry` 返回居中 RC 格点阵列、读出条/焊盘与接地接触的物理坐标矩形（$\mu\text{m}$）；`layout` 绘出阻性层俯视图（遵循 [出图](../supports/figures.md) 规范，不写总标题，在图右侧图例下方以 10 pt 注记尺寸、网格、方阻、耦合介质与接地情况，长宽比大于 `2.5` 的细长条阵不强行等比例），经 `raser.supports.figures.save` 在 `folder` 下存为 `network_layout.png` 与 `.pdf`；`sharing` 绘制各读出电极波形最大绝对值及积分随冲击点 $x$ 的变化，经 `raser.supports.figures.save` 在 `folder` 下存为 `network_sharing.png` 与 `.pdf`；`waveforms` 绘制单个冲击点上各读出电极的输出波形，各电极按 Okabe–Ito 色板取色并按 `WAVEFORM_LINESTYLES` 的 `-`、`--`、`-.`、`:` 每 4 个电极循环线型，有助于辨认线型不同的重合波形（每 4 个电极线型重复、每 8 个电极颜色与线型同时重复），经 `raser.supports.figures.save` 存为 `network_waveforms.png` 与 `.pdf`；`schematic` 以 `circuit.outputs` 前两个读出节点为端口生成临时 `.cir` 子电路，按元件名前缀添加布局提示（`Rxlayer_`、`Rlayer_` 标 `; right`，`Rylayer_`、`Cpad_` 标 `; up`，`Clayer_` 标 `; down`），调用 `schematic.draw` 绘成 `network_schematic.png`；RC 格点数超过 `MAX_SCHEMATIC_1D_NODES`（一维条阵）或 `MAX_SCHEMATIC_2D_NODES`（二维网格，按含 `Rylayer_` 判定），或元件数超过 `MAX_SCHEMATIC_ELEMENTS` 时，打印一行 INFO 并返回 `None`，不进入 `schematic.draw`；`schematic_drawn(circuit)` 按同一上限返回 `schematic` 是否会画这张图；`draw_network_figures`、`network_figures`、`missing_figures`、`network_complete`、`recover_plots` 与 `replace_plots` 负责整套网络图编排、节点图完备性检查与 `plots.part`/`plots.old` 原子换图恢复。
+- `draw_chain.py`：放大器链的原理图与冲激响应。`impulse_response` 用 `planar_circuit` 在链的输入端接一个电容，在第一个时间箱置入非零电流并经 `spice.solve` 的箱中心 PWL 电流源注入（峰值 $Q/\Delta t$、底宽 $2\Delta t$、面积为 $Q$ 的对称三角电流脉冲），求负载上的输出电压；`schematic` 把链上各部件的 `schematic.draw` 并排画成 `schematic.png`；`impulse_responses` 画 `impulse_response.png` 和 `impulse_response_<器件>.png`（`impulse_response`、`schematic`、`impulse_responses` 均接受可选仅关键字参数 `chain`，传入已组装并应用元件覆写的链字典时直接复用，否则按链名读取）。
 
 ### 核心数据结构
 
@@ -437,19 +438,19 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 CIVIDEC C2 宽带电流放大器，带宽 `1 MHz - 2 GHz`，增益 `40 dB`。`Rbias` 是输入端的 `1 MΩ` 直流偏置，`Cin` 是 `1 nF` 交流耦合；输入的 `50 Ohm` 拆成产生噪声的 `Rn`（`325.4 Ohm`）和无噪声的 `Rq`（`59.08 Ohm`，`noisy=0`）两个并联电阻，使 `2 GHz` 单极点带宽内的输入电流噪声等于厂家给的 `0.4 uA rms`。`E1` 的增益是 `200`，经 `50 Ohm` 输出电阻 `Rout` 与 `50 Ohm` 负载分压后为 `100`，即 `40 dB`；`Rp`（`1 Ohm`）、`Cp`（`79.58 pF`）给出 `2 GHz` 的单极点。
 
-图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"BroadBandCividec"`，图存为 `work/afe/BroadBandCividec/plots/schematic.png`。
+图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"BroadBandCividec"`，图存为 `./afe/BroadBandCividec/plots/schematic.png`。
 
 ![ChargeSensitiveCremat 原理图](../../images/readout/schematic-ChargeSensitiveCremat.png)
 
 Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `140 us`。输入电容 `Cin`（`12.24 pF`）与等效输入电压噪声电阻 `Rs`（`43.1 Ohm`）接在反相增益 `-3000` 的第一级 `E1` 前，跨接 `Cf`（`1.4 pF`）与 `Rf`（`100 MOhm`）并联反馈以及无噪声极点 `Rp`（`1 kOhm`，`noisy=0`）、`Cp`（`401.3 pF`），再经增益 `+2` 的第二级 `E3` 与 `50 Ohm` 输出电阻 `Rout` 输出。
 
-图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"ChargeSensitiveCremat"`，图存为 `work/afe/ChargeSensitiveCremat/plots/schematic.png`。
+图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"ChargeSensitiveCremat"`，图存为 `./afe/ChargeSensitiveCremat/plots/schematic.png`。
 
 ### 输入与输出文件格式
 
 `write_waveforms` 通过 [current.md](current.md) 的 `read_currents(currents_path)` 读取上游 `current.h5` 的属性 `electrodes`（字符串数组）、`dt`（`float64`，$\text{s}$）以及各事例的 `event`（`int64`）、`t0`（`float64`，$\text{s}$）和还原为全电极形状 `(len(electrodes), count)` 的时域感应电流 `current`（`float64`，$\text{A}$）。
 
-输出文件 `readout.h5` 由 `append_waveforms` 逐事例追加写出，仅存储当事例存在非零感应电流且最大电压摆幅达到当事例最大通道摆幅 `PART_EDGE = 1e-3` 倍的输出通道；`read_waveforms` 读出时按各事例实际保存的通道列表还原为 `EventWaveforms`。直接用 h5py 读取时，第 $e$ 个事例的通道下标是 `index[a:a + stored[e]]`，其中 $a$ 为前 $e$ 个事例 `stored` 之和；其中第 $j$ 条通道的波形是 `voltage[b + j*count[e] : b + (j+1)*count[e]]`，其中 $b$ 为前 $e$ 个事例 `stored * count` 之和；某通道下标不在该事例的 `index` 段里，即该事例未存这条通道。
+输出文件 `readout.h5` 按四步产生：带噪声种子时先计算各输出的噪声谱（含线缆传递函数的幅值），此时不写入；再由 `create_waveforms` 写出文件头；然后逐事例求解并由 `append_waveforms` 追加一行，事例有输入（任一电极有非零感应电流）才求解电路，解出的各输出中最大电压摆幅大于零时，只存摆幅不小于这一最大摆幅 `PART_EDGE = 1e-3` 倍的输出通道（按过线缆、加噪声前的波形判断），存下的通道再过线缆、加噪声，无输入或解全为零的事例也追加一行但 `stored = 0`；最后，带噪声种子时把噪声谱写入文件（电流文件不含事例时也写）；`read_waveforms` 读出时按各事例实际保存的通道列表还原为 `EventWaveforms`。直接用 h5py 读取时，第 $e$ 个事例的通道下标是 `index[a:a + stored[e]]`，其中 $a$ 为前 $e$ 个事例 `stored` 之和；其中第 $j$ 条通道的波形是 `voltage[b + j*count[e] : b + (j+1)*count[e]]`，其中 $b$ 为前 $e$ 个事例 `stored * count` 之和；某通道下标不在该事例的 `index` 段里，即该事例未存这条通道。
 
 **`readout.h5` 文件属性（Attributes）**
 
@@ -474,13 +475,10 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 
 ### 绘图输出
 
-`write_waveforms` 有两个必给参数 `plots`（`int`，每个作业最多绘制的有电流事例数，单位为个）和 `plot_path`（`str | Path`，图片输出文件夹路径，无单位；由[电子学读出环节](../stages/readout.md)传入 `readout.plots` 与该节点内的 `plots/` 目录）。当 `plots <= 0` 时不画单事例波形图，也不使用 `plot_path`；当 `plots > 0` 时，程序为每个作业中前 `plots` 个存在非零感应电流且存有通道波形的事例各画一张 `waveform_<事例号>`（`<事例号>` 为 `event.event`，无单位）：由 `core/readout/draw.py` 中的 `draw_waveform` 绘制，并经 `raser.supports.figures` 在 `plot_path` 下同时存为 `.png`（200 dpi）和 `.pdf` 两份文件。单事例波形图包含上下两幅、共用时间轴 `Time [ns]`，横坐标取各时间箱中心时刻 `t0 + (m + 0.5) dt`（其中 `t0` 为该事例首个时间箱左边界时刻 [$\text{s}$]，`dt` 为时间箱宽度 [$\text{s}$]，`m` 为时间箱下标，从 `0` 至 `n_bin - 1`，`n_bin` 为时间箱数 [箱]，换算为 $\text{ns}$）：上幅为输入的电极感应电流 `Current [μA]`（由 $\text{A}$ 换算为 $\mu\text{A}$），下幅为放大器输出电压 `Amplitude [mV]`（含按 `noise_seed` 叠加的时域噪声，由 $\text{V}$ 换算为 $\text{mV}$）。该事例存了波形的每个通道各画一条曲线；有多个保存通道时，各通道按 Okabe–Ito 色板依次取色，并在图例中写明通道名称。
-
-此外，`schematic.py` 中的 `draw(path, figure_path)` 将单个 `.cir` 子电路文件渲染为原理图文件：
+`schematic.py` 中的 `draw(path, figure_path, stage=None)` 将单个 `.cir` 子电路文件（或已覆写的 `stage` 字典配 `path` 布局提示）渲染为原理图文件：
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `waveform_<事例号>.png`, `.pdf` | 上下两幅共用时间轴的单事例波形图：上幅为该事例各保存通道对应电极的输入感应电流，下幅为含噪声的放大器输出电压；多通道按 Okabe–Ito 依次取色并在图例标注通道名 | `Time [ns]`, `Current [μA]`, `Amplitude [mV]` |
 | `draw` 传入的 `figure_path`（文档图像为 `afe-schematic-<组件名>.png`） | 子电路原理图：包含标题 `<文件名词干>`、端口圆圈（`in`、`out`）、各元件符号、元件名与格式化数值标签（`value_text`，无噪电阻标注 `no noise`）、接地符号及直角连接导线（隐藏坐标轴，`dpi=160`） | 内部排布坐标为无量纲网格步（输入端口 `in` 位于 `(0.0, 0.0)`），图像尺寸为 `(0.75 * width + 1, 0.75 * height + 1)` $\text{in}$ |
 | `network_layout.png`, `.pdf` | 阻性层俯视图（无总标题，符合 [出图](../supports/figures.md)）：器件外框与 RC 格点网格线、按格点跨度填充的读出焊盘或条（颜色与 `sharing`、`waveforms` 一致）、斜线填充的接地接触，图右侧图例下方以 10 pt 注记尺寸、网格规格、方阻及来源、耦合介质或直接接触、接地情况（无接地接触时显式标出提示）；单点模式标出冲击点，扫描模式画中线扫描路径（由 `draw_network.layout` 经 `raser.supports.figures.save` 写出；长宽比大于 `2.5` 的细长条阵不强行等比例） | `x [μm]`, `y [μm]`；右侧注记中的 $\Omega$/sq、$\mu\text{m}$、$\text{pF/mm}^2$ |
 | `network_sharing.png`, `.pdf` | 左右两幅共用冲击点横坐标：左幅为各读出电极波形的最大绝对值随冲击点 $x$，右幅为各读出电极波形对时间的积分随 $x$（由 `draw_network.sharing` 经 `raser.supports.figures.save` 写出） | `x of the impulse [μm]`, `Amplitude [mV]`, `Integral of the waveform [mV ns]` |

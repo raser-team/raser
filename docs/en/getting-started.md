@@ -24,17 +24,20 @@ On a cluster, running the local script `source env/setup.sh` still lets `raser -
 
 ## 3. First Run
 
+Commands make their project in the current folder, so first enter an empty folder kept for results (for example `work/`) and run the commands below there:
+
 ```bash
+mkdir -p work && cd work
 raser signal HPK-Si-PiN
 ```
 
-This simulates electrons emitted from an Sr90 radioactive source passing through `HPK-Si-PiN`: the electrons deposit charge in the device, the charge drifts to induce current, and the signal is amplified, sampled, triggered, and recorded, finally yielding the charge collection efficiency and the time resolution relative to the true time. All settings are written in `examples/HPK-Si-PiN/signal/config.json`, and the results are also stored under `examples/HPK-Si-PiN/`.
+This simulates electrons emitted from an Sr90 radioactive source passing through `HPK-Si-PiN`: the electrons deposit charge in the device, the charge drifts to induce current, and the signal is amplified, sampled, triggered, and recorded, finally yielding the charge collection efficiency and the time resolution relative to the true time. When the current folder holds no `HPK-Si-PiN/` yet, the command first copies the built-in template `HPK-Si-PiN` to `./HPK-Si-PiN/`, prints one line `<current folder>/HPK-Si-PiN: a new project, from the built-in template HPK-Si-PiN: field/config.json, signal/config.json, timeres/config.json, timeres-coincidence/config.json, timeres-ref/config.json`, and then runs. All settings are written in `./HPK-Si-PiN/signal/config.json`, and the results are stored under `./HPK-Si-PiN/`; the same command run again uses this copy, and settings you changed are never overwritten by the template.
 
 ## 4. Results of Each Step in the Chain
 
 ### 4.1 field
 
-The first time this device is used, its electric field, IV, and CV are computed and stored in `examples/HPK-Si-PiN/field/`; other experiments on this device share the same field.
+The first time this device is used, its electric field, IV, and CV are computed and stored in `./HPK-Si-PiN/field/`; other experiments on this device share the same field.
 
 ![HPK-Si-PiN IV curve](../images/field/iv-HPK-Si-PiN.png)
 
@@ -66,7 +69,7 @@ Induced current on the readout electrode for the same event: electron component,
 
 ![SantaCruz amplifier schematic](../images/readout/schematic-SantaCruz.png)
 
-Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: make a separate copy with `raser new --from HPK-Si-PiN work/santacruz-schematic`, set `readout.amplifier` to `"SantaCruz"` there, and run `raser readout --draw schematic work/santacruz-schematic/signal`, which writes `work/afe/SantaCruz/plots/schematic.png` (keep the three-stage chain in Section 5's `work/my-PiN`, because readout simulation requires a terminal load at the end of the chain). Run directly on the example, `raser readout --draw schematic examples/HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `work/afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
+Amplifier noise is also computed in this step and superimposed on the output waveform. The single-stage SantaCruz schematic above is not produced by `raser signal`: make a separate copy with `raser new --from HPK-Si-PiN ./santacruz-schematic`, set `readout.amplifier` to `"SantaCruz"` there, and run `raser readout --draw schematic ./santacruz-schematic/signal`, which writes `./afe/SantaCruz/plots/schematic.png` (keep the three-stage chain in Section 5's `./my-PiN`, because readout simulation requires a terminal load at the end of the chain). Run on the project of Section 3, `raser readout --draw schematic ./HPK-Si-PiN/signal` draws the whole chain `SantaCruz+Gali52+Termination50` as three subcircuits side by side and writes `./afe/SantaCruz+Gali52+Termination50/plots/schematic.png`.
 
 ### 4.4 digitizer
 
@@ -82,7 +85,7 @@ For each recorded event, `reconstruction` extracts these quantities from the wav
 
 ### 4.7 analysis
 
-`analysis` summarizes all events. The example runs `1` event per job by default, so the single-point run above only walks through the chain: the efficiency distribution needs at least `2` events and a timing fit at least `20` valid values, and a figure is skipped when its sample is short. The three figures below come from the two-point scan in [stages/analysis.md](stages/analysis.md#running): in the copy `work/my-PiN`, `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50`, run with `raser signal my-PiN -s 2 --seed 1`, taken at the 200 V point.
+`analysis` summarizes all events. The example runs `1` event per job by default, so the single-point run above only walks through the chain: the efficiency distribution needs at least `2` events and a timing fit at least `20` valid values, and a figure is skipped when its sample is short. The three figures below come from the two-point scan in [stages/analysis.md](stages/analysis.md#running): in the copy `./my-PiN`, `field.voltage` set to `[100, 200]` and `deposit.events_per_job` to `50`, run with `raser signal my-PiN -s 2 --seed 1`, taken at the 200 V point.
 
 ![HPK-Si-PiN charge collection efficiency distribution](../images/analysis/efficiency-HPK-Si-PiN.png)
 
@@ -96,35 +99,30 @@ Pulse amplitude of selected events; the dashed line is the amplitude threshold. 
 
 Difference between the times given by various timing methods and the true deposition time. Because simulation knows each event's true deposition time, time resolution can be computed this way; in an experiment the true time is unavailable, so measuring time resolution requires a reference device—see `timeres`.
 
-For the first run, the results of each step are organized by scan point under `examples/HPK-Si-PiN/signal/points/latest/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/latest/<point>/analysis/`; the three distributions above come from the two-point scan copy at `work/my-PiN/signal/points/latest/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `work/my-PiN/signal/analysis/` (the cross-point results are written in the generation once at least two scan points have finished `analysis`; the root `analysis` shows them the first time only once all scan points this run asked for have finished and the generation is published); see [architecture.md](architecture.md#results) for how they are stored.
+For the first run, the results of each step are organized by scan point under `./HPK-Si-PiN/signal/points/latest/<point>/<stage>/` (the point is named `default` when nothing is scanned), with per-point statistics under `points/latest/<point>/analysis/`; the three distributions above come from the two-point scan copy at `./my-PiN/signal/points/latest/voltage_200/analysis/plots/`, and its cross-point trend plot lies in `./my-PiN/signal/analysis/` (the cross-point results are written in the generation once at least two scan points have finished `analysis`; the root `analysis` shows them the first time only once all scan points this run asked for have finished and the generation is published); see [architecture.md](architecture.md#results) for how they are stored.
 
 ## 5. Creating Your Own Project
 
-Copy the example project to `work/my-PiN` with its full configuration so that it is independent of the example thereafter, then run `signal` on your project:
+Copy the built-in template to a project of another name, `./my-PiN`, with its full configuration, so that it is independent of the template and of `./HPK-Si-PiN/` thereafter, then run `signal` on your project:
 
 ```bash
-raser new --from HPK-Si-PiN work/my-PiN
+raser new --from HPK-Si-PiN my-PiN
 raser signal my-PiN
 ```
 
-This is the source route (clone the repository, then install). A `raser` installed with pip or from the conda environment file is an installed package; it carries no `examples/`, and `raser new --from` exits with code 1 and `raser is installed as a package, which carries no examples/`. Take `examples/` from the source archive of the same version (its git tag), and in the folder that is to hold the project copy the two kinds of files `raser new` copies; the commands afterwards are unchanged:
+A command given a bare name looks for the project in the current folder only, so `raser signal my-PiN` runs in the folder that holds `my-PiN/`. To change a setting, edit the `config.json` of the project; to use a device of your own, write it as `./my-PiN/components/device/<name>.json` (format in [Device Definition](components/device.md)); other components such as amplifiers likewise go under `./my-PiN/components/`, where they take precedence over built-in components of the same name.
 
-```bash
-rsync -a --include='*/' --include='config.json' --include='device.json' --exclude='*' examples/HPK-Si-PiN/ work/my-PiN/
-raser signal my-PiN
-```
-
-After this single-point run, results are stored in `work/my-PiN/signal/` (containing `nodes/`, `points/`, `runs/`, and the fixed symlink `points.json` into `points/latest/points.json`; the cross-point results `work/my-PiN/signal/analysis` are a fixed symlink into `points/latest/analysis`, there only after the scan of Section 6, once all scan points this run asked for have finished `analysis` and are published), and the device field is stored in `work/my-PiN/field/`.
+After this single-point run, results are stored in `./my-PiN/signal/` (containing `nodes/`, `points/`, `runs/`, and the fixed symlink `points.json` into `points/latest/points.json`; the cross-point results `./my-PiN/signal/analysis` are a fixed symlink into `points/latest/analysis`, there only after the scan of Section 6, once all scan points this run asked for have finished `analysis` and are published), and the device field is stored in `./my-PiN/field/`.
 
 ## 6. Changing Settings and Running Again
 
-Edit `work/my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `work/my-PiN/signal/nodes/`, and `work/my-PiN/signal/points.json` and the `work/my-PiN/signal/points/latest/<point>/` views are updated:
+Edit `./my-PiN/signal/config.json` (for example, set `field.voltage` to `100`) and run `signal` again; new nodes are written into `./my-PiN/signal/nodes/`, and `./my-PiN/signal/points.json` and the `./my-PiN/signal/points/latest/<point>/` views are updated:
 
 ```bash
 raser signal my-PiN
 ```
 
-To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `work/my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `work/my-PiN/signal/points/latest/voltage_100/` and `work/my-PiN/signal/points/latest/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `work/my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
+To scan multiple bias voltages, write a list (`"voltage": [100, 200]`) in the `"field"` section of `./my-PiN/signal/config.json` and run again, then inspect each stage's results per point under `./my-PiN/signal/points/latest/voltage_100/` and `./my-PiN/signal/points/latest/voltage_200/`, and view the trend plot `trend.png` under the cross-point result folder `./my-PiN/signal/analysis/` (changing `"voltage"` back to a single number ends the scan); with the default 1 event no time resolution is drawn, so raise `deposit.events_per_job` as in Section 4.7:
 
 ```bash
 raser signal my-PiN --seed 12345
@@ -134,13 +132,13 @@ raser signal my-PiN --seed 12345
 
 `trend.png` from the `100 V` and `200 V` scan (default `200` events per point, `--seed 12345`): charge collection efficiency on the left (`0.9423 ± 0.0087` and `0.9430 ± 0.0087`), and `CFD10`–`CFD90` time resolution on the right (faint vertical dotted lines mark the true bias values and channels are symmetrically dodged horizontally around them to ease overlap).
 
-Print the parameter table of `work/my-PiN` (status and node ID of each experiment, scan point, and stage):
+Print the parameter table of `./my-PiN` (status and node ID of each experiment, scan point, and stage):
 
 ```bash
-raser status work/my-PiN
+raser status ./my-PiN
 ```
 
-Without running simulation, plot only the device's own geometry, electrodes, and doping: the top view `geometry.png` and the doping `doping.png` go into `work/HPK-Si-PiN/plots/`; what they show is in [core/device.md](core/device.md):
+Without running simulation, plot only the device's own geometry, electrodes, and doping: the top view `geometry.png` and the doping `doping.png` go into `./HPK-Si-PiN/plots/`; what they show is in [core/device.md](core/device.md):
 
 ```bash
 raser device --draw HPK-Si-PiN

@@ -19,7 +19,7 @@
     },
     
     "temperature" : 254.0,
-    "irradiation" : {
+    "defect" : {
         "irradiation_model" : "Schwandt",
         "irradiation_flux" : 1e15
     },

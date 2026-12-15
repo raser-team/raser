@@ -47,6 +47,8 @@ def _of_undepleted_bulk(electrons, holes, net_doping, mu_n, mu_p):
     when it is doped and not depleted, that is, its majority carriers are more
     than UNDEPLETED of its net doping, and its resistivity is not below
     RESISTIVITY: the heavily doped layers under the electrodes are not of it.
+    A node of the bulk whose conductivity is not finite and positive, such as
+    one without mobility, has no resistivity to sum and raises ValueError.
     """
     electrons = np.asarray(electrons, dtype=float)
     holes = np.asarray(holes, dtype=float)
@@ -57,6 +59,13 @@ def _of_undepleted_bulk(electrons, holes, net_doping, mu_n, mu_p):
     majority = np.where(net_doping > 0, electrons, holes)
     conductivity = ELEMENTARY_CHARGE * (mu_n * electrons + mu_p * holes)
     of_bulk = (doped > 0) & (majority > UNDEPLETED * doped) & (conductivity * RESISTIVITY <= 1.0)
+    unusable = of_bulk & ~(np.isfinite(conductivity) & (conductivity > 0.0))
+    if unusable.any():
+        raise ValueError(
+            f"{int(unusable.sum())} nodes of the undepleted bulk have a conductivity that is not "
+            f"finite and positive (first: {float(conductivity[unusable][0])!r} 1/(Ohm cm)): "
+            "the resistance of the bulk cannot be taken"
+        )
     return of_bulk, conductivity
 
 

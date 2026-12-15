@@ -72,6 +72,10 @@ def test_a_slot_is_hit_by_energy_above_zero_inside_its_own_window() -> None:
     # no lower bound still wants energy: a bound of 0 or none does not hit an empty slot
     assert slot_hits({"b": (None, None)}, {"b": 0.0}, {}) == {}
     assert slot_hits({"c": (None, None)}, {"c": 1e-6}, {"c": 1e-9}) == {"c": 1e-9}
+    # NaN or infinite energy is no hit, with or without bounds
+    nan, inf = float("nan"), float("inf")
+    assert slot_hits(windows, {"a": nan, "b": nan, "c": inf}, times) == {}
+    assert slot_hits({"b": (None, None)}, {"b": nan}, {"b": 1e-9}) == {}
 
 
 def test_without_a_window_in_time_the_logic_alone_decides() -> None:

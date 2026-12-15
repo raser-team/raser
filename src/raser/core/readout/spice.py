@@ -19,7 +19,7 @@ def _bin_centres(dt, bins):
     return (np.arange(bins) + 1.5) * dt
 
 
-def _current_sources(electrodes, dt, currents, circuit):
+def _current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False):
     """Lines of the induced current sources.
 
     The run they are written for starts one bin before the first bin, with
@@ -43,10 +43,18 @@ def _current_sources(electrodes, dt, currents, circuit):
         if not current.any():
             lines.append(f"I{k} {source_from} {source_to} DC 0")
             continue
+        times = since_start
+        if compress_zeros:
+            # Keep both ends of each ramp into or out of a zero stretch.
+            nz = current != 0
+            keep = nz.copy()
+            keep[1:] |= nz[:-1]
+            keep[:-1] |= nz[1:]
+            times, current = times[keep], current[keep]
         # the bin added in front carries no current: ngspice takes the first
         # value of a source as a current that has been flowing forever
         points = f"{dt / 2:.9g} 0 " + " ".join(
-            f"{t:.9g} {i:.9g}" for t, i in zip(since_start, current)
+            f"{t:.9g} {i:.9g}" for t, i in zip(times, current)
         )
         lines.append(f"I{k} {source_from} {source_to} PWL({points})")
     return lines
@@ -61,8 +69,8 @@ def _transient(dt, bins, raw, vectors):
     does not return when the depletion capacitances meet at a shared node
     that goes to ground through a resistor, its step collapsing.
 
-    The longest step is a quarter of a bin. Every bin centre is a corner of
-    the current sources, where ngspice starts again at a low order, and the
+    The longest step is a quarter of a bin. At each retained corner of
+    the current sources, ngspice starts again at a low order, and the
     error of the solve falls on those corners; with steps of a whole bin, its
     own default, a pole of 10 ns on bins of 100 ps is 4e-4 of its peak off
     the exact solution, with a quarter 5e-5.
@@ -110,7 +118,9 @@ def _run(netlist_text, raw, dt, bins, vectors):
     )
     data = np.loadtxt(raw, dtype=np.float64, ndmin=2)
     if not data.size or not np.isfinite(data).all():
-        raise RuntimeError(f"ngspice wrote no values, or values that are not finite, to {raw}")
+        raise RuntimeError(
+            f"ngspice wrote no values, or values that are not finite, to {raw}"
+        )
     # wrdata writes a time column before each vector
     if data.shape[1] != 2 * vectors:
         raise RuntimeError(
@@ -119,8 +129,12 @@ def _run(netlist_text, raw, dt, bins, vectors):
         )
     solved_times = data[:, 0]
     since_start = _bin_centres(dt, bins)
-    if (data[:, ::2] != solved_times[:, np.newaxis]).any() or (np.diff(solved_times) < 0).any():
-        raise RuntimeError(f"The time columns ngspice wrote to {raw} differ, or go back")
+    if (data[:, ::2] != solved_times[:, np.newaxis]).any() or (
+        np.diff(solved_times) < 0
+    ).any():
+        raise RuntimeError(
+            f"The time columns ngspice wrote to {raw} differ, or go back"
+        )
     if not solved_times[0] <= since_start[0] <= since_start[-1] <= solved_times[-1]:
         raise RuntimeError(
             f"The transient ngspice wrote to {raw} is from {solved_times[0]:.9g} s "
@@ -175,7 +189,9 @@ def _chain(chain, circuit, cable=None):
     return lines, outputs
 
 
-def write_netlist(chain, electrodes, dt, currents, circuit, raw, cable=None):
+def write_netlist(
+    chain, electrodes, dt, currents, circuit, raw, cable=None, *, compress_zeros=False
+):
     """Netlist of one transient run.
 
     The device, the amplifier stages and the load follow one another.
@@ -202,13 +218,18 @@ def write_netlist(chain, electrodes, dt, currents, circuit, raw, cable=None):
         cable longer than zero has a lossless transmission line, the T
         element of its impedance and delay, between its last stage and its
         load. The losses of the cable are not in the netlist.
+    compress_zeros : omit redundant zero points only for event currents.
+        Probes keep every bin centre because ngspice restarts at PWL points,
+        which can change the last bin above the settling threshold.
 
     The run starts one bin before the first bin, with the circuit at rest and
     no current in that bin, and lasts to the end of the last bin, with the
     bin width as step.
     """
     currents = np.atleast_2d(np.asarray(currents, dtype=np.float64))
-    sources = _current_sources(electrodes, dt, currents, circuit)
+    sources = _current_sources(
+        electrodes, dt, currents, circuit, compress_zeros=compress_zeros
+    )
 
     lines, outputs = _chain(chain, circuit, cable)
     lines.extend(sources)
@@ -218,14 +239,25 @@ def write_netlist(chain, electrodes, dt, currents, circuit, raw, cable=None):
     return "\n".join(lines) + "\n"
 
 
-def solve(chain, electrodes, dt, currents, circuit, cable=None):
+def solve(
+    chain, electrodes, dt, currents, circuit, cable=None, *, compress_zeros=False
+):
     """Output voltages [V] on the bins of the induced currents, shape
     (outputs, bins), in the order of circuit.outputs, on the load of each
     output. The arguments are those of write_netlist."""
     currents = np.atleast_2d(np.asarray(currents, dtype=np.float64))
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
-        netlist = write_netlist(chain, electrodes, dt, currents, circuit, raw, cable)
+        netlist = write_netlist(
+            chain,
+            electrodes,
+            dt,
+            currents,
+            circuit,
+            raw,
+            cable,
+            compress_zeros=compress_zeros,
+        )
         return _run(netlist, raw, dt, currents.shape[1], len(circuit.outputs))
 
 
@@ -274,7 +306,7 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
     # as it is: the place of an induced current
     source_from, source_to = next(iter(circuit.sources.values()))
     lines.append(f"I1 {source_from} {source_to} dc 0 ac 1")
-    control = [".control"]
+    control = [".control", "unset wr_singlescale wr_vecnames"]
     for k, (output, raw) in enumerate(raws.items(), 1):
         control.append(
             f"noise v({node_of[output]}) I1 dec {PER_DECADE} "
@@ -316,4 +348,15 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
             [_ngspice(), "-b", str(netlist)], check=True, capture_output=True, text=True
         )
         spectra = [np.loadtxt(raw, dtype=np.float64, ndmin=2) for raw in raws.values()]
+    for raw, spectrum in zip(raws.values(), spectra):
+        if (
+            not spectrum.size
+            or spectrum.shape[1] != 2
+            or not np.isfinite(spectrum).all()
+            or not np.array_equal(spectrum[:, 0], spectra[0][:, 0])
+        ):
+            raise RuntimeError(
+                f"Invalid ngspice noise table {raw}: expected the same frequencies "
+                "and one finite density column per output"
+            )
     return spectra[0][:, 0], np.array([spectrum[:, 1] for spectrum in spectra])

@@ -46,32 +46,60 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
+import shutil
+import tempfile
 from typing import Any
 
 import h5py
 import numpy as np
 
-from raser.core.seeding import MAX_INT64, as_positive_seed
+from raser.supports.seeding import MAX_INT64, as_positive_seed
 
 from .recording import slot_hits
 
 _NUMBERS = ("x", "y", "z", "t", "e")
 _STARTS = ("x_start", "y_start", "z_start")
 _TRACK_FIELDS = ("track_id", "parent_id", "pdg")
+# the columns every deposit has a finite value in
+_FINITE = (*_NUMBERS, "pairs")
+
+
+# NumPy counts its time spans as integers: they are no number of a column
+_NOT_NUMBERS = (bool, np.bool_, np.timedelta64, np.datetime64)
 
 
 def _is_non_bool_int(value: Any) -> bool:
-    return not isinstance(value, (bool, np.bool_)) and isinstance(
-        value, (int, np.integer)
-    )
+    return not isinstance(value, _NOT_NUMBERS) and isinstance(value, (int, np.integer))
+
+
+def real_value(value: Any) -> float:
+    """`value` as a float64 when it is one real integer or floating number.
+    Booleans, complex numbers, NumPy times, strings, None, sequences, and
+    numbers beyond the range of a float64 raise ValueError."""
+    if isinstance(value, _NOT_NUMBERS) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(f"{value!r} is not a real integer or floating number")
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise ValueError(f"{value!r} is beyond the range of a float64") from error
+    if math.isinf(number) and not np.isinf(value):
+        raise ValueError(f"{value!r} is beyond the range of a float64")
+    return number
+
+
+def _is_real_number(value: Any) -> bool:
+    try:
+        real_value(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_finite_number(value: Any) -> bool:
-    return (
-        not isinstance(value, (bool, np.bool_))
-        and isinstance(value, (int, float, np.integer, np.floating))
-        and math.isfinite(float(value))
-    )
+    return _is_real_number(value) and math.isfinite(real_value(value))
 
 
 @dataclass
@@ -127,6 +155,18 @@ def hits_slot(deposits: Deposits, record: EventDeposits, slot: str) -> bool:
     energy = sum(e for name, e in zip(record.detector, record.e, strict=True) if name == slot)
     window = deposits.windows.get(slot, (None, None))
     return slot in slot_hits({slot: window}, {slot: energy}, {slot: 0.0})
+
+
+def drifted(deposits: Deposits, slot: str) -> list[EventDeposits]:
+    """The events of `deposits` whose deposits in `slot` the current slice
+    drifts: those with a deposit step there and, when the slot has an energy
+    window, only those that hit it (`hits_slot`)."""
+    return [
+        record
+        for record in deposits.events
+        if slot in record.detector
+        and (slot not in deposits.windows or hits_slot(deposits, record, slot))
+    ]
 
 
 def deposits_of_steps(
@@ -246,12 +286,57 @@ def joined(per_detector: list[list[EventDeposits]]) -> list[EventDeposits]:
     return [by_number[number] for number in sorted(by_number)]
 
 
+def check_event(record: EventDeposits) -> None:
+    """Raise ValueError unless the event holds one value of every column it
+    has for each of its deposits: pairs are drawn, x, y, z, t, e and pairs
+    are finite numbers and pairs not negative, detector names are strings,
+    starts and time spreads are numbers and track identifiers integers."""
+    if not _is_non_bool_int(record.event) or not -MAX_INT64 - 1 <= record.event <= MAX_INT64:
+        raise ValueError(f"event number {record.event!r} is not one int64 integer")
+    if record.pairs is None:
+        raise ValueError(
+            f"event {record.event} has no electron-hole pairs: its ionization was not drawn"
+        )
+    optional_float = [name for name in (*_STARTS, "t_fwhm") if getattr(record, name) is not None]
+    optional_int = [name for name in _TRACK_FIELDS if getattr(record, name) is not None]
+    for name in ("detector", *_NUMBERS, "pairs", *optional_float, *optional_int):
+        if len(getattr(record, name)) != len(record.e):
+            raise ValueError(
+                f"event {record.event} has {len(record.e)} deposits and "
+                f"{len(getattr(record, name))} values of {name}"
+            )
+    for name in _FINITE:
+        if any(not _is_finite_number(value) for value in getattr(record, name)):
+            raise ValueError(f"event {record.event} has non-finite values in {name}")
+    if any(value < 0 for value in record.pairs):
+        raise ValueError(f"event {record.event} has negative pairs")
+    if any(not isinstance(name, str) for name in record.detector):
+        raise ValueError(f"event {record.event} has detector names that are not strings")
+    for name in record.detector:
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ValueError(f"event {record.event} has a detector name {name!r} that is not UTF-8") from error
+        if "\x00" in name:
+            raise ValueError(f"event {record.event} has a detector name {name!r} holding a NUL")
+    for name in optional_float:
+        if any(not _is_real_number(value) for value in getattr(record, name)):
+            raise ValueError(f"event {record.event} has values of {name} that are not real numbers")
+    for name in optional_int:
+        if any(not _is_non_bool_int(value) for value in getattr(record, name)):
+            raise ValueError(f"event {record.event} has non-integer values in {name}")
+
+
 def write_deposits(path: str, deposits: Deposits) -> None:
     """Write `deposits` to the file at `path`, replacing it. The events are
     checked first: a column that does not hold one value for each deposit of
-    its event, an event without pairs, and starts, time spreads, or track
-    identifiers that some events have and others lack are errors, and the file
-    is left as it was."""
+    its event, an event without pairs, a value of x, y, z, t, e or pairs that
+    is not a finite number, negative pairs, a detector name that is not a
+    string, a start or time spread that is not a number, and starts, time
+    spreads, or track identifiers that some events have and others lack are
+    errors, and the file is left as it was. The file is written beside
+    `path` and replaces it only once written whole, so it is also left as it
+    was when writing fails."""
     events = deposits.events
     optional_float = [
         name
@@ -279,26 +364,7 @@ def write_deposits(path: str, deposits: Deposits) -> None:
     if events and file_seed is not None and event_seeds is None:
         raise ValueError("deposits.seed is set, so every event must carry an event_seed")
     for record in events:
-        if record.pairs is None:
-            raise ValueError(
-                f"event {record.event} has no electron-hole pairs: "
-                "only deposits whose ionization was drawn are written"
-            )
-        for name in ("detector", *_NUMBERS, "pairs", *optional_float, *optional_int):
-            if len(getattr(record, name)) != len(record.e):
-                raise ValueError(
-                    f"event {record.event} has {len(record.e)} deposits and "
-                    f"{len(getattr(record, name))} values of {name}"
-                )
-        if any(not _is_finite_number(value) for value in record.e):
-            raise ValueError(
-                f"event {record.event} has non-finite deposited energy in e"
-            )
-        for name in optional_int:
-            if any(not _is_non_bool_int(value) for value in getattr(record, name)):
-                raise ValueError(
-                    f"event {record.event} has non-integer values in {name}"
-                )
+        check_event(record)
     track_arrays = {
         name: np.array(
             [int(value) for record in events for value in getattr(record, name)],
@@ -306,40 +372,56 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         )
         for name in optional_int
     }
-    with h5py.File(str(path), "w") as file:
-        file.attrs["generated_events"] = deposits.generated_events
-        file.attrs["recorded_events"] = len(events)
-        file.attrs["generated_fraction"] = deposits.generated_fraction
-        file.attrs["dropped_primaries"] = deposits.dropped_primaries
-        file.attrs["vetoed_events"] = deposits.vetoed_events
-        file.attrs["require"] = deposits.require
-        if deposits.coincidence_window_ns is not None:
-            file.attrs["coincidence_window_ns"] = deposits.coincidence_window_ns
-        for slot, bounds in deposits.windows.items():
-            for name, bound in zip(("edep_min", "edep_max"), bounds):
-                if bound is not None:
-                    file.attrs[f"{name}.{slot}"] = bound
-        if file_seed is not None:
-            file.attrs["seed"] = np.int64(file_seed)
-        file["event"] = np.array([record.event for record in events], dtype="int64")
-        if event_seeds is not None:
-            file["event_seed"] = np.array(event_seeds, dtype="int64")
-        file["count"] = np.array([len(record.e) for record in events], dtype="int64")
-        file.create_dataset(
-            "detector",
-            data=[name for record in events for name in record.detector],
-            dtype=h5py.string_dtype(),
+    number_arrays = {
+        name: np.array(
+            [real_value(value) for record in events for value in getattr(record, name)],
+            dtype="float64",
         )
-        for name in (*_NUMBERS, "pairs", *optional_float):
-            file[name] = np.array(
-                [value for record in events for value in getattr(record, name)],
-                dtype="float64",
+        for name in (*_NUMBERS, "pairs", *optional_float)
+    }
+    # written beside the file and moved over it whole: a failure while
+    # writing leaves the file that was there as it was
+    folder = tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(path)), prefix=f".{os.path.basename(path)}.")
+    try:
+        written = os.path.join(folder, os.path.basename(path))
+        with h5py.File(written, "w") as file:
+            file.attrs["generated_events"] = deposits.generated_events
+            file.attrs["recorded_events"] = len(events)
+            file.attrs["generated_fraction"] = deposits.generated_fraction
+            file.attrs["dropped_primaries"] = deposits.dropped_primaries
+            file.attrs["vetoed_events"] = deposits.vetoed_events
+            file.attrs["require"] = deposits.require
+            if deposits.coincidence_window_ns is not None:
+                file.attrs["coincidence_window_ns"] = deposits.coincidence_window_ns
+            for slot, bounds in deposits.windows.items():
+                for name, bound in zip(("edep_min", "edep_max"), bounds):
+                    if bound is not None:
+                        file.attrs[f"{name}.{slot}"] = bound
+            if file_seed is not None:
+                file.attrs["seed"] = np.int64(file_seed)
+            file["event"] = np.array([record.event for record in events], dtype="int64")
+            if event_seeds is not None:
+                file["event_seed"] = np.array(event_seeds, dtype="int64")
+            file["count"] = np.array([len(record.e) for record in events], dtype="int64")
+            file.create_dataset(
+                "detector",
+                data=[name for record in events for name in record.detector],
+                dtype=h5py.string_dtype(),
             )
-        for name in optional_int:
-            file[name] = track_arrays[name]
+            for name, array in number_arrays.items():
+                file[name] = array
+            for name in optional_int:
+                file[name] = track_arrays[name]
+        os.replace(written, path)
+    finally:
+        shutil.rmtree(folder)
 
 
 def read_deposits(path: str) -> Deposits:
+    """The deposits of the file at `path`. The counts must be one nonnegative
+    integer for each event and every step column as long as their sum; x, y,
+    z, t, e and pairs must be finite integer or floating numbers and pairs
+    not negative, or ValueError is raised."""
     with h5py.File(str(path), "r") as file:
         generated_events = int(file.attrs["generated_events"])
         generated_fraction = float(file.attrs["generated_fraction"])
@@ -354,15 +436,48 @@ def read_deposits(path: str) -> Deposits:
             if name in ("edep_min", "edep_max"):
                 windows.setdefault(slot, [None, None])[name == "edep_max"] = float(file.attrs[key])
         seed = int(file.attrs["seed"]) if "seed" in file.attrs else None
-        numbers = file["event"][()]
-        counts = file["count"][()]
+        # the stored shapes and types are checked before reading: a
+        # variable-length or array element would read back as a column of its own
+        stored_numbers, stored_counts = file["event"], file["count"]
+        if (
+            stored_numbers.ndim != 1
+            or stored_numbers.dtype.kind not in "iu"
+            or stored_counts.shape != stored_numbers.shape
+            or stored_counts.dtype.kind not in "iu"
+            or (stored_counts[()] < 0).any()
+        ):
+            raise ValueError(
+                "count must hold one nonnegative integer for each event, not a "
+                f"{stored_counts.shape} dataset of {stored_counts.dtype} for a "
+                f"{stored_numbers.shape} dataset of {stored_numbers.dtype} events"
+            )
+        numbers, counts = stored_numbers[()], stored_counts[()]
+        # summed as Python integers: an int64 sum can wrap around to the column length
         total_steps = sum(int(count) for count in counts)
-        for name in _TRACK_FIELDS:
+        for name in ("detector", *_FINITE, *_STARTS, "t_fwhm", *_TRACK_FIELDS):
             if name in file and file[name].shape != (total_steps,):
                 raise ValueError(f"{name} shape does not match total step count {total_steps}")
+        if "event_seed" in file and (
+            file["event_seed"].shape != stored_numbers.shape or file["event_seed"].dtype.kind not in "iu"
+        ):
+            raise ValueError(
+                "event_seed must hold one integer for each event, not a "
+                f"{file['event_seed'].shape} dataset of {file['event_seed'].dtype}"
+            )
+        for name in (*_FINITE, *(name for name in (*_STARTS, "t_fwhm") if name in file)):
+            if file[name].ndim != 1 or file[name].dtype.kind not in "iuf":
+                raise ValueError(f"{name} must hold real numbers, not {file[name].dtype}")
+        for name in _TRACK_FIELDS:
+            if name in file and (file[name].ndim != 1 or file[name].dtype.kind not in "iu"):
+                raise ValueError(f"{name} must hold integers, not {file[name].dtype}")
         event_seeds = file["event_seed"][()] if "event_seed" in file else [None] * len(numbers)
         detector = file["detector"].asstr()[()]
-        columns = {name: file[name][()] for name in (*_NUMBERS, "pairs")}
+        columns = {name: file[name][()] for name in _FINITE}
+        for name in _FINITE:
+            if not np.isfinite(columns[name]).all():
+                raise ValueError(f"{name} holds non-finite values")
+        if (columns["pairs"] < 0).any():
+            raise ValueError("pairs holds negative values")
         optional = {
             name: file[name][()]
             for name in (*_STARTS, "t_fwhm", *_TRACK_FIELDS)

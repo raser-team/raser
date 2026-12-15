@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from readout_pwl import pwl_sources
 
 from raser.core.current.cal_current import electrode_names
 from raser.core.device.build_device import Detector
@@ -100,7 +101,8 @@ def test_charge_between_two_strips_is_shared_by_the_distances_to_them():
     my_d = _device(sheet_resistance=1000.0)
     points = [60.0, 75.0, 80.0, 120.0, 140.0]
 
-    charges = _charges(_response(my_d, points))
+    with pwl_sources(dense=True):
+        charges = _charges(_response(my_d, points))
 
     for x_um, (to_left, to_right) in zip(points, charges):
         assert to_left == pytest.approx(_share_to_left(x_um), rel=0.01)
@@ -195,20 +197,39 @@ def _strip_admittance(frequencies_hz, **layer):
     return admittance(circuit, frequencies_hz)
 
 
-def test_admittance_between_two_read_outs_joined_by_one_kiloohm_is_a_conductance():
+@pytest.mark.parametrize(
+    "settings", ["", "set wr_singlescale", "set wr_singlescale\nset wr_vecnames"]
+)
+def test_admittance_between_two_read_outs_joined_by_one_kiloohm_is_a_conductance(
+    tmp_path, monkeypatch, settings
+):
     # a resistor of 1 kOhm between the two ports: 1 / 1000 Ohm = 1 mS on the
     # diagonal, minus that off it, and no imaginary part
     circuit = DeviceCircuit(
         lines=("R1 a b 1000",), sources={}, outputs={"a": "a", "b": "b"}
     )
 
-    y = admittance(circuit, [1e3, 1e6, 1e9])
+    (tmp_path / ".spiceinit").write_text(settings + "\n")
+    monkeypatch.chdir(tmp_path)
+    # Include a rounding tie at the ninth significant digit of wrdata.
+    y = admittance(circuit, [1e3, 1234.567895, 1e6, 1e9, 1234567894.56])
 
-    assert y.shape == (3, 2, 2)
+    assert y.shape == (5, 2, 2)
     expected = np.array([[1e-3, -1e-3], [-1e-3, 1e-3]])
     for row in y:
         assert row.real == pytest.approx(expected, rel=1e-6, abs=1e-12)
         assert row.imag == pytest.approx(0.0, abs=1e-12)
+
+
+def test_admittance_near_a_rounding_tie_keeps_the_resistor_conductance():
+    circuit = DeviceCircuit(lines=("R1 a 0 1000",), sources={}, outputs={"a": "a"})
+    # ngspice 46 prints 9.01270196 for 9.012701965000002 Hz.
+    tie = 9.012701965
+    frequencies = tie + np.arange(-4, 5) * np.spacing(tie)
+
+    y = admittance(circuit, frequencies)
+
+    np.testing.assert_allclose(y[:, 0, 0], 1e-3, rtol=1e-12)
 
 
 def test_admittance_of_a_read_out_on_one_picofarad_is_its_susceptance():
@@ -248,10 +269,27 @@ def test_admittance_of_strips_coupled_through_a_dielectric_has_no_direct_current
     assert abs(y[0, 0, 0]) < 1e-3 * abs(y[1, 0, 0])
 
 
-@pytest.mark.parametrize("frequencies", [[], [0.0], [2e6, 1e6]])
-def test_admittance_at_no_frequency_a_zero_one_or_a_falling_list_is_refused(
-    frequencies,
-):
+@pytest.mark.parametrize(
+    "table",
+    [
+        [[9e3, -1e-3, 0, 1e-3, 0]],
+        [[9e3, -1e-3, 0, 9e3, 1e-3, 0]] * 2,
+        [[9e3, -1e-3, 0, 9e3, 1e-3, np.nan]],
+        [[9e3, -1e-3, 0, 9000.00004, 1e-3, 0]],
+        [[9000.00004, -1e-3, 0, 9000.00004, 1e-3, 0]],
+    ],
+)
+def test_admittance_refuses_an_invalid_port_table(monkeypatch, table):
+    circuit = DeviceCircuit(
+        lines=("R1 a b 1000",), sources={}, outputs={"a": "a", "b": "b"}
+    )
+    monkeypatch.setattr(np, "loadtxt", lambda *args, **kwargs: np.array(table))
+    with pytest.raises(RuntimeError, match="ngspice"):
+        admittance(circuit, [9e3])
+
+
+@pytest.mark.parametrize("frequencies", [[], [0.0], [2e6, 1e6], [np.nan], [np.inf]])
+def test_admittance_refuses_invalid_frequencies(frequencies):
     circuit = DeviceCircuit(lines=("R1 a 0 50",), sources={}, outputs={"a": "a"})
 
     with pytest.raises(ValueError):

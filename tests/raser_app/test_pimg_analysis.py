@@ -557,7 +557,7 @@ def _publishable(root: Path, jobs: list[tuple[Path, dict]], config: dict) -> str
 
 def test_collect_publishes_the_generation_once_its_point_is_analysed(point, monkeypatch) -> None:
     point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0)])
-    config = json.loads((Path(__file__).parents[2] / "examples" / "pimg" / "config.json").read_text())
+    config = json.loads((Path(__file__).parents[2] / "src" / "raser" / "templates" / "pimg" / "config.json").read_text())
     config["analysis"] = {"wepl_bin": BIN_MM, "plots": 0}
     monkeypatch.setitem(workflow.WORKFLOWS, "pimg", Pimg.workflow())
     generation = _publishable(point.root, point.jobs, config)
@@ -783,7 +783,7 @@ def test_pimg_cli_dry_run_accepts_example_and_refuses_non_proton_source(
 
     project = tmp_path / "pimg"
     project.mkdir()
-    example = Path(__file__).resolve().parents[2] / "examples" / "pimg" / "config.json"
+    example = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates" / "pimg" / "config.json"
     cfg = json.loads(example.read_text(encoding="utf-8"))
     (project / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     monkeypatch.chdir(project)
@@ -800,7 +800,7 @@ def test_pimg_second_collect_failing_midway_keeps_published_views_consistent(
     point, monkeypatch
 ) -> None:
     root = point.root
-    config = json.loads((Path(__file__).parents[2] / "examples" / "pimg" / "config.json").read_text())
+    config = json.loads((Path(__file__).parents[2] / "src" / "raser" / "templates" / "pimg" / "config.json").read_text())
     config["analysis"] = {"wepl_bin": BIN_MM, "plots": 0}
     (root / "config.json").write_text(json.dumps(config) + "\n")
 

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -134,8 +135,11 @@ def test_local_pool_passes_its_concurrency_in_the_child_environment(
     def run(command: list[str], *, env: Mapping[str, str] | None = None, **_kwargs) -> None:
         seen.append((command[-1], (os.environ if env is None else env).get(key)))
 
+    for var in ("PYTHON_CPU_COUNT", "SLURM_CPUS_PER_TASK", "PBS_NP", "NSLOTS", "_CONDOR_JOB_AD"):
+        monkeypatch.delenv(var, raising=False)
     # Keep the worker callable and subprocess boundary under test.
     monkeypatch.setattr(jobs, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.delattr(jobs.os, "sched_getaffinity", raising=False)
     monkeypatch.setattr(jobs.os, "cpu_count", lambda: 3)
     monkeypatch.setattr(jobs.subprocess, "run", run)
 
@@ -150,6 +154,35 @@ def test_local_pool_passes_its_concurrency_in_the_child_environment(
 
     assert sorted(seen) == [(str(i), expected) for i in range(4)]
     assert os.environ.get(key) == parent
+
+
+def test_single_local_job_runs_directly_without_process_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[list[str]] = []
+
+    def forbid_pool(*args, **kwargs):
+        raise AssertionError("ProcessPoolExecutor should not be created for one local job")
+
+    def run(command, **kwargs):
+        started.append(list(command))
+
+    monkeypatch.setattr(jobs, "ProcessPoolExecutor", forbid_pool)
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+
+    jobs.run_indexed_jobs(
+        ["signal"], ["HPK-Si-PiN"], 1, use_cluster=False, mem=1, destination="signal"
+    )
+    assert started == [[sys.executable, "-m", "raser.cli.raser", "signal", "HPK-Si-PiN", "--job-index", "0"]]
+
+    def fail(command, **kwargs):
+        raise subprocess.CalledProcessError(2, command)
+
+    monkeypatch.setattr(jobs.subprocess, "run", fail)
+    with pytest.raises(RuntimeError, match=r"Local jobs failed for indices \[0\]"):
+        jobs.run_indexed_jobs(
+            ["signal"], ["HPK-Si-PiN"], 1, use_cluster=False, mem=1, destination="signal"
+        )
 
 
 def test_chosen_indices_run_alone_and_failures_name_the_task_index(
@@ -216,3 +249,75 @@ def test_why_a_job_failed_is_its_last_exception_not_what_was_printed_after_it(tm
     assert jobs.last_line(log) == "RuntimeError: injected"
     (tmp_path / "plain.log").write_text("first\nlast\n\n")
     assert jobs.last_line(tmp_path / "plain.log") == "last"
+
+
+def test_local_pool_caps_max_workers_by_slurm_affinity_condor_and_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run_indexed_jobs must respect Slurm/batch CPU limits and process
+    affinity without pulling in devsim or letting library thread limits
+    override process concurrency."""
+    batch_vars = ("PYTHON_CPU_COUNT", "SLURM_CPUS_PER_TASK", "PBS_NP", "NSLOTS", "_CONDOR_JOB_AD")
+
+    def clear_env() -> None:
+        for var in (*batch_vars, "RASER_LOCAL_WORKERS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            monkeypatch.delenv(var, raising=False)
+
+    seen_workers: list[int] = []
+
+    class RecordingPool(ThreadPoolExecutor):
+        def __init__(self, max_workers: int | None = None) -> None:
+            assert max_workers is not None
+            seen_workers.append(max_workers)
+            super().__init__(max_workers=1)
+
+    monkeypatch.setattr(jobs, "ProcessPoolExecutor", RecordingPool)
+    monkeypatch.setattr(jobs.subprocess, "run", lambda command, **kwargs: None)
+
+    def run(count: int) -> int:
+        seen_workers.clear()
+        jobs.run_indexed_jobs(["signal"], ["HPK-Si-PiN"], count, use_cluster=False, mem=1, destination="signal")
+        assert len(seen_workers) == 1
+        return seen_workers[0]
+
+    # 1. SLURM_CPUS_PER_TASK=4 on a simulated 64-core node with thread caps=1 -> 4 (not 40)
+    clear_env()
+    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+    monkeypatch.setattr(jobs.os, "cpu_count", lambda: 64)
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "4")
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "1")
+    monkeypatch.setenv("MKL_NUM_THREADS", "1")
+    assert run(40) == 4
+    # Fewer jobs than allocation -> count
+    assert run(2) == 2
+
+    # 2. Tighter CPU affinity (2 cores) wins over larger SLURM_CPUS_PER_TASK=8
+    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda _: {0, 1}, raising=False)
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "8")
+    assert run(40) == 2
+
+    # 3. HTCondor _CONDOR_JOB_AD caps concurrency on a 64-core node
+    clear_env()
+    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda _: set(range(64)), raising=False)
+    ad = tmp_path / "job.ad"
+    ad.write_text("RequestCpus = 3\n")
+    monkeypatch.setenv("_CONDOR_JOB_AD", str(ad))
+    assert run(40) == 3
+
+    # 4. Plain non-Slurm host without sched_getaffinity falls back to os.cpu_count()
+    clear_env()
+    monkeypatch.delattr(jobs.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(jobs.os, "cpu_count", lambda: 10)
+    assert run(40) == 10
+    # And still respects SLURM_CPUS_PER_TASK on hosts without sched_getaffinity (e.g. macOS)
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "4")
+    assert run(40) == 4
+
+    # 5. Missing sched_getaffinity and os.cpu_count()=None falls back to 4 (still capped by batch)
+    clear_env()
+    monkeypatch.delattr(jobs.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(jobs.os, "cpu_count", lambda: None)
+    assert run(40) == 4
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    assert run(40) == 2

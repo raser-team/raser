@@ -6,7 +6,7 @@ import logging
 import math
 from pathlib import Path
 
-from ..device.geometry import mesh_axes
+from ..device.geometry import layout_rows, mesh_axes
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
@@ -182,7 +182,8 @@ def field_circuit(folder, my_d):
         resistance and capacitance of the bulk the bias leaves undepleted
         over the area undepleted_area_cm2 gives, as solved.solved_undepleted
         gives them, None when it depletes all; None for a mesh that does not
-        run along z, which stores no undepleted bulk.
+        run along z, which stores no undepleted bulk, and for a device file
+        that gives the layer itself, which undepleted_layer_of checks first.
     """
     row = None
     if (
@@ -222,7 +223,7 @@ def field_circuit(folder, my_d):
         else:
             capacitance = by_contact
     undepleted = None
-    if "z" in mesh_axes(my_d):
+    if "z" in mesh_axes(my_d) and undepleted_layer_of(my_d)[1] != "device file":
         undepleted = solved_undepleted(
             Path(folder), my_d.voltage, undepleted_area_cm2(my_d)
         )
@@ -347,8 +348,8 @@ def device_circuit(
             )
         if row["unit"] != "F/cm":
             raise ValueError(f"The capacitances of the row are in {row['unit']}")
-        # l_y is the length of the strips [um]
-        length_cm = float(my_d.l_y) * 1e-4
+        multirow = bool(layout_rows(my_d))
+        length_cm = float(my_d.device_dict["area_factor"]) if multirow else float(my_d.l_y) * 1e-4
         farad, source = junction_capacitance(my_d, float(row["total"]) * length_cm)
         farad_by_electrode = {electrode: farad for electrode in electrodes}
         between_f = [
@@ -356,15 +357,17 @@ def device_circuit(
             for apart in range(1, int(row["neighbours_coupled"]) + 1)
         ]
         whole = len(electrodes) + rest
-        most_f = max(_to_others(between_f, place, whole) for place in range(whole))
+        width = my_d.x_ele_num if multirow else whole
+        most_f = max(_to_others(between_f, place, width) for place in range(width))
         if not farad > most_f:
             raise ValueError(
                 f"A strip of {my_d.det_name} has {farad} F in all, from the "
                 f"{source}, and {most_f} F to the other strips, from the field"
             )
-        circuits, to_left_out = [], []
+        circuits, to_left_out, parts = [], [], []
         for place, electrode in enumerate(electrodes):
-            in_row_f = _to_others(between_f, first + place, whole)
+            column = (first + place) % width
+            in_row_f = _to_others(between_f, column, width)
             circuits.append(
                 planar_circuit(
                     electrode,
@@ -376,11 +379,16 @@ def device_circuit(
                 )
             )
             # the strips left out are on virtual ground
-            left_out_f = in_row_f - _to_others(between_f, place, len(electrodes))
+            inside = len(circuits) - 1
+            right = min(width - 1 - column, len(electrodes) - 1 - place)
+            left_out_f = in_row_f - _to_others(between_f, inside, inside + right + 1)
             if left_out_f > 0:
                 pad = circuits[-1].sources[electrode][1]
                 to_left_out.append(f"C{electrode}_left_out {pad} 0 {left_out_f:.9g}")
-        circuit = row_of_electrodes(circuits, between_f)
+            if right == 0:
+                parts.append(row_of_electrodes(circuits, between_f))
+                circuits = []
+        circuit = side_by_side(parts)
         circuit = dataclasses.replace(circuit, lines=circuit.lines + tuple(to_left_out))
         between = {"farad": between_f, "from": "field"}
     if row is None:
@@ -397,7 +405,8 @@ def device_circuit(
         # capacitances between strips
         reach = len(between_f)
         place_class = [
-            min(place, len(electrodes) - 1 - place, reach)
+            min(place, len(electrodes) - 1 - place, (first + place) % width,
+                width - 1 - (first + place) % width, reach)
             for place in range(len(electrodes))
         ]
         alike = tuple(
@@ -409,7 +418,7 @@ def device_circuit(
         lines = _undepleted_lines(undepleted, temperature_k)
         if row is not None and rest > 0:
             rest_f = sum(
-                farad - _to_others(between_f, place, whole)
+                farad - _to_others(between_f, place % width, width)
                 for place in range(whole)
                 if not first <= place < first + len(electrodes)
             )
@@ -664,3 +673,29 @@ def device_grid(my_d, rc_nodes, solved_f=None, sheet_ohm=None, solved_undepleted
         "undepleted_layer": _undepleted_value(undepleted, undepleted_from),
     }
     return circuit, values
+
+
+def device_circuit_of(my_d, electrodes, solved_f, row, undepleted, sheet_ohm):
+    """Circuit and values of the device as its field gives them.
+
+    A device with a resistive layer takes its RC cells from device_grid on a
+    grid or device_row on a row; any other device takes device_circuit, with
+    the capacitances between the strips of a row when the field gives them.
+    One RC cell takes the part of the device capacitance that its area is of
+    the device area.
+    """
+    if "resistive_layer" not in my_d.device_dict:
+        return device_circuit(
+            my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted
+        )
+    build = device_grid if my_d.is_pixel else device_row
+    share = float(my_d.p_x) / float(my_d.device_dict["l_x"])
+    if my_d.is_pixel:
+        share *= float(my_d.p_y) / float(my_d.device_dict["l_y"])
+    return build(
+        my_d,
+        electrodes,
+        None if solved_f is None else solved_f * share,
+        sheet_ohm=sheet_ohm,
+        solved_undepleted=undepleted,
+    )

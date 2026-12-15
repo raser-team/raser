@@ -3,7 +3,7 @@
 import numpy as np
 
 from raser.supports import figures
-from raser.supports.paths import work_root
+from raser.supports.paths import calling_folder
 
 from .material import AVALANCHE_MODELS
 from .material import Material
@@ -122,11 +122,11 @@ def _ionization_figure(material, folder):
 
 def draw(material):
     """Draw the drift velocity of a material, and its impact ionization
-    coefficients when it has a model, into work/model/<material>/plots/, and
+    coefficients when it has a model, into ./model/<material>/plots/, and
     return the paths."""
     if material not in AVALANCHE_MODELS:
         raise ValueError(f"unknown material {material!r}: choose from {sorted(AVALANCHE_MODELS)}")
-    folder = work_root() / "model" / material / "plots"
+    folder = calling_folder() / "model" / material / "plots"
     paths = [_drift_velocity_figure(material, folder)]
     if AVALANCHE_MODELS[material]:
         paths.append(_ionization_figure(material, folder))
@@ -148,6 +148,6 @@ def register(subparsers):
         required=True,
         choices=sorted(AVALANCHE_MODELS),
         help="draw the drift velocity and the impact ionization coefficients of MATERIAL "
-        "into work/model/<material>/plots/",
+        "into ./model/<material>/plots/ of the current folder",
     )
     parser.set_defaults(_run=run)

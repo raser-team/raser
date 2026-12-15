@@ -7,7 +7,7 @@ import numpy as np
 
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current.cal_current import CalCurrent, CalCurrentGain
 from raser.core.current.drift import Drifted
 from raser.core.device.geometry import Placement
@@ -72,10 +72,6 @@ def _lgad():
     )
 
 
-def _charge(histogram):
-    return histogram.Integral() * histogram.GetBinWidth(1)
-
-
 def test_gain_current_adds_to_a_current_whose_deposits_are_spread_in_time():
     # two deposits a few ps apart, as a laser pulse or a particle track gives
     current = CalCurrent(
@@ -85,20 +81,19 @@ def test_gain_current_adds_to_a_current_whose_deposits_are_spread_in_time():
         [[50.0, 50.0, 25.0, 0.0], [50.0, 50.0, 25.0, 3.3e-12]],
     )
 
-    total = current.sum_cu[0]
     gain = current.gain_current
-    assert total.GetNbinsX() == current.n_bin
-    assert total.GetXaxis().GetXmin() == pytest.approx(current.t_start)
-    assert total.GetXaxis().GetXmax() == pytest.approx(current.t_end)
-    assert _charge(total) == pytest.approx(
-        _charge(current.positive_cu[0])
-        + _charge(current.negative_cu[0])
-        + _charge(gain.positive_cu[0])
-        + _charge(gain.negative_cu[0]),
-        rel=1e-6,
-        abs=0.0,
+    assert current.current.shape[1] == current.n_bin
+    assert current.t_end == pytest.approx(current.t_start + current.n_bin * current.t_bin, rel=1e-12, abs=0)
+    parts = (
+        current.hole_current[0]
+        + current.electron_current[0]
+        + gain.hole_bins[0, 1:-1]
+        + gain.electron_bins[0, 1:-1]
     )
-    assert _charge(gain.positive_cu[0]) != 0.0
+    np.testing.assert_allclose(
+        current.current[0], parts, rtol=0, atol=1e-12 * np.abs(current.current[0]).max()
+    )
+    assert np.any(gain.hole_bins[0, 1:-1])
 
 
 def _last_stop(current):

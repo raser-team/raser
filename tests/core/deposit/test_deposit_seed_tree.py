@@ -8,7 +8,7 @@ import h5py
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.deposit import ionization
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
@@ -17,7 +17,7 @@ from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.deposits import write_deposits
 from raser.core.deposit.simulate_deposits import simulate_deposits
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
-from raser.core.seeding import event_seed
+from raser.supports.seeding import event_seed
 
 
 @pytest.fixture(autouse=True)

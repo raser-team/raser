@@ -140,7 +140,7 @@ r_{x,j} &= \hat{x}\!\left(z_j + s_j\frac{l_{z,j}}{2}\right) - \bar{x}_{c,j}, & r
 raser telescope <器件>
 ```
 
-示例配置是 `examples/telescope/TAICHU3/config.json`，中间两块被测器件也取 `TAICHU3`，按快速跑法写好；在 `examples/telescope/TAICHU3/` 下运行 `raser telescope TAICHU3` 即可跑示例。
+示例配置是内置模板 `telescope` 的 `TAICHU3/config.json`，中间两块被测器件也取 `TAICHU3`，按快速跑法写好；先用 `raser new --from telescope telescope` 复制模板，再在 `telescope/TAICHU3/` 下运行 `raser telescope TAICHU3` 即可跑示例。
 
 上述 `toy/MIP_telescope` 与 `"hits": "deposit"` 的组合是快速跑法。改层间距或朝向，在 `config.json` 的 `deposit` 段把装置写成带 `name` 的对象、给出整列 `along_beam`，8 个槽位一个不少、一个不多，例如把第二块被测器件转 $90^\circ$：
 
@@ -150,12 +150,12 @@ raser telescope <器件>
 
 实验文件夹 `<project>/telescope/config.json` 按环节分段记录配置（格式见[架构总纲](../architecture.md#project)）。望远镜的器件列表写在 `telescope` 实验类里，前后各 3 层默认取 `TAICHU3`，中间默认放两块被测器件，命令行给定的器件替换被测器件。器件列表、每层朝向和每层器件各自的偏压等设置分别设。
 
-下表列出 `telescope` 与其他测试页共用的环节配置键；`deposit` 段由全部层共用，其余各段在多层望远镜中按层分别设置。“示例里的值”是 `examples/telescope/TAICHU3/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+下表列出 `telescope` 与其他测试页共用的环节配置键；`deposit` 段由全部层共用，其余各段在多层望远镜中按层分别设置。“示例里的值”是 内置模板 `telescope` 的 `TAICHU3/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.<槽位>.voltage` | 每个槽位都是 `null`（取对应器件文件里的偏压） | $\text{V}$ | 该槽位器件偏置电压，如 `field.dut1.voltage` |
-| `field.<槽位>.irradiation_flux` | 每个槽位都是 `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 该槽位器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.<槽位>.irradiation_flux` | 每个槽位都是 `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 该槽位器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup.source` | `"toy/MIP_telescope"`（不写时取 `telescope` 装置写的源 `beam/electron_5GeV_spread`） | 无 | 入射粒子束流组件名称或路径 |
 | `deposit.g4setup` | `{"name": "telescope", "source": "toy/MIP_telescope"}` | 无 | Geant4 束流望远镜装置组件名称或路径 |
 | `deposit.events_per_job` | `1000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
@@ -178,9 +178,9 @@ raser telescope <器件>
 
 ## 输出
 
-测试结果存放在被测器件 project 下的 `<project>/telescope/`（如 `work/<被测器件>/telescope/`），存放结构见[架构总纲](../architecture.md#结果)。各环节按输入指纹写入底层节点 `<project>/telescope/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层按扫描点在 `<project>/telescope/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接），并在 `<project>/telescope/points.json` 记录参数表；各扫描点的单点统计汇总与分布图存放在各自的 `analysis` 节点（视图 `<project>/telescope/points/latest/<点名>/analysis/`）中，跨扫描点汇总与趋势图写在跨点的 `across` 节点 `<project>/telescope/nodes/across/<节点号>/` 里，这一代视图里的 `analysis` 链到它，最近一次完整运行的从 `<project>/telescope/analysis`（链到 `points/latest/analysis`）查看，每个环节自己的图放在该环节各自的节点输出里。
+测试结果存放在被测器件 project 下的 `<project>/telescope/`（如 `./<被测器件>/telescope/`），存放结构见[架构总纲](../architecture.md#结果)。各环节按输入指纹写入底层节点 `<project>/telescope/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层按扫描点在 `<project>/telescope/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接），并在 `<project>/telescope/points.json` 记录参数表；各扫描点的单点统计汇总与分布图存放在各自的 `analysis` 节点（视图 `<project>/telescope/points/latest/<点名>/analysis/`）中，跨扫描点汇总与趋势图写在跨点的 `across` 节点 `<project>/telescope/nodes/across/<节点号>/` 里，这一代视图里的 `analysis` 链到它，最近一次完整运行的从 `<project>/telescope/analysis`（链到 `points/latest/analysis`）查看，每个环节自己的图放在该环节各自的节点输出里。
 
-望远镜各层器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/TAICHU3/field/nodes/<节点号>/`）。
+望远镜各层器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `./<被测器件>/field/nodes/<节点号>/` 与 `./TAICHU3/field/nodes/<节点号>/`）。
 
 各环节与统计分析写出的主要内容如下：
 
@@ -195,7 +195,77 @@ raser telescope <器件>
 | analysis | `track_job<作业号>_<事例号>` | 左：$x$-$z$；右：$y$-$z$。各层团簇重心（参考层实心、被测器件空心）与式 (2) 的拟合直线（`z [mm]`、`x [μm]`、`y [μm]`） | 跨作业依次取，最多 `analysis.plots` 个选中事例 |
 | analysis | `residual_<槽位>` | 左：$r_x$；右：$r_y$。被测器件残差分布（`Residual x [μm]`、`Events`）与高斯拟合曲线，标出 $\sigma_{\text{Tol}}$ | 每块被测器件一张 |
 
-## 单层条形测角入口
+## 单层条形测角（`raser telescope joint-strip`）
 
-三道波形的单层测角、两路／三路读出对照及使用示例见
-[单层条形探测器测角](../apps/single-strip.md)。
+`raser telescope joint-strip` 不跑链条，直接读一层条形器件相邻一到三根条的读出波形，估计径迹在条宽方向上的投影斜率 $q = \mathrm{d}x/\mathrm{d}z$（同时给出角度 $\arctan q$，单位度），除 `difference-peak`、`difference-waveform` 外还估计入口横向位置（$\mu\text{m}$）。特征与估计器是[统计分析](../core/analysis.md)的 `strip_angle/`；本命令只管数据清单、标签、标定与打分。
+
+### 输入
+
+波形清单是一个 JSON 文件：
+
+~~~json
+{
+  "schema": "raser-joint-strip-dataset-v1",
+  "kind": "strip",
+  "response_id": "<64 位小写十六进制 SHA256>",
+  "waveform_kind": "frontend_mV",
+  "channels": ["1", "2", "3"],
+  "positions_um": [[-20, 0], [0, 0], [20, 0]],
+  "entrance_reference_um": 0,
+  "entrance_z_um": 0,
+  "events": [
+    {"event_id": "run1-event1", "particle_id": "particle1", "waveforms": "events/event1.npz"}
+  ]
+}
+~~~
+
+- `channels` 写一到三根条，`positions_um` 是它们的 $(x, y)$（$\mu\text{m}$），$x$ 严格递增、$y$ 相同；L、C、R 依次是 `1`、`2`、`3`。
+- `waveform_kind` 为 `frontend_mV` 时，每个 NPZ 对每根条给 `frontend_time_s_<条>`（$\text{s}$）与 `frontend_mV_<条>`（有符号 $\text{mV}$）；为 `current_A` 时给 `time_s_<条>` 与 `current_A_<条>`。只读清单里写的条，波形哈希也只算这些条。
+- `response_id` 标识产生这批波形的器件、场、源、输运与前端设置；标定与预测要求 `response_id`、`waveform_kind`、`channels`、`positions_um`、`entrance_reference_um`、`entrance_z_um` 完全相同。入口位置相对 `entrance_reference_um`，取在 $z$ = `entrance_z_um` 的平面上。
+- `particle_id` 缺省等于 `event_id`。同一粒子的不同读出、噪声或输运变体用同一个 `particle_id`。训练集、区间标定集与预测集之间有相同的事例号、波形哈希或 `particle_id` 时报错。
+
+真值另放一个标签文件，必须恰好覆盖清单里的全部事例：
+
+~~~json
+{"events": {"run1-event1": {"slopes": [0.12], "entrance_um": [-1.0], "projected_cell_crossings": ["2"]}}}
+~~~
+
+`slopes` 与 `entrance_um` 各一个有限值；`projected_cell_crossings` 是直线径迹按节距穿过的条，只在 `evaluate` 分组时用。
+
+### 子命令与参数
+
+| 子命令 | 必给参数 | 可选参数 | 作用 |
+| --- | --- | --- | --- |
+| `features` | `--dataset`、`--output` | `--estimator`、`--feature-config` | 写出逐事例特征表 |
+| `calibrate` | `--dataset`、`--labels`、`--output` | `--estimator`（默认 `template`）、`--feature-config`、`--interval-dataset`、`--interval-labels`、`--representation`（`summary` 或 `waveform`，默认 `waveform`）、`--seed`（默认 `20261120`）、`--epochs`（默认 `220`） | 训练并保存模型 `.npz` |
+| `predict` | `--dataset`、`--model`、`--output` | 无 | 对清单逐事例给候选 |
+| `evaluate` | `--dataset`、`--labels`、`--model`、`--output` | 无 | 同 `predict`，另对真值打分 |
+
+`--output` 必须是不存在的文件。`predict` 与 `evaluate` 按模型里记下的类型选估计器。`--feature-config` 是一个 JSON 文件，键为 `FeatureConfig`（模板为 `JointFeatureConfig`）的字段；不给的键取默认值：模板对 `frontend_mV` 输入的噪声下限是 `noise_floor`，默认 `0.001` $\text{mV}$；对 `current_A` 输入是 `current_noise_floor_A`，默认 `1e-12` $\text{A}$。`current_A` 输入的配置里出现 `noise_floor` 时报错，提示改用 `current_noise_floor_A`。
+
+| `--estimator` | 读出 | 估计量 |
+| --- | --- | --- |
+| `difference-peak` | 必须三根条 `1`、`2`、`3` | R−L 有符号极值经线性标定给斜率 |
+| `difference-waveform` | 同上 | R−L 差分波形 `shape_samples` 个点经岭回归给斜率 |
+| `ridge` | C、L+C、C+R 或 L+C+R | 斜率与入口位置；`--representation summary` 依次用 20 个摘要量：L、C、R 的负瓣面积占比，L、C、R 的正瓣面积占比，L、C、R 的峰值占比，`time_C_minus_L_ns`、`time_R_minus_C_ns`，L、C、R 的 20–80 % 上升时间，L、C、R 的定时有效标记，再接 `log_total_peak`、`log_minimum_timing_snr`、`active_channel_count`；`waveform` 在前 17 个之后插入 4 个组合波形矩（`odd_mean`、`odd_first_moment`、`even_mean`、`even_first_moment`）和 L、C、R 各 `shape_samples` 个波形点，末尾仍是那 3 个量 |
+| `mlp` | 同 `ridge` | 输入同 `ridge`，一层 24 个 tanh 单元的网络 |
+| `template` | L+C、C+R 或 L+C+R | 联合响应模板，给角度与位置候选、68 % 与 95 % 联合区和严格判定；`calibrate` 必须另给独立的 `--interval-dataset` 与 `--interval-labels` |
+
+回归估计器只接受 `frontend_mV`。每种估计器的读出只能是表中所列的相邻视图；清单（模板的 `calibrate` 还包括区间清单）的 `channels` 是别的组合（例如只有 L、R，或差分方法少一道，或模板只有一道）时，`features` 与 `calibrate` 报错并列出该估计器允许的视图。换一种读出视图（例如由 L+C+R 改为 L+C）要另训一个模型。
+
+### 训练与判定条件
+
+- 脉冲与对齐：基线窗 $[-10, -1]$ ns，信号窗 $[-0.5, 5]$ ns。一道有脉冲要同时满足两条：信号窗内的峰值不低于其基线噪声（不小于噪声下限）的 5 倍；信号窗内峰值之前有一个上升沿穿过半高，即有相邻两点前一点低于峰值的一半、后一点不低于它。峰值够高而窗内没有这样的上升沿（如脉冲在信号窗起点之前已过半高）的道算没有脉冲。至少一道有脉冲的事例才可用。各道以有脉冲道中峰值最大一道的半高时刻对齐；回归每道取对齐后 $[-0.3, 2.5]$ ns 的 32 点，除以各道峰值之和；模板每道取 $[-0.5, 4.5]$ ns 的 256 点，除以各道绝对值最大值之和。回归视图里没有的道按全零波形填入它的 L、C、R 位置。
+- 回归训练：输入与标签都按训练集的均值与标准差（标准差下限 $10^{-6}$）标准化，输入再截断到 $\pm 8$；`difference-peak` 例外，输入不标准化、不截断，用不加罚的最小二乘。`difference-waveform` 与 `ridge` 用罚系数 0.1 的岭回归，截距不加罚。`mlp` 是 24 个 tanh 单元的单隐层网络，Adam 学习率 0.003、批大小 64，轮数取 `--epochs`，随机种子取 `--seed`。
+- 模板训练：标签必须是斜率与入口位置的笛卡尔积，两者各至少 3 个取值，沿一条斜率—位置关联曲线取点会报错；可用训练事例至少 16 个。可用重复不足 8 个的网格点被剔除并记进模型，剩下的点至少 6 个且不共线。脉冲形状只用训练事例做主成分分析，保留至多 24 个主成分。
+- 区间标定：特征不可用或真值落在响应域之外的事例不计。响应域是剔除之后保留的网格点在斜率—位置平面上的 Delaunay 三角剖分覆盖的区域，即这些点的凸包；剔除了角点时，它比原网格小一块。68 %、95 % 联合区与 99 % 响应支持阈值都取分裂共形分位数，99 % 一档要求至少 99 个计入的事例，少了报错。
+- 严格通过（状态 `ok`）：最优拟合距离不超过 99 % 响应支持阈值，否则为 `outside_response_support`；95 % 联合区只有一个连通块，否则为 `multiple_joint_solutions`；它的斜率区间下端与上端不碰保留点中斜率的最小值与最大值，位置区间也不碰保留点中位置的最小值与最大值（差小于 $10^{-8}$ 算碰），否则为 `support_limited_joint_region`。只比较这两轴的极值：剔除点后响应域多出的斜边不算边界，区间碰到斜边也不判为受限。
+- 积分单位：`current_A` 输入为 $\text{fC}$；`frontend_mV` 输入为 $\text{mV}\cdot\text{ns}$，只是电荷的代理量，换成电荷要另做前端传递标定。
+- 误差统计：角度 RMSE 为 $\sqrt{\overline{(\hat\theta - \theta)^2}}$，平均只在给出候选的事例上取，模板的 `accepted` 一栏只在严格通过的事例上取；候选比例与联合覆盖率 `joint_coverage_on_inputs` 的分母是全部输入事例。
+
+### 输出
+
+- `features`：JSON，逐事例的特征值、能否使用与原因。
+- `calibrate`：模型 `.npz`，存数值参数、特征设置、上面那组清单约定、训练（与区间标定）事例的身份与哈希，以及所用源文件（特征、模型、打分用的 `metrics.py` 与工作流本身）的 SHA256。源文件改过后，`predict` 与 `evaluate` 拒绝这个模型，须重新标定。
+- `predict`：JSON，每个输入事例一行，含状态与候选（斜率、角度、入口位置）；回归的 `strict_accepted` 为 `null`，模板另给联合区与严格判定，判定不过时仍保留候选与原因。
+- `evaluate`：`predict` 的内容加 `evaluation`。回归给角度 RMSE、偏置、标准差、绝对误差 90 % 分位与入口位置 RMSE，并按 `projected_cell_crossings` 的条数分组；模板给接受数、未接受事例的各拒绝原因计数（`rejection_reasons`，不含通过的事例）、全部候选与已接受候选的角度与位置误差、各置信水平的联合覆盖率与区宽；按穿过的条分的每一组（`truth_only_evaluation_strata`，如 `projected_cells_12`）同样给出这些量。分母分三种：候选比例与 `joint_coverage_on_inputs` 除以清单里的全部事例（组内则为该组全部事例）；误差只在给出候选的事例上平均，`accepted` 一栏只在严格通过的事例上平均；区宽只在有联合区的事例上平均，`joint_coverage_with_region` 也只除以有联合区的事例数。

@@ -1,0 +1,122 @@
+"""Gmsh meshes RASER makes itself, from the keys of the device that describe
+them: the generators, known by the bare name of the file a device's
+mesh.gmsh_mesh.file gives, and the check of what they write.
+
+Nothing here knows where a mesh is kept, nor locks, nor node.json: the field
+stage does. The generator reads only the keys it declares, so the inputs of a
+mesh are those keys, its mesh.gmsh_mesh and the code that makes and checks it.
+"""
+
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+
+from . import column_series_3d
+from . import validator
+
+
+@dataclass(frozen=True)
+class MeshGenerator:
+    """A generator: the bare file name it is registered under, the device keys
+    it reads, the version of what it writes, the dimension, unit and axes of
+    the mesh, whether it lies in the lateral x-y plane, and the function that
+    writes it, generate(geometry, gmsh_mesh, output_path)."""
+
+    filename: str
+    geometry_keys: tuple[str, ...]
+    spec_version: int
+    dimension: int
+    unit: str
+    axes: tuple[str, ...]
+    plugin: bool
+    generate: Callable[[dict, dict, Path], None]
+    source: Path
+
+    @classmethod
+    def of(cls, module: ModuleType) -> "MeshGenerator":
+        return cls(
+            filename=module.filename,
+            geometry_keys=tuple(module.geometry_keys),
+            spec_version=module.spec_version,
+            dimension=module.dimension,
+            unit=module.unit,
+            axes=tuple(module.axes),
+            plugin=module.plugin,
+            generate=module.generate,
+            source=Path(module.__file__ or ""),
+        )
+
+
+GENERATORS: dict[str, MeshGenerator] = {
+    column_series_3d.filename: MeshGenerator.of(column_series_3d),
+}
+
+
+def is_registered(filename) -> bool:
+    return str(filename) in GENERATORS
+
+
+def registered_generator(filename) -> MeshGenerator:
+    try:
+        return GENERATORS[str(filename)]
+    except KeyError:
+        raise KeyError(
+            f"{filename}: no Gmsh mesh generator is registered under this name"
+        ) from None
+
+
+def project_geometry(generator: MeshGenerator, device_dict) -> dict:
+    """The keys of `device_dict` the generator reads, and no other."""
+    missing = [key for key in generator.geometry_keys if key not in device_dict]
+    if missing:
+        raise KeyError(
+            f"the mesh {generator.filename} is made from {', '.join(missing)}, which the device does not give"
+        )
+    return {
+        key: json.loads(json.dumps(device_dict[key])) for key in generator.geometry_keys
+    }
+
+
+def _gmsh_mesh(device_dict) -> dict:
+    return json.loads(json.dumps(device_dict["mesh"]["gmsh_mesh"]))
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def mesh_fingerprint_inputs(filename, device_dict) -> dict:
+    """What the mesh `filename` of this device is made from: the inputs whose
+    fingerprint names it. Its bias, flux and mode are not among them."""
+    generator = registered_generator(filename)
+    return {
+        "spec_version": generator.spec_version,
+        "generator": generator.filename,
+        "code_hashes": {
+            "generator": _digest(generator.source),
+            "validator": _digest(Path(validator.__file__ or "")),
+        },
+        "dimension": generator.dimension,
+        "unit": generator.unit,
+        "axes": list(generator.axes),
+        "plugin": generator.plugin,
+        "geometry": project_geometry(generator, device_dict),
+        "gmsh_mesh": _gmsh_mesh(device_dict),
+    }
+
+
+def generate_mesh(filename, device_dict, output_path) -> dict:
+    """Write the mesh `filename` of this device into `output_path` and check
+    it; ValueError when the check fails. Returns what validator.validate_msh
+    returns, with "elapsed_s", the seconds the two took."""
+    generator = registered_generator(filename)
+    geometry = project_geometry(generator, device_dict)
+    gmsh_mesh = _gmsh_mesh(device_dict)
+    begun = time.perf_counter()
+    generator.generate(geometry, gmsh_mesh, Path(output_path))
+    summary = validator.validate_msh(output_path, gmsh_mesh, generator.dimension)
+    return {**summary, "elapsed_s": time.perf_counter() - begun}

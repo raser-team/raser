@@ -2,7 +2,7 @@
 
 `src/raser/stages/` 承接[命令行接口（`raser`）](../cli.md)分发的环节命令，以及测试、应用的整链运行。仿真链由八个环节组成，依次是 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`，地位相同。每个环节本身是完整的工作流，可以单独跑，也可以从后往前拼起来跑。本包把链组装起来，为每个环节注册命令和选项，把环节命令的路径解析成实验文件夹，并把运行截到目标环节。每个环节在一组输入下算出的结果是一个节点，存在实验文件夹的 `nodes/<环节>/<节点号>/` 下，由视图 `points/latest/<点名>/<环节>/<作业号>` 指向（`deposit` 到 `reconstruction` 每个作业一个节点，`field`、`analysis` 每个扫描点一个）；器件的场节点存在 `<器件 project>/field/nodes/<节点号>/` 下，被这块器件的各个实验共用。被测槽位与参考槽位见[实验、扫描点与种子](../lifecycle/experiments.md)。节点、参数表 `points.json` 与复用交给[片与重跑](../lifecycle/slices.md)，配置与扫描点交给[实验、扫描点与种子](../lifecycle/experiments.md)，作业交给[作业与集群](../lifecycle/jobs.md)。各环节分别是[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)、[载流子输运与感应电流环节（`stages/current`）](current.md)、[电子学读出环节（`stages/readout`）](readout.md)、[数字化环节（`stages/digitizer`）](digitizer.md)、[触发环节（`stages/trigger`）](trigger.md)、[事件重建环节（`stages/reconstruction`）](reconstruction.md)和[统计分析环节（`stages/analysis`）](analysis.md)。
 
-链按槽位选出共享场的 project。参考槽位使用槽位声明的器件 project，应用的被测槽位使用已解析的器件文件中 `det_name` 对应的 project，测试的被测槽位使用当前器件 project。检查场是否就绪、启动求解、记录节点号、更新视图和作业读取场时，都按这套规则选用 project。实验不在 `examples/` 下而这块器件只有 `examples/` 里的那份时，改用 `work/<器件>/`，示例里已有的场不拿来用，示例里也不写入任何东西。
+链按槽位选出共享场的 project。参考槽位使用槽位声明的器件 project，应用的被测槽位使用已解析的器件文件中 `det_name` 对应的 project，测试的被测槽位使用当前器件 project。检查场是否就绪、启动求解、记录节点号、更新视图和作业读取场时，都按这套规则选用 project。按名字选的器件 project 都是命令所在目录下的 `./<器件>/`；为补算共享场建它时不复制内置模板，安装目录里不写任何东西。
 
 ## 行为
 
@@ -35,17 +35,17 @@ flowchart LR
 
 `readout` 从 `field` 取器件的等效电路。`analysis` 对整个实验的结果负责：每个扫描点有自己的结果，跨点的统计和趋势图直接放在 `<实验>/analysis/` 下。其余每个环节的图放在这个环节自己的节点里。
 
-实验有多个器件时，每个器件各有自己的场（只有一个参考槽位时也按槽位名取器件和场）；`direct_edep` 槽位只在 `deposit` 里记录沉积能量，没有场，也没有 `current` 及其下游；实验有多个位置时（例如 `cflm` 的 `1` 个器件 `24` 个位置），每个位置各跑一遍 `current` 及其下游，读的是同一份沉积和对应器件的场。`deposit` 只跑一份（`cflm` 用自己的沉积计算替换它）。
+实验有多个器件时，每个器件各有自己的场（只有一个参考槽位时也按槽位名取器件和场）；`direct_edep` 槽位只在 `deposit` 里记录沉积能量，没有场，也没有 `current` 及其下游；实验有多个位置时（例如 `cflm` 的 `1` 个器件 `24` 个位置或 `timeres` 的 `ref` 与 `dut`），每个位置各跑一遍 `current` 及其下游，读的是同一份沉积和对应器件的场；选用独立触发设备 `trigger.device` 时，各信号位置合并成一个共享的 `trigger` 片（同一 `trigger` 节点写出各位置的 `trigger.<位置>.h5`，记录同一批事例），各位置还可用 `reconstruction.<位置>.threshold` 与 `reconstruction.<位置>.amplitude_threshold` 分别覆写重建阈值。`deposit` 只跑一份（`cflm` 用自己的沉积计算替换它）。
 
 ### 整链运行
 
-在 `HPK-Si-PiN`（示例默认偏压 `200 V`）上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），每点跑 `2` 个作业：
+在 `HPK-Si-PiN`（示例默认偏压 `200 V`）上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（改的是 `./HPK-Si-PiN/signal/config.json`），每点跑 `2` 个作业：
 
 ```bash
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在示例 project `examples/HPK-Si-PiN/` 上就地运行。它先补算 `100 V` 和 `200 V` 的场，存进 `examples/HPK-Si-PiN/field/`；再在 `points/latest/voltage_100/` 和 `points/latest/voltage_200/` 两个扫描点上按链的顺序跑各环节，每个作业在每个环节的节点写进 `examples/HPK-Si-PiN/signal/nodes/<环节>/<节点号>/`。`200 V` 点作业 `0` 的结果：
+当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`。它先补算 `100 V` 和 `200 V` 的场，存进 `./HPK-Si-PiN/field/`；再在 `points/latest/voltage_100/` 和 `points/latest/voltage_200/` 两个扫描点上按链的顺序跑各环节，每个作业在每个环节的节点写进 `./HPK-Si-PiN/signal/nodes/<环节>/<节点号>/`。`200 V` 点作业 `0` 的结果：
 
 - **`deposit`**：Geant4 生成 `7359` 个事例，记录 `200` 个有效事例（`5476` 条沉积步）。
 - **`current`**：`dt = 5e-12 s`，`electrodes = ['top']`；`200` 个事例的 `charge` 形状 `(200, 1)`，`current` 形状 `(245196,)`；前 `100` 个事例画图。
@@ -53,7 +53,7 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 - **`digitizer`**：按 `MXR608A` 的采样率、带宽和量程把 `200` 个事例的波形采样、量化，写出 `digitizer.h5`。
 - **`trigger`**：按幅度阈值判断，把越过阈值的事例号写进 `trigger.h5`，只有它们进入 `reconstruction`。
 - **`reconstruction`**：按 `threshold = 0.01 V`、`amplitude_threshold = 0.01 V` 写出被记录事例的特征表，`CFD` 形状 `(<被记录事例数>, 1, 9)`（`9` 档恒比分数）。
-- **`analysis`**：汇总两个扫描点全部已完成的作业，每个点写一个 `analysis` 节点（内有 `result.json`），在 `examples/HPK-Si-PiN/signal/analysis/` 下写出跨点的统计和趋势图。
+- **`analysis`**：汇总两个扫描点全部已完成的作业，每个点写一个 `analysis` 节点（内有 `result.json`），在 `./HPK-Si-PiN/signal/analysis/` 下写出跨点的统计和趋势图。
 
 换偏压是重新测，两个点的 `deposit`、`current` 各测各的；下游各环节的指纹含上游节点号，也各有各的节点。
 
@@ -68,7 +68,7 @@ raser <环节> [路径]
 不给路径就是当前文件夹，给了就是相对或绝对路径。命令读实验文件夹的 `config.json`，找到这个实验属于哪个测试或应用、用哪块器件，再在该实验的 project 和组件搜索路径下运行。例如在已有实验上只跑到 `readout`：
 
 ```bash
-raser readout examples/HPK-Si-PiN/signal
+raser readout HPK-Si-PiN/signal
 ```
 
 运行只包含目标环节和它直接、间接读到的上游环节。上游节点指纹相同就复用，不管它是在哪个点、哪次运行里算出来的；缺的按链的顺序先算，所需的场在作业开始前补算。多位置实验上，环节命令跑完这一环节的全部位置：例如在 `cflm` 上运行 `raser current`，会跑完 `deposit`、`field` 和全部 `24` 个位置的 `current`。实验类里没有这个环节时，命令报错退出，并列出这个实验有哪些环节。
@@ -89,10 +89,10 @@ raser readout examples/HPK-Si-PiN/signal
 
 `chain.py` 按以下步骤运行一个环节命令：
 
-1. **解析实验**：读实验文件夹的 `config.json`，取出实验名和器件名。
+1. **解析实验**：目标是名字时（不写成路径），不看命令进程所在目录下同名文件夹，先按[实验、扫描点与种子](../lifecycle/experiments.md)的规则定下 project `./<名字>/`（没有而名字是内置模板时先复制模板，两样都不是时报错并列出模板），project 根下有 `config.json` 时实验文件夹就是 project（应用），实验名和器件名取自它的 `config.json`；否则实验文件夹是 `<project>/signal`，实验是 `signal`，器件就是这个名字。目标是含 `config.json` 的文件夹时，实验名和器件名取自它的 `config.json`。
 2. **校验环节**：实验里没有目标环节时报错退出，并列出实验有哪些环节。
 3. **截断运行**：把目标环节交给执行器，执行器只运行目标环节和它的全部上游。
-4. **进入实验**：按实验所属命令设好 project 根目录和组件搜索路径（见[公共基础设施（`supports`）](../supports/README.md)的 `project_root_context`），把命令所在目录定成切换前的绝对路径（`fixed_calling_folder`；相对的 `RASER_WORK_PATH`、包安装模式下的 `work/` 和 `./<名字>/` 候选都按它算，本机子进程与作业脚本带着同一个值），切到实验文件夹下运行，结束后切回原目录。按名字找的器件 project 因此与在命令所在目录运行 `raser field <实验目录>` 时找到的相同。
+4. **进入实验**：按实验所属命令设好 project 根目录和组件搜索路径（见[公共基础设施（`supports`）](../supports/README.md)的 `project_root_context`），把命令所在目录定成切换前的绝对路径（`fixed_calling_folder`；按名字找的 `./<名字>/` 按它算，本机子进程与作业脚本带着同一个值），切到实验文件夹下运行，结束后切回原目录。按名字找的器件 project 因此与在命令所在目录运行 `raser field <实验目录>` 时找到的相同。
 5. **集群续跑**：只把命令行中位置参数里的实验路径改写成绝对路径（保留 `--seed` 等选项取值不变）。集群上的作业从实验文件夹重新运行原命令时，按这个绝对路径找到同一个实验。
 
 ### 环节的运行回调
@@ -128,19 +128,21 @@ raser readout examples/HPK-Si-PiN/signal
 ### 源文件分工
 
 - `src/raser/stages/__init__.py`：`raser.stages` 包入口。
-- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，环节命令共用的实验解析与截断运行，以及 `-g4_vis` 的转发 `job_command`。
-- 各环节的模块与子包：`field/`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis/`。每个模块注册自己的命令和选项，并提供运行回调。
+- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，以及 `-g4_vis` 的转发 `job_command`。粒子源的组件定义与装置覆盖由 `core/deposit/source_pose.py` 的 `source_of` 合并，`chain.DERIVED` 注册这个函数供生命周期读取源快照。
+- `src/raser/stages/stage_commands.py`：注册除 `field` 外的七个环节命令与短别名，提供环节命令共用的实验解析（`_experiment`）、截断运行（`run`）以及 `field --draw` 与 `readout --draw network` 共用的禁传选项表（`disallowed_draw_flags`）。
+- `src/raser/stages/files.py`：提供切片输出路径 `output`、图像目录 `plots` 与多器件共享场项目切换 `field_project`。
+- 各环节的模块：`field.py`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis.py`。每个模块提供各自的运行回调；`field.py` 自行注册 `raser field`（`fld`）命令，其余七个环节命令由 `stage_commands.py` 注册。
 
 ## 接口
 
 ### 设置
 
-`config.json` 按八个环节分段，链上的设置按下表归段。普通命令只读 `config.json`、不写回它：在可扫描段（`field`、`deposit`、`current`、`readout`）里键写单值是固定取值，写列表是扫描取值；其余四段是分析参数，其中的列表是参数自身值，不展开扫描。公共运行参数（`-s`、`--seed`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。代码不留默认值：表里“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
+`config.json` 按八个环节分段，链上的设置按下表归段。普通命令只读 `config.json`、不写回它：在可扫描段（`field`、`deposit`、`current`、`readout`）里键写单值是固定取值，写列表是扫描取值；其余四段是分析参数，其中的列表是参数自身值，不展开扫描。公共运行参数（`-s`、`--seed`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。代码不留默认值：表里“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 器件偏置电压，决定所用的场 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量），决定所用的场 |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量），决定所用的场 |
 | `deposit.g4setup` | `"device_alone"`（`timeres` 示例为 `"time_resolution"`） | 无 | Geant4 装置组件名；装置的 `source` 块写明它用的源 |
 | `deposit.g4setup.source` | `"decay/Sr90"`（`bmos` 示例为 `"bunch"`） | 无 | 整套换源：放射源、束流或直线 MIP 组件名；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `200`（`timeres` 示例为 `10000`，`telescope` 示例为 `1000`） | 事例/作业 | 每个作业要记录的有效沉积事例数 |
@@ -151,6 +153,7 @@ raser readout examples/HPK-Si-PiN/signal
 | `deposit.fano` | `true` | 无 | 电离产生电子-空穴对时是否做 Fano 涨落抽样 |
 | `deposit.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例/作业 | 每个作业 `deposit` 画 Geant4 几何和前若干个记录事例的径迹（$\le 0$ 不画） |
 | `current.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例/作业 | 每个作业 `current` 画前若干个记录事例的漂移路径和电流图（$\le 0$ 不画） |
+| `current.record_steps` | 不写（可选，只能写 `true` 或 `null`） | 无 | 每个作业 `current` 另写逐步漂移记录 `drift_steps.h5`；不写这个键时不记录、节点指纹不变 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 用 `+` 串起的前端放大器级与末级负载 SPICE 组件名 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆写阻性层（AC-LGAD）方块电阻；器件没有阻性层时给非 `null` 值抛 `ValueError` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 取过阈时间（`ToA`、`ToT`、`CoG`）、主瓣面积（`area`）和团簇邻近通道的阈值 |

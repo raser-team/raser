@@ -6,54 +6,27 @@ Description:  wavefrom_stats.py
 '''
 
 
-import itertools
 import math
-import os
-from array import array
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from raser.core.analysis.resolution import MINIMUM_EVENTS
+from raser.core.device.geometry import physical_electrodes
 from raser.supports import figures
+from raser.supports.root import ROOT
 
 # where the Landau density of ROOT peaks for location 0 and width 1 (TMath::Landau)
 LANDAU_PEAK = -0.22278298
+# the free parameters of the 'landau' of ROOT: height, location and width
+LANDAU_PARAMETERS = 3
 # the formats `supports.figures` saves a ROOT canvas in
 SAVE_FORMATS = ("png", "pdf", "root")
 # the room above the tallest bin or curve of a count axis: a factor of its
 # height on a linear axis, a factor of its value on a log axis
 LINEAR_HEADROOM = 1.1
 LOG_HEADROOM = 2.0
-_CANVAS_COUNTER = itertools.count()
-# PyROOT, imported by the first fit or figure that needs it
-_IMPORTED_ROOT = None
-
-
-def __getattr__(name: str):
-    """`ROOT` of this module, as a caller or a test reads it to patch it."""
-    if name == "ROOT":
-        return _root()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def _root():
-    """PyROOT, imported when a fit or a figure needs it.
-
-    `bin_edges` and `cell_offset` are pure numpy: importing this module for
-    them, as the analysis of a point whose device is no strip does, imports no
-    ROOT at all; a test that patched the `ROOT` of this module gets its patch.
-    """
-    patched = globals().get("ROOT")
-    if patched is not None:
-        return patched
-    global _IMPORTED_ROOT
-    if _IMPORTED_ROOT is None:
-        import ROOT as root_module
-
-        _IMPORTED_ROOT = root_module
-    return _IMPORTED_ROOT
 
 
 def _finite_values(values, *, strict: bool = False) -> list[float]:
@@ -84,7 +57,6 @@ def _frame(pad) -> None:
 
 def _canvas():
     """The canvas of `supports.figures` for one figure, with room for its axis titles."""
-    _root().gROOT.SetBatch(True)
     canvas = figures.canvas()
     _frame(canvas)
     return canvas
@@ -153,7 +125,7 @@ def _count_axis(pad, histo, *curves) -> None:
 
 def _note():
     """A TLatex in pad coordinates in the label size of `supports.figures`."""
-    tex = _root().TLatex()
+    tex = ROOT.TLatex()
     tex.SetNDC(1)
     tex.SetTextFont(43)
     tex.SetTextSize(figures.LABEL_PIXELS)
@@ -185,6 +157,74 @@ def cell_offset(position):
     return -0.5 if offset == 0.5 else offset
 
 
+def _electrode_bounds(device, electrode) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The (x_span, y_span) [um] of `electrode`, taking its cell when present
+    and its physical extent on a resistive layer."""
+    x_span = electrode.cell_x if electrode.cell_x is not None else electrode.extent_x
+    y_span = electrode.cell_y if electrode.cell_y is not None else electrode.extent_y
+    if x_span is None or y_span is None:
+        raise ValueError(f"{device.det_name}: electrode {electrode.name!r} has no spatial extent")
+    return (float(x_span[0]), float(x_span[1])), (float(y_span[0]), float(y_span[1]))
+
+
+def _axis_pitch(centers: list[float], spans: list[tuple[float, float]]) -> float:
+    """Effective readout pitch [um] along one axis from electrode centers and
+    spans: the uniform spacing of distinct centers, the electrode span when all
+    electrodes share one coordinate on this axis, or NaN if unevenly spaced."""
+    if not centers:
+        return float("nan")
+    ordered = sorted(centers)
+    unique = [ordered[0]]
+    for value in ordered[1:]:
+        if value - unique[-1] > 1e-9:
+            unique.append(value)
+    if len(unique) == 1:
+        return float(spans[0][1] - spans[0][0])
+    steps = np.diff(unique)
+    if np.allclose(steps, steps[0], rtol=1e-12, atol=1e-9):
+        return float(steps[0])
+    return float("nan")
+
+
+def electrode_coordinates(device, electrodes=None) -> np.ndarray:
+    """Physical (x, y) centers [um] of the read-out electrodes of `device`,
+    returned as a float64 array of shape (N, 2) in device coordinates.
+
+    Delegates to `raser.core.device.geometry.physical_electrodes`, covering
+    pad, strip, pixel, and resistive-layer strip/pad devices uniformly. When
+    `electrodes` is given, rows are matched and ordered by electrode name; a
+    count mismatch, duplicate name, or unknown name raises ValueError.
+    """
+    physical = physical_electrodes(device)
+    if electrodes is not None:
+        requested = list(electrodes)
+        if len(requested) != len(physical):
+            raise ValueError(
+                f"{device.det_name}: {len(requested)} read-out electrodes {requested} "
+                f"and {len(physical)} physical electrodes"
+            )
+        if len(set(requested)) != len(requested):
+            raise ValueError(f"{device.det_name}: the read-out electrodes {requested} repeat one")
+        by_name = {item.name: item for item in physical}
+        ordered = []
+        for name in requested:
+            if name not in by_name:
+                raise ValueError(
+                    f"{device.det_name}: the read-out electrode {name!r} is not one of "
+                    f"{[item.name for item in physical]}"
+                )
+            ordered.append(by_name[name])
+    else:
+        ordered = list(physical)
+    if not ordered:
+        return np.empty((0, 2), dtype="float64")
+    coords = []
+    for item in ordered:
+        x_span, y_span = _electrode_bounds(device, item)
+        coords.append((0.5 * (x_span[0] + x_span[1]), 0.5 * (y_span[0] + y_span[1])))
+    return np.asarray(coords, dtype="float64")
+
+
 def _fit_status(fit_result) -> int:
     if fit_result is None:
         return -1
@@ -199,8 +239,7 @@ def _fit_status(fit_result) -> int:
 
 def _fit_data_normal(histo, x_min, x_max):
     """Fit data distribution with Gaussian and return parameters plus fit status."""
-    root = _root()
-    fit_func_1 = root.TF1("fit_func_1", "gaus", x_min, x_max)
+    fit_func_1 = ROOT.TF1("fit_func_1", "gaus", x_min, x_max)
     # "S" hands the result back so its status can be checked; "N" keeps Fit
     # from opening a default c1 canvas of its own.
     fit_result = histo.Fit(fit_func_1, "ROQ+SN", "", x_min, x_max)
@@ -226,12 +265,44 @@ def fit_data_normal(histo, x_min, x_max, *, status=None):
     return fit_func_1, mean, mean_error, sigma, sigma_error
 
 
-def _fit_data_landau(histo, x_min, x_max):
-    """Fit data distribution with Landau and return parameters plus fit status."""
-    root = _root()
-    fit_func_1 = root.TF1("fit_func_1", "landau", x_min, x_max)
+def _fit_quality(fit_result) -> dict:
+    """What the minimizer says of `fit_result`: `status` (0 when it converged),
+    `valid`, `covariance_status` (0 not calculated, 1 approximated, 2 forced
+    positive definite, 3 accurate), `chi2`, `ndf`, and `covariance`, of a
+    Landau fit the elements of the covariance matrix of its location and its
+    width (`location_location`, `xi_xi`, `location_xi`), or None when the
+    minimizer calculated no covariance matrix."""
+    ptr = fit_result.Get()
+    if not ptr:
+        return {"status": 1, "valid": False, "covariance_status": 0, "chi2": None, "ndf": 0, "covariance": None}
+    covariance_status = int(ptr.CovMatrixStatus())
+    return {
+        "status": int(ptr.Status()),
+        "valid": bool(ptr.IsValid()),
+        "covariance_status": covariance_status,
+        "chi2": float(ptr.Chi2()),
+        "ndf": int(ptr.Ndf()),
+        "covariance": {
+            "location_location": float(ptr.CovMatrix(1, 1)),
+            "xi_xi": float(ptr.CovMatrix(2, 2)),
+            "location_xi": float(ptr.CovMatrix(1, 2)),
+        }
+        if covariance_status
+        else None,
+    }
+
+
+def _fit_data_landau(histo, x_min, x_max, *, quality=None):
+    """Fit data distribution with Landau and return parameters plus fit status.
+
+    `quality`, a dict given by the caller, takes what `_fit_quality` gives of
+    the fit.
+    """
+    fit_func_1 = ROOT.TF1("fit_func_1", "landau", x_min, x_max)
     fit_result = histo.Fit(fit_func_1, "ROQ+SN", "", x_min, x_max)
     status = _fit_status(fit_result)
+    if quality is not None:
+        quality.update(_fit_quality(fit_result))
 
     sigma = fit_func_1.GetParameter(2)
     sigma_error = fit_func_1.GetParError(2)
@@ -243,7 +314,13 @@ def _fit_data_landau(histo, x_min, x_max):
 
 
 def fit_data_landau(histo, x_min, x_max):
-    """Fit data distribution with Landau."""
+    """Fit data distribution with Landau.
+
+    Returns ``(func, mpv, location_error, sigma, sigma_error)`` where
+    ``location_error`` is ``func.GetParError(1)`` of the Landau location
+    parameter rather than the propagated peak error; ``amplitude_fit``
+    propagates ``mpv_error`` from the fit covariance matrix instead.
+    """
     return _fit_data_landau(histo, x_min, x_max)[:5]
 
 
@@ -254,124 +331,68 @@ class WaveformStatistics:
         threshold,
         amplitude_threshold,
     ):
-        electrodes = getattr(my_d, "electrodes", None)
         read_ele_num: int
-        if electrodes == "pad":
-            read_ele_num = 1
-            self.pitch_x = my_d.l_x
-            self.pitch_y = my_d.l_y
-        elif electrodes == "strip":
-            read_ele_num = int(my_d.read_ele_num)
-            self.pitch_x = my_d.p_x
-            self.pitch_y = my_d.l_y
-        elif electrodes == "pixel":
-            pixel_count = getattr(my_d, "read_ele_num", None)
-            read_ele_num = (
-                int(pixel_count)
-                if pixel_count is not None
-                else int(my_d.x_ele_num * my_d.y_ele_num)
-            )
-            self.pitch_x = my_d.p_x
-            self.pitch_y = my_d.p_y
-        elif electrodes is not None:
-            raise ValueError(f"Unsupported detector electrodes for waveform statistics: {electrodes!r}")
+        if getattr(my_d, "resistive_layer", None) is not None:
+            physical = physical_electrodes(my_d)
+            bounds = [_electrode_bounds(my_d, item) for item in physical]
+            read_ele_num = len(physical)
+            self.pitch_x = _axis_pitch([0.5 * (x[0] + x[1]) for x, _ in bounds], [x for x, _ in bounds])
+            self.pitch_y = _axis_pitch([0.5 * (y[0] + y[1]) for _, y in bounds], [y for _, y in bounds])
         else:
-            det_model = my_d.det_model.lower()
-            if det_model == "planar" or det_model == "lgad":
+            electrodes = getattr(my_d, "electrodes", None)
+            if electrodes == "pad":
                 read_ele_num = 1
-                self.pitch_x = my_d.l_x
-                self.pitch_y = my_d.l_y
-            elif "strip" in det_model:
+                self.pitch_x = float(my_d.l_x)
+                self.pitch_y = float(my_d.l_y)
+            elif electrodes == "strip":
                 read_ele_num = int(my_d.read_ele_num)
-                self.pitch_x = my_d.p_x
-                self.pitch_y = my_d.l_y
-            elif "pixel" in det_model:
+                self.pitch_x = float(my_d.p_x)
+                self.pitch_y = float(my_d.l_y)
+            elif electrodes == "pixel":
                 pixel_count = getattr(my_d, "read_ele_num", None)
                 read_ele_num = (
                     int(pixel_count)
                     if pixel_count is not None
                     else int(my_d.x_ele_num * my_d.y_ele_num)
                 )
-                self.pitch_x = my_d.p_x
-                self.pitch_y = my_d.p_y
+                self.pitch_x = float(my_d.p_x)
+                self.pitch_y = float(my_d.p_y)
+            elif electrodes is not None:
+                raise ValueError(f"Unsupported detector electrodes for waveform statistics: {electrodes!r}")
             else:
-                raise ValueError(f"Unsupported detector model for waveform statistics: {my_d.det_model}")
+                det_model = my_d.det_model.lower()
+                if det_model == "planar" or det_model == "lgad":
+                    read_ele_num = 1
+                    self.pitch_x = float(my_d.l_x)
+                    self.pitch_y = float(my_d.l_y)
+                elif "strip" in det_model:
+                    read_ele_num = int(my_d.read_ele_num)
+                    self.pitch_x = float(my_d.p_x)
+                    self.pitch_y = float(my_d.l_y)
+                elif "pixel" in det_model:
+                    pixel_count = getattr(my_d, "read_ele_num", None)
+                    read_ele_num = (
+                        int(pixel_count)
+                        if pixel_count is not None
+                        else int(my_d.x_ele_num * my_d.y_ele_num)
+                    )
+                    self.pitch_x = float(my_d.p_x)
+                    self.pitch_y = float(my_d.p_y)
+                else:
+                    raise ValueError(f"Unsupported detector model for waveform statistics: {my_d.det_model}")
 
-        # TODO: establish a better method to get the coordinate of the electrode
         self.detector = my_d
         self.read_ele_num = int(read_ele_num)
         self.threshold = threshold
         self.amplitude_threshold = amplitude_threshold
+        self.output_path: str | Path = ""
         self.data: dict = {}
-        self.waveforms: list[list] = [[] for _ in range(self.read_ele_num)]
         self._kept: list[object] = []
 
-    def draw(self, output_path, tag, vis=False):
-        if tag is None:
-            raise ValueError("Waveform statistics output tag must be explicit")
-        output_path = Path(output_path)
-        output_path.mkdir(parents=True, exist_ok=True)
-        self.output_path = str(output_path)
-
-        if vis is True:
-            root = _root()
-            root.gROOT.SetBatch(True)
-            for j in range(self.read_ele_num):
-                canvas = root.TCanvas(f"waveform_stats_vis_{next(_CANVAS_COUNTER)}", "Canvas", 800, 600)
-                multigraph = root.TMultiGraph("mg", "")
-                count = 0
-                for waveform in self.waveforms[j]:
-                    if count > 100:
-                        break
-                    x = [float(i[0]) for i in waveform]
-                    y = [float(i[1]) for i in waveform]
-                    graph = root.TGraph(len(x), array("f", x), array("f", y))
-                    multigraph.Add(graph)
-                    count += 1
-                multigraph.Draw("APL")
-                canvas.SaveAs(os.path.join(self.output_path, f"waveform_electrode_{j}.pdf"))
-                canvas.SaveAs(os.path.join(self.output_path, f"waveform_electrode_{j}.png"))
-                canvas.Close()
-
-        fit_calls = [
-            ("ToA", self.time_resolution_fit(self.data["ToA"], "ToA", tag)),
-            *(
-                (name, self.time_resolution_fit(self.data[name], name, tag))
-                for name in self.data
-                if name.startswith("CFD")
-            ),
-            ("charge", self.amplitude_fit(self.data["charge"], "charge", tag)),
-            ("amplitude", self.amplitude_fit(self.data["amplitude"], "amplitude", tag)),
-            ("ToT", self.amplitude_fit(self.data["ToT"], "ToT", tag)),
-        ]
-        for key, res in fit_calls:
-            if isinstance(res, dict) and "error" in res:
-                print(f"{key}: {res['error']}")
-        self.gravity_center_fill(self.data["gravity_center_ToT"], "gravity_center_ToT", tag)
-        self.gravity_center_fill(self.data["gravity_center_amplitude"], "gravity_center_amplitude", tag)
-        self.gravity_center_fill(self.data["gravity_center_charge"], "gravity_center_charge", tag)
-        self.cluster_size_fill(self.data["cluster_size_ToT"], "cluster_size_ToT", tag)
-        self.cluster_size_fill(self.data["cluster_size_amplitude"], "cluster_size_amplitude", tag)
-        self.cluster_size_fill(self.data["cluster_charge"], "cluster_size_charge", tag)
-        self.gravity_center_error_fit(self.data["gravity_center_ToT_error"], "gravity_center_ToT_error", tag)
-        self.gravity_center_error_fit(
-            self.data["gravity_center_amplitude_error"], "gravity_center_amplitude_error", tag
-        )
-        self.gravity_center_error_fit(self.data["gravity_center_charge_error"], "gravity_center_charge_error", tag)
-        self.ita_calibration(
-            self.data["gravity_center_ToT"], self.data["original_x"], self.pitch_x, "ita_calibration_ToT", tag
-        )
-        self.ita_calibration(
-            self.data["gravity_center_amplitude"],
-            self.data["original_x"],
-            self.pitch_x,
-            "ita_calibration_amplitude",
-            tag,
-        )
-        self.ita_calibration(
-            self.data["gravity_center_charge"], self.data["original_x"], self.pitch_x, "ita_calibration_charge", tag
-        )
-
+    def electrode_coordinates(self, electrodes=None) -> np.ndarray:
+        """Physical (x, y) centers [um] of this detector's read-out electrodes,
+        shape (N, 2) in device coordinates."""
+        return electrode_coordinates(self.detector, electrodes)
     def fill_data(self, data):
         for key in data:
             try:
@@ -390,13 +411,12 @@ class WaveformStatistics:
         `held` is the list the drawn objects are kept alive in, `_kept` of
         this instance when not given."""
         histo, fit_func_1, sigma_ps, sigma_error_ps, x_title = drawing
-        root = _root()
         pad.cd()
         _frame(pad)
         _style_histogram(histo, x_title)
         _style_fit(fit_func_1)
         _count_axis(pad, histo, fit_func_1)
-        leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
+        leg = ROOT.TLegend(0.70, 0.74, 0.88, 0.86)
         leg.AddEntry(fit_func_1, "Fit", "L")
         leg.AddEntry(histo, "Sim", "F")
         histo.Draw()
@@ -438,8 +458,7 @@ class WaveformStatistics:
         if not (x2_min < x2_max):
             return {"events": len(data), "error": "all values in fit range are equal (zero spread)"}
 
-        root = _root()
-        histo = root.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))
+        histo = ROOT.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))
         histo.SetDirectory(0)
         for value in scaled:
             histo.Fill(value)
@@ -494,79 +513,148 @@ class WaveformStatistics:
         x_title: str | None = None,
         filename: str | None = None,
         save_formats: tuple[str, ...] = ("pdf", "C"),
-        min_events: int = MINIMUM_EVENTS,
     ):
+        """Landau fit of the finite values of `input_data`, in 100 bins from
+        their least to their greatest.
+
+        attempted   the histogram can constrain the fit: the values are not
+                    all equal and fill more bins than the fit has parameters
+                    (a chi-square fit reads the filled bins only)
+        converged   the minimizer ended with status 0 and a valid result, and
+                    gave finite parameters with a positive width
+
+        Returns `events`, `attempted`, `converged`; of a converged fit `mpv`,
+        `mpv_error`, `location`, `location_error`, `xi`, `xi_error` in the
+        unit of the values, as the minimizer gave them, whatever their size;
+        otherwise `error`, why there is no fit. `location_error` and
+        `xi_error` are the parameter errors of the fitted function;
+        `mpv_error` is propagated from the covariance matrix of the fit
+        alone, C(x0,x0) + p^2 C(xi,xi) + 2 p C(x0,xi) with p = LANDAU_PEAK;
+        without a covariance matrix it is None and `mpv_error_missing` says
+        so.
+        `diagnostics`, there once the values have a spread, holds
+        `bins_filled`, `bin_width`, `data_min`, `data_max`, and of an
+        attempted fit `status`, `valid`, `covariance_status`, `chi2`, `ndf`
+        and `covariance` (`location_location`, `xi_xi`, `location_xi`): they are for the reader to
+        judge the fit by, and nothing is left out because of them.
+
+        The figure shows the distribution whenever the values have a spread,
+        and the fitted curve, MPV and xi of a converged fit.
+        """
         if not (math.isfinite(scale) and scale > 0):
             raise ValueError(f"scale must be finite and positive, got {scale!r}")
         data = _finite_values(input_data)
-        if len(data) < min_events:
-            return {"events": len(data), "error": f"{len(data)} values, fewer than {min_events}"}
+        verdict: dict[str, Any] = {"events": len(data), "attempted": False, "converged": False}
+        if not data:
+            return {**verdict, "error": "no finite value"}
 
         scaled = [value * scale for value in data]
         x2_min = min(scaled)
         x2_max = max(scaled)
         if not (x2_min < x2_max):
-            return {"events": len(data), "error": "all values are equal (zero spread)"}
+            return {**verdict, "error": "all values are equal (zero spread)"}
 
         n2_bin = 100
-        root = _root()
-        histo = root.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))
+        histo = ROOT.TH1F("", "", n2_bin, bin_edges(x2_min, x2_max, n2_bin))
         histo.SetDirectory(0)
         for value in scaled:
             histo.Fill(value)
-        fit_func_1, mpv_scaled, location_error_scaled, xi_scaled, xi_error_scaled, status = _fit_data_landau(
-            histo, x2_min, x2_max
-        )
-        if status != 0:
-            return {"events": len(data), "error": f"Landau fit failed with status {status}"}
-        location_scaled = float(fit_func_1.GetParameter(1))
-        mpv = float(mpv_scaled) / scale
-        location = location_scaled / scale
-        location_error = float(location_error_scaled) / scale
-        xi = float(xi_scaled) / scale
-        xi_error = float(xi_error_scaled) / scale
-        if not all(math.isfinite(val) for val in (mpv, location, location_error, xi, xi_error)):
-            return {"events": len(data), "error": "Landau fit produced non-finite parameters"}
-        if xi <= 0:
-            return {"events": len(data), "error": f"Landau fit produced non-positive width xi={xi!r}"}
-        if not (x2_min <= float(mpv_scaled) <= x2_max):
-            return {
-                "events": len(data),
-                "error": f"Landau fit MPV {mpv} outside data range [{x2_min / scale}, {x2_max / scale}]",
+        bins_filled = sum(1 for index in range(1, n2_bin + 1) if histo.GetBinContent(index) > 0)
+        diagnostics: dict[str, Any] = {
+            "bins_filled": bins_filled,
+            "bin_width": (x2_max - x2_min) / n2_bin / scale,
+            "data_min": x2_min / scale,
+            "data_max": x2_max / scale,
+        }
+        verdict["diagnostics"] = diagnostics
+
+        fit_func_1: Any = None
+        fitted: dict[str, Any] = {}
+        mpv_error_scaled = None
+        if bins_filled <= LANDAU_PARAMETERS:
+            error = (
+                f"{len(data)} values fill {bins_filled} of {n2_bin} bins, "
+                f"a Landau fit of {LANDAU_PARAMETERS} parameters needs more than {LANDAU_PARAMETERS}"
+            )
+        else:
+            verdict["attempted"] = True
+            quality: dict[str, Any] = {}
+            fit_func_1, mpv_scaled, location_error_scaled, xi_scaled, xi_error_scaled, status = _fit_data_landau(
+                histo, x2_min, x2_max, quality=quality
+            )
+            covariance_scaled = quality["covariance"]
+            diagnostics.update(quality)
+            if covariance_scaled is not None:
+                diagnostics["covariance"] = {key: value / scale**2 for key, value in covariance_scaled.items()}
+                # MPV = location + LANDAU_PEAK * xi, every term from the one matrix
+                variance = (
+                    covariance_scaled["location_location"]
+                    + LANDAU_PEAK**2 * covariance_scaled["xi_xi"]
+                    + 2 * LANDAU_PEAK * covariance_scaled["location_xi"]
+                )
+                if variance >= 0:
+                    mpv_error_scaled = math.sqrt(variance)
+            fitted = {
+                "mpv": float(mpv_scaled) / scale,
+                "mpv_error": None if mpv_error_scaled is None else mpv_error_scaled / scale,
+                "location": float(fit_func_1.GetParameter(1)) / scale,
+                "location_error": float(location_error_scaled) / scale,
+                "xi": float(xi_scaled) / scale,
+                "xi_error": float(xi_error_scaled) / scale,
             }
+            if mpv_error_scaled is None:
+                fitted["mpv_error_missing"] = (
+                    "the minimizer calculated no covariance matrix"
+                    if covariance_scaled is None
+                    else "the covariance matrix gives a negative variance of the MPV"
+                )
+            numbers = [value for key, value in fitted.items() if key not in ("mpv_error", "mpv_error_missing")]
+            if status != 0:
+                error = f"Landau fit failed with status {status}"
+            elif not quality["valid"]:
+                error = "Landau fit gave no valid minimum"
+            elif not all(math.isfinite(val) for val in numbers):
+                error = "Landau fit produced non-finite parameters"
+            elif fitted["xi"] <= 0:
+                error = f"Landau fit produced non-positive width xi={fitted['xi']!r}"
+            else:
+                verdict["converged"] = True
+                error = ""
 
         if save_formats:
             canvas = _canvas()
             try:
                 _style_histogram(histo, x_title or f"{model} [{unit}]")
-                _style_fit(fit_func_1)
-                _count_axis(canvas, histo, fit_func_1)
-
-                leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
-                leg.AddEntry(fit_func_1, "Fit", "L")
-                leg.AddEntry(histo, "Sim", "F")
-
+                curves = (fit_func_1,) if verdict["converged"] else ()
+                for curve in curves:
+                    _style_fit(curve)
+                _count_axis(canvas, histo, *curves)
                 histo.Draw()
-                fit_func_1.Draw("same")
-                leg.Draw("same")
-
                 tex = _note()
-                tex.DrawLatexNDC(0.54, 0.62, f"MPV = {float(mpv_scaled):.3g} {unit}")
-                tex.DrawLatexNDC(0.54, 0.54, f"#xi = {float(xi_scaled):.3g} #pm {float(xi_error_scaled):.2g} {unit}")
+                if verdict["converged"]:
+                    leg = ROOT.TLegend(0.70, 0.74, 0.88, 0.86)
+                    leg.AddEntry(fit_func_1, "Fit", "L")
+                    leg.AddEntry(histo, "Sim", "F")
+                    fit_func_1.Draw("same")
+                    leg.Draw("same")
+                    mpv_text = f"MPV = {float(mpv_scaled):.3g}"
+                    if mpv_error_scaled is not None:
+                        mpv_text += f" #pm {mpv_error_scaled:.2g}"
+                    tex.DrawLatexNDC(0.54, 0.62, f"{mpv_text} {unit}")
+                    tex.DrawLatexNDC(
+                        0.54, 0.54, f"#xi = {float(xi_scaled):.3g} #pm {float(xi_error_scaled):.2g} {unit}"
+                    )
+                else:
+                    tex.DrawLatexNDC(0.54, 0.62, "no Landau fit")
 
                 stem = _figure_stem(tag, model, filename)
                 save_canvas(canvas, self.output_path, stem, save_formats)
             finally:
                 canvas.Close()
 
-        return {
-            "events": len(data),
-            "mpv": mpv,
-            "location": location,
-            "location_error": location_error,
-            "xi": xi,
-            "xi_error": xi_error,
-        }
+        if verdict["converged"]:
+            return {**verdict, **fitted}
+        return {**verdict, "error": error}
 
     def gravity_center_fill(
         self,
@@ -604,11 +692,10 @@ class WaveformStatistics:
         if strips < 1:
             raise ValueError(f"electrodes_count {strips}: the read-out electrodes of the device, at least one")
         n2_bin = min(max(10 * strips, 20), 1000)
-        root = _root()
-        previous_batch = root.gROOT.IsBatch()
-        root.gROOT.SetBatch(True)
+        previous_batch = ROOT.gROOT.IsBatch()
+        ROOT.gROOT.SetBatch(True)
         try:
-            histo = root.TH1F("", "", n2_bin, bin_edges(min(data), max(data), n2_bin))
+            histo = ROOT.TH1F("", "", n2_bin, bin_edges(min(data), max(data), n2_bin))
             histo.SetDirectory(0)
             for value in data:
                 histo.Fill(value)
@@ -618,7 +705,7 @@ class WaveformStatistics:
                 _style_histogram(histo, model if x_title is None else x_title)
                 _count_axis(canvas, histo)
 
-                leg = root.TLegend(0.70, 0.80, 0.88, 0.86)
+                leg = ROOT.TLegend(0.70, 0.80, 0.88, 0.86)
                 leg.AddEntry(histo, "Sim", "F")
 
                 histo.Draw()
@@ -627,7 +714,7 @@ class WaveformStatistics:
             finally:
                 canvas.Close()
         finally:
-            root.gROOT.SetBatch(previous_batch)
+            ROOT.gROOT.SetBatch(previous_batch)
         return {"events": len(data), "mean": float(np.mean(data)), "std": float(np.std(data))}
 
     def cluster_size_fill(
@@ -646,8 +733,7 @@ class WaveformStatistics:
 
         sizes = [int(round(value)) for value in data]
         upper = max(11, max(sizes) + 2)
-        root = _root()
-        histo = root.TH1I("", "", upper, 0, upper)
+        histo = ROOT.TH1I("", "", upper, 0, upper)
         histo.SetDirectory(0)
         for value in sizes:
             histo.Fill(value)
@@ -658,7 +744,7 @@ class WaveformStatistics:
                 _style_histogram(histo, x_title or model)
                 _count_axis(canvas, histo)
 
-                leg = root.TLegend(0.70, 0.80, 0.88, 0.86)
+                leg = ROOT.TLegend(0.70, 0.80, 0.88, 0.86)
                 leg.AddEntry(histo, "Sim", "F")
 
                 histo.Draw()
@@ -739,11 +825,10 @@ class WaveformStatistics:
                 "events": len(data),
                 "error": f"the residuals in [{x2_min:g}, {x2_max:g}] fall in one bin",
             }
-        root = _root()
-        previous_batch = root.gROOT.IsBatch()
-        root.gROOT.SetBatch(True)
+        previous_batch = ROOT.gROOT.IsBatch()
+        ROOT.gROOT.SetBatch(True)
         try:
-            histo = root.TH1F("", "", n2_bin, edges)
+            histo = ROOT.TH1F("", "", n2_bin, edges)
             histo.SetDirectory(0)
             for value in data:
                 histo.Fill(value)
@@ -768,7 +853,7 @@ class WaveformStatistics:
                 _style_fit(fit_func_1)
                 _count_axis(canvas, histo, fit_func_1)
 
-                leg = root.TLegend(0.70, 0.74, 0.88, 0.86)
+                leg = ROOT.TLegend(0.70, 0.74, 0.88, 0.86)
                 leg.AddEntry(fit_func_1, "Fit", "L")
                 leg.AddEntry(histo, "Sim", "F")
                 histo.Draw()
@@ -796,7 +881,7 @@ class WaveformStatistics:
             finally:
                 canvas.Close()
         finally:
-            root.gROOT.SetBatch(previous_batch)
+            ROOT.gROOT.SetBatch(previous_batch)
         return result
 
     def ita_calibration(
@@ -849,11 +934,10 @@ class WaveformStatistics:
 
         n_bin = 20
         edges = np.linspace(-0.5, 0.5, n_bin + 1)
-        root = _root()
-        previous_batch = root.gROOT.IsBatch()
-        root.gROOT.SetBatch(True)
+        previous_batch = ROOT.gROOT.IsBatch()
+        ROOT.gROOT.SetBatch(True)
         try:
-            histo = root.TH2F("", "", n_bin, edges, n_bin, edges)
+            histo = ROOT.TH2F("", "", n_bin, edges, n_bin, edges)
             histo.SetDirectory(0)
             for reconstructed, truth in pairs:
                 histo.Fill(cell_offset((truth - origin) / pitch), cell_offset(reconstructed))
@@ -871,5 +955,5 @@ class WaveformStatistics:
             finally:
                 canvas.Close()
         finally:
-            root.gROOT.SetBatch(previous_batch)
+            ROOT.gROOT.SetBatch(previous_batch)
         return {"events": len(pairs)}

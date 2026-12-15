@@ -134,11 +134,8 @@ def _metrics(rows, truth, *, accepted_only=False):
     }
 
 
-def evaluate(manifest, rows, fs, truth_records, truth, model):
-    if not rows:
-        raise ValueError("evaluate requires at least one event row")
-    if len(rows) != len(fs):
-        raise ValueError("evaluate requires rows and features of equal length")
+def _regions(rows, fs, truth, model):
+    """Joint coverage and mean widths of the regions of `rows` per level."""
     regions = {}
     for level in JOINT_LEVELS:
         available = covered = accepted_covered = 0
@@ -159,10 +156,11 @@ def evaluate(manifest, rows, fs, truth_records, truth, model):
                     (2,),
                 )
             )
-            loss = model.loss_at(
-                f.values, _finite(r["event_id"], "truth", truth[r["event_id"]], (2,))
+            ok = model.covers(
+                f.values,
+                region,
+                _finite(r["event_id"], "truth", truth[r["event_id"]], (2,)),
             )
-            ok = loss is not None and loss <= region["joint_loss_limit"] + 1e-9
             covered += int(ok)
             accepted_covered += int(ok and r["accepted"])
         regions[str(level)] = {
@@ -179,28 +177,44 @@ def evaluate(manifest, rows, fs, truth_records, truth, model):
             if widths
             else None,
         }
+    return regions
+
+
+def _rejections(rows):
+    """The status counts of the events that were not accepted."""
+    return dict(Counter(r["status"] for r in rows if not r["accepted"]))
+
+
+def evaluate(manifest, rows, fs, truth_records, truth, model):
+    if not rows:
+        raise ValueError("evaluate requires at least one event row")
+    if len(rows) != len(fs):
+        raise ValueError("evaluate requires rows and features of equal length")
     strata = {}
-    groups: dict[str, list[dict]] = {}
-    for r in rows:
+    groups: dict[str, list[tuple[dict, object]]] = {}
+    for r, f in zip(rows, fs):
         cells = truth_records[r["event_id"]].get("projected_cell_crossings")
         if cells is not None:
             key = "projected_cells_" + "".join(cells)
-            groups.setdefault(key, []).append(r)
-    for key, subset in groups.items():
+            groups.setdefault(key, []).append((r, f))
+    for key, pairs in groups.items():
+        subset = [r for r, _ in pairs]
         strata[key] = {
             "input_events": len(subset),
             "accepted_events": sum(r["accepted"] for r in subset),
+            "rejection_reasons": _rejections(subset),
             "all_candidates": _metrics(subset, truth),
             "accepted": _metrics(subset, truth, accepted_only=True),
+            "joint_uncertainty": _regions(subset, [f for _, f in pairs], truth, model),
         }
     return {
         "input_events": len(rows),
         "accepted_events": sum(r["accepted"] for r in rows),
         "accepted_fraction": sum(r["accepted"] for r in rows) / len(rows),
-        "rejection_reasons": dict(Counter(r["status"] for r in rows)),
+        "rejection_reasons": _rejections(rows),
         "all_candidates": _metrics(rows, truth),
         "accepted": _metrics(rows, truth, accepted_only=True),
-        "joint_uncertainty": regions,
+        "joint_uncertainty": _regions(rows, fs, truth, model),
         "truth_only_evaluation_strata": strata,
         "units": {"angle": "deg", "entrance": "um at declared entrance plane"},
         "projected_cell_scope": "Straight-line crossings of pitch cells; distinct from collected charge and above-threshold signal counts.",

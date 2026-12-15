@@ -4,6 +4,8 @@ import math
 import sys
 from collections.abc import Mapping
 
+from raser.supports.components import load_component
+
 SOURCE_PLACEMENT_KEYS = ("at", "towards")
 
 
@@ -25,7 +27,9 @@ def source_points(setup):
             "source.angle has been removed: omit it for the default axis or "
             "give source.at and source.towards as world coordinates in um"
         )
-    if not block.keys() & set(SOURCE_PLACEMENT_KEYS) and setup.get("geant4_model") != "gdml_import":
+    if not block.keys() & set(SOURCE_PLACEMENT_KEYS) and (
+        setup.get("geant4_model") != "gdml_import" or "along_beam" in setup
+    ):
         return None
     if not all(key in block for key in SOURCE_PLACEMENT_KEYS):
         raise ValueError("give both source.at and source.towards as world coordinates in um")
@@ -47,3 +51,21 @@ def axis_and_plane(at, towards):
     x, y, z = axis
     a, b, c = first
     return axis, first, [y * c - z * b, z * a - x * c, x * b - y * a]
+
+
+def source_of(g4setup: dict) -> dict:
+    """The source the g4setup names: the file of its source component, whose
+    keys the source block of the g4setup replaces except for name and world
+    placement."""
+    source_points(g4setup)
+    block = g4setup.get("source", {})
+    if "name" not in block:
+        raise ValueError(
+            f"the g4setup {g4setup.get('name')!r} has no source.name: it names the source component"
+        )
+    keys = {
+        key: value
+        for key, value in block.items()
+        if key not in ("name", *SOURCE_PLACEMENT_KEYS)
+    }
+    return {**load_component("source", block["name"])[1], **keys}

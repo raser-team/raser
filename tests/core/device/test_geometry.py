@@ -12,6 +12,7 @@ from raser.core.device.geometry import (
     electrode_under,
     physical_electrodes,
 )
+from raser.core.field.circuit_parameters import device_grid, device_row
 
 
 def test_a_mirrored_section_runs_backwards_and_flips_only_the_normal_field() -> None:
@@ -207,3 +208,138 @@ def test_a_strip_on_a_resistive_layer_runs_the_length_of_the_device() -> None:
     # RC nodes 3 to 5 of 20 um, over the whole 420 um
     assert (strips[0].extent_x, strips[0].extent_y) == ((60.0, 120.0), (0.0, 420.0))
     assert strips[0].extent_of == "strip"
+
+
+@pytest.mark.parametrize(
+    ("span", "message"),
+    [
+        ([19, 20, 4, 5], r"pad pad1 of LBNL-SiC-AC-LGAD covers RC nodes 19 to 20 by 4 to 5, outside the 20 by 20 RC nodes"),
+        ([-1, 0, 4, 5], r"pad pad1 of LBNL-SiC-AC-LGAD covers RC nodes -1 to 0 by 4 to 5, outside the 20 by 20 RC nodes"),
+        ([4, 5, 19, 20], r"pad pad1 of LBNL-SiC-AC-LGAD covers RC nodes 4 to 5 by 19 to 20, outside the 20 by 20 RC nodes"),
+        ([4, 5, -1, 0], r"pad pad1 of LBNL-SiC-AC-LGAD covers RC nodes 4 to 5 by -1 to 0, outside the 20 by 20 RC nodes"),
+        ([5, 4, 4, 5], r"pad pad1 of LBNL-SiC-AC-LGAD ends before it starts: 5 to 4 by 4 to 5"),
+        ([4, 5, 5, 4], r"pad pad1 of LBNL-SiC-AC-LGAD ends before it starts: 4 to 5 by 5 to 4"),
+        ([4, 5, 4], r"pad pad1 of LBNL-SiC-AC-LGAD needs 4 integer RC node indices"),
+        ([4.0, 5, 4, 5], r"pad pad1 of LBNL-SiC-AC-LGAD needs 4 integer RC node indices"),
+        ([False, True, 4, 5], r"pad pad1 of LBNL-SiC-AC-LGAD needs 4 integer RC node indices"),
+    ],
+)
+def test_a_pad_outside_or_invalid_on_rc_nodes_is_refused(span: list, message: str) -> None:
+    device = Detector("LBNL-SiC-AC-LGAD")
+    device.device_dict["resistive_layer"]["pads"]["pad1"] = span
+
+    with pytest.raises(ValueError, match=message):
+        physical_electrodes(device)
+
+    if len(span) == 4 and all(isinstance(v, int) and not isinstance(v, bool) for v in span):
+        rc_nodes = electrode_names(device.read_out_contact, device.read_ele_num)
+        with pytest.raises(ValueError):
+            device_grid(device, rc_nodes)
+
+
+def test_overlapping_pads_on_rc_nodes_are_refused_as_in_circuit() -> None:
+    device = Detector("LBNL-SiC-AC-LGAD")
+    device.device_dict["resistive_layer"]["pads"]["pad2"] = [5, 6, 5, 6]
+
+    with pytest.raises(
+        ValueError,
+        match=r"pads pad1 and pad2 of LBNL-SiC-AC-LGAD both cover RC node \(5, 5\)",
+    ):
+        physical_electrodes(device)
+
+    rc_nodes = electrode_names(device.read_out_contact, device.read_ele_num)
+    with pytest.raises(ValueError, match="RC node 5, 5"):
+        device_grid(device, rc_nodes)
+
+
+def test_adjacent_and_boundary_pads_on_rc_nodes_keep_their_extents() -> None:
+    device = Detector("LBNL-SiC-AC-LGAD")
+    device.device_dict["resistive_layer"]["pads"] = {
+        "corner_low": [0, 0, 0, 0],
+        "adjacent": [1, 2, 0, 0],
+        "corner_high": [19, 19, 19, 19],
+    }
+
+    pads = physical_electrodes(device)
+
+    assert [(p.name, p.extent_x, p.extent_y) for p in pads] == [
+        ("corner_low", (0.0, 50.0), (0.0, 50.0)),
+        ("adjacent", (50.0, 150.0), (0.0, 50.0)),
+        ("corner_high", (950.0, 1000.0), (950.0, 1000.0)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("det_name", "strip_name", "span", "message"),
+    [
+        ("SiC_DC-RSD_strip", "top3", [20, 21], r"strip top3 of SiC_DC-RSD_strip covers RC nodes 20 to 21, outside the 21 RC nodes"),
+        ("SiC_DC-RSD_strip", "top1", [-1, 1], r"strip top1 of SiC_DC-RSD_strip covers RC nodes -1 to 1, outside the 21 RC nodes"),
+        ("SiC_DC-RSD_strip", "top1", [5, 3], r"strip top1 of SiC_DC-RSD_strip ends before it starts: 5 to 3"),
+        ("SiC_DC-RSD_strip", "top1", [3], r"strip top1 of SiC_DC-RSD_strip needs 2 integer RC node indices"),
+        ("SiC_DC-RSD_strip", "top1", [3.5, 5], r"strip top1 of SiC_DC-RSD_strip needs 2 integer RC node indices"),
+        ("SiC_DC-RSD_strip", "top1", [False, True], r"strip top1 of SiC_DC-RSD_strip needs 2 integer RC node indices"),
+        ("Virtual-HEPHY-SiC-AC-LGAD", "pad3", [14, 15], r"strip pad3 of Virtual-HEPHY-SiC-AC-LGAD covers RC nodes 14 to 15, outside the 15 RC nodes"),
+    ],
+)
+def test_a_strip_outside_or_invalid_on_rc_nodes_is_refused(
+    det_name: str, strip_name: str, span: list, message: str
+) -> None:
+    device = Detector(det_name)
+    device.device_dict["resistive_layer"]["strips"][strip_name] = span
+
+    with pytest.raises(ValueError, match=message):
+        physical_electrodes(device)
+
+    if len(span) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in span):
+        rc_nodes = electrode_names(device.read_out_contact, device.read_ele_num)
+        with pytest.raises(ValueError):
+            device_row(device, rc_nodes)
+
+
+@pytest.mark.parametrize(
+    ("det_name", "first_name", "second_name", "span", "node"),
+    [
+        ("SiC_DC-RSD_strip", "top1", "top2", [5, 7], 5),
+        ("Virtual-HEPHY-SiC-AC-LGAD", "pad1", "pad2", [2, 4], 2),
+    ],
+)
+def test_overlapping_strips_on_rc_nodes_are_refused_as_in_circuit(
+    det_name: str, first_name: str, second_name: str, span: list[int], node: int
+) -> None:
+    device = Detector(det_name)
+    device.device_dict["resistive_layer"]["strips"][second_name] = span
+
+    with pytest.raises(
+        ValueError,
+        match=rf"strips {first_name} and {second_name} of {det_name} both cover RC node {node}",
+    ):
+        physical_electrodes(device)
+
+    rc_nodes = electrode_names(device.read_out_contact, device.read_ele_num)
+    with pytest.raises(ValueError):
+        device_row(device, rc_nodes)
+
+
+def test_adjacent_and_boundary_strips_on_rc_nodes_keep_their_extents() -> None:
+    device = Detector("SiC_DC-RSD_strip")
+    device.device_dict["resistive_layer"]["strips"] = {"low": [0, 2], "next": [3, 5], "high": [20, 20]}
+
+    strips = physical_electrodes(device)
+
+    assert [(s.name, s.extent_x, s.extent_y) for s in strips] == [
+        ("low", (0.0, 60.0), (0.0, 420.0)),
+        ("next", (60.0, 120.0), (0.0, 420.0)),
+        ("high", (400.0, 420.0), (0.0, 420.0)),
+    ]
+
+
+def test_a_resistive_layer_with_both_or_neither_pads_and_strips_is_refused() -> None:
+    both = Detector("LBNL-SiC-AC-LGAD")
+    both.device_dict["resistive_layer"]["strips"] = {"s1": [0, 1]}
+    with pytest.raises(ValueError, match="has both pads and strips"):
+        physical_electrodes(both)
+
+    neither = Detector("LBNL-SiC-AC-LGAD")
+    del neither.device_dict["resistive_layer"]["pads"]
+    with pytest.raises(ValueError, match="has neither pads nor strips"):
+        physical_electrodes(neither)

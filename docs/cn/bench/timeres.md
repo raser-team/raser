@@ -4,7 +4,7 @@
 
 **器件列表（设计，当前未实现）。** 列表有几块器件，装置就按各自的器件文件建成几块实体。β 粒子要依次穿过列表里的全部器件才能触发，所以列表不宜太长。三块器件时可以从三对时间差解出各自的时间分辨。见[三块器件](#三块器件设计当前未实现)。
 
-`timeres` 读取 [探测器组件（`components/device`）](../components/device.md)、[能量沉积组件（`components/deposit`）](../components/deposit.md)、[前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md) 和 [触发组件（`components/trigger`）](../components/trigger.md)，依次走完 [`field`](../stages/field.md)、[`deposit`](../stages/deposit.md)、[`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)、[`reconstruction`](../stages/reconstruction.md) 和 [`analysis`](../stages/analysis.md) 八个环节。除两块器件共用的 [`deposit`](../stages/deposit.md) 外，两块器件各自走一遍 `field`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`，其中 `trigger` 要求两块器件在同一事例里都过幅度阈值（符合）。示例每作业记录 `10000` 个有效事例并关闭逐事例绘图（`deposit.plots = 0`、`current.plots = 0`），给出被测器件在过阈定时（`ToA`）、时间重心（`CoG`）与各恒比定时分数（`CFD`）下的时间分辨。
+`timeres` 读取 [探测器组件（`components/device`）](../components/device.md)、[能量沉积组件（`components/deposit`）](../components/deposit.md)、[前端读出电路组件（`components/readout`）](../components/readout.md)、[数字化器组件（`components/digitizer`）](../components/digitizer.md) 和 [触发组件（`components/trigger`）](../components/trigger.md)，依次走完 [`field`](../stages/field.md)、[`deposit`](../stages/deposit.md)、[`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)、[`reconstruction`](../stages/reconstruction.md) 和 [`analysis`](../stages/analysis.md) 八个环节。除两块器件共用的 [`deposit`](../stages/deposit.md) 外，两块器件各自走一遍 `field`、`current`、`readout`、`digitizer`、`reconstruction`；示例里 `trigger` 也是每块器件各走一遍，按自己的边沿触发，独立触发设备时两块器件合用一个 `trigger` 片（见[执行步骤](#执行步骤与内置常数)第 4 步）。示例每作业记录 `10000` 个有效事例并关闭逐事例绘图（`deposit.plots = 0`、`current.plots = 0`），给出被测器件在过阈定时（`ToA`）、时间重心（`CoG`）与各恒比定时分数（`CFD`）下的时间分辨。
 
 ## 装置与通用范式
 
@@ -18,7 +18,7 @@ $$\Delta t = t_{\text{DUT}} - t_{\text{ref}}, \qquad \Delta t_{\text{DUT}} = t_{
 
 第一个是实验里能测到的量，后两个是仿真才有的、各自相对真实沉积时刻的量。
 
-被 `trigger` 记录的事例里，每个槽位按 `digitizer` 的 `noise_only` 标记分成两类：**S**（signal，该槽位在这个事例命中、波形里有信号）和 **B**（background，该槽位在这个事例是纯噪声道，它过阈值靠的是噪声）。对式 (1) 的 $\Delta t = t_{\text{DUT}} - t_{\text{ref}}$，同时给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套核心宽度、`sigma68` 和拟合误差；相对真实沉积时刻的 $\Delta t_{\text{DUT}}$ 与 $\Delta t_{\text{ref}}$ 只对 S 有定义（B 没有 `truth`），只用 S。实测里分不开 S 和 B，仿真里能分开，对比两套宽度就能看出假触发对实测宽度的影响。
+数字化器写出的每个窗，按 `deposit` 的击中真值分成两类：**S**（signal，该槽位在这个事例有正能量沉积，不论沉积能量是否在该槽位的能量范围内）和 **B**（background，该槽位在这个事例没有击中）；这是对写出的窗的分类，而 **B** 的事例率由噪声谱直接给出，与事例是否生成、是否击中无关（见[噪声假 hit](../core/analysis.md#噪声假-hit)）。有击中而没有载流子进入漂移区时，窗里只有噪声，仍是 S；`digitizer` 的 `noise_only` 只表示窗里的电极波形全是噪声。S/B 与是否过阈无关；是否被触发记录、是否被选中另计，`positions.<槽位>.timing.windows` 以全部数字化窗为分母给出 S/B × 选中/未选中四格的窗数和其中触发了的窗数。对式 (1) 的 $\Delta t = t_{\text{DUT}} - t_{\text{ref}}$，在全部槽位都被选中的事例上，同时给出“全部槽位都是 S”（S）、“至少一个槽位是 B”（B）与“全部”（S + B）三套核心宽度、`sigma68` 和拟合误差；相对真实沉积时刻的 $\Delta t_{\text{DUT}}$ 与 $\Delta t_{\text{ref}}$ 只对 S 有定义（B 的 `truth` 为 `NaN`），只用选中的 S。实测里分不开 S 和 B，仿真里能分开，对比三套宽度就能看出假触发对实测宽度的影响。
 
 三个分布分别用同一种截断高斯迭代拟合（[`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 与 `truncated_gaussian`）求核心宽度，在迭代收缩窗口 $[a, b]$ 内最小化负对数似然：
 
@@ -94,9 +94,9 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 1. **求解或复用共享场（`field`）**：分别为被测器件和参考器件定位各自在目标偏压 `voltage`（$\text{V}$）与辐照注量 `irradiation_flux`（$\text{cm}^{-2}$，$1\ \text{MeV}$ 中子等效注量）下的电场、权重场与等效电路参数，未就绪时在作业开始前补算。两块器件的共享场节点各自存放在对应器件 project 的 `field/nodes/<节点号>/` 下。
 2. **在 `time_resolution` 装置下模拟双器件沉积（`deposit`）**：按各自器件文件同时建出参考器件与被测器件实体，并放置 `Al`、`pcb1`、`pcb2`。从 `decay/Sr90` 发射衰变产物，记录任一器件有沉积的事例（双器件符合由 `trigger` 判）直到录满 `events_per_job` 个事例（示例里为 `10000`；最多生成 `generated_limit` 个源事例），按 `ionized_pairs` 抽样电子-空穴对数写入 `deposit` 节点的同一份 `deposit.h5`，并以 `detector` 字段区分参考器件和被测器件的沉积步。
 3. **两块器件各自漂移、读出与数字化（`current`、`readout`、`digitizer`）**：被测器件与参考器件各自在对应求解场中漂移载流子算出感应电流（示例里 `current.plots = 0`，不画逐事例图），经各自器件等效电路与前端放大器链（默认 `SantaCruz+Gali52+Termination50`）求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，再按 `digitizer.device` 指定的数字化器组件（如示例配置中的 `MXR608A`）的模拟带宽、采样和量化设置（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）生成两路量化码数字波形写入 `digitizer` 节点。若某个槽位在 `deposit` 记录的某事例未命中（没有沉积步，或沉积能量低于该槽位的能量下限 `deposit.<槽位>.edep_min`，没设时取 `deposit.edep_min`），该槽位在该事例不走 `current`、`readout`，`digitizer` 按它的噪声谱资产抽出纯噪声的数字波形，点数、时钟相位与同一事例其他槽位相同；每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`。
-4. **双器件符合触发（`trigger`）**：检查同一事例中参考器件与被测器件的量化数字波形，按触发组件里的符合条件，要求列表里全部器件在同一事例都过幅度阈值；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值，噪声造成的假触发会自然出现。只有通过双器件符合的事例被记录，其事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`（各位置为 `trigger.<位置>.h5`）。
-5. **两块器件各自提取脉冲定时（`reconstruction`）**：读取 `digitizer.h5` 中被 `trigger.h5` 记录的符合事例，按 `lsb_V`、`offset_V` 将量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`；分别对被测器件与参考器件的波形扣除前段内 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点的均值基线并按脉冲边沿翻正，在相邻采样点间线性插值求出过阈到达时间 `ToA`、过阈时长 `ToT`、过阈区间时间重心 `CoG` 以及越过 `fractions`（示例里 `0.1` 至 `0.9` 共 `9` 档）乘以峰值幅度 `amplitude` 的恒比定时时刻 `CFD10`–`CFD90`，找到团簇种子的事例记为 `selected` 并写入 `reconstruction` 节点。
-6. **截断高斯迭代拟合（`analysis`）**：汇总全部已完成作业的 `selected` 符合事例，按 `digitizer` 的 `noise_only` 标记对每个槽位分出 S（命中）和 B（纯噪声道），在 `result.json` 的 `timing` 里对每个槽位写 `signal`（S 的事例数）与 `noise_only`（B 的事例数），并在 `events.h5` 为每个槽位加一列 `noise_only`（`bool`）。对每个定时通道（`ToA`、`CoG`、`CFD10`–`CFD90`）分别构造式 (1) 的样本（三块器件时是上面列的六套）：$\Delta t = t_{\text{DUT}} - t_{\text{ref}}$ 分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套样本，相对真实沉积时刻的两个时间差只对 S 有定义（B 没有 `truth`），只用 S（滤除 `NaN`，样本总数少于 `MINIMUM_EVENTS = 20` 时记入 `timing.error`）。各套样本各自以中位数加减 $8$ 倍中位绝对偏差 $\text{median} \pm 8\,\text{MAD}$ 作为首轮窗口 $[a, b]$，在最多 `ROUNDS = 6` 轮迭代中执行 `core_width`：筛选窗口内样本（首轮少于 `20` 个则抛出 `TooFewValues`，后续轮次少于 `20` 个则终止并返回上一轮结果），用 `L-BFGS-B`（均值约束于 $[a, b]$）最小化式 (2) 求出 $(\mu, \sigma)$ 并由步长 `step = 1e-4` 的二阶中心差分海森矩阵求逆得到标准误；当相邻两轮 $|\sigma - \sigma_{\text{prev}}| \le 5\times 10^{-3}\,\sigma_{\text{prev}}$、新窗口 $[\mu - 2\sigma, \mu + 2\sigma]$ 超出旧窗口或窗口宽度缩减量 $\le 10^{-3}(b - a)$ 时收敛停止。各套样本各得一个核心宽度、`sigma68` 和拟合误差，在各扫描点的 `analysis` 节点写出单点 `result.json`、`events.h5` 与分布图（`time_difference` 图里 $\Delta t$ 的每个子图叠画 S + B、S、B 三条分布并写各自事例数，拟合曲线画 S 的），并在 `<project>/timeres/analysis/` 下写出跨点 `points.json`、`trend.png`、`trend.pdf`。
+4. **触发（`trigger`）**：示例里每块器件按 `trigger` 段的边沿触发（`CH1`，`slope` 与 `level_V` 均为 `null`：沿用 `pulse_edge` 并按脉冲前样点定对齐 `lsb_V` 的 5σ 电平）各自记录越过电平的事例，写进自己的 `trigger.<位置>.h5`，分析只配对两块都选中的事例。`trigger.device` 写独立触发设备 `coincidence` 时，链条把两块器件合并为一个 `trigger` 片，读两路量化数字波形，按它的符合条件判断：默认 `require = "all"` 要求全部器件在同一事例过阈，也可设 `require = "ref"` 只由参考道开窗、被测道整窗读出；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值，噪声造成的假触发会自然出现。各位置在同一 `trigger` 节点下写出含同一批事例号的 `trigger.<位置>.h5`（另保存触发前 `seen_event`、各槽位单触发 `slot_event` 和全槽位符合 `coincidence_event`）。三种设置记录的事例不同：设事例 1、2、3 里参考器件越过电平的是 1、2，被测器件是 1、3，示例的各自触发重建参考器件 `[1, 2]`、被测器件 `[1, 3]`；`examples/HPK-Si-PiN/timeres-coincidence/config.json`（`require = "all"`）两块都重建 `[1]`；`examples/HPK-Si-PiN/timeres-ref/config.json`（`require = "ref"`）两块都重建 `[1, 2]`。各槽位四格表的触发数随之不同。
+5. **两块器件各自提取脉冲定时（`reconstruction`）**：读取 `digitizer.h5` 中被 `trigger.<位置>.h5` 记录的符合事例，按 `lsb_V`、`offset_V` 将量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`；分别对被测器件与参考器件的波形扣除前段内 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点的均值基线并按脉冲边沿翻正，在相邻采样点间线性插值求出过阈到达时间 `ToA`、过阈时长 `ToT`、过阈区间时间重心 `CoG` 以及越过 `fractions`（示例里 `0.1` 至 `0.9` 共 `9` 档）乘以峰值幅度 `amplitude` 的恒比定时时刻 `CFD10`–`CFD90`，找到团簇种子的事例记为 `selected` 并写入 `reconstruction` 节点。
+6. **截断高斯迭代拟合（`analysis`）**：汇总全部已完成作业的 `selected` 符合事例，按沉积真值对每个槽位分出 S（有击中）和 B（没有击中），每个槽位的结果写在 `result.json` 的 `positions.<槽位>` 下，其中 `timing.windows` 给全部数字化窗在 S/B × 选中/未选中四格里的个数和其中触发了的个数，选中的 S 相对 `truth` 的核心宽度在 `timing.times`；在顶层 `trigger_stages` 里写触发前、各槽位单触发、全槽位符合与实际触发四级的事例数、占比和事例率，对应 `(job, event)` 事例号写进 `trigger_stages.h5`；在顶层 `timing` 里对每个槽位写两个槽位都选中的事例中 S 与 B 的个数 `signal`、`noise_only`，在 `timing.false_hits` 里按[分析环节](../stages/analysis.md)的式子写各槽位噪声被选中的率和期望与实际的假 hit 数（每个作业按自己的触发电平与噪声算），在 `timing.event_rates` 写逐级事例率（源没有 `activity` 时只有 `error`，配对与宽度照算；双触发的 `B_hz` 另含全部槽位都未击中的纯噪声偶然符合率 `noise_and_noise_hz`）；每个槽位的选中事例写在 `events.<槽位>.h5`，含一列 `noise_only`（`bool`，该槽位的窗是否全是噪声）。选中的 B 没有 `truth`，它对宽度的影响由 $\Delta t$ 的 S、B、S + B 三套宽度给出。对每个定时通道（`ToA`、`CoG`、`CFD10`–`CFD90`）分别构造式 (1) 的样本（三块器件时是上面列的六套）：$\Delta t = t_{\text{DUT}} - t_{\text{ref}}$ 给出 S、B、S + B 三套样本，相对真实沉积时刻的两个时间差只对 S 有定义（B 没有 `truth`），只用 S（滤除 `NaN`，样本总数少于 `MINIMUM_EVENTS = 20` 时记入 `timing.error`）。各套样本各自以中位数加减 $8$ 倍中位绝对偏差 $\text{median} \pm 8\,\text{MAD}$ 作为首轮窗口 $[a, b]$，在最多 `ROUNDS = 6` 轮迭代中执行 `core_width`：筛选窗口内样本（首轮少于 `20` 个则抛出 `TooFewValues`，后续轮次少于 `20` 个则终止并返回上一轮结果），用 `L-BFGS-B`（均值约束于 $[a, b]$）最小化式 (2) 求出 $(\mu, \sigma)$ 并由步长 `step = 1e-4` 的二阶中心差分海森矩阵求逆得到标准误；当相邻两轮 $|\sigma - \sigma_{\text{prev}}| \le 5\times 10^{-3}\,\sigma_{\text{prev}}$、新窗口 $[\mu - 2\sigma, \mu + 2\sigma]$ 超出旧窗口或窗口宽度缩减量 $\le 10^{-3}(b - a)$ 时收敛停止。各套样本各得一个核心宽度、`sigma68` 和拟合误差，在各扫描点的 `analysis` 节点写出单点 `result.json`、各槽位的 `events.<槽位>.h5` 与分布图（$\Delta t$ 每对槽位一张 `pair_time_difference_<a>_<b>`，每个子图叠画 S + B、S、B 三条分布并写各自事例数，拟合曲线画 S 的、按末轮窗内事例数归一，没有有效时间差时标 `no timing value`），并在 `<project>/timeres/analysis/` 下写出跨点 `points.json`、`trend.png`、`trend.pdf`。
 
 `timeres` 涉及的内置常数如下表：
 
@@ -119,7 +119,7 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 - [`current`](../stages/current.md)：分别在被测器件和参考器件的求解场中漂移载流子，算出各自读出电极上的感应电流与净电荷，示例里不画单事例图（`current.plots = 0`）。
 - [`readout`](../stages/readout.md)：分别将两块器件的感应电流送入各自器件等效电路和前端放大器链，求解输出电压波形并叠加频域热噪声。
 - [`digitizer`](../stages/digitizer.md)：按示波器或数字化板的模拟带宽、采样与量化设置，将两块器件的模拟输出波形分别转换为量化码数字波形。
-- [`trigger`](../stages/trigger.md)：对两块器件的数字波形执行双器件符合触发，要求两块器件在同一事例里均超过幅度阈值才记录该事例，将被记录事例号写入 `trigger.h5`。
+- [`trigger`](../stages/trigger.md)：按 `trigger` 段的边沿触发各自记录，或按独立触发设备 `trigger.device` 的符合条件（如 `require = "all"` 或 `"ref"`）合用一个 `trigger` 片记录同一批事例，将被记录事例号写入各位置的 `trigger.<位置>.h5`。
 - [`reconstruction`](../stages/reconstruction.md)：读取 `digitizer.h5` 中被 `trigger` 记录的符合事例，按 `lsb_V`、`offset_V` 将量化码换回电压（$\text{V}$），分别对被测器件与参考器件波形扣除基线并翻正，提取各自的幅度、`ToA`、`ToT`、`CoG` 与 `9` 档 `CFD` 定时时刻，将找到团簇种子的事例记为 `selected`。
 - [`analysis`](../stages/analysis.md)：对每个定时通道拟合式 (1) 的三个时间差分布，在各扫描点的 `analysis` 节点输出单点统计表、事例表与分布图，并在 `<project>/timeres/analysis/` 下输出跨点统计表与趋势图。
 
@@ -129,7 +129,7 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 - [能量沉积组件（`components/deposit`）](../components/deposit.md)：提供默认 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`）和装置写明的 $\beta$ 放射源 `decay/Sr90`（`raser/components/source/decay/Sr90.json`）。
 - [前端读出电路组件（`components/readout`）](../components/readout.md)：提供以 `+` 串联的 SPICE 放大器级与终端负载子电路（默认 `SantaCruz+Gali52+Termination50`）。
 - [数字化器组件（`components/digitizer`）](../components/digitizer.md)：提供示波器或数字化板的采样与量化设置（如 `MXR608A`）。
-- [触发组件（`components/trigger`）](../components/trigger.md)：触发条件定义；`timeres` 的触发要求两块（或三块）器件在同一事例里都过幅度阈值。
+- [触发组件（`components/trigger`）](../components/trigger.md)：触发条件定义；`timeres` 示例用 `trigger` 段的边沿触发，`timeres-coincidence`、`timeres-ref` 两份示例用独立触发设备 `coincidence`，`require` 分别为 `"all"` 与 `"ref"`。
 
 ## 跑法与配置
 
@@ -142,20 +142,20 @@ raser timeres NJU-PiN
 
 **各器件的设置（设计，当前未实现）。** 器件列表写在 `timeres` 实验类里，命令行给定被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里的每块器件分别设置偏压、辐照注量、放大器链、触发阈值和重建阈值，每块器件各有一组配置。
 
-实验文件夹 `<project>/timeres/config.json` 按环节分段写设置（格式见 [架构总纲](../architecture.md#project)）。`ref` 和 `dut` 各自配置偏压与辐照注量，共用 `readout.amplifier` 和重建阈值。“示例里的值”来自 `examples/HPK-Si-PiN/timeres/config.json`。缺少必填键时，错误信息会指出缺少的“段.键”。
+实验文件夹 `<project>/timeres/config.json` 按环节分段写设置（格式见 [架构总纲](../architecture.md#project)）。`ref` 和 `dut` 各自配置偏压与辐照注量（`field.<位置>.voltage`、`field.<位置>.irradiation_flux`），触发电平写在 `trigger.level_V`（独立触发设备时按槽位写在 `trigger.device` 的 `level_V`），重建阈值可按位置覆写（`reconstruction.<位置>.threshold`、`reconstruction.<位置>.amplitude_threshold`），共用 `readout.amplifier`。“示例里的值”来自内置模板 `HPK-Si-PiN` 的 `timeres/config.json`。缺少必填键时，错误信息会指出缺少的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.ref.voltage`、`field.dut.voltage` | 均为 `null`（取对应器件文件里的偏压） | $\text{V}$ | 各槽位的器件偏置电压 |
-| `field.ref.irradiation_flux`、`field.dut.irradiation_flux` | 均为 `null`（取对应器件文件里的辐照注量，文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 各槽位的器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.ref.irradiation_flux`、`field.dut.irradiation_flux` | 均为 `null`（取对应器件文件里的辐照注量，文件没有`defect` 块时为 `0`） | $\text{cm}^{-2}$ | 各槽位的器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"time_resolution"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
 | `deposit.g4setup.source` | 不写（取 `time_resolution` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `10000` | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
 | `deposit.generated_per_job` | `null`（不用） | 事例 | 每作业由源生成的总事例数（与 `deposit.events_per_job` 互斥） |
 | `deposit.generated_limit` | `10000000` | 事例 | 为录满 `events_per_job` 允许生成的最大源事例数上限 |
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 记录事例的最小沉积能量下限 |
-| `deposit.ref.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
-| `deposit.dut.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道 |
+| `deposit.ref.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道，有正能量沉积仍算 S |
+| `deposit.dut.edep_min` | 不写（沿用 `deposit.edep_min`） | $\text{MeV}$ | 只对该槽位生效的沉积能量下限，覆盖 `deposit.edep_min`（显式写 `null` 取消下限）；沉积低于下限时该槽位不算命中（见 [`stages/deposit`](../stages/deposit.md)），它在这个事例是纯噪声道，有正能量沉积仍算 S |
 | `deposit.edep_max` | `null`（不设上限） | $\text{MeV}$ | 记录事例的最大沉积能量上限 |
 | `deposit.require` | `"any"` | 无 | 记录任一器件有沉积的事例；双器件符合由 `trigger` 判（需要省下游计算时可设成 `"ref AND dut"`：在默认装置上被测器件有沉积的事例里约四分之三参考器件没有沉积，设成 `"ref AND dut"` 后这些事例不进下游，但也就不能用来比较别的触发条件），见 [`stages/deposit`](../stages/deposit.md) |
 | `deposit.coincidence_window_ns` | `null`（不卡时间） | $\text{ns}$ | 符合时间窗宽度（把命中时刻落在同一 $[t_0, t_0 + W]$ 区间内的槽位算作命中；`null` 表示不卡时间） |
@@ -163,8 +163,9 @@ raser timeres NJU-PiN
 | `deposit.plots` | `0` | 事例 | 每作业画 Geant4 几何与径迹图的前若干个记录事例数 |
 | `current.plots` | `0` | 事例 | 每作业画载流子漂移路径图与电流图的前若干个记录事例数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 两槽位共用的前端放大器与终端负载组件链，以 `+` 连接 |
-| `reconstruction.threshold` | `10.0` | $\text{mV}$ | 提取 `ToA`、`ToT`、`CoG`、`area` 及邻近电极入簇的过阈阈值 |
-| `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的脉冲幅度阈值；在 `trigger` 记录的事例里找到种子的记为 `selected`（事例记不记录由 `trigger` 按触发条件决定） |
+| `trigger.device` | `null` | 无 | `null` 时每块器件按 `trigger` 段的 `mode`、`source`、`slope`、`level_V` 各自触发；写独立触发设备组件（见[触发组件](../components/trigger.md#符合条件)）时两块器件按它的符合条件共用一个片，`trigger` 段其余键写 `null`：`timeres-coincidence` 示例写 `{"name": "coincidence", "slope": null, "level_V": null}`（沿用组件默认 `require = "all"`，各槽位自动定边沿与对齐 `lsb_V` 的 5σ 电平），`timeres-ref` 示例写 `{"name": "coincidence", "require": "ref", "slope": null, "level_V": null}`（只由参考道开窗，各槽位自动定边沿与对齐 `lsb_V` 的 5σ 电平）；对象里还可覆写按槽位的 `level_V` 与 `coincidence_window_ns` |
+| `reconstruction.threshold` | `10.0` | $\text{mV}$ | 提取 `ToA`、`ToT`、`CoG`、`area` 及邻近电极入簇的过阈阈值；各槽位可用 `reconstruction.<槽位>.threshold` 单独覆写 |
+| `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的脉冲幅度阈值；在 `trigger` 记录的事例里找到种子的记为 `selected`；各槽位可用 `reconstruction.<槽位>.amplitude_threshold` 单独覆写（例如只改 `dut` 的幅度选择时不重算 `trigger` 与 `ref`） |
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |
 | `reconstruction.edge` | `null`（各自沿用对应器件 `readout` 写出的 `pulse_edge`） | 无 | 阈值作用的脉冲边沿方向，可选 `"rising"` 或 `"falling"` |
 
@@ -172,15 +173,15 @@ raser timeres NJU-PiN
 
 ## 输出
 
-结果存放在被测器件 project 下的 `<project>/timeres/`（如 `work/<被测器件>/timeres/`，`examples/` 下就地运行时为 `examples/<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（两个共享场分别链接到 `points/latest/<点名>/field.dut`、`points/latest/<点名>/field.ref`，单点分析链接到 `points/latest/<点名>/analysis`）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/latest/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `work/<被测器件>/field/nodes/<节点号>/` 与 `work/HPK-Si-LGAD/field/nodes/<节点号>/`）。
+结果存放在被测器件 project 下的 `<project>/timeres/`（如 `./<被测器件>/timeres/`），存放结构见 [架构总纲](../architecture.md#结果)。各环节按输入指纹写入 `<project>/timeres/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点在 `<project>/timeres/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（两个共享场分别链接到 `points/latest/<点名>/field.dut`、`points/latest/<点名>/field.ref`，单点分析链接到 `points/latest/<点名>/analysis`）并在 `<project>/timeres/points.json` 记录参数表；各扫描点的单点统计和分布图存放在各自的 `analysis` 节点（视图 `<project>/timeres/points/latest/<点名>/analysis/`）中，跨点统计汇总与趋势图存放在 `<project>/timeres/analysis/` 下。被测器件与参考器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `./<被测器件>/field/nodes/<节点号>/` 与 `./HPK-Si-LGAD/field/nodes/<节点号>/`）。
 
 ### 数据与图像文件
 
 上游各环节节点的数据文件结构与 [`signal`](signal.md#输出) 一致，两块器件各有一份；`deposit` 节点的 `deposit.h5` 按 `detector` 区分两块器件的沉积步，每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`。[`analysis`](../stages/analysis.md) 写出：
 
-- `nodes/analysis/<节点号>/result.json`（视图 `points/latest/<点名>/analysis/result.json`）：单扫描点的总事例数、通过符合并选中的事例数、`timing` 里每个槽位的 `signal`（S 的事例数）与 `noise_only`（B 的事例数），以及 `ToA`、`CoG`、`CFD10`–`CFD90` 每个定时通道的三个时间差分布各自的核心宽度、`sigma68` 和拟合误差，单位 $\text{s}$；其中 $t_{\text{DUT}} - t_{\text{ref}}$ 分别给出“两个槽位都是 S 的事例”与“全部被记录事例（S + B）”两套，$t_{\text{DUT}} - t_{\text{truth,DUT}}$ 和 $t_{\text{ref}} - t_{\text{truth,ref}}$ 只用 S。
-- `nodes/analysis/<节点号>/events.h5`（视图 `points/latest/<点名>/analysis/events.h5`）：单扫描点每个 `selected` 符合事例两块器件各自的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD10`–`CFD90` 和 `noise_only`（`bool`），电压 $\text{V}$，时间 $\text{s}$。
-- `nodes/analysis/<节点号>/time_difference.png`、`.pdf`（视图 `points/latest/<点名>/analysis/time_difference.png`、`.pdf`）：单扫描点各定时通道三个时间差的分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；其中 $\Delta t$ 的每个子图叠画 S + B（全部被记录事例）、S、B 三条，图例写各自事例数，拟合曲线画 S 的。
+- `nodes/analysis/<节点号>/result.json`（视图 `points/latest/<点名>/analysis/result.json`）：单扫描点的总事例数、通过符合并选中的事例数、`positions.<槽位>.timing.windows` 的四格计数，顶层 `timing` 里每个槽位的 `signal`（S 的事例数）与 `noise_only`（B 的事例数）、`differences.dut-ref`、`false_hits` 和 `event_rates`，以及 `ToA`、`CoG`、`CFD10`–`CFD90` 每个定时通道的三个时间差分布各自的核心宽度、`sigma68` 和拟合误差，单位 $\text{s}$；其中 $t_{\text{DUT}} - t_{\text{ref}}$ 给出 S、B、S + B 三套（`differences.dut-ref.S`、`.B`、`.S+B`），$t_{\text{DUT}} - t_{\text{truth,DUT}}$ 和 $t_{\text{ref}} - t_{\text{truth,ref}}$ 只用 S。
+- `nodes/analysis/<节点号>/events.<槽位>.h5`（视图 `points/latest/<点名>/analysis/events.<槽位>.h5`）：单扫描点该槽位每个 `selected` 事例的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD10`–`CFD90` 和 `noise_only`（`bool`，窗是否全是噪声；B 的 `truth` 为 `NaN`），电压 $\text{V}$，时间 $\text{s}$。
+- `nodes/analysis/<节点号>/plots/<槽位>/time_difference.png`、`.pdf`：单扫描点该槽位各定时通道相对 `truth` 的时间差分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；$\Delta t$ 的分布每对槽位另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，每个子图叠画 S + B（两个槽位都选中的事例）、S、B 三条，横轴取 S 的 ±8σ（S 没有宽度时取全部值中位数 ±8 倍标准差，标准差为 0 时取 ±8 ps），图例写各自事例数和落在横轴之外的个数，高斯曲线画 S 的。
 - `nodes/analysis/<节点号>/resolution_of_fraction.png`、`.pdf`（视图 `points/latest/<点名>/analysis/resolution_of_fraction.png`、`.pdf`）：单扫描点各 `CFD*` 通道三个分布的核心宽度随恒比分数的变化，横轴 `CFD fraction`，纵轴 `Time resolution [ps]`。
-- **三块器件的输出（设计，当前未实现）。** 三块器件时，`result.json` 里每个定时通道给出三对时间差分布的核心宽度 $\sigma_{12}$、$\sigma_{13}$、$\sigma_{23}$，按式 (4) 解出的 $\sigma_1$、$\sigma_2$、$\sigma_3$，以及三块器件各自相对真实沉积时刻的分布的核心宽度；`time_difference` 画出这六个分布（三对时间差加三块各自相对真实沉积时刻）。
-- `analysis/points.json`、`analysis/trend.png`、`analysis/trend.pdf`：多扫描点下存放在 `<project>/timeres/analysis/` 的各定时通道三个分布核心宽度对比表（$\text{s}$）和随扫描变量变化的趋势图（$\text{ps}$）。
+- 三块器件时，已有的是每对槽位的时间差：`result.json` 的 `differences.<a>-<b>` 给三对的核心宽度 $\sigma_{12}$、$\sigma_{13}$、$\sigma_{23}$，每对一张 `pair_time_difference_<a>_<b>`；每块器件相对真实沉积时刻的分布在各自的 `plots/<槽位>/time_difference`。按式 (4) 解出 $\sigma_1$、$\sigma_2$、$\sigma_3$ 未实现：代码里没有这一步，`result.json` 里没有这三个值，也没有右边小于 $0$ 时的警告。
+- `analysis/points.json`：存放在 `<project>/timeres/analysis/`，每个扫描点一行，含扫的选项、效率及其误差、选中事例数、各定时通道的 `sigma68`、`sigma`、`sigma_error`（$\text{s}$）和能量分辨，总是写。`analysis/trend.png`、`analysis/trend.pdf` 只在只扫一个数值选项时写：左边是效率，右边是各 `CFD` 比例的 $\sigma$（$\text{ps}$），都随该选项变化。

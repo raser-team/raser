@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current import cal_current
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import max_drift_time_of

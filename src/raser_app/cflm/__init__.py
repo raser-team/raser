@@ -13,8 +13,10 @@ from raser.lifecycle.experiment import Slot
 from raser.lifecycle.workflow import Workflow
 from raser.stages import chain
 
-# side I at -x, side II at +x of the beam pipe; rows i along y, columns j along the beam
-PADS = tuple(f"{side}_{i}_{j}" for side in ("I", "II") for i in range(-3, 3) for j in range(2))
+from .analysis import PADS
+from .analysis import analyse
+
+OPTIONAL_ANALYSIS = ("analysis.voltage_thresholds_mV",)
 
 
 def _deposits(kwargs):
@@ -28,17 +30,23 @@ class Cflm(Experiment):
     help = "CEPC Fast Luminosity Monitor"
     application = True
     components = ("raser_app/cflm",)
-    stages = ("field", "deposit", "current", "readout", "digitizer", "trigger", "reconstruction")
+    stages = chain.SECTIONS
     # One device, the device of the command, in 24 positions: the pads.
     devices = {"Device": Slot(positions=PADS)}
 
     @classmethod
     def build(cls) -> Workflow:
         devices = cls.table()
-        full_scales = chain.digitizer_full_scale_keys(devices)
+        full_scales = chain.digitizer_slot_keys(devices)
         return Workflow(
             name=cls.name,
-            keys=(*(key for key in chain.KEYS if not key.startswith("deposit.")), "deposit.source", *full_scales),
+            keys=(
+                *(key for key in chain.KEYS if not key.startswith("deposit.")),
+                "deposit.source",
+                *full_scales,
+                "analysis.current_thresholds_uA",
+                *OPTIONAL_ANALYSIS,
+            ),
             sections=chain.SECTIONS,
             scanned=chain.SCANNED,
             slots={key: kind for key, kind in chain.SLOTS.items() if not key.startswith("deposit.")},
@@ -48,18 +56,23 @@ class Cflm(Experiment):
                 **{kind: key for kind, key in chain.COMPONENTS.items() if not key.startswith("deposit.")},
             },
             readers={kind: reader for kind, reader in chain.READERS.items() if kind != "g4setup"},
-            nullable=(*chain.NULLABLE, *full_scales),
-            optional=full_scales,
+            accessors={"afe": chain.ACCESSORS["afe"]},
+            nullable=(*chain.NULLABLE, *full_scales, "analysis.voltage_thresholds_mV"),
+            optional=(*full_scales, *OPTIONAL_ANALYSIS),
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
+            # The 24 pads of a job are one readout chain: one range and one
+            # trigger level from all of them.
             slices=chain.expand(
                 devices,
                 deposit=_deposits,
                 application=cls.application,
+                together=True,
                 deposit_keys=("deposit.source",),
                 deposit_kinds=("source",),
                 deposit_counts=(),
             ),
+            analysis=analyse,
             devices=devices,
         )
 

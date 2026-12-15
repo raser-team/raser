@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import pickle
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 
 from raser.core.device.build_device import Detector, device_json
+from raser.core.field.assets import field_pickle_path
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.interpolation import interpolate_3d
 
@@ -1463,3 +1465,250 @@ def test_devsim_field_requires_field_directory_and_drops_dead_set_and_flux_args(
                 field_directory=tmp_path,
                 **{removed: "unused"},
             )
+
+
+def test_net_doping_follows_explicit_provenance_and_refuses_missing_tcad_bias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _write_1d(target: Path, values: list[float]) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        stored = {
+            "points": [0.0, 0.005],
+            "values": values,
+            "metadata": {"dimension": 1},
+        }
+        target.write_bytes(pickle.dumps(stored))
+
+    def _populate_1d(folder: Path, voltage: float, doping_val: float | None) -> None:
+        _write_1d(
+            Path(field_pickle_path(folder, "Potential", voltage)),
+            [0.0, float(voltage)],
+        )
+        for prefix in ("Conductive", "TrappingRate_n", "TrappingRate_p"):
+            _write_1d(
+                Path(field_pickle_path(folder, prefix, voltage)),
+                [0.0, 0.0],
+            )
+        _write_1d(
+            Path(
+                field_pickle_path(
+                    folder / "weightingfield" / "top", "Potential", voltage
+                )
+            ),
+            [0.0, 1.0],
+        )
+        if doping_val is not None:
+            _write_1d(
+                Path(field_pickle_path(folder, "NetDoping", voltage)),
+                [doping_val, doping_val],
+            )
+
+    # 1. Direct TCAD multi-bias import (-100 V and -200 V) in forward and reverse listdir order
+    tcad_dir = tmp_path / "tcad_direct"
+    tcad_dir.mkdir()
+    _populate_1d(tcad_dir, -100.0, -1.0e12)
+    _populate_1d(tcad_dir, -200.0, -2.0e12)
+    tcad_record = {
+        "axes": ["z"],
+        "read": {
+            "attributes": {"det_name": "dev", "dimension": 1},
+            "keys": {
+                "bias": {"electrode": "top"},
+                "read_out_contact": [{"name": "top"}],
+            },
+            "files": {},
+        },
+        "solved": {"potential": [-100.0, -200.0], "weighting": [-100.0, -200.0]},
+        "trapping": {
+            "by_bias": {
+                "-100": {"available": True, "source": "tdr"},
+                "-200": {"available": True, "source": "tdr"},
+            }
+        },
+    }
+    (tcad_dir / "node.json").write_text(json.dumps(tcad_record), encoding="utf-8")
+    names = sorted(os.listdir(tcad_dir))
+    real_listdir = os.listdir
+    for listing in (names, list(reversed(names))):
+
+        def _ordered_listdir(
+            p: os.PathLike[str] | str, _l: list[str] = listing
+        ) -> list[str]:
+            if Path(p) == tcad_dir:
+                return list(_l)
+            return real_listdir(p)
+
+        monkeypatch.setattr(os, "listdir", _ordered_listdir)
+        loaded_200 = DevsimField(
+            "dev",
+            -200.0,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=tcad_dir,
+        )
+        loaded_100 = DevsimField(
+            "dev",
+            -100.0,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=tcad_dir,
+        )
+        assert loaded_200.get_doping(0.0, 0.0, 25.0) == pytest.approx(-2.0e12)
+        assert loaded_100.get_doping(0.0, 0.0, 25.0) == pytest.approx(-1.0e12)
+    monkeypatch.undo()
+
+    # Missing target bias (-200 V) MUST raise FileNotFoundError even when 0 V and -100 V exist
+    Path(field_pickle_path(tcad_dir, "NetDoping", -200.0)).unlink()
+    _write_1d(Path(field_pickle_path(tcad_dir, "NetDoping", 0.0)), [-9.9e12, -9.9e12])
+    with pytest.raises(FileNotFoundError, match=r"NetDoping_-200V\.pkl"):
+        DevsimField(
+            "dev",
+            -200.0,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=tcad_dir,
+        )
+
+    # 2. CLI DEVSIM solve (200 V, inputs.settings.imported is None) reads NetDoping_0V.pkl
+    devsim_dir = tmp_path / "devsim_cli"
+    devsim_dir.mkdir()
+    _populate_1d(devsim_dir, 200.0, None)
+    _write_1d(Path(field_pickle_path(devsim_dir, "NetDoping", 0.0)), [3.5e12, 3.5e12])
+    (devsim_dir / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "inputs": {
+                    "settings": {"imported": None, "umf": False},
+                    "read": {"keys": {"doping": {}, "field": {}}},
+                },
+                "solved": {"potential": [200.0], "weighting": [200.0]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded_devsim = DevsimField(
+        "dev",
+        200.0,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
+        field_directory=devsim_dir,
+    )
+    assert loaded_devsim.get_doping(0.0, 0.0, 25.0) == pytest.approx(3.5e12)
+
+    # 3. CLI TCAD import (inputs.settings.imported is sha256) reads NetDoping_<V>V.pkl and refuses 0V fallback
+    cli_tcad_dir = tmp_path / "tcad_cli"
+    cli_tcad_dir.mkdir()
+    _populate_1d(cli_tcad_dir, -200.0, -4.5e12)
+    _write_1d(
+        Path(field_pickle_path(cli_tcad_dir, "NetDoping", 0.0)), [-9.9e12, -9.9e12]
+    )
+    (cli_tcad_dir / "node.json").write_text(
+        json.dumps(
+            {
+                "axes": ["z"],
+                "inputs": {
+                    "settings": {"imported": "sha256:deadbeef", "umf": False},
+                    "read": {"keys": {"bias": {"electrode": "top"}}},
+                },
+                "solved": {"potential": [-200.0], "weighting": [-200.0]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded_cli_tcad = DevsimField(
+        "dev",
+        -200.0,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
+        field_directory=cli_tcad_dir,
+    )
+    assert loaded_cli_tcad.get_doping(0.0, 0.0, 25.0) == pytest.approx(-4.5e12)
+    Path(field_pickle_path(cli_tcad_dir, "NetDoping", -200.0)).unlink()
+    with pytest.raises(FileNotFoundError, match=r"NetDoping_-200V\.pkl"):
+        DevsimField(
+            "dev",
+            -200.0,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=cli_tcad_dir,
+        )
+
+    # 4. Legacy node without explicit provenance: exact bias first, then 0 V, never another non-zero bias
+    legacy_dir = tmp_path / "legacy_node"
+    legacy_dir.mkdir()
+    _populate_1d(legacy_dir, -200.0, -6.0e12)
+    _write_1d(
+        Path(field_pickle_path(legacy_dir, "NetDoping", -100.0)), [-1.1e12, -1.1e12]
+    )
+    _write_1d(Path(field_pickle_path(legacy_dir, "NetDoping", 0.0)), [-0.5e12, -0.5e12])
+    (legacy_dir / "node.json").write_text(json.dumps({"axes": ["z"]}), encoding="utf-8")
+    loaded_legacy_exact = DevsimField(
+        "dev",
+        -200.0,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
+        field_directory=legacy_dir,
+    )
+    assert loaded_legacy_exact.get_doping(0.0, 0.0, 25.0) == pytest.approx(-6.0e12)
+    Path(field_pickle_path(legacy_dir, "NetDoping", -200.0)).unlink()
+    loaded_legacy_zero = DevsimField(
+        "dev",
+        -200.0,
+        [{"name": "top"}],
+        bounds={"z": (0.0, 50.0)},
+        field_directory=legacy_dir,
+    )
+    assert loaded_legacy_zero.get_doping(0.0, 0.0, 25.0) == pytest.approx(-0.5e12)
+    Path(field_pickle_path(legacy_dir, "NetDoping", 0.0)).unlink()
+    with pytest.raises(FileNotFoundError, match=r"NetDoping_-200V\.pkl"):
+        DevsimField(
+            "dev",
+            -200.0,
+            [{"name": "top"}],
+            bounds={"z": (0.0, 50.0)},
+            field_directory=legacy_dir,
+        )
+
+    # 5. Conflicting or malformed provenance MUST raise ValueError rather than silently falling back
+    conflict_dir = tmp_path / "conflict_node"
+    conflict_dir.mkdir()
+    _populate_1d(conflict_dir, -200.0, -2.0e12)
+    _write_1d(
+        Path(field_pickle_path(conflict_dir, "NetDoping", 0.0)), [-9.9e12, -9.9e12]
+    )
+    bad_records: tuple[dict[str, object], ...] = (
+        {
+            "axes": ["z"],
+            "inputs": {"settings": {"imported": None, "umf": False}},
+            "read": {"keys": {"bias": {"electrode": "top"}}},
+            "solved": {"potential": [-200.0], "weighting": [-200.0]},
+        },
+        {
+            "axes": ["z"],
+            "inputs": {"settings": {"imported": "sha256:deadbeef", "umf": False}},
+            "read": {"keys": {"field": {}, "doping": {}}},
+            "solved": {"potential": [-200.0], "weighting": [-200.0]},
+        },
+        {"axes": ["z"], "inputs": {"settings": {"imported": ""}}},
+        {"axes": ["z"], "inputs": {"settings": {"imported": False}}},
+        {"axes": ["z"], "read": [], "solved": {"potential": [-200.0]}},
+        {"axes": ["z"], "read": {"keys": {}}, "solved": None},
+        {"axes": ["z"], "read": {"keys": []}, "solved": {"potential": [-200.0]}},
+        {"axes": ["z"], "read": {"keys": []}},
+    )
+    for remove_target in (False, True):
+        if remove_target:
+            Path(field_pickle_path(conflict_dir, "NetDoping", -200.0)).unlink()
+        for bad_record in bad_records:
+            (conflict_dir / "node.json").write_text(
+                json.dumps(bad_record), encoding="utf-8"
+            )
+            with pytest.raises(ValueError, match=r"node\.json"):
+                DevsimField(
+                    "dev",
+                    -200.0,
+                    [{"name": "top"}],
+                    bounds={"z": (0.0, 50.0)},
+                    field_directory=conflict_dir,
+                )

@@ -37,17 +37,25 @@ from raser_bench.tct import WORKFLOW as TCT
 from raser_bench.timeres import WORKFLOW as TIMERES
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1", "b2"])}
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
 @pytest.fixture
 def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Two devices, A and B, in two positions each; the slices only note that they ran."""
+    return _two(tmp_path, monkeypatch)
+
+
+def _two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **expand: Any
+) -> dict[str, Any]:
+    """The experiment of the fixture `two`, its chain expanded with `expand`;
+    "seen" holds the options each slice ran with."""
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "devA"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow,
         "_own_process",
@@ -56,12 +64,22 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         ),
     )
     ran: list[str] = []
+    seen: dict[str, dict] = {}
     node = tmp_path / "fields" / "field" / "nodes" / "aaaaaaaaaaaa"
     node.mkdir(parents=True)
     ready = Shared(ready=lambda options, files: node, start=lambda kwargs, options, files: None)
+
+    def record(options: dict, name: str) -> None:
+        ran.append(name)
+        seen[name] = dict(options)
+
     pieces = tuple(
-        replace(piece, run=lambda options, name=piece.name: ran.append(name), shared=ready if piece.shared else None)
-        for piece in chain.expand(DEVICES)
+        replace(
+            piece,
+            run=lambda options, name=piece.name: record(options, name),
+            shared=ready if piece.shared else None,
+        )
+        for piece in chain.expand(DEVICES, **expand)
     )
     toy = Workflow(
         name="toy",
@@ -75,7 +93,7 @@ def two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     root = tmp_path / "devA" / "toy"
     root.mkdir(parents=True)
     (root / "config.json").write_text(json.dumps(config))
-    return {"workflow": toy, "ran": ran, "root": root, "config": config}
+    return {"workflow": toy, "ran": ran, "seen": seen, "root": root, "config": config}
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -88,11 +106,50 @@ def test_the_slices_of_two_devices_in_two_positions_each() -> None:
     names = [piece.name for piece in chain.expand(DEVICES)]
     assert names == [
         "deposit",
-        "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2",
-        "field.B", "current.b1", "readout.b1", "digitizer.b1", "trigger.b1", "reconstruction.b1", "current.b2", "readout.b2", "digitizer.b2", "trigger.b2", "reconstruction.b2",
+        "field.A", "current.a1", "readout.a1", "current.a2", "readout.a2",
+        "field.B", "current.b1", "readout.b1", "current.b2", "readout.b2",
+        "digitizer.a1", "trigger.a1", "reconstruction.a1", "digitizer.a2", "trigger.a2", "reconstruction.a2",
+        "digitizer.b1", "trigger.b1", "reconstruction.b1", "digitizer.b2", "trigger.b2", "reconstruction.b2",
     ]
     needs = {piece.name: piece.needs for piece in chain.expand(DEVICES)}
     assert needs["current.b2"] == ("deposit", "field.B") and needs["readout.b2"] == ("current.b2", "field.B")
+    # the events a position missed are noise in the windows of the others
+    assert needs["digitizer.a1"] == ("readout.a1", "readout.a2", "readout.b1", "readout.b2")
+
+
+# Deliberate changes: the slices of together left in the order of the
+# positions; a digitizer needing its own readout only, a trigger its own
+# digitizer only; the seeds of the slices not handed to the slices.
+def test_the_positions_of_a_device_run_together_stage_by_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pieces = chain.expand(DEVICES, together=True)
+    names = [piece.name for piece in pieces]
+    stages = [name.split(".")[0] for name in names]
+    order = (
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+        "trigger",
+        "reconstruction",
+    )
+    assert stages == sorted(stages, key=order.index)
+    needs = {piece.name: piece.needs for piece in pieces}
+    assert needs["digitizer.b1"] == ("readout.a1", "readout.a2", "readout.b1", "readout.b2")
+    assert needs["trigger.a2"] == ("digitizer.a1", "digitizer.a2")
+    assert needs["reconstruction.a2"] == ("trigger.a2", "digitizer.a2")
+
+    toy = _two(tmp_path, monkeypatch, together=True)
+    execute(toy["workflow"], _kwargs())
+    seen = toy["seen"]
+    # what digitizer.a1 reads of the seeds of the others is the seed each ran with
+    assert (
+        seen["digitizer.a1"]["_slice_seeds"]["digitizer.a2"]
+        == seen["digitizer.a2"]["seed"]
+    )
+    assert seen["digitizer.a2"]["seed"] != seen["digitizer.a1"]["seed"]
 
 
 def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two: dict[str, Any]) -> None:
@@ -105,7 +162,9 @@ def test_another_bias_of_one_device_runs_its_field_and_positions_alone_again(two
     execute(two["workflow"], _kwargs())
 
     assert two["ran"] == [
-        "field.A", "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1", "current.a2", "readout.a2", "digitizer.a2", "trigger.a2", "reconstruction.a2"
+        "field.A", "current.a1", "readout.a1", "current.a2", "readout.a2",
+        "digitizer.a1", "trigger.a1", "reconstruction.a1", "digitizer.a2", "trigger.a2", "reconstruction.a2",
+        "digitizer.b1", "trigger.b1", "reconstruction.b1", "digitizer.b2", "trigger.b2", "reconstruction.b2",
     ]
     record = json.loads((two["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())
     assert record["files"]["A"]["device"]["bias"]["voltage"] == 200.0
@@ -398,7 +457,7 @@ def straight_track(
     deposits are written by this test."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     dut = _pixel_device("Pixel", 10, 8, 20.0, 30.0)
     ref = _pixel_device("refpix", 10, 20, 40.0, 10.0)
     for name, held in (("Pixel", dut), ("refpix", ref)):
@@ -493,7 +552,7 @@ def test_hits_from_the_deposits_of_a_slot_at_two_positions(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     (tmp_path / "Pixel").mkdir()
     (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel", 10, 8, 20.0, 30.0)))
 
@@ -707,7 +766,7 @@ def deposit_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_config) -
     run is made with the hits from the deposits, seed 1."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     for name, held in (
         ("Pixel", _pixel_device("Pixel", 10, 8, 20.0, 30.0)),
         ("refpix", _pixel_device("refpix", 10, 20, 40.0, 10.0)),
@@ -1029,19 +1088,14 @@ def test_the_field_of_each_slot_is_in_the_project_its_table_names(
 ) -> None:
     import os
 
-    from raser.supports import paths
 
-    work, examples = tmp_path / "work", tmp_path / "examples"
+    work = tmp_path / "work"
     (work / "b-PiN" / "timeres").mkdir(parents=True)
     (work / "b-PiN" / "timeres" / "config.json").write_text(json.dumps({"device": "HPK-Si-PiN"}))
-    (examples / "HPK-Si-PiN").mkdir(parents=True)
-    (examples / "refdev").mkdir()
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
-    # The component a project copied from an example has: no device.json of its own.
+    # The component a project copied from a template has: no device.json of its own.
     monkeypatch.setattr(
         workflow,
         "device_json",
@@ -1060,14 +1114,9 @@ def test_the_field_of_each_slot_is_in_the_project_its_table_names(
 
     reference = chain._of(kwargs, "ref", "refdev")
     assert reference["det_name"] == "refdev"
-    assert Path(reference["_field_project"]) == work / "refdev"  # not examples/refdev
+    assert Path(reference["_field_project"]) == work / "refdev"
 
-    # The experiment run in its example keeps the example's reference device.
-    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "HPK-Si-PiN"))
-    assert Path(chain._of(kwargs, "ref", "refdev")["_field_project"]) == examples / "refdev"
-
-    # Each field is solved in that project, and nothing is written among the examples.
-    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "b-PiN"))
+    # Each field is solved in that project.
     started: list[Path] = []
 
     def start(given, options, given_files):
@@ -1075,36 +1124,9 @@ def test_the_field_of_each_slot_is_in_the_project_its_table_names(
 
     monkeypatch.setattr(chain.field, "start", start)
     pieces = {piece.name: piece for piece in chain.expand(table)}
-    before = sorted(path for path in examples.rglob("*"))
     pieces["field.dut"].shared.start(kwargs, {}, files)
     pieces["field.ref"].shared.start(kwargs, {}, files)
     assert started == [work / "b-PiN", work / "refdev"]
-    assert sorted(path for path in examples.rglob("*")) == before
-
-
-# Deliberate mistake that turns this red: the application branch of _field_project removed.
-def test_the_field_of_an_application_is_solved_in_work_when_its_device_is_an_example(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from raser.supports import paths
-
-    work, examples = tmp_path / "work", tmp_path / "examples"
-    (examples / "NJU-PiN").mkdir(parents=True)
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
-
-    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
-    assert Path(chain._field_project("NJU-PiN", None, application=True)) == work / "NJU-PiN"
-
-    # Run in its example, the application keeps the device of the example.
-    monkeypatch.setenv("RASER_PROJECT_PATH", str(examples / "bmos"))
-    assert Path(chain._field_project("NJU-PiN", None, application=True)) == examples / "NJU-PiN"
-
-    # A test's tested slot is unchanged: the project of the device it names.
-    monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
-    assert Path(chain._field_project("NJU-PiN", None)) == examples / "NJU-PiN"
 
 
 # Deliberate mistake that turns this red: expand gives field.SHARED to an application too.
@@ -1114,12 +1136,10 @@ def test_the_field_of_an_application_with_one_device_is_looked_for_in_the_projec
     from raser.supports import paths
     from raser.stages import field
 
-    work, examples = tmp_path / "work", tmp_path / "examples"
-    (examples / "NJU-PiN").mkdir(parents=True)
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "bmos"))
 
     seen: list[Path] = []
@@ -1151,7 +1171,7 @@ def waiting_on_field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 100.0}})
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow,
         "_own_process",
@@ -1194,15 +1214,29 @@ def test_a_point_waiting_for_its_field_on_the_cluster_is_no_failure(
     waiting_on_field: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     started: list[Any] = []
+    field_starts: list[dict[str, Any]] = []
     monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **options: started.append(args))
     monkeypatch.setattr(workflow, "_own_process", lambda *args: started.append(args))
 
-    execute(waiting_on_field["use"](lambda kwargs, options, files: None), _kwargs(batch=True))
+    argv = ["-b", "toy", "--seed", "1"]
+    execute(
+        waiting_on_field["use"](lambda kwargs, options, files: field_starts.append(kwargs)),
+        _kwargs(batch=True, _argv=argv),
+    )
 
     printed = capsys.readouterr().out
     assert "they start again by themselves" in printed
     record = json.loads((waiting_on_field["root"] / "runs" / "default" / "seed_1" / "run.json").read_text())
-    assert "command" in record
+    # Independent point has no dependent points in this run, so its own record
+    # omits `command`; the shared fields carry `_waiting` to restart it when done.
+    assert "command" not in record
+    assert record["jobs"] == 1 and record.get("generation")
+    assert len(field_starts) == 2
+    for call in field_starts:
+        waiting = call["_waiting"]
+        assert waiting["command"] == argv
+        assert waiting["seed_folder"] == "seed_1"
+        assert waiting["generation"] == record["generation"]
     assert started == []
 
     with pytest.raises(SystemExit) as stopped:
@@ -1307,7 +1341,7 @@ def test_an_experiment_gives_its_deposit_and_current_slices_their_keys() -> None
     assert rest == own_rest
     # the stage's own slices are those of the chain as it always was
     assert (own_deposit.keys, own_deposit.kinds) == (chain.DEPOSIT_KEYS, ("deposit.g4setup",))
-    assert (own_current.keys, own_current.counts) == (("current.plots",), ("current.plots",))
+    assert (own_current.keys, own_current.counts) == (("current.plots", "current.record_steps"), ("current.plots",))
 
     # a current of each position runs the experiment's, told its position
     places = chain.expand({None: (None, ["left", "right"])}, currents=laser_currents)
@@ -1342,7 +1376,7 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
     home = (tmp_path / "proj").resolve()
     folder = home / "telescope"
     folder.mkdir(parents=True)
-    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg = json.loads((repo / "src/raser/templates/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
     cfg["reconstruction"].update(
         {"dut1.hits": "charge", "charge_threshold_fC": 0.5, "seed_charge_threshold_fC": 2.0}
     )
@@ -1350,7 +1384,6 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
 
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
     monkeypatch.chdir(folder)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
 
@@ -1381,12 +1414,10 @@ def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_devi
     from raser.stages import field
     from raser.supports import paths
 
-    work, examples = tmp_path / "work", tmp_path / "examples"
-    (examples / "NJU-PiN").mkdir(parents=True)
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(work / "custom_app"))
 
     seen: list[Path] = []
@@ -1424,15 +1455,14 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
     (app / "config.json").write_text(json.dumps(config))
 
     monkeypatch.chdir(app)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
-    monkeypatch.setenv("RASER_CALL_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_CALL_PATH", str(work))
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     pieces = tuple(
         piece if piece.shared else replace(piece, run=lambda options: None)
         for piece in chain.expand(TIMERES.devices, application=True)
     )
-    flow = replace(TIMERES, application=True, slices=pieces, analysis=None)
+    flow = replace(TIMERES, application=True, slices=pieces, analysis=None, reslice=None)
 
     def read_of(options):
         device = options["_files"]["device"]
@@ -1491,3 +1521,135 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
         for slot, device, bias in (("dut", "HPK-Si-PiN", 155), ("ref", "HPK-Si-LGAD", 210)):
             view = work / device / "field" / "points" / f"voltage_{bias}"
             assert view.resolve(strict=True) == (latest / f"field.{slot}").resolve(strict=True)
+
+
+# Deliberate changes: reslice keeps per-position trigger.<pos> slices,
+# open_blocks fails on per-slot trigger.device.level_V, or reconstruction.ref
+# depends on reconstruction.dut.amplitude_threshold.
+def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = json.loads((EXAMPLES / "HPK-Si-PiN" / "timeres-ref" / "config.json").read_text())
+    cfg["trigger"]["device"].update(level_V={"ref": -0.002, "dut": -0.005}, coincidence_window_ns=5.0)
+    cfg["reconstruction"]["dut.amplitude_threshold"] = 12.5
+    exp = tmp_path / "timeres"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps(cfg))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
+    opts = workflow.read_config(TIMERES, exp)["set"]
+    flow = workflow.of_run(TIMERES, opts)
+    names = [piece.name for piece in flow.slices]
+    assert "trigger" in names and "trigger.ref" not in names and "trigger.dut" not in names
+    versions = {piece.name: piece.version for piece in flow.slices}
+    assert versions["current.ref"] == versions["current.dut"] == 3
+    assert versions["readout.ref"] == versions["readout.dut"] == 4
+    assert versions["digitizer.ref"] == versions["digitizer.dut"] == 5
+    assert versions["trigger"] == 1
+    needs = {piece.name: piece.needs for piece in flow.slices}
+    # Either slot may need the other one's readout window for every event.
+    assert needs["digitizer.ref"] == needs["digitizer.dut"] == ("readout.ref", "readout.dut")
+    assert needs["trigger"] == ("digitizer.ref", "digitizer.dut")
+    assert needs["reconstruction.ref"] == ("trigger", "digitizer.ref")
+    assert needs["reconstruction.dut"] == ("trigger", "digitizer.dut")
+    with project_root_context(tmp_path, ("raser_bench/timeres", "raser_bench/signal")):
+        _, files = workflow._point(flow, {"det_name": "HPK-Si-PiN"}, dict(opts))
+    assert files["trigger"]["level_V"] == {"ref": -0.002, "dut": -0.005}
+    assert files["trigger"]["require"] == "ref"
+    ref_i = names.index("reconstruction.ref")
+    dut_i = names.index("reconstruction.dut")
+    from raser.lifecycle import slices as slice_ops
+
+    assert not slice_ops.reads(flow.slices, "reconstruction.dut.amplitude_threshold", ref_i)
+    assert slice_ops.reads(flow.slices, "reconstruction.dut.amplitude_threshold", dut_i)
+
+
+def test_digitizer_v5_invalidates_v4_node_and_preserves_upstream_reuse(
+    tmp_path: Path,
+) -> None:
+    from raser.lifecycle import nodes
+    from raser_bench.signal import WORKFLOW as SIGNAL
+
+    record = {
+        "seed": 1,
+        "slices": {
+            piece.name: {
+                "options": {
+                    "digitizer.full_scale_V": None,
+                    "digitizer.offset_V": None,
+                }
+                if piece.name == "digitizer"
+                else {},
+                "files": {},
+                "shared": {"field": "field_node_a"} if piece.name == "current" else {},
+                "axes": {},
+                "version": 4 if piece.name == "digitizer" else piece.version,
+            }
+            for piece in SIGNAL.slices
+            if not piece.shared
+        },
+    }
+    jn_v4 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
+    for stage in ("deposit", "current", "readout", "digitizer"):
+        inputs, node_id = jn_v4[stage]
+        folder = nodes.node_dir(tmp_path, stage, node_id)
+        part = nodes.start(folder, stage, inputs, {"code": "v4-hist", "job": {"index": 0}})
+        nodes.finish(part)
+
+    jn_v5 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
+    for stage in ("deposit", "current", "readout"):
+        assert jn_v5[stage][1] == jn_v4[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v5[stage][1]), jn_v5[stage][0]) is not None
+
+    dig_v4_inputs, dig_v4_id = jn_v4["digitizer"]
+    dig_v5_inputs, dig_v5_id = jn_v5["digitizer"]
+    assert dig_v5_inputs["version"] == 5
+    assert dig_v5_id != dig_v4_id
+    assert nodes.found(nodes.node_dir(tmp_path, "digitizer", dig_v5_id), dig_v5_inputs) is None
+    assert workflow.measured_thing(SIGNAL, dig_v5_inputs) != workflow.measured_thing(
+        SIGNAL, dig_v4_inputs
+    )
+
+
+def test_readout_v4_invalidates_v3_node_preserves_upstream_and_cascades_downstream(
+    tmp_path: Path,
+) -> None:
+    from raser.lifecycle import nodes
+    from raser_bench.signal import WORKFLOW as SIGNAL
+
+    record = {
+        "seed": 1,
+        "slices": {
+            piece.name: {
+                "options": {},
+                "files": {},
+                "shared": {"field": "field_node_a"} if piece.name in ("current", "readout") else {},
+                "axes": {},
+                "version": 3 if piece.name == "readout" else piece.version,
+            }
+            for piece in SIGNAL.slices
+            if not piece.shared
+        },
+    }
+    jn_v3 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
+    for stage in ("deposit", "current", "readout", "digitizer", "trigger", "reconstruction"):
+        inputs, node_id = jn_v3[stage]
+        folder = nodes.node_dir(tmp_path, stage, node_id)
+        part = nodes.start(folder, stage, inputs, {"code": "v3-hist", "job": {"index": 0}})
+        nodes.finish(part)
+
+    jn_v4 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
+    for stage in ("deposit", "current"):
+        assert jn_v4[stage][1] == jn_v3[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v4[stage][1]), jn_v4[stage][0]) is not None
+
+    rdo_v3_in, rdo_v3_id = jn_v3["readout"]
+    rdo_v4_in, rdo_v4_id = jn_v4["readout"]
+    assert rdo_v4_in["version"] == 4
+    assert rdo_v4_id != rdo_v3_id
+    assert nodes.found(nodes.node_dir(tmp_path, "readout", rdo_v4_id), rdo_v4_in) is None
+    assert workflow.measured_thing(SIGNAL, rdo_v4_in) != workflow.measured_thing(SIGNAL, rdo_v3_in)
+
+    for stage in ("digitizer", "trigger", "reconstruction"):
+        assert jn_v4[stage][1] != jn_v3[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v4[stage][1]), jn_v4[stage][0]) is None

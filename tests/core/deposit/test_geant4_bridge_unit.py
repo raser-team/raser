@@ -171,3 +171,78 @@ def test_direct_edep_device_resolves_nist_material_and_refuses_unknown_or_non_di
     ordinary_dev = SimpleNamespace(l_x=1, l_y=1, l_z=1, direct_edep=False)
     with pytest.raises(ValueError, match="requires direct_edep"):
         gdml._build_raser_detector_and_objects(ordinary_dev, {}, "G4_POLYSTYRENE")
+
+
+def _stepping_module(monkeypatch):
+    fake = SimpleNamespace(
+        g4b=SimpleNamespace(include=lambda _: None, G4UserSteppingAction=object, s=1.0)
+    )
+    package = "raser.core.deposit.geant4"
+    monkeypatch.setitem(sys.modules, f"{package}.g4ppyy_runtime", fake)
+    spec = importlib.util.find_spec(f"{package}.stepping_action")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _step(volume, edep, z, time, track):
+    def point(at):
+        return SimpleNamespace(getX=lambda: 0.0, getY=lambda: 0.0, getZ=lambda: at)
+
+    pre = SimpleNamespace(
+        GetPosition=lambda: point(z),
+        GetGlobalTime=lambda: time,
+        GetTouchable=lambda: SimpleNamespace(
+            GetVolume=lambda: SimpleNamespace(
+                GetLogicalVolume=lambda: SimpleNamespace(GetName=lambda: volume)
+            )
+        ),
+    )
+    return SimpleNamespace(
+        GetTotalEnergyDeposit=lambda: edep,
+        GetPreStepPoint=lambda: pre,
+        GetPostStepPoint=lambda: SimpleNamespace(GetPosition=lambda: point(z + 0.001)),
+        GetTrack=lambda: SimpleNamespace(
+            GetTrackID=lambda: track,
+            GetParentID=lambda: 0,
+            GetDefinition=lambda: SimpleNamespace(GetPDGEncoding=lambda: 11),
+        ),
+    )
+
+
+def test_a_device_keeps_no_step_of_zero_energy_and_its_observers_see_them_all(
+    monkeypatch,
+) -> None:
+    module = _stepping_module(monkeypatch)
+    recorded = []
+    event_action = SimpleNamespace(
+        slots={"dut"},
+        event_number=4,
+        RecordDevice=lambda slot, edep, *rest: recorded.append(
+            (edep, rest[2], rest[3])
+        ),
+    )
+    seen = []
+    observer = SimpleNamespace(
+        watched={"dut"}, step=lambda event, owner, edep, *rest: seen.append(edep)
+    )
+    action = module.GeneralSteppingAction(event_action, [observer], {"dut": "dut"})
+
+    steps = [
+        (0.0, 3.0, 1),
+        (0.2, 5.0, 2),
+        (0.0, 1.0, 3),
+        (float("nan"), 6.0, 2),
+        (0.1, 7.0, 2),
+    ]
+    for edep, time, track in steps:
+        action.UserSteppingAction(_step("dut", edep, 0.01, time, track))
+
+    # in the order taken, the zero steps left out; the NaN is kept, for the
+    # deposits to refuse its event
+    assert recorded[0] == (0.2, 5.0, 2)
+    assert [track for _, _, track in recorded] == [2, 2, 2]
+    assert recorded[1][0] != recorded[1][0] and recorded[2][:2] == (0.1, 7.0)
+    assert min(time for edep, time, _ in recorded if edep > 0) == 5.0
+    assert len(seen) == len(steps) and seen[0] == 0.0

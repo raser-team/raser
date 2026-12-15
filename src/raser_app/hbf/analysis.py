@@ -12,18 +12,18 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from raser.core.analysis.collection import efficiency_spread
+from raser.core.analysis.collection import energy_resolution
+from raser.core.analysis.collection import event_collection
 from raser.core.analysis.resolution import TooFewValues
+from raser.core.analysis.signals import energy_spread
+from raser.core.analysis.signals import event_energies
 from raser.core.deposit.deposits import read_deposits
 from raser.lifecycle.nodes import node_dir
 from raser.stages.analysis import collect
-from raser.stages.analysis.collection import efficiency_spread
-from raser.stages.analysis.collection import energy_resolution
-from raser.stages.analysis.collection import event_charges
-from raser.stages.analysis.collection import event_efficiencies
-from raser.stages.analysis.files import slice_file
-from raser.stages.analysis.signals import energy_spread
-from raser.stages.analysis.signals import event_energies
-from raser.stages.analysis.timing import point_tables
+from raser.stages.analysis import job_currents
+from raser.stages.analysis import point_tables
+from raser.stages.analysis import slice_file
 from raser.supports import figures
 
 from .tof import tof_energy
@@ -301,7 +301,8 @@ def write_hbf_point(jobs, folder, time_bin):
     missing = []
     result = {}
     no_drift: list[int] = []
-    efficiencies = event_efficiencies(tables, no_drift=no_drift)
+    # every job's currents, also of one whose trigger recorded no event
+    efficiencies, charges = event_collection(job_currents(jobs, tables)[0], no_drift=no_drift)
     try:
         result["collection"] = efficiency_spread(efficiencies)
     except TooFewValues as too_few:
@@ -310,10 +311,11 @@ def write_hbf_point(jobs, folder, time_bin):
     if no_drift:
         result["collection"]["left_out"] = len(no_drift)
     result["energy_resolution"] = {
-        "charge": energy_resolution(event_charges(tables)),
+        "charge": energy_resolution(charges),
         "amplitude": energy_resolution(hits["amplitude"]),
     }
-    result["deposited_energy"] = energy_spread(event_energies(jobs))
+    deposit_paths = [slice_file(experiment, nodes, "deposit") for experiment, nodes in jobs]
+    result["deposited_energy"] = energy_spread(event_energies(deposit_paths))
     result["timing"] = {"events": sum(len(table) for *_, table in tables), "selected": len(hits["amplitude"])}
     pads = {}
     for index, name in enumerate(names):

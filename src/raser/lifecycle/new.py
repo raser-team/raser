@@ -1,56 +1,40 @@
-"""`raser new --from <example> <path>`: a new project, a copy of an example."""
+"""`raser new --from <template> <path>`: a new project, a copy of a built-in template."""
 
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
-from raser.supports.paths import examples_root
-
-# The files of a project that say what it runs; what a run writes stays behind.
-SETTINGS = ("config.json", "device.json")
+from raser.supports.paths import copy_template
+from raser.supports.paths import template_names
 
 
-def settings_files(project: Path) -> list[Path]:
-    """The config.json and device.json files of `project`, relative to it;
-    the links of its points are not followed, the folders of its runs and
-    nodes hold none of them."""
-    found: list[Path] = []
-    for folder, _, names in os.walk(project):
-        found.extend(Path(folder, name).relative_to(project) for name in names if name in SETTINGS)
-    return sorted(found)
-
-
-def new(example: str, path: str | os.PathLike) -> Path:
-    """Copy the settings files of examples/<example> to the new project `path`."""
-    examples = examples_root()
-    if examples is None:
-        raise SystemExit("raser new --from: raser is installed as a package, which carries no examples/")
-    source = examples / example
-    if not source.is_dir():
-        known = sorted(folder.name for folder in examples.iterdir() if folder.is_dir())
-        raise SystemExit(f"raser new --from {example}: no {source}; the examples are {', '.join(known)}")
+def new(template: str, path: str | os.PathLike) -> Path:
+    """Copy every file of the built-in template `template` to the new project `path`."""
+    known = template_names()
+    if template not in known:
+        raise SystemExit(f"raser new --from {template}: no such built-in template; the templates are {', '.join(known)}")
     target = Path(path).expanduser()
-    if target.exists():
+    try:
+        copied = copy_template(template, target)
+    except FileExistsError:
+        copied = None
+    if copied is None:
         raise SystemExit(f"raser new: {target} is there already; give the path of a new project")
-    files = settings_files(source)
-    if not files:
-        raise SystemExit(f"raser new --from {example}: {source} holds no config.json")
-    for relative in files:
-        (target / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / relative, target / relative)
-    print(f"{target}: a new project, from {source}: {', '.join(str(relative) for relative in files)}")
+    print(
+        f"{target}: a new project, from the built-in template {template}: "
+        f"{', '.join(str(relative) for relative in copied)}"
+    )
     return target
 
 
 def run(kwargs) -> int:
-    new(kwargs["example"], kwargs["path"])
+    new(kwargs["template"], kwargs["path"])
     return 0
 
 
 def register(subparsers):
-    parser = subparsers.add_parser("new", help="a new project, a copy of an example project")
-    parser.add_argument("--from", dest="example", required=True, help="the example, a folder of examples/")
+    parser = subparsers.add_parser("new", help="a new project, a copy of a built-in template")
+    parser.add_argument("--from", dest="template", required=True, help="the built-in template")
     parser.add_argument("path", help="the folder of the new project")
     parser.set_defaults(_run=run)

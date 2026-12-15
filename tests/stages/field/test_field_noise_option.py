@@ -21,7 +21,8 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     here = tmp_path / "here"
     here.mkdir()
     monkeypatch.chdir(here)
-    monkeypatch.setenv("RASER_WORK_PATH", str(root))
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")

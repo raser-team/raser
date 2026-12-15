@@ -6,10 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from raser.core.device.geometry import OutsideSection, layout_rows
 from raser.core.model.constants import BOLTZMANN_EV_PER_K
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.material import Material
-from raser.core.seeding import stream
+from raser.supports.seeding import stream
 
 from .trapping import Trapping, survivors, survivors_and_ends, survivors_at
 
@@ -35,6 +36,9 @@ class Drifted:
     end_remaining: list | None = None
     # Sampled counts for planar gain crossings exactly at a step end.
     planar_end_counts: dict[int, float] | None = None
+    # Signed counts at the end of every step of each cluster, kept only for
+    # the step record; None when it is not asked for or loss is inactive.
+    step_ends: list | None = None
 
 
 @dataclass
@@ -47,6 +51,10 @@ class Cluster:
     start: float  # when it set off [s]
     path: list  # the points (x, y, z [um], t [s]) it has passed, the start first
     reason: str | None = None  # why it stopped; None while it drifts
+
+    # Lateral limits of the original row, including the last in-row point
+    # at an open boundary. A diffusing carrier cannot jump to another row.
+    lateral_limits: tuple[tuple[int, float, float], ...] = ()
 
     @classmethod
     def starting(cls, x, y, z, t, carriers):
@@ -113,15 +121,18 @@ def max_drift_time_of(my_d, my_f, mobility):
     else:
         owner = mobility if function is None else owner
         mobility_key = (id(owner), function)
-    key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, my_d.l_z)
+    depth = getattr(my_f, "active_depth_um", None) or my_d.l_z
+    key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, depth)
     estimates = getattr(my_f, "_estimated_max_drift_times", None)
     if estimates is not None and key in estimates:
         return estimates[key][1]
-    count = math.ceil(my_d.l_z / depth_step)
-    dz = my_d.l_z / count
+    count = math.ceil(depth / depth_step)
+    dz = depth / count
     axes = getattr(my_f, "axes", ("z",))
     xs = (my_d.l_x / 2,) if len(axes) == 1 else (my_d.l_x / 4, my_d.l_x / 2, 3 * my_d.l_x / 4)
     ys = (my_d.l_y / 2,) if len(axes) < 3 else (my_d.l_y / 4, my_d.l_y / 2, 3 * my_d.l_y / 4)
+    if rows := layout_rows(my_d):
+        ys = (sum(rows[0].central_y_um) / 2,)
     times = {"electrons": 0.0, "holes": 0.0}
     for x in xs:
         for y in ys:
@@ -175,7 +186,8 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
         raise ValueError(f"delta_t must be a positive finite number in s, not {delta_t!r}")
     if isinstance(max_drift_time, bool) or not isinstance(max_drift_time, (int, float)) or not math.isfinite(max_drift_time):
         raise ValueError(f"max_drift_time must be a finite number in s, not {max_drift_time!r}")
-    size = (my_d.l_x, my_d.l_y, my_d.l_z)
+    active_depth = getattr(my_f, "active_depth_um", None)
+    size = (my_d.l_x, my_d.l_y, float(active_depth) if active_depth is not None else my_d.l_z)
     sign = 1 if cluster.carriers > 0 else -1
     position = cluster.position
     t_stop = cluster.start + max_drift_time
@@ -183,6 +195,21 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     if remaining_time <= 0:
         cluster.reason = "time_out"
         return
+    if cluster.t == cluster.start and layout_rows(my_d):
+        try:
+            name = my_f.section_at(*position)
+        except OutsideSection:
+            cluster.reason = "no_field"
+            return
+        placement = dict(my_f.sections)[name].placement
+        limits = []
+        for axis, low, high in placement.valid_um:
+            if axis == "z":
+                continue  # the depth limit is already in size
+            if axis in placement.open_axes:
+                low, high = math.nextafter(low, high), math.nextafter(high, low)
+            limits.append(("xy".index(axis), low, high))
+        cluster.lateral_limits = tuple(limits)
     if my_f.get_conductive(*position):
         cluster.reason = "collected"
         return
@@ -222,6 +249,17 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
         fraction = (face - here) / move
         crossings.append((axis, fraction, face))
         inside = min(inside, fraction)
+    reason = "left_device"
+    for axis, low, high in cluster.lateral_limits:
+        here, move = position[axis], step[axis]
+        if low <= here + move <= high or not move:
+            continue
+        face = low if move < 0 else high
+        fraction = (face - here) / move
+        if fraction < inside:
+            crossings.append((axis, fraction, face))
+            inside = fraction
+            reason = "no_field"
     next_time = t_stop if inside == 1 and dt_eff == remaining_time else cluster.t + dt_eff * inside
     next_time = min(next_time, t_stop)
     if next_time > cluster.t:
@@ -239,7 +277,7 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     elif inside == 1:
         cluster.reason = "time_out"
     if inside < 1:
-        cluster.reason = "left_device"
+        cluster.reason = reason
     elif cluster.t == t_stop:
         cluster.reason = "time_out"
 

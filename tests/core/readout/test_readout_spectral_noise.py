@@ -22,6 +22,16 @@ def _events(frequencies_hz, density, count):
     )
 
 
+def test_seeded_noise_keeps_only_the_requested_samples():
+    args = ([0.0, 0.5 / DT_S], [1e-5, 1e-5], BINS, DT_S)
+    trace = noise_from_spectrum(*args, np.random.default_rng(7))
+    repeat = noise_from_spectrum(*args, np.random.default_rng(7))
+
+    assert trace.base is None
+    assert trace.size == BINS
+    np.testing.assert_array_equal(trace, repeat)
+
+
 def test_white_spectrum_gives_its_rms():
     # 1e-5 / sqrt(Hz) up to the highest frequency of the bins, 50 GHz
     highest_hz = 0.5 / DT_S

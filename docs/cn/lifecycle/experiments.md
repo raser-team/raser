@@ -1,21 +1,21 @@
 # 实验、扫描点与种子
 
-`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/new.py`、`src/raser/lifecycle/nodes.py` 与 `src/raser/core/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从 `examples/` 复制建立新 project，定位 project 与实验文件夹，读取按八个环节分段的配置文件 `config.json`，按段里写成列表的取值展开参数扫描点，计算各环节节点的输入指纹并维护节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）、存成节点的参数表 `points.json` 与软链接视图 `points/<代>/<点名>/<环节>/<作业号>`，同时在确定性参数树上为测量与带随机抽样的环节及作业初始化随机数生成器与命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
+`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/new.py`、`src/raser/lifecycle/nodes.py` 与 `src/raser/supports/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从内置模板复制建立新 project，定位 project 与实验文件夹，读取按八个环节分段的配置文件 `config.json`，按段里写成列表的取值展开参数扫描点，计算各环节节点的输入指纹并维护节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）、存成节点的参数表 `points.json` 与软链接视图 `points/<代>/<点名>/<环节>/<作业号>`，同时在确定性参数树上为测量与带随机抽样的环节及作业初始化随机数生成器与命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
 
 ## 行为
 
 ### 实验类、project 与目录布局
 
-每个测试或应用是一个继承 `raser` 实验基类的 Python 类，在类中写明它由哪些环节组成、有哪些器件、各器件是什么角色（如被测器件、参考器件）；类里不写设置的取值，取值只来自 `config.json`，代码不留默认值，缺了要用的键就报错并指出缺的“段.键”。命令行传入的器件替换被测器件（例如 `telescope` 默认以 `TAICHU3` 为参考层、中间放两块被测器件，命令行传入的器件把这两块都换掉）。官方测试类位于 `raser_bench` 包（`signal`、`timeres`、`tct`、`telescope`），输出放在器件的 project 下，即 `work/<器件>/<测试>/`；官方应用类位于 `raser_app` 包（`bmos`、`cflm`、`hbf`、`hemt`、`pimg`），输出放在 `work/<应用>/` 下，器件本身可以作为扫描轴（支持多个器件轴）以对比不同器件的结果。用户自定义的测试或应用同样写成继承实验基类的 Python 类，放在自有包里、在 `pyproject.toml` 的 `[project.entry-points."raser.experiments"]` 下按名字登记，写法见[架构总纲](../architecture.md#实验是-python-类)。环节名（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）和它们的短命令（`fld`、`dep`、`cur`、`rdo`、`digi`、`trig`、`reco`、`ana`）、`status`、`new`、`model`、`device` 是保留字，实验文件夹不使用这些名字。
+每个测试或应用是一个继承 `raser` 实验基类的 Python 类，在类中写明它由哪些环节组成、有哪些器件、各器件是什么角色（如被测器件、参考器件）；类里不写设置的取值，取值只来自 `config.json`，代码不留默认值，缺了要用的键就报错并指出缺的“段.键”。命令行传入的器件替换被测器件（例如 `telescope` 默认以 `TAICHU3` 为参考层、中间放两块被测器件，命令行传入的器件把这两块都换掉）。官方测试类位于 `raser_bench` 包（`signal`、`timeres`、`tct`、`telescope`），输出放在器件的 project 下，即 `./<器件>/<测试>/`；官方应用类位于 `raser_app` 包（`bmos`、`cflm`、`hbf`、`hemt`、`pimg`），输出放在 `./<应用>/` 下，器件本身可以作为扫描轴（支持多个器件轴）以对比不同器件的结果。用户自定义的测试或应用同样写成继承实验基类的 Python 类，放在自有包里、在 `pyproject.toml` 的 `[project.entry-points."raser.experiments"]` 下按名字登记，写法见[架构总纲](../architecture.md#实验是-python-类)。环节名（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis`）和它们的短命令（`fld`、`dep`、`cur`、`rdo`、`digi`、`trig`、`reco`、`ana`）、`status`、`new`、`model`、`device` 是保留字，实验文件夹不使用这些名字。
 
-`work/` 下的一个器件文件夹或一个应用文件夹构成一个 project；`examples/` 中的每个示例也是一个配好完整 `config.json` 的 project（如 `examples/HPK-Si-PiN/`、`examples/bmos/`）。示例可在 `examples/` 里就地运行，结果存在示例自己的 project 里；要保留示例原样，先用 `raser new --from` 复制一份，再改副本的 `config.json`。实验命令给的是名字时（例如 `raser signal HPK-Si-PiN`、`raser bmos`），先找 `work/<名字>/`，再找 `examples/<名字>/`，最后找当前文件夹下的 `./<名字>/`；三处都没有时报错退出。写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。使用 `raser new --from <示例> <路径>` 可将 `examples/<示例>` 整个复制为新 project，配置完整，之后与示例各自独立：
+一个器件文件夹或一个应用文件夹构成一个 project。内置模板是随包安装、配好完整 `config.json` 的 project，共有 `HPK-Si-PiN`、`NJU-PiN`、`Virtual-HEPHY-SiC-AC-LGAD`、`bmos`、`cflm`、`hbf`、`hemt`、`pimg`、`telescope`，只被读取，安装目录里不写任何东西：raser 写入之前，按跟随全部软链接后的真实路径检查写入处，落在内置模板里就报错退出，不论 project 是名字、显式路径还是当前文件夹找到的。检查放在写入共用的几处：实验运行与作业的文件夹、每把锁的锁文件（查看作业锁时只打开已在的，不建）、节点（场、network 等）、每张图的输出文件夹和文件、复制模板与 `raser new --from` 的目标；其中任一处是指向模板的软链接也一样拒绝。写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。实验命令给的是名字时（例如 `raser signal HPK-Si-PiN`、`raser bmos`），project 就是当前文件夹下的 `./<名字>/`，不到别处找；它不存在而 `<名字>` 是内置模板时，先把模板的全部文件复制成 `./<名字>/`，打印一行 `<路径>: a new project, from the built-in template <名字>: <复制的文件>`，再在这份副本上运行；`./<名字>/` 已存在时直接用它，不覆盖其中改过的文件。复制写完才整体出现在 `./<名字>/`：中途出错不留残缺的副本，两次首次运行同时开始时只有一次复制、打印那一行（见[公共基础设施（`supports`）](../supports/README.md)的 `copy_template`）。名字既不是已有的 `./<名字>/` 也不是内置模板时报错退出，不建任何文件夹，错误信息列出全部内置模板名：`<路径>: no such project, and <名字> is no built-in template (<全部模板名>); make one with raser new --from <template> <名字>`；只有收组件库任一器件的命令（`raser field`、`field --draw`、`device --draw`、`readout --draw network`）例外，器件不是模板时用 `./<器件>/`，写入时建出（见[场](../stages/field.md)与[命令行接口（`raser`）](../cli.md)）。命令只在当前文件夹下建 project、写结果，建议在新建的独立目录或 `work/` 下运行（例如 `cd work && raser field HPK-Si-PiN`）。使用 `raser new --from <模板> <路径>` 可将内置模板整个复制为另一个名字或另一处的新 project，配置完整，之后与模板各自独立；源码安装和 pip、conda 安装都可用：
 
 ```bash
 raser new --from HPK-Si-PiN work/my-PiN
-raser signal my-PiN
+cd work && raser signal my-PiN
 ```
 
-引用器件时，若 project 文件夹下有自己的器件文件则优先使用该文件；只写器件名字时到 `raser/components/device/` 组件库中查找（组件定义见 [器件定义（`components/device`）](../components/device.md)）。组件库只用来找器件文件；project 本身要在上面三处之一，库里有这个器件也照样报错，新建 project 用 `raser new --from`。
+改设置就直接改 project 里的 `config.json`。引用器件时，project 根下的器件文件 `<project>/device.json` 优先；只写器件名字时先找 `<project>/components/device/<名字>.json`，再到内置 `raser/components/device/` 组件库中查找（文件格式见 [器件定义（`components/device`）](../components/device.md)）；其他组件（放大器、放射源等）同样先找 `<project>/components/`，与内置组件同名时 project 里的优先。组件库只用来找器件文件，不提供 project：例如组件库有 `Su2020-Diamond` 而没有同名模板，在没有 `./Su2020-Diamond/` 的目录里运行 `raser signal Su2020-Diamond` 报上面那句错退出，`raser field Su2020-Diamond` 则建出 `./Su2020-Diamond/` 并求它的场。运行记录与交给各环节的是器件 JSON 的内容，不记它的路径；单器件实验运行期间（`execute`、各作业、`make_shared` 与 `raser status`）`device_file_of_run()` 给出命令或 `config.json` 所指器件 JSON 的绝对路径：运行开始时在调用方的 project 与实验文件夹中解析一次，之后进入器件场项目也不再按名字重查（`config.json` 里写的相对路径，应用与测试一样以实验文件夹为基准；命令行直接给的相对路径以调用命令的文件夹为基准；运行开始时找不到这份 JSON，运行用到它时报 `FileNotFoundError`），器件 JSON 按相对路径点名的文件（如 Gmsh 网格）在它旁边找，不在同名的另一份 JSON 旁边找；没有器件或多器件的运行给 `None`。
 
 一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果；例外是 `-g4_vis` 离屏导出的 `g4_geometry.png`，它只在 `runs/<点名>/<种子标签>/` 里，删前先挪走。器件 project 与实验文件夹的目录布局如下：
 
@@ -72,7 +72,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 1. 这个环节用到的设置值；
 2. 组件文件里它用到的那一部分；
 3. 上游各节点的节点号；
-4. 测量环节（`deposit`、`current`）的随机种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：按走到本环节为止实际读过的扫描参数分支，由主种子、作业号和环节名派生，规则见下面的“种子”一节。不给 `--seed` 时，主种子取启动时的时间戳，每次运行都是一次新的测量；要复用测量环节的节点或沿树分叉扩展扫描，带上同一个 `--seed`。
+4. 测量环节（`deposit`、`current`）的随机种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：按走到本环节为止实际读过的扫描参数分支，由主种子、作业号和环节名派生，规则见下面的“种子”一节。不给 `--seed` 时以启动时间命名运行目录、由 `secrets.randbits(31)` 随机选定主种子，每次运行都是一次新的测量；要复用测量环节的节点或沿树分叉扩展扫描，带上同一个 `--seed`。
 
 指纹由这四项输入算出，指纹就是节点号。节点文件夹 `nodes/<环节>/<节点号>/` 里的 `node.json` 把上述输入原样记下来，另外记下代码版本和运行状态。
 
@@ -101,7 +101,7 @@ warning: <锁文件路径> cannot be locked here (Operation not supported): noth
 
 $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\text{master\_seed},\, \text{job},\, \text{branch},\, \text{slice}\right) \bmod (2^{31} - 1)\right) \tag{1}$$
 
-例如，主种子 `123`、作业 `0`、扫描分支 `{"field.voltage": 100}`、环节 `"current"` 经 `nodes.slice_seed(123, 0, "current", {"field.voltage": 100})` 一次派生得到 `2086414499`。无分片工作流则调用 `nodes.job_seed(主种子, 作业号, 分支参数串)` 单步派生作业种子。环节内部若按名调用 `seeding.stream(name)`，再由该环节种子经 SHA-256 派生出各命名随机流（式 (2)）。
+例如，主种子 `123`、作业 `0`、扫描分支 `{"field.voltage": 100}`、环节 `"current"` 经 `nodes.slice_seed(123, 0, "current", {"field.voltage": 100})` 一次派生得到 `2086414499`。无分片工作流则调用 `nodes.job_seed(主种子, 作业号, 分支参数串)` 单步派生作业种子。环节内部按三种方式消费该种子：`deposit` 与 `current` 在 `seeding.py` 中经 `numpy.random.SeedSequence` 派生 63 位事例种子与子过程种子（式 (2)），并用 64 位 NumPy 生成器（`SeededGenerator`）抽样（详见下文“随机种子播种、命名随机流与集群自动续跑”以及 [能量沉积](../core/deposit.md)、[载流子输运与感应电流](../core/current.md)）；`readout` 与 `digitizer` 直接将环节种子与事例号、通道序号传入 `np.random.default_rng` 抽样热噪声、时钟相位与孔径抖动；物理模块若按名调用 `seeding.stream(name)`，同样经 `numpy.random.SeedSequence` 由当前种子派生正 31 位整数种子构造独立 `ROOT.TRandom3` 实例（式 (3)）。
 
 每个作业、每个环节实际使用的整数种子都明文记录在 `runs/<点名>/<种子标签>/run.json` 的 `job_seeds` 字段，以及对应节点 `node.json` 的 `inputs.seed` 与 `job.seed` 字段中。高级用户可以直接取用该整数作为复现种子，或在独立脚本里按相同整数重建对应的随机序列。
 
@@ -111,7 +111,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 ### 多扫描点调度与集群重提检查
 
-多扫描点实验中，程序先准备各点所需的共享节点（如 `work/<器件>/field/nodes/<节点号>/`），再依次调度各扫描点的待跑作业。各扫描点彼此独立，某一点因前置依赖未就绪进入等待，或因作业执行抛出异常而失败时，程序会继续跑完其余扫描点，最后集中列出失败点退出：
+多扫描点实验中，程序先准备各点所需的共享节点（如 `./<器件>/field/nodes/<节点号>/`），再依次调度各扫描点的待跑作业。各扫描点彼此独立，某一点因前置依赖未就绪进入等待，或因作业执行抛出异常而失败时，程序会继续跑完其余扫描点，最后集中列出失败点退出：
 
 ```text
 1 of 2 points failed:
@@ -124,7 +124,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 ### 内置常数
 
-下表列出 `src/raser/cli/raser.py`、`src/raser/lifecycle/workflow.py` 与 `src/raser/core/seeding.py` 中的内置常数与固定运行参数。它们是模块级常量，写死在代码里：
+下表列出 `src/raser/cli/raser.py`、`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/nodes.py` 与 `src/raser/supports/seeding.py` 中的内置常数与固定运行参数。它们是模块级常量，写死在代码里：
 
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
@@ -134,7 +134,9 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `_PAUSE` | `30` | $\text{s}$ | `workflow.py` 中 `_run_again` 相邻两次重启尝试之间的休眠等待时间 |
 | `_WAITING_DEPTH` | `8` | 层 | `workflow.py` 中 `_start_again` 在集群上自动拉起外部等待命令的最大递归深度上限 |
 | `MAX_SEED` | $2^{63}-1$（`9223372036854775807`） | 无 | `workflow.py`（复用 `seeding.MAX_INT64`），`--seed` 允许的闭区间 $[0, 2^{63}-1]$ 主种子上限，使 `seed_<种子>` 与代目录/提交记录文件名远离 `NAME_MAX=255` 上限 |
-| 派生种子模数 | $2^{31}-1$（`2147483647`） | 无 | `nodes._derive_seed`（经 `numpy.random.SeedSequence`）与 `seeding.py`（经 SHA-256）将整数映射为正 31 位整数种子的取模基数（加 `1` 后范围 $[1, 2^{31}-1]$） |
+| `SEED_MODULUS` | $2^{63}-1$（`9223372036854775807`） | 无 | `seeding.py`（等于 `MAX_INT64`），`derive_seed`、`event_seed` 与 `subprocess_seed` 经 `numpy.random.SeedSequence`（`uint64`）将派生整数映射为正 63 位整数种子的取模基数（加 `1` 后范围 $[1, 2^{63}-1]$） |
+| `MAX_ROOT_SEED` | $2^{32}-1$（`4294967295`） | 无 | `seeding.py`，`seed_generators(seed)` 接受的闭区间 $[1, 2^{32}-1]$ 种子上限（匹配 `ROOT.gRandom.SetSeed` 的 32 位无符号整型上限） |
+| 31 位派生种子模数 | $2^{31}-1$（`2147483647`） | 无 | `nodes._derive_seed` 与 `seeding.stream` 均经 `numpy.random.SeedSequence`（`uint32`）将整数映射为正 31 位整数种子的取模基数（加 `1` 后范围 $[1, 2^{31}-1]$） |
 
 ### 命令行补全与入口分发
 
@@ -145,18 +147,18 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
    - `{"-h", "--help", "--version"}.intersection(argv)` 非空；
    - `argv` 中存在任一参数属于已注册命令表 `APPLICATIONS` 或短别名表 `SHORT`。
    否则读取 `config.json` 提取实验命令词 `words` 与器件名 `device`（应用的器件由它自己从 `config.json` 读取，这里为空列表 `[]`）；若 `words` 为空或首词未注册，原样返回 `argv`。否则从下标 `lead = 0` 起向右跳过满足 `argv[lead] in GLOBAL_OPTIONS` 或 `re.fullmatch(r"-b+", argv[lead])` 的全部前导全局选项，返回 `[*argv[:lead], *words, *device, *argv[lead:]]`。
-2. **顶层全局选项归并**：调用 `build_parser().parse_args(argv)` 得字典 `kwargs`，将子命令名还原为 `command = SHORT.get(kwargs["_command"], kwargs["_command"])`（为 `None` 时打印帮助并返回退出码 `1`）。若顶层 `-b`/`--batch` 累计计数 `kwargs["global_batch"] != 0`，执行：
+2. **顶层全局选项归并**：调用 `build_parser().parse_args(argv)` 得字典 `kwargs`（`argv` 的前两个词是一个实验的命令词与它 `tools` 里的一个命令词时，其余参数改由该模块的 `parser()` 解析，`_run` 是该模块的 `main`），将子命令名还原为 `command = SHORT.get(kwargs["_command"], kwargs["_command"])`（为 `None` 时打印帮助并返回退出码 `1`）。若顶层 `-b`/`--batch` 累计计数 `kwargs["global_batch"] != 0`，执行：
    - `kwargs["dry_run"] = kwargs["dry_run"] or kwargs["test"]`；
    - `kwargs["batch"] = True`；
    - `kwargs["mem"] = max(kwargs["mem"], kwargs["global_batch"])`；
    - `kwargs["global_batch"] = 0`。
-3. **设置 project 根目录上下文并执行命令**：写入 `kwargs["_argv"] = argv` 与 `kwargs["_entry_command_prefix"] = (command,)`。若设置了 `RASER_PROJECT_PATH`，按命令所在目录将其化为绝对路径；未显式设置 `RASER_PROJECT_PATH` 时，进入命令先按“实验类、project 与目录布局”一节的查找顺序定初始 project（测试命令按器件名、应用命令按应用名，依次找 `work/<名字>/`、`examples/<名字>/`、`./<名字>/`）；实验命令、子作业（`--job-dir`）、环节命令、`raser field <实验目录>` 与 `raser status` 在确定实际实验目录 `root` 后，统一由 `project_of_experiment(workflow, root)` 定该实验的 project 根（应用实验取 `root` 本身；测试实验在 `root` 末尾匹配命令词且自身不含 `components/` 时取 `root.parents[len(words) - 1]`，否则取 `root` 本身），确保所有环节与子作业使用同一个 project 根（路径解析见 [公共基础设施（`supports`）](../supports/README.md)）。进入 `project_root_context(project, kwargs.get("_components", ()))` 上下文并调用 `kwargs["_run"](kwargs)`；若捕获 `MissingDependency` 或属于 `ROOT_MODULES` 的 `ModuleNotFoundError`，向标准错误打印提示并返回退出码 `1`；退出前在 `finally` 中调用 `process.close()`。
+3. **设置 project 根目录上下文并执行命令**：写入 `kwargs["_argv"] = argv` 与 `kwargs["_entry_command_prefix"] = (command,)`。若设置了 `RASER_PROJECT_PATH`，按命令所在目录将其化为绝对路径；未显式设置 `RASER_PROJECT_PATH` 时，进入命令先按“实验类、project 与目录布局”一节的查找顺序定初始 project（测试命令按器件名、应用命令按应用名，取当前文件夹下的 `./<名字>/`，不存在而名字是内置模板时先复制模板）；实验命令、子作业（`--job-dir`）、环节命令、`raser field <实验目录>` 与 `raser status` 在确定实际实验目录 `root` 后，统一由 `project_of_experiment(workflow, root)` 定该实验的 project 根（应用实验取 `root` 本身；测试实验在 `root` 末尾匹配命令词且自身不含 `components/` 时取 `root.parents[len(words) - 1]`，否则取 `root` 本身），确保所有环节与子作业使用同一个 project 根（路径解析见 [公共基础设施（`supports`）](../supports/README.md)）。进入 `project_root_context(project, kwargs.get("_components", ()))` 上下文并调用 `kwargs["_run"](kwargs)`；若捕获 `MissingDependency` 或属于 `ROOT_MODULES` 的 `ModuleNotFoundError`，向标准错误打印提示并返回退出码 `1`；退出前在 `finally` 中调用 `process.close()`。
 
 ### 配置解析、节点规划与加锁调度
 
 实验命令与环节命令启动后按以下步骤展开扫描点、计算节点指纹并调度作业：
 
-1. **定位 project 与读取分段 `config.json`**：测试类实验的文件夹是 `<器件 project>/<测试>/`，应用类实验的文件夹就是 `<应用 project>/`，project 按上一节的查找顺序定（如 `work/HPK-Si-PiN/signal/`、`examples/HPK-Si-PiN/signal/`、`work/bmos/`）。以只读方式读取实验根目录下的 `config.json`（含 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段），普通命令不改写它。实验根目录下没有 `config.json` 时抛 `FileNotFoundError`，信息里给出它的路径和 `raser new --from <示例> <路径>`，不新建文件。例外是只写器件名的 `raser field <器件>`（见[场求解环节](../stages/field.md)）：它的 `field/config.json` 不存在（不是空的 `{}`，也不是断开的软链接；这两种照样报上面的错，文件不动）时，命令以 `field.mode` 为 `"full"`、`field.irradiation_flux` 为 `null` 为设置，在持有配置锁、占住要写的点文件夹之后按八段写出这份 `config.json`（同 `examples/HPK-Si-PiN/field/config.json`），`--dry-run` 只打印、不写；锁内重读到别的进程已写出的配置时照用不改。为别的实验补算共享场时不读场的 `config.json`：它不存在时写出与上面相同的这份，已有的（含空的 `{}` 和断开的软链接）不读也不改。可扫描环节段里的单值是该设置的固定取值，列表是该设置的扫描取值；非扫描分析段里的列表是该参数自身的取值；同一地址不能既是单值又是列表。展开扫描点之前，实验类声明了按设置选环节时（目前只有链实验的 `reconstruction.hits`，见[仿真链与环节入口](../stages/README.md#跑整链的实验类)），按 `config.json` 的设置定一次这次运行跑哪些环节。
+1. **定位 project 与读取分段 `config.json`**：测试类实验的文件夹是 `<器件 project>/<测试>/`，应用类实验的文件夹就是 `<应用 project>/`，project 按上一节的规则定（如 `./HPK-Si-PiN/signal/`、`./bmos/`）。以只读方式读取实验根目录下的 `config.json`（含 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段），普通命令不改写它。实验根目录下没有 `config.json` 时抛 `FileNotFoundError`，信息里给出它的路径和 `raser new --from <模板> <路径>`，不新建文件。例外是只写器件名的 `raser field <器件>`（见[场求解环节](../stages/field.md)）：它的 `field/config.json` 不存在（不是空的 `{}`，也不是断开的软链接；这两种照样报上面的错，文件不动）时，命令以 `field.mode` 为 `"full"`、`field.irradiation_flux` 为 `null` 为设置，在持有配置锁、占住要写的点文件夹之后按八段写出这份 `config.json`（同 内置模板 `HPK-Si-PiN` 的 `field/config.json`），`--dry-run` 只打印、不写；锁内重读到别的进程已写出的配置时照用不改。为别的实验补算共享场时不读场的 `config.json`：它不存在时写出与上面相同的这份，已有的（含空的 `{}` 和断开的软链接）不读也不改。可扫描环节段里的单值是该设置的固定取值，列表是该设置的扫描取值；非扫描分析段里的列表是该参数自身的取值；同一地址不能既是单值又是列表。展开扫描点之前，实验类声明了按设置选环节时（目前只有链实验的 `reconstruction.hits`，见[仿真链与环节入口](../stages/README.md#跑整链的实验类)），按 `config.json` 的设置定一次这次运行跑哪些环节。
 2. **展开扫描点并计算各环节节点号**：对扫描轴取值的笛卡尔积逐组合生成扫描点，按本环节用到的设置值、组件文件（project 自有器件文件或 `raser/components/` 下对应环节组件）中用到的部分、上游各节点号及种子（由主种子、作业号、走到本环节为止实际读过的扫描参数及环节名经 `numpy.random.SeedSequence` 在参数树上派生）计算各环节节点号。父实验提供的器件快照与磁盘文件使用相同的加载规则，节点号由加载后的配置决定。补算共享片后、写入参数表、给运行记录打上共享片指纹并判断作业是开工还是等待之前，程序对本次运行各点实际读取的共享片只采样一次就绪快照（所请求的扫描点采样全部共享片，只替其他点持有上游环节的点仅采样其自身运行环节所读取的共享片，不查询无关共享片）；参数表里的共享节点号与视图链接、下游环节节点号和 `measures`、以及开工/等待判断共用这同一份快照，不会出现表里写着新场、下游节点号和 `run.json` 却沿用旧空场指纹的分叉。随后把参数表写进 `nodes/table/<节点号>/` 并新建一代视图 `points/<代>/`，链接已有的 `<点名>/<环节>/<作业号>`；`run.json` 同时以 `job_seeds` 记录各作业/各环节实际使用的明文整数种子。
 3. **比对节点指纹与代码版本 `_commit()`**：获取当前代码版本标识 `_commit()`（当 `REPO_ROOT is None` 时取 `f"raser {raser.__version__}"`；否则在 `REPO_ROOT` 下执行 `git rev-parse HEAD` 与 `git status --short`，工作树干净时取提交哈希，有未提交改动时附加 `"+dirty"`；源码树不是 git 仓库（例如从压缩包解出来的）时拿不到提交号，同样取 `f"raser {raser.__version__}"`）。若目标节点 `nodes/<环节>/<节点号>/`（或 `<器件 project>/field/nodes/<节点号>/`）已存在，直接复用该节点；若其 `node.json` 记录的代码版本与当前 `_commit()` 不一致，打印提示后照常复用。若 `--dry-run` 为真，打印各扫描点、环节和作业规划后直接返回；随 `-t` 给出时，再按 `-b` 的作业打印各作业的脚本、提交说明和提交命令，只打印、不提交。
 4. **节点加锁、`.part` 写入与启动本地或集群作业**：对待计算的每个节点调用 `_lock` 以追加模式打开锁文件并执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`（捕获 `BlockingIOError` 时关闭句柄并抛出 `Running`；捕获 `errno` 属于 `(errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL)` 的 `OSError` 时打印警告并返回 `None`）。计算期间节点带 `.part` 后缀，写出数据文件与 `node.json` 后原子改名为正式节点目录。本地与集群作业按以下规则启动（详见 [作业、日志、锁、断点续跑与集群提交](jobs.md)）：
@@ -168,17 +170,22 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 ### 随机种子播种、命名随机流与集群自动续跑
 
-测量环节与作业的随机数生成器在 `src/raser/core/seeding.py` 中统一播种，集群作业结束后的自动续跑由 `src/raser/lifecycle/workflow.py` 中的 `_start_again` 与 `_run_again` 执行：
+测量环节与作业的随机数生成器在 `src/raser/supports/seeding.py` 中统一播种，集群作业结束后的自动续跑由 `src/raser/lifecycle/workflow.py` 中的 `_start_again` 与 `_run_again` 执行：
 
-1. **重置全局随机数生成器（`seeding.seed_generators(seed)`）**：将模块变量 `_job_seed` 设为 `int(seed)`，同步执行 `random.seed(_job_seed)` 与 `ROOT.gRandom.SetSeed(_job_seed)`，并调用 `_streams.clear()` 清空已缓存的命名随机流。
-2. **按名派生独立随机流（`seeding.stream(name)`）**：物理模块调用 `seeding.stream(name)` 获取名为 `name`（如 `"drift"`、`"diffusion"`、`"source"`、`"ionization/<event>"`）的 `ROOT.TRandom3` 实例时，若 `name in _streams` 则直接返回缓存实例；若 `name not in _streams`：
-   - 当 `_job_seed is None`（调用 `seed_generators` 之前）时，取流种子 $\text{seed}_{\text{stream}} = 0$（由 ROOT 随机初始化）；
-   - 当 `_job_seed is not None` 时（`_job_seed` 是上面“种子”一节通过 `numpy.random.SeedSequence` 派生出的环节或作业整数种子），对拼接字符串 `f"{_job_seed}/{name}"` 计算 UTF-8 字节串的 SHA-256 摘要，取前 `8` $\text{B}$ 按大端无符号整数映射到 $[1, 2^{31}-1]$：
+1. **重置全局随机数生成器（`seeding.seed_generators(seed)`）**：经 `as_positive_seed(seed, max_value=MAX_ROOT_SEED)` 校验 `seed` 为闭区间 $[1, 2^{32}-1]$ 内的正整数（拒绝布尔值、非整数、$\le 0$ 或超上限值并抛出 `ValueError`），写入模块变量 `_job_seed`（由 `current_seed()` 读取）并递增重置计数 `_reset_count`（由 `reset_count()` 读取），并调用 `_streams.clear()` 清空已缓存的命名随机流。
+2. **63 位事例/子过程种子树与独立生成器（`derive_seed`、`event_seed`、`subprocess_seed`、`generator_for_seed`、`SeededGenerator`）**：`derive_seed(*parts)` 要求至少给出一个参数，仅接受整数或字符串（拒绝 `bool`/`np.bool_` 及其他类型），通过 `_parts(parts)` 按参数个数、类型标签（非负整数 `1`、负整数 `2` 及绝对值的小端 `uint32` 字表；字符串 `3` 及 UTF-8 字节长度与字节序列）编码并追加非零终止符 `1`（防止 NumPy `SeedSequence` 裁去尾部零字），以 `np.random.SeedSequence(_parts(parts)).generate_state(1, dtype=np.uint64)[0]` 取 64 位无符号整数并映射到 $[1, 2^{63}-1]$（`SEED_MODULUS = MAX_INT64`）：
 
-     $$\text{seed}_{\text{stream}}(name) = 1 + \left(\operatorname{int\_from\_bytes}\!\left(\operatorname{SHA256}\!\left(\text{"\{\_job\_seed\}/\{name\}"}\right)[0:8],\, \text{"big"}\right) \bmod (2^{31} - 1)\right) \tag{2}$$
+   $$\text{seed}_{\text{derived}}(p_1, \dots, p_k) = 1 + \left(\operatorname{SeedSequence}\!\left(\texttt{\_parts}(p_1, \dots, p_k)\right)_{\text{u64}} \bmod (2^{63} - 1)\right) \tag{2}$$
 
-     其中 $\text{seed}_{\text{stream}}(name)$ 为传入 `ROOT.TRandom3` 的正整数种子（无量纲，取值范围 $[1, 2^{31}-1]$），`_job_seed` 为当前整数种子（无量纲），`name` 为随机流名称字符串。构造 `_streams[name] = ROOT.TRandom3(seed)` 存入缓存并返回。
-3. **集群作业完成后自动重新拉起命令（`_start_again`、`_run_again`）**：当环境变量 `RASER_CLUSTER_JOB` 非空且本次作业完成了新的计算进展时，读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`：
+   其中 `event_seed(slice_seed, event_id)` 校验 `slice_seed` 为正整数、`event_id` 为非布尔整数并返回 `derive_seed(base, "event", int(event_id))`，`subprocess_seed(ev_seed, *tags)` 校验 `ev_seed` 为正整数且至少给出一个标签并返回 `derive_seed(base, *tags)`（例如 `slice_seed = 2086414499` 时，`event_seed(2086414499, 0) == 6381931839950447186`，`subprocess_seed(6381931839950447186, "drift", "electron") == 720132999682264167`）。`generator_for_seed(seed)` 校验非空 `seed` 为 $[1, 2^{63}-1]$ 正整数（`None` 时构造未播种生成器），返回由 64 位 `np.random.default_rng(seed)`（PCG64）驱动的 `SeededGenerator`，暴露 `Rndm`、`Uniform`、`Gaus`、`Binomial`、`Integer` 与 `Landau`（全部方法不依赖 PyROOT，`Landau` 经 `scipy.stats.levy_stable` 抽样）。
+3. **按名派生独立随机流（`seeding.stream(name)`）**：物理模块调用 `seeding.stream(name)` 获取名为 `name`（如 `"drift"`、`"diffusion"`、`"source"`、`"ionization/<event>"`）的 `SeededGenerator`（基于 `numpy.random.Generator`）实例时，若 `name in _streams` 则直接返回缓存实例；若 `name not in _streams`：
+   - 当 `_job_seed is None`（调用 `seed_generators` 之前）时，不给种子（由操作系统熵随机初始化）；
+   - 当 `_job_seed is not None` 时，以 `_parts((_job_seed, name))` 编码为熵构造 `np.random.SeedSequence`，取 `generate_state(1, dtype=np.uint32)[0]` 映射到 $[1, 2^{31}-1]$：
+
+     $$\text{seed}_{\text{stream}}(name) = 1 + \left(\operatorname{SeedSequence}\!\left(\texttt{\_parts}(\_job\_seed,\, name)\right)_{\text{u32}} \bmod (2^{31} - 1)\right) \tag{3}$$
+
+     其中 $\text{seed}_{\text{stream}}(name)$ 为传入 `SeededGenerator` 的正整数种子（无量纲，取值范围 $[1, 2^{31}-1]$），`_job_seed` 为当前整数种子（无量纲），`name` 为随机流名称字符串（例如 `_job_seed = 2086414499` 时，`seeding.stream("drift")` 的种子为 `1110250183`）。构造 `_streams[name] = SeededGenerator(seed)` 存入缓存并返回。
+4. **集群作业完成后自动重新拉起命令（`_start_again`、`_run_again`）**：当环境变量 `RASER_CLUSTER_JOB` 非空且本次作业完成了新的计算进展时，读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`：
    - 先遍历等待当前共享结果的外部命令列表：没有 `generation` 键的等待项是旧版本写下的，拉起它会新建一代，所以只打印 `not starting raser <命令>: it waits from before the generations of the views; run it again`，留在列表里不动；其余的，若 `depth >= _WAITING_DEPTH`（`8` 层），打印 `not starting raser <命令>: <深度> starts deep`；否则调用 `_run_again` 拉起该外部命令，成功后将其从等待列表移除；
    - 再检查本实验待续跑命令（未启用 `RASER_SUBMIT_QUEUE` 时记录）：若 `depth` 已达到链的片数，打印 `not starting the command again: <深度> starts deep, ...` 并返回；否则调用 `_run_again` 重新拉起本实验命令以提交等待上游完成的下游作业；
    - `_run_again(words, cwd, depth)` 打印 `starting the command again: raser <命令>`，将子进程环境变量 `RASER_RESUBMIT_DEPTH` 设为 `str(depth + 1)`，在 `cwd` 下最多尝试 `_STARTS = 4` 次（相邻两次间隔 `time.sleep(_PAUSE)` 即 `30` $\text{s}$）；任一次返回码为 `0` 即返回 `True`，`4` 次均失败则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
@@ -188,9 +195,10 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 ### 源文件分工
 
 - `src/raser/lifecycle/experiment.py`：实验基类 `Experiment` 与器件槽位 `Slot`。
-- `src/raser/lifecycle/workflow.py`：提供并发占用退出异常 `Running`；实现 `raser new --from` 示例 project 复制、公共运行选项注册 `run_arguments`、分段 `config.json` 只读解析与“段.键”设置校验、扫描点展开与参数树共享、节点指纹计算、参数表节点与一代视图 `points/<代>/` 的新建、链接、发布（`points/latest`）与退役、旧版布局接管、`run.json` 明文 `job_seeds` 记录、共享场节点准备、多扫描点本地与集群作业调度，以及集群自动续跑 `_start_again`/`_run_again`。
+- `src/raser/lifecycle/new.py`：实现 `raser new --from` 从内置模板复制新 project。
+- `src/raser/lifecycle/workflow.py`：提供并发占用退出异常 `Running`；实现公共运行选项注册 `run_arguments`、分段 `config.json` 只读解析与“段.键”设置校验、扫描点展开与参数树共享、节点指纹计算、参数表节点与一代视图 `points/<代>/` 的新建、链接、发布（`points/latest`）与退役、旧版布局接管、`run.json` 明文 `job_seeds` 记录、共享场节点准备、多扫描点本地与集群作业调度，以及集群自动续跑 `_start_again`/`_run_again`。运行期间，`device_file_of_run()` 提供本次使用的器件 JSON 路径。
 - `src/raser/lifecycle/nodes.py`：实现确定性规范 JSON 序列化、点名数值无损格式化（`number_text`）、节点指纹计算（`node_of`）、基于 `numpy.random.SeedSequence` 的透明非加密正 31 位种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点锁与目录生命周期管理（`start`、`finish`、`found`）。
-- `src/raser/core/seeding.py`：维护模块级当前种子 `_job_seed` 与命名随机流字典 `_streams`；提供 `seed_generators(seed)` 统一播种 Python `random`、`ROOT.gRandom` 并清空流缓存，提供 `stream(name)` 按流名经 SHA-256 派生并缓存独立的 `ROOT.TRandom3` 实例。
+- `src/raser/supports/seeding.py`：维护模块级当前种子 `_job_seed`、重置计数 `_reset_count` 与命名随机流字典 `_streams`；提供 `as_positive_seed`、`current_seed`、`reset_count`、`derive_seed`、`event_seed`、`subprocess_seed`、`generator_for_seed` 与 64 位 NumPy 生成器封装 `SeededGenerator`（不依赖 PyROOT），经 `numpy.random.SeedSequence` 派生 $[1, 2^{63}-1]$ 事例与子过程种子；提供 `seed_generators(seed)` 校验 $[1, 2^{32}-1]$ 并写入 `_job_seed`、递增 `_reset_count` 及清空流缓存，提供 `stream(name)` 经 `numpy.random.SeedSequence` 派生 $[1, 2^{31}-1]$ 种子并缓存独立的 `SeededGenerator` 实例。
 - `src/raser/cli/raser.py`：定义 `raser` 命令行入口 `main` 与参数解析器 `build_parser`，维护子命令映射表 `APPLICATIONS` 与八个环节短别名表 `SHORT`；提供 `_experiment_arguments` 在含 `config.json` 的实验文件夹根目录下自动补全命令词与器件名，并将顶层 `-b`/`-t` 全局选项归并至子命令参数。
 
 ### 核心数据结构
@@ -198,12 +206,14 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | 数据结构与字段 | 类型与默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | 实验基类与实验子类 | Python 类 | 无 | `raser_bench`、`raser_app` 及用户自定义实验继承的基类，声明实验包含的环节、器件清单、各器件角色（如被测器件、参考器件），通过包入口点 `raser.experiments` 按名字注册（见[架构总纲](../architecture.md#实验是-python-类)） |
-| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`） | 无 | 只有一个被测槽位的实验，槽位名是 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `work/<名字>/`，命令不带器件：有被测槽位时被测器件取 `config.json` 的 `device`，缺这一项时在任何作业开始前报 `config.json has no device`；槽位全是参考槽位时不读 `device`，每个槽位读自己的器件文件；否则输出放在 `work/<器件>/<名字>/` |
+| `Experiment` 的类属性 | `name`（命令词）、`stages`（环节）、`devices`（槽位名 → `Slot`，按实验里的顺序）、`components`、`application`（默认 `False`）、`tools`（命令词 → 模块名，默认空） | 无 | `tools` 的每一项是实验自带、不走工作流的命令：`raser <实验> <命令词> …` 由该模块的 `parser()` 解析其余参数、`main(kwargs)` 执行，不读 `config.json`，不接受 `-b`、`-t`；只有一个被测槽位的实验，槽位名是 `Device`；槽位名只用字母、数字、`_`、`-`；`application` 为 `True` 时输出放在 `./<名字>/`，命令不带器件：有被测槽位时被测器件取 `config.json` 的 `device`，缺这一项时在任何作业开始前报 `config.json has no device`；槽位全是参考槽位时不读 `device`，每个槽位读自己的器件文件；否则输出放在 `./<器件>/<名字>/` |
 | `Slot(role, device, positions, direct_edep)` | `role` 为 `"tested"`（默认）或 `"reference"`；`device` 默认 `None`；`positions` 默认 `()`；`direct_edep` 默认 `False` | 无 | 被测槽位由命令行或 `config.json` 给的器件占用，不写 `device`；参考槽位必须写 `device`；测试至少有一个被测槽位，应用可以全是参考槽位；`positions` 是这块器件占的各个位置，不写时只有一个位置、名字同槽位；一个位置名只能出现在一个槽位里，否则报 `<实验>: the position <位置> is in the slots <槽位> and <槽位>; a position is in one slot`；`direct_edep = True` 的槽位只记录 `deposit` 里的沉积能量，没有 `field`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction` 环节，也没有 `field.<槽位>.*` 设置；它的器件文件也必须写 `"direct_edep": true`。核对的是 `config.json` 的设置写进器件文件之后的样子，单器件实验的隐式槽位 `Device` 也核对；文件里 `direct_edep` 只能是 `true`，写成 `1`、`"true"`、`false` 等其他值时报 `the device <器件> of the slot <槽位> has direct_edep = <值>; when present, direct_edep must be written as true`，与声明不一致时报 `the slot <槽位> is declared with direct_edep=…, its device <器件> has direct_edep=…`，都在任何作业开始前 |
 | `Chain.validate` | `(options, files, left_out) -> None` 或 `None`（默认） | 无 | 实验自己的检查：全部要跑的扫描点的设置和文件都定下来后、任何作业开始前，对每个点调用一次，传入这个点完整的设置和文件（含下游环节读的组件），`left_out` 为空集合；抛异常即拒绝，这次命令一个作业也不启动 |
 | `Running` | `SystemExit` 子类 | 无 | 目标锁文件已被另一进程持有时抛出的并发占用退出异常 |
-| `seeding._job_seed` | `int \| None`，默认 `None` | 无 | 当前由 `seed_generators` 写入的整数随机种子（范围 $[1, 2^{31}-1]$） |
-| `seeding._streams` | `dict[str, ROOT.TRandom3]`，默认 `{}` | 无 | 当前作业或环节内按流名 `name` 缓存的独立 `ROOT.TRandom3` 实例字典 |
+| `seeding._job_seed` | `int \| None`，默认 `None` | 无 | 当前由 `seed_generators` 写入的整数随机种子（`seed_generators` 接受 $[1, 2^{32}-1]$，由 lifecycle 传入的作业/环节种子位于 $[1, 2^{31}-1]$；经 `current_seed()` 读取） |
+| `seeding._reset_count` | `int`，默认 `0` | 无 | `seed_generators` 重置全局生成器的累计次数（经 `reset_count()` 读取） |
+| `seeding._streams` | `dict[str, SeededGenerator]`，默认 `{}` | 无 | 当前作业或环节内按流名 `name` 缓存的独立 `SeededGenerator` 实例字典 |
+| `seeding.SeededGenerator` | 封装 `np.random.Generator`（属性 `seed`、`rng`） | 无 | 由 `generator_for_seed(seed)` 构造的 64 位子过程随机数生成器封装（`seed` 为 $[1, 2^{63}-1]$ 正整数或 `None`），提供 `Rndm`、`Uniform`、`Gaus`、`Binomial`、`Integer`、`Landau` |
 
 ## 接口
 
@@ -217,13 +227,13 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `-h`, `--help` | 无 | 无 | 打印顶层或子命令的帮助信息并退出 |
 | `-b`, `--batch`（顶层位置） | `0` | 档（`8000 MB`/档） | 可连写累计计数（如 `-b`、`-bb`、`-bbb`）；计数非 `0` 时开启集群提交，并将内存档位更新为 `max(-mem, b 的个数)` |
 | `-t`, `--test`（顶层位置） | `False` | 无 | 与 `-b` 联用时生效（`-b` 写在子命令前后都算）：将 `dry_run` 设为 `True`，只检查并预览提交信息；不带 `-b` 单独给出时报错退出 |
-| `raser new --from <示例> <路径>` | 无（必选参数） | 无 | 将 `examples/<示例>` 整个复制为 `<路径>` 下的新 project，带完整 `config.json`，之后与示例各自独立 |
+| `raser new --from <模板> <路径>` | 无（必选参数） | 无 | 将内置模板 `<模板>` 整个复制为 `<路径>` 下的新 project，带完整 `config.json`，之后与模板各自独立；`<路径>` 已存在时报错退出，`<模板>` 不是内置模板时报错退出并列出全部内置模板名：`raser new --from <模板>: no such built-in template; the templates are <全部模板名>`，与实验命令只写名字时的报错不是同一句 |
 | `-s`, `--jobs <整数>` | `None`（按 `1` 处理） | 个 | 指定每个扫描点并行运行的作业数，作业号为 `0` 至 `<整数>-1` |
 | `--seed <整数>` | `None`（启动时间命名目录，`secrets.randbits(31)` 选主种子） | 无 | 指定整数随机种子（合法范围 $[0, 2^{63}-1]$，即 `0` 至 `9223372036854775807`；负数或超上限在参数解析时报错拒绝），按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
 | `--dry-run` | `False` | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回 |
 | `-b`, `--batch`（子命令位置） | `False` | 无 | 将待运行作业提交到集群队列运行 |
 | `-mem <档位>` | `1` | `8000 MB` | 集群模式下每个作业申请的内存档位（实际申请 `8000 * <档位>` $\text{MB}$），须为正整数；传入非正整数提交作业时报错 `ValueError: Indexed job memory level must be positive` |
-| `config.json`: `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节段 | 依实验类与示例 project 而定 | 依各段键而定 | 按八个环节分段写出本次运行用到的全部设置；运行用到的每个设置均来自对应环节段（各环节段的键定义见 [仿真链与环节入口（`stages`）](../stages/README.md) 各页） |
+| `config.json`: `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节段 | 依实验类与内置模板而定 | 依各段键而定 | 按八个环节分段写出本次运行用到的全部设置；运行用到的每个设置均来自对应环节段（各环节段的键定义见 [仿真链与环节入口（`stages`）](../stages/README.md) 各页） |
 
 ### 读写的文件与目录
 
@@ -233,11 +243,11 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 - **`<实验文件夹>/points/<代>/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../../nodes/<环节>/<节点号>`；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`。同一代里的 `points.json` 指向 `<实验>/nodes/table/<节点号>/points.json`。在已经发布的同一代里重新统计时，程序按参数表顺序核对跨点记录中的点名和单点节点号，在未公开的目录里准备好各点的 `analysis`、跨点 `analysis`（若有）和新表的链接，再一次替换这一代的 `.analyses` 软链接。准备或替换失败时，所有入口仍指向原来的一组节点。旧目录随这一代保留，读者可以先解析 `.analyses` 再从同一目录读取多个文件。
 - **`<实验文件夹>/points/latest`、`<实验文件夹>/points/.<种子标签>`、`<实验文件夹>/points.json`、`<实验文件夹>/analysis`**：分别指向最近一次完整运行的那一代、种子标签当前的那一代、`points/latest/points.json` 和 `points/latest/analysis` 的软链接。不给 `--seed` 的一代被 `points/latest` 换下时删掉；从未成为 `points/latest`（没跑完或失败）的留着。发布新一代时只有改指 `points/latest` 这一步改变读到的内容：`points.json`、`analysis` 两个固定链接在这之前就建好（旧版布局的表先复制进旧的那一代再换成链接），旧的那一代也在这之前失去 `points/.<种子标签>`，所以之后哪一步出错都不会让它再被发布。改指之后的清理出错时（如新的一代没有并排的 `analysis`，删 `<实验文件夹>/analysis` 时遇到 `EIO`），命令报错退出，但新的一代已发布、旧的一代已退役，读到的只有新一代的内容，不混读旧数据；`analysis` 这时可能留成读不到东西的悬空链接，下一次发布照常删掉它或让它指向有内容的 `analysis`。
 - **`<实验文件夹>/nodes/across/<节点号>/`**：跨扫描点的统计与趋势图所在的节点，一代视图里的 `analysis` 指向它；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
-- **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，每次不同提交按代号或运行标识写入各自的 `run.<代>.json` 或 `run.<run_id>.json` 并让 `run.json` 软链接指向最新的一份（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation` 或 `run_id`）与 `batch/`，`-g4_vis` 时另有 `g4_geometry.png`；除这张只存在这里的图外，删掉不丢结果，节点照常复用。
+- **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，每次不同提交按代号或运行标识写入各自的 `run.<代>.json` 或 `run.<run_id>.json` 并让 `run.json` 软链接指向最新的一份（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation` 或 `run_id`）与 `batch/`，`-g4_vis` 时另有 `g4_geometry.png`；除这张只存在这里的图外，删掉不丢结果，节点照常复用。器件与组件字典（`files`）随该运行记录冻结在对应的 `run.<代>.json` / `run.<run_id>.json`（由 `run.json` 指向）中，作业执行时直接从中读取，不另从环节节点获取。
 
 ### `config.json` 的格式
 
-`config.json` 随 project 而来：`raser new --from <示例> <路径>` 把示例里每个实验的 `config.json` 一起复制过来，在示例上就地运行时用的就是示例自带的那一份。每一段有哪些键、各是什么意思，见[仿真链与环节入口（`stages`）](../stages/README.md#设置)的设置表和各环节的页面。
+`config.json` 随 project 而来：`raser new --from <模板> <路径>` 和只写名字的首次运行都把模板里每个实验的 `config.json` 一起复制过来。每一段有哪些键、各是什么意思，见[仿真链与环节入口（`stages`）](../stages/README.md#设置)的设置表和各环节的页面。
 
 `config.json` 是一个 JSON 对象。顶层的键分三组：
 
@@ -248,7 +258,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` | 对象 | 八个环节各一段，写这个环节的全部设置；实验在某段没有设置（该段没有键也没有槽位，即使实验跑这个环节，如 `tct` 的 `current`、`analysis`）时，这一段写空对象 `{}` 或省略，写成别的值（非空对象、`null`、列表、数字、字符串）时报 `ValueError: <路径>: <实验> has no settings for <段>; <段> in config.json must be an empty object {}` |
 | `names` | 对象 | 给长地址起的短名：“段.键”或“段.槽位.键” → 短名，例如 `{"readout.amplifier": "amp"}`；点名里用短名（`amp_SantaCruz`），段里写扫描或点名时两种写法都认 |
 
-`HPK-Si-PiN` 的 `signal` 示例中的部分设置：
+内置模板 `HPK-Si-PiN` 的 `signal/config.json` 中的部分设置：
 
 ```json
 {
@@ -284,7 +294,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 1. **一个设置只有一种给法**：`config.json` 是实验设置的唯一来源。在 `config.json` 的环节段里，键写单个值就是固定取值，写列表就是扫描取值；普通命令只读这个文件，不改写它，之后不带选项的命令照常用这些值。链上的设置没有各自单独的命令行选项；只管当次运行的开关（`-g4_vis`、`--g4-vis-driver`）不进 `config.json`。
 2. **两类设置**：`field`、`deposit`、`current`、`readout` 四段的设置定的是测什么，叫物理参数；`digitizer`、`trigger`、`reconstruction`、`analysis` 四段的设置定的是测到的事例怎么分析，叫分析参数。物理参数多给一个值就是多一组实验：它在段里写成列表就是扫描，每个取值一个点，例如 `"field": {"voltage": [100, 200]}`，点名按取值起（`voltage_100`、`voltage_200`）。分析参数不扫描：它的列表就是这个参数自己的值，例如 `reconstruction.fractions`，不是扫描。想换一个分析参数，直接修改 `config.json` 里的值、带上同一个 `--seed` 再跑一次，已经测到的事例照常复用，只重做分析这几环；不给 `--seed` 时每次运行都是一次新的测量。物理参数要固定一个值，就写单值；要扫描多个值，就写成列表。
 3. **取消扫描与改回设置**：把扫描着的键在 `config.json` 里从列表改回单个值，扫描结束。不做扫描的实验只有一个点，叫 `default`；有扫描时没有 `default` 这个点。扫描结束或换了扫描的取值后，新的一代视图里只有这次要的点，`points/latest` 改指它之后旧的点就看不到了，节点留着。设置一直留在 `config.json` 里，没有“撤销”这个操作；要改回去，直接把原来的值写回 `config.json`。
-4. **组件里的键**：段里选组件的键叫槽位，例如 `deposit.g4setup`、`digitizer.device`；器件是 `field.device`。槽位缺了或为 `null` 时命令在作业开始前报错，例如 `ValueError: config.json has no deposit.g4setup: it names the g4setup of the experiment`；只有环节页写明可以为 `null` 的槽位例外，它为 `null` 时不读组件文件，例如 `trigger.device` 为 `null` 表示用示波器自己的触发，条件由 `trigger` 段的其他键给出（见[触发环节（`stages/trigger`）](../stages/trigger.md)）。数字化环节的 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，由采样数据确定量程（见[数字化环节](../stages/digitizer.md)）。放射源由装置文件的 `source` 块用名字指定（`"source": {"name": "decay/Sr90", ...}`），`config.json` 不写源时就用它；把 `g4setup` 写成 `"g4setup": {"name": "device_alone", "source": "decay/Am241"}` 即换成另一个源。组件文件内部的一个键在 `config.json` 里按“段.槽位.键”写进槽位的对象，和组件名并列：例如 `"g4setup": {"name": "device_alone", "source": {"par_radius": 1000}}` 改的是放射源文件里的 `par_radius`（源圆盘半径，$\mu\text{m}$），源仍是装置写的那个，只换掉它的 `par_radius`；源的名字和源里的键都给时，写成 `"source": {"name": "decay/Am241", "par_radius": 1000}`；扫描它时把取值写成列表，点名取地址的末两段（`source.par_radius_1000`）。给槽位换一个组件（把 `deposit.g4setup` 写成 `"time_resolution"`）时，原来写在对象里的键一并去掉，源也回到新装置自己写的那个。地址既不是设置、也不在某个槽位下面时，命令报错并列出该段全部设置。组件里本身是列表的键不能这样覆盖：给它列表时在任何作业开始前报 `ValueError: <地址> holds a list in its component file: …`；要改它，把组件文件复制到 project 里改。
+4. **组件里的键**：段里选组件的键叫槽位，例如 `deposit.g4setup`、`digitizer.device`；器件是 `field.device`。槽位缺了或为 `null` 时命令在作业开始前报错，例如 `ValueError: config.json has no deposit.g4setup: it names the g4setup of the experiment`；只有环节页写明可以为 `null` 的槽位例外，它为 `null` 时不读组件文件，例如 `trigger.device` 为 `null` 表示用示波器自己的触发，条件由 `trigger` 段的其他键给出（见[触发环节（`stages/trigger`）](../stages/trigger.md)）。数字化环节按每个槽位选值之后的满量程和量程中心判断（槽位键逐键覆盖共用的 `digitizer.full_scale_V`、`digitizer.offset_V`）：两者都为 `null` 时，真实设备由采样数据确定量程（见[数字化环节](../stages/digitizer.md)）。放射源由装置文件的 `source` 块用名字指定（`"source": {"name": "decay/Sr90", ...}`），`config.json` 不写源时就用它；把 `g4setup` 写成 `"g4setup": {"name": "device_alone", "source": "decay/Am241"}` 即换成另一个源。组件文件内部的一个键在 `config.json` 里按“段.槽位.键”写进槽位的对象，和组件名并列：例如 `"g4setup": {"name": "device_alone", "source": {"par_radius": 1000}}` 改的是放射源文件里的 `par_radius`（源圆盘半径，$\mu\text{m}$），源仍是装置写的那个，只换掉它的 `par_radius`；源的名字和源里的键都给时，写成 `"source": {"name": "decay/Am241", "par_radius": 1000}`；扫描它时把取值写成列表，点名取地址的末两段（`source.par_radius_1000`）。给槽位换一个组件（把 `deposit.g4setup` 写成 `"time_resolution"`）时，原来写在对象里的键一并去掉，源也回到新装置自己写的那个。地址既不是设置、也不在某个槽位下面时，命令报错并列出该段全部设置。组件里本身是列表的键不能这样覆盖：给它列表时在任何作业开始前报 `ValueError: <地址> holds a list in its component file: …`；要改它，把组件文件复制到 project 里改。触发设备的 `slope` 和 `level_V` 省略时使用组件值，显式填写 `null` 时由波形决定。按槽位指定时，程序保留整个对象和其中的 `null` 值。每个对象须覆盖全部槽位，不能多写或遗漏。
 5. **每个环节读自己的段**：环节运行时拿到的是自己那一段的设置，所以 `deposit.plots` 和 `current.plots` 是两个设置。
 6. **缺键与多余的键**：段里没写的键等于 `null`；环节要用它的值而它是 `null` 时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`，在任何作业开始前报出；用不到的键缺了不报错。段里有环节不认识的键会报错，例如 `config.json: no current.plot; the settings of current are plots`；顶层出现上表以外的键也报错。环节页写明的可选键（如独立 `field` 实验的 `field.bandgap_narrowing`）例外：省略即不存在，和写 `null` 含义不同。只交给为别的实验补算的运行的设置（如 `field.own`）不是配置键，写进 `config.json` 同样按不认识的键报错。程序写 `config.json` 时按上表的顺序写出全部八段，每个键都写出来，没有设置的段写 `{}`；可选键在键存在时写出（含显式 `null`），省略时不补出。
 7. **`null` 是一个取值**：表里写明“`null` 时取……”的键（如 `field.voltage` 取器件文件里的偏压）写 `null` 就按表里说的取值。

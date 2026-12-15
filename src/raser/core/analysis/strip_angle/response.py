@@ -54,47 +54,66 @@ def _minimum(parameters, residual):
     return p, float(r @ r)
 
 
-def loss_tolerance(residual, limit):
-    """Rounding tolerance of a loss comparison, scaled to its own terms."""
-    return 1e-10 * max(abs(limit), float(np.max(np.sum(residual**2, axis=-1))))
+@dataclass(frozen=True)
+class Sublevel:
+    """The loss sublevel {p : loss(p) <= limit} of one region.
+
+    Building the region and scoring a truth against it both ask this one
+    object. A point lies in the region when its loss is at most `limit`
+    (`contains`); how far the region reaches along an edge or across a
+    simplex is measured from `limit` too (`reach`). A vertex, edge or simplex
+    whose minimum loss exceeds `limit` only by rounding (1e-10 of the limit
+    plus 1e-28 of the squared terms the minimum was summed from) still meets
+    the region at that minimum point (`meets`); the allowance adds that
+    point and never any width, so a truth whose loss exceeds the limit lies
+    outside the region and outside the widths built from it."""
+
+    limit: float
+
+    def contains(self, loss) -> bool:
+        return loss is not None and loss <= self.limit
+
+    def meets(self, loss, scale) -> bool:
+        return loss <= self.limit + 1e-10 * abs(self.limit) + 1e-28 * scale
+
+    def reach(self, loss) -> float:
+        return max(0.0, self.limit - loss)
 
 
-def _face_in_sublevel(residual, limit) -> bool:
-    """Whether a vertex or edge of a response simplex intersects the sublevel."""
+def _face_in_sublevel(residual, region: Sublevel) -> bool:
+    """Whether a vertex or edge of a response simplex meets the region."""
     if len(residual) == 1:
         r_sq = float(residual[0] @ residual[0])
-        return r_sq <= limit + 1e-10 * abs(limit) + 1e-28 * r_sq
+        return region.meets(r_sq, r_sq)
     if len(residual) == 2:
         delta = residual[1] - residual[0]
         a = float(delta @ delta)
         r_i_sq = float(residual[0] @ residual[0])
         r_j_sq = float(residual[1] @ residual[1])
         if a <= 1e-28 * (r_i_sq + r_j_sq):
-            edge_tol = 1e-10 * abs(limit) + 1e-28 * max(r_i_sq, r_j_sq)
-            return min(r_i_sq, r_j_sq) <= limit + edge_tol
+            return region.meets(min(r_i_sq, r_j_sq), max(r_i_sq, r_j_sq))
         t = min(1.0, max(0.0, -float(residual[0] @ delta) / a))
         r_min = residual[0] + t * delta
-        edge_tol = 1e-10 * abs(limit) + 1e-28 * (r_i_sq + (t * t) * a)
-        return float(r_min @ r_min) <= limit + edge_tol
+        return region.meets(float(r_min @ r_min), r_i_sq + (t * t) * a)
     raise ValueError(f"Expected 1 or 2 face vertices, got {len(residual)}")
 
 
-def _sublevel_projection(parameters, residual, limit):
-    """Exact projection of a quadratic sublevel intersected with one simplex."""
+def _sublevel_projection(parameters, residual, region: Sublevel):
+    """Exact projection of the region intersected with one simplex."""
     bounds = []
     for i, j in combinations(range(len(parameters)), 2):
         delta = residual[j] - residual[i]
         a = float(delta @ delta)
         r_i_sq = float(residual[i] @ residual[i])
         r_j_sq = float(residual[j] @ residual[j])
-        if not _face_in_sublevel(residual[[i, j]], limit):
+        if not _face_in_sublevel(residual[[i, j]], region):
             continue
         if a <= 1e-28 * (r_i_sq + r_j_sq):
             bounds.extend([parameters[i, 0], parameters[j, 0]])
             continue
         u_star = -float(residual[i] @ delta) / a
         r_star = residual[i] + u_star * delta
-        half_width = math.sqrt(max(0.0, limit - float(r_star @ r_star)) / a)
+        half_width = math.sqrt(region.reach(float(r_star @ r_star)) / a)
         lo, hi = max(0.0, u_star - half_width), min(1.0, u_star + half_width)
         if lo <= hi + 1e-12:
             bounds.extend(
@@ -107,19 +126,19 @@ def _sublevel_projection(parameters, residual, limit):
         if len(singular) == 2 and singular[1] > 1e-14 * singular[0]:
             centre = vt.T @ ((-u.T @ residual[0]) / singular)
             r = residual[0] + centre @ basis
-            remaining = limit - float(r @ r)
             direction = parameters[1:, 0] - parameters[0, 0]
             weighted = (vt @ direction) / singular
             variance = float(weighted @ weighted)
             centre_scale = float(residual[0] @ residual[0]) + float(
                 np.sum((centre[:, None] * basis) ** 2)
             )
-            centre_tol = 1e-10 * abs(limit) + 1e-28 * centre_scale
-            if remaining >= -centre_tol:
+            if region.meets(float(r @ r), centre_scale):
                 candidates: tuple[np.ndarray, ...]
                 if variance > 0:
                     inv_direction = vt.T @ (weighted / singular)
-                    offset = inv_direction * math.sqrt(max(0.0, remaining) / variance)
+                    offset = inv_direction * math.sqrt(
+                        region.reach(float(r @ r)) / variance
+                    )
                     candidates = (centre - offset, centre + offset)
                 else:
                     candidates = (centre,)
@@ -424,11 +443,11 @@ class StripResponse:
             raise ValueError("Profile confidence cut must be finite and nonnegative")
         best = self.best_fit(features)
         residual = self._residual(features)
-        limit = best["distance"] + threshold
+        region = Sublevel(best["distance"] + threshold)
         intervals = []
         for cell in self.simplices:
             interval = _sublevel_projection(
-                self.parameters[cell], residual[cell], limit
+                self.parameters[cell], residual[cell], region
             )
             if interval is not None:
                 if self.metadata["estimator"] == "timing-baseline":

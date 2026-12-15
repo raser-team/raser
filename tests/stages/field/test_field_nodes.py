@@ -593,6 +593,8 @@ def test_an_imported_field_without_the_capacitances_of_its_electrode_gets_them_f
     tdr.write_bytes(b"a solution at 200 V")
     monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
     monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    # the file is no TDR: its carrier datasets carry no unit:name, as _slab_from_tdr gives them
+    monkeypatch.setattr(tcad, "read_dataset_metadata", lambda tdr, names, regions: {})
     device = _device()
     # as an import left it before the capacitances of an electrode were written
     folder = _node(project, device, "-ext", str(tdr), solved={"potential": [200.0], "weighting": [200.0]})
@@ -630,6 +632,8 @@ def test_an_import_that_fails_while_it_writes_the_capacitances_leaves_no_file_an
     tdr.write_bytes(b"a solution at 200 V")
     monkeypatch.setattr(tcad, "bias_of", lambda tdr, electrode, asked=None: 200.0)
     monkeypatch.setattr(tcad, "import_tdr", _slab_from_tdr)
+    # the file is no TDR: its carrier datasets carry no unit:name, as _slab_from_tdr gives them
+    monkeypatch.setattr(tcad, "read_dataset_metadata", lambda tdr, names, regions: {})
     device = _device()
     parsed = _parsed(device, "-ext", str(tdr))
     # as an import left it before the capacitances of an electrode were written
@@ -660,7 +664,10 @@ def test_an_import_that_fails_while_it_writes_the_capacitances_leaves_no_file_an
 
 # Deliberate change: point_name always writing the flux.
 def test_the_point_of_a_field_is_named_by_its_bias_and_by_a_flux_that_is_not_the_one_of_the_device() -> None:
-    device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+    device = {
+        **_device(),
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+    }
 
     assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
     irradiated = field._settings({**_parsed(device, "-bias", "200"), "irradiation_flux": 1e15}, device)
@@ -734,7 +741,7 @@ def test_the_view_of_an_experiment_links_the_field_node_of_each_point_and_names_
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow,
         "_own_process",
@@ -829,7 +836,10 @@ def test_the_field_an_experiment_takes_alone_is_ready_with_the_potential_at_its_
 
 
 def test_close_field_voltages_keep_distinct_point_views_and_common_names(project: Path) -> None:
-    device = {**_device(), "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+    device = {
+        **_device(),
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+    }
 
     assert field.point_name(_settings(device, "-bias", "200"), device) == "voltage_200"
     assert field.point_name(_settings(device, "-bias", "0.05"), device) == "voltage_0.05"
@@ -892,3 +902,102 @@ def test_a_point_stamps_and_links_the_one_field_it_found_when_another_appears_me
 
     assert (folder, stamped) == (first, first.name)
     assert linked == [first]
+
+
+def test_field_view_waits_for_points_lock_and_refuses_unlocked_filesystem(
+    project: Path, monkeypatch
+) -> None:
+    import threading
+
+    device = _device()
+    f1 = nodes.finish(nodes.start(project / "field" / "nodes" / "c00000000001", "field", {"voltage": 100.0}, {}))
+    f2 = nodes.finish(nodes.start(project / "field" / "nodes" / "c00000000002", "field", {"voltage": 200.0}, {}))
+    s1 = field._settings({**_parsed(device, "-bias", "100")}, device)
+    s2 = field._settings({**_parsed(device, "-bias", "200")}, device)
+
+    # Hold the points lock briefly while a second bias finishes and calls _view.
+    held = nodes.lock(project / "field" / "points", wait=True)
+    assert held is not None
+    errors: list[BaseException] = []
+
+    def update_second() -> None:
+        try:
+            field._view(s2, device, f2, wait=True)
+        except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            errors.append(exc)
+
+    thread = threading.Thread(target=update_second)
+    thread.start()
+    field._view_matches(project / "field" / "points" / "voltage_100", project / "field" / "points.json", "voltage_100", f1, {})
+    held.close()
+    thread.join(timeout=5)
+    assert not thread.is_alive() and not errors
+    field._view(s1, device, f1, wait=True)
+    table = json.loads((project / "field" / "points.json").read_text())
+    assert set(table) == {"voltage_100", "voltage_200"}
+
+    # Reusing a field (field.view) stays non-blocking when another writer holds the lock.
+    f3 = nodes.finish(nodes.start(project / "field" / "nodes" / "c00000000003", "field", {"voltage": 300.0}, {}))
+    opts3 = {"voltage": 300.0, "irradiation_flux": 0.0, "mode": "full"}
+    held = nodes.lock(project / "field" / "points", wait=True)
+    assert held is not None
+    try:
+        field.view(opts3, {"device": device}, folder=f3)
+    finally:
+        held.close()
+    assert set(json.loads((project / "field" / "points.json").read_text())) == {"voltage_100", "voltage_200"}
+
+    # When locking is unavailable, solve path refuses to mutate points.json and reuse path notes and continues.
+    s3 = field._settings({**_parsed(device, "-bias", "300")}, device)
+    monkeypatch.setattr(nodes, "lock", lambda place, wait=False: None)
+    with pytest.raises(OSError, match="cannot lock"):
+        field._view(s3, device, f3, wait=True)
+    field.view(opts3, {"device": device}, folder=f3)
+    assert f3.is_dir() and set(json.loads((project / "field" / "points.json").read_text())) == {"voltage_100", "voltage_200"}
+
+
+def test_planning_looks_up_each_field_once_per_bias_and_indexes_nodes_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.cli.raser import main
+
+    device = _device()
+    biases = [50.0, 100.0, 150.0, 200.0, 250.0]
+    for v in biases:
+        _node(project, device, "-bias", str(v), solved={"potential": [v], "weighting": [v]})
+
+    sig = project / "signal"
+    sig.mkdir(parents=True, exist_ok=True)
+    cfg = json.loads((Path(__file__).resolve().parents[3] / "src/raser/templates/HPK-Si-PiN/signal/config.json").read_text())
+    cfg["field"]["voltage"] = biases
+    (sig / "config.json").write_text(json.dumps(cfg, indent=2))
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
+    stamp_calls = 0
+    real_stamp = field.stamp
+
+    def counting_stamp(options, files, iv_only=False):
+        nonlocal stamp_calls
+        stamp_calls += 1
+        return real_stamp(options, files, iv_only)
+
+    read_calls = 0
+    real_read = nodes.read
+
+    def counting_read(folder):
+        nonlocal read_calls
+        read_calls += 1
+        return real_read(folder)
+
+    monkeypatch.setattr(field, "stamp", counting_stamp)
+    monkeypatch.setattr(nodes, "read", counting_read)
+
+    assert main(["signal", "HPK-Si-PiN", "--dry-run"]) == 0
+    # 1 stamp call per distinct bias point (not 6x across field/current/readout/digitizer/trigger/reconstruction).
+    assert stamp_calls == len(biases)
+    # 5 node.json reads to build the pass index + at most 5 reads in ready() for solved check (not 6*(1+..+5)=90).
+    assert read_calls <= 2 * len(biases)
+
+    # Cache is discarded after planning: a newly created field is found immediately.
+    f_new = _node(project, device, "-bias", "300.0", solved={"potential": [300.0], "weighting": [300.0]})
+    assert field.find(field._settings(_parsed(device, "-bias", "300.0"), device), device) == f_new

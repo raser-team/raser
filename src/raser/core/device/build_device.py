@@ -8,18 +8,27 @@ Description:  The detector as its json describes it
 @version    : 3.0
 """
 
+import hashlib
 import json
 import math
 import os
-import shlex
+import re
 import sys
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from ..model.band_structure import BANDGAP_NARROWING, SLOTBOOM_MIN_TEMPERATURE_K
-from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
+from .geometry import layout_rows
+from .outer_edge import (
+    LATERAL_SPACING_KEYS, PORT_KEYS, PORT_NAMES, PROFILE_TERMS, activated_profiles, validate_outer_edge,
+)
+from ..model.band_structure import (
+    BAND_STRUCTURE,
+    BANDGAP_NARROWING,
+    SLOTBOOM_MIN_TEMPERATURE_K,
+)
+from ..model.constants import ELEMENTARY_CHARGE_C, VACUUM_PERMITTIVITY_F_PER_M
 from ..model.hemt_material_params import hemt_region_parameters, resolve_hemt_material_values
 from ..model.material import Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
@@ -133,12 +142,27 @@ TRAPPING_MODEL_TREE: dict[str, Any] = {
 # A dictionary describes an object's keys, a list describes its entries.
 # None leaves the value to its consumer (including maps keyed by electrode name).
 _DOPING = dict.fromkeys(("Donors", "Acceptors", "Donors_ir", "Acceptors_ir"))
+# Only the top-level doping of an outer-edge device carries its activated profiles.
+OUTER_EDGE_SECTIONS = ("outer_edge_section", "boundary_conditions")
+_OUTER_EDGE_DOPING = {
+    "profiles_cm3": dict.fromkeys(name for names in PROFILE_TERMS.values() for name in names),
+    "provenance": None,
+}
+_LEVEL_FIELDS = (
+    "name", "kind", "band_edge", "energy_from_band_ev", "density_cm3", "sigma_n_cm2", "sigma_p_cm2",
+)
+_DEFECT: dict[str, Any] = {
+    "irradiation_model": None,
+    "irradiation_flux": None,
+    "density_scale": None,
+    "levels": [dict.fromkeys((*_LEVEL_FIELDS, "g_int_cm1", "reference"))],
+}
 _BOUNDS_2D = dict.fromkeys(("xl", "xh", "yl", "yh", "bloat"))
 _DEVICE_TREE: dict[str, Any] = {
     **dict.fromkeys(_DEVICE_FIELDS),
     "bias": dict.fromkeys(("electrode", "voltage")),
     "doping": _DOPING,
-    "irradiation": dict.fromkeys(("irradiation_model", "irradiation_flux")),
+    "defect": _DEFECT,
     "field": {"solver": SOLVER},
     "layout": {
         **dict.fromkeys(("ac_pad_um", "outer_near_pad_um", "pad_spacing_um",
@@ -174,6 +198,26 @@ _DEVICE_TREE: dict[str, Any] = {
         },
         "tcad_mesh": {"file": None}, "mesher": None, "plugin": None,
     },
+    "outer_edge_section": {
+        **dict.fromkeys((
+            "active_thickness_um", "nominal_silicon_thickness_um", "buried_oxide_thickness_um",
+            "support_wafer_thickness_um", "optical_opening_radius_um", "bias_ring_contact_um",
+            "gain_half_width_um", "jte_outer_um", "active_half_width_um", "p_stop_center_um",
+            "p_stop_width_um", "guard_ring_implant_um", "guard_ring_contact_um",
+            "channel_stop_implant_um", "channel_stop_contact_um", "cut_edge_um",
+            "mesh_depth_breaks_um", "mesh_depth_spacing_um",
+        )),
+        "mesh_lateral_spacing_um": dict.fromkeys(LATERAL_SPACING_KEYS),
+    },
+    "boundary_conditions": {
+        **dict.fromkeys(("measurement_mode", "polarity_convention", "back_contact_model")),
+        "cut_edge": dict.fromkeys((
+            "potential_bc", "carrier_flux_bc", "conductor_justification", "model",
+            "surface_recombination_velocity_cm_s",
+        )),
+        "front_passivation": dict.fromkeys(("model", "fixed_interface_charge_cm2")),
+        "ports": dict.fromkeys(PORT_NAMES, dict.fromkeys(PORT_KEYS)),
+    },
     "parameter": dict.fromkeys(("name", "value")),
     "field_interpolation_bins": dict.fromkeys(("x", "y", "z")),
     "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
@@ -199,6 +243,8 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     """Return a fresh device configuration, omitting documentation and empty blocks."""
     if not isinstance(device_dict, dict):
         raise ValueError(f"{source}: device definition must be a JSON object")
+    if "irradiation" in device_dict:
+        raise ValueError(f"{source}: replace the top-level key 'irradiation' with 'defect'")
 
     def read(value: Any, schema: Any, path: str) -> Any:
         if isinstance(value, list):
@@ -220,11 +266,17 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
         return result
 
     _validate_generation(device_dict)
-    tree = _DEVICE_TREE
+    doping = dict(_DOPING)
     hemt = device_dict.get("hemt_physics")
     if isinstance(hemt, dict) and hemt.get("transport_model") == "drift_diffusion_v1":
-        tree = {**tree, "doping": {**_DOPING, "by_region": dict.fromkeys(HEMT_DOPING_REGIONS, _DOPING)}}
-    return read(device_dict, tree, "")
+        doping["by_region"] = dict.fromkeys(HEMT_DOPING_REGIONS, _DOPING)
+    # The sections that make Detector run validate_outer_edge, judged as they will be loaded.
+    if any(key in device_dict and read(device_dict[key], _DEVICE_TREE[key], key) != {}
+           for key in OUTER_EDGE_SECTIONS):
+        doping.update(_OUTER_EDGE_DOPING)
+    device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
+    _validate_defect(device, source)
+    return device
 
 
 @dataclass(frozen=True)
@@ -281,16 +333,16 @@ def _metal_layers(raw, lx, ly, lz, source=None) -> dict[str, tuple[MetalLayer, .
     return faces
 
 
-def device_file(device_name):
+def device_file(device_name, *, experiments=True):
     """The json of a device: a path (supports.paths.is_path_input), the file
     it names or the device.json of the folder it names, or a bare name.
     For a name, in the project RASER_PROJECT_PATH chooses first: its
     device.json when that is the device of the name, else its
     components/device/<name>.json. Then the device.json of the project of
-    that name (supports.paths.project_of), else the device the experiments
-    of that project name, else the device of that name in the components.
-    A folder of the name in the current folder is not a path: it is the
-    last place project_of looks."""
+    that name (supports.paths.project_of), else, with `experiments`, the
+    device the experiments of that project name, else the device of that
+    name in the components. A folder of the name in the current folder is
+    not a path: it is the last place project_of looks."""
     if is_path_input(device_name):
         candidate = Path(device_name).expanduser()
         return candidate / "device.json" if candidate.is_dir() else candidate
@@ -307,7 +359,7 @@ def device_file(device_name):
         return project / "device.json"
     # A project copied from an example under another name: the device its
     # experiments name, from the components.
-    for config in sorted(project.glob("*/config.json")):
+    for config in sorted(project.glob("*/config.json")) if experiments else ():
         named = json.loads(config.read_text()).get("device")
         if named is not None and named != str(device_name):
             return component_file_path("device", named)
@@ -337,6 +389,68 @@ def constant_generation(settings, material):
     return rate, f"-({rate})"
 
 
+DEFECT_HOSTS = {
+    "Perugia": ("Si",),
+    "Schwandt": ("Si",),
+    "CommonDefect": ("SiC",),
+    "custom": ("Si", "SiC", "Diamond"),
+}
+
+
+def _nonnegative(value: Any, path: str) -> float:
+    if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+        raise ValueError(f"{path} must be a finite nonnegative number")
+    return float(value)
+
+
+def _validate_levels(block: dict, gap_ev: float, path: str) -> None:
+    levels = block.get("levels")
+    if not isinstance(levels, list) or not levels:
+        raise ValueError(f"{path}.levels must be a nonempty list for custom defects")
+    scale = _nonnegative(block.get("density_scale", 1), f"{path}.density_scale")
+    if scale == 0:
+        raise ValueError(f"{path}.density_scale must be positive")
+    names = set()
+    for index, level in enumerate(levels):
+        label = f"{path}.levels[{index}]"
+        if not isinstance(level, dict):
+            raise ValueError(f"{label} must be an object")
+        unknown = level.keys() - _DEFECT["levels"][0].keys()
+        if unknown:
+            raise ValueError(f"{label} has unknown keys {sorted(unknown)}")
+        missing = set(_LEVEL_FIELDS) - level.keys()
+        if missing:
+            raise ValueError(f"{label} requires {sorted(missing)}")
+        name = level["name"]
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+", name):
+            raise ValueError(
+                f"{label}.name must contain only ASCII letters, digits or underscores"
+            )
+        if name in names:
+            raise ValueError(f"{label}.name duplicates {name!r}")
+        names.add(name)
+        if level["kind"] not in ("donor", "acceptor"):
+            raise ValueError(f"{label}.kind must be donor or acceptor")
+        if level["band_edge"] not in ("Ec", "Ev"):
+            raise ValueError(f"{label}.band_edge must be Ec or Ev")
+        if not isinstance(level.get("reference", ""), str):
+            raise ValueError(f"{label}.reference must be a string")
+        depth = _nonnegative(
+            level["energy_from_band_ev"], f"{label}.energy_from_band_ev"
+        )
+        if not 0 < depth < gap_ev:
+            raise ValueError(
+                f"{label}.energy_from_band_ev must be inside the band gap (0, {gap_ev:g}) eV"
+            )
+        for key in ("sigma_n_cm2", "sigma_p_cm2", "density_cm3", "g_int_cm1"):
+            _nonnegative(level.get(key, 0), f"{label}.{key}")
+        if level["sigma_n_cm2"] == level["sigma_p_cm2"] == 0:
+            raise ValueError(f"{label} needs a positive sigma_n_cm2 or sigma_p_cm2")
+        for key in ("density_cm3", "g_int_cm1"):
+            if not math.isfinite(scale * level.get(key, 0)):
+                raise ValueError(f"{label}.{key} overflows with density_scale")
+
+
 def _validate_generation(settings):
     if "U_const" in settings:
         raise ValueError('Replace "U_const" with "G_const" using the opposite sign.')
@@ -352,6 +466,43 @@ def _validate_generation(settings):
             constant_generation(settings, material)
     else:
         constant_generation(settings, settings.get("material"))
+
+
+def _validate_defect(device_dict, source):
+    if "defect" not in device_dict:
+        return
+    block = device_dict["defect"]
+    path = f"{source}: defect"
+    if not isinstance(block, dict):
+        raise ValueError(f"{path} must be an object")
+    unknown = block.keys() - _DEFECT.keys()
+    if unknown:
+        raise ValueError(f"{path} has unknown keys {sorted(unknown)}")
+    model = block.get("irradiation_model")
+    if not isinstance(model, str) or model not in DEFECT_HOSTS:
+        raise ValueError(
+            f"{path}.irradiation_model must be one of {list(DEFECT_HOSTS)}"
+        )
+    material = device_dict.get("material")
+    if material not in DEFECT_HOSTS[model]:
+        raise ValueError(
+            f"{path}: {model} is not available for {material!r}, expected {DEFECT_HOSTS[model]}"
+        )
+    if model == "custom":
+        temperature = _nonnegative(
+            device_dict.get("temperature"), f"{source}: temperature"
+        )
+        if temperature == 0:
+            raise ValueError(f"{source}: temperature must be positive")
+        gap = BAND_STRUCTURE[material]["E_g"].value(T=temperature) / ELEMENTARY_CHARGE_C
+        _validate_levels(block, gap, path)
+    elif "levels" in block or "density_scale" in block:
+        raise ValueError(
+            f"{path}.levels and density_scale require irradiation_model='custom'"
+        )
+    elif "irradiation_flux" not in block:
+        raise ValueError(f"{path}.irradiation_flux is required for {model}")
+    _nonnegative(block.get("irradiation_flux", 0), f"{path}.irradiation_flux")
 
 
 def device_json(device_name):
@@ -375,6 +526,10 @@ class Detector:
     device_dict : dict
         the content of the json as a run recorded it; read from the file
         when not given
+    files : dict
+        files the device names, made ready for this run, as {name the json
+        gives: {"path": absolute path, "sha256": digest of its bytes}};
+        file() takes them first
     Modify:
     ---------
         2026/11/13
@@ -393,7 +548,7 @@ class Detector:
     p_y: float
     bandgap_narrowing: str | None
 
-    def __init__(self, device_name, device_dict=None):
+    def __init__(self, device_name, device_dict=None, files=None):
         path = device_file(device_name)
         # A run hands in the content it recorded; otherwise the file is read.
         # The device keeps a copy of its own: what it was handed stays apart.
@@ -401,9 +556,15 @@ class Detector:
             device_json(device_name) if device_dict is None else validate_device_keys(device_dict, path)
         )
         self.definition_path = path.resolve()
+        if any(key in self.device_dict for key in OUTER_EDGE_SECTIONS):
+            validate_outer_edge(self.device_dict)
+            doping = self.device_dict["doping"]
+            doping.update(activated_profiles(doping))
 
         # Every key of the json is an attribute of the same name.
         self.__dict__.update(self.device_dict)
+        # Not a key of the json: where this run found the files it names.
+        self.ready_files = dict(files or {})
 
         self.direct_edep = "direct_edep" in self.device_dict
         if self.direct_edep and self.device_dict["direct_edep"] is not True:
@@ -415,12 +576,9 @@ class Detector:
         self.voltage: float | None = (
             None if self.direct_edep else float(self.device_dict['bias']['voltage'])
         )
-        if "irradiation" in self.device_dict:
-            self.irradiation_model = self.device_dict['irradiation']['irradiation_model']
-            self.irradiation_flux = self.device_dict['irradiation']['irradiation_flux']
-        else:
-            self.irradiation_model = None
-            self.irradiation_flux = 0
+        defect = self.device_dict.get("defect", {})
+        self.irradiation_model = defect.get("irradiation_model")
+        self.irradiation_flux = defect.get("irradiation_flux", 0)
         self.mesher = (self.device_dict.get('mesh') or {}).get('mesher')
 
         # What follows from several keys.
@@ -467,8 +625,45 @@ class Detector:
             )
 
         if self.is_strip:
-            self.x_ele_num = self.read_ele_num
-            self.y_ele_num = 1
+            layout = self.device_dict.get("layout")
+            rows = layout.get("rows") if isinstance(layout, dict) else None
+            if layout is not None and not rows:
+                raise ValueError(f"{path}: multi-row strips require layout.rows")
+            if isinstance(layout, dict) and rows:
+                parsed_rows = layout_rows(self)
+                if (len({row.name for row in parsed_rows}) != len(rows)
+                        or any(not isinstance(row.name, str) or not row.name.strip() for row in parsed_rows)):
+                    raise ValueError(f"{path}: rows require unique nonempty names")
+                if len(self.read_out_contact) != 1 or self.read_out_contact[0].get("y_span", 0):
+                    raise ValueError(f"{path}: central strips require one repeated contact within a row")
+                counts = [row.readout_strips for row in parsed_rows]
+                if any(type(count) is not int or count <= 0 for count in counts) or len(set(counts)) != 1:
+                    raise ValueError(f"{path}: layout.rows must share a positive readout_strips count")
+                if sum(counts) != self.read_ele_num:
+                    raise ValueError(
+                        f"{path}: sum of layout.rows readout_strips ({sum(counts)}) != read_ele_num ({self.read_ele_num})"
+                    )
+                span = (parsed_rows[-1].y_um[1] - parsed_rows[0].y_um[0]) / len(rows)
+                for item in parsed_rows:
+                    low, high = item.y_um
+                    if not 0 <= low < high <= self.l_y or not math.isclose(high - low, span, abs_tol=1e-9, rel_tol=0):
+                        raise ValueError(f"{path}: row {item.name!r} must have the common span within the die")
+                    # The readout array is centred. Each side must fit independently.
+                    width = item.readout_strips + 2 * max(item.field_shaping_left, item.field_shaping_right)
+                    if width * self.device_dict["p_x"] > self.l_x:
+                        raise ValueError(f"{path}: row {item.name!r} strips exceed l_x={self.l_x} um")
+                self.p_y = span
+                central = (layout.get("sections") or {}).get("central")
+                if not isinstance(central, dict) or "depth_um" not in central or self.dimension != 2:
+                    raise ValueError(f"{path}: multi-row strips require a 2D central section with depth_um")
+                if not 0 < float(central["depth_um"]) <= self.l_z:
+                    raise ValueError(f"{path}: invalid field depth")
+                self.x_ele_num = counts[0]
+                self.y_ele_num = len(rows)
+            else:
+                self.p_y = self.l_y
+                self.x_ele_num = self.read_ele_num
+                self.y_ele_num = 1
         elif self.is_pixel:
             self.read_ele_num = self.x_ele_num * self.y_ele_num
         else:
@@ -536,7 +731,6 @@ class Detector:
 
         if self.is_strip:
             self.p_x = self.device_dict['p_x']
-            self.p_y = self.device_dict['l_y']
 
         if self.is_pixel:
             self.p_x = self.device_dict["p_x"]
@@ -595,17 +789,31 @@ class Detector:
         return {material: hemt_region_parameters(temperature, material, values) for material in ("AlGaN", "GaN")}
 
     def file(self, name):
-        """A file the device json names, beside the json unless its path is absolute."""
+        """A file the device json names: the one made ready for this run
+        under that name, which still has the sha256 it was made ready with,
+        else beside the json unless its path is absolute."""
+        if (ready := self.ready_files.get(str(name))) is not None:
+            path = Path(ready["path"])
+            if not path.is_file():
+                raise FileNotFoundError(f"Cannot find {path}, made ready for {name} of {self.definition_path}")
+            if hashlib.sha256(path.read_bytes()).hexdigest() != ready["sha256"]:
+                raise RuntimeError(
+                    f"{path}, made ready for {name} of {self.definition_path}, is no longer the file "
+                    "it was made ready as: nothing is read from it"
+                )
+            return path
         path = Path(name).expanduser()
         if not path.is_absolute():
             path = Path(self.definition_path).parent / path
         path = path.resolve()
         if not path.is_file():
             message = f"Cannot find {path}, named by {self.definition_path}"
-            # A Gmsh mesh is made by the script of the same name beside it, when there is one.
-            script = path.with_suffix(".py") if path.suffix == ".msh" else None
-            if script is not None and script.is_file():
-                message += f"; it is made by {script}: run `python {shlex.quote(str(script))}` first"
+            if path.suffix == ".msh" and Path(name).name == str(name):
+                # A bare name of a mesh no generator makes: the two places it can come from.
+                message += (
+                    f"; put {name} in {project_root().resolve() / 'components' / 'device'}, "
+                    "or give its path in mesh.gmsh_mesh.file"
+                )
             raise FileNotFoundError(message)
         return path
 

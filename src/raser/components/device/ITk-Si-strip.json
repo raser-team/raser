@@ -22,7 +22,7 @@
     },
     
     "temperature" : 254.0,
-    "irradiation" : {
+    "defect" : {
         "irradiation_model" : "Schwandt",
         "irradiation_flux" : 1.7e15
     },
@@ -33,6 +33,7 @@
 
     "mesh" : {
         "2D_mesh" : {
+            "symmetric_triangles" : true,
             "mesh_line" : [
                 {"dir" : "x", "pos" : -2e-4,    "ps" : 2e-4},
                 {"dir" : "x", "pos" : 0,        "ps" : 1e-4},
@@ -44,8 +45,10 @@
                 {"dir" : "x", "pos" : 307e-4,   "ps" : 2e-4},
                 {"dir" : "y", "pos" : 0,        "ps" : 1e-4},
                 {"dir" : "y", "pos" : 3e-4,     "ps" : 1e-4},
+                {"dir" : "y", "pos" : 29e-4,    "ps" : 1e-4},
                 {"dir" : "y", "pos" : 29.75e-4, "ps" : 1e-4},
                 {"dir" : "y", "pos" : 45.75e-4, "ps" : 1e-4},
+                {"dir" : "y", "pos" : 46.5e-4,  "ps" : 1e-4},
                 {"dir" : "y", "pos" : 72.5e-4,  "ps" : 1e-4},
                 {"dir" : "y", "pos" : 75.5e-4,  "ps" : 1e-4}
             ],

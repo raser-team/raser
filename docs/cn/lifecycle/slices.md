@@ -19,7 +19,7 @@
 | `reconstruction` | `trigger` |
 | `analysis` | `deposit`、`current`、`reconstruction` |
 
-`field` 和 `deposit` 各自独立，是链的两个根。器件的场是这块器件的资产，放在 `work/<器件>/field/`，被这块器件的各个实验共用。
+`field` 和 `deposit` 各自独立，是链的两个根。器件的场是这块器件的资产，放在 `./<器件>/field/`，被这块器件的各个实验共用。
 
 只想跑到链上某一环节时，运行这个环节的命令，例如 `raser readout [路径]`、`raser digitizer [路径]`（`digi`）、`raser trigger [路径]`（`trig`）。程序补上缺的上游，在这个环节停下。命令清单见 [命令行接口（`raser`）](../cli.md)。
 
@@ -28,13 +28,13 @@
 一个环节在一组输入下算出的一份结果是一个节点，放在 `<实验>/nodes/<环节>/<节点号>/`。`deposit` 到 `reconstruction` 每个作业一个节点，`field` 和 `analysis` 每个扫描点一个节点；`analysis` 的上游是这个点各作业的节点，它的指纹因此记下了统计了哪些作业。节点的输入有四样：
 
 - 这个环节用到的设置值；
-- 组件文件的整文件内容：`.cir` 与线缆 JSON 按文件全部字节算摘要（注释、空白、键顺序都进指纹），其余组件按解析后的内容；
+- 组件文件的整文件内容：`.cir` 与线缆 JSON 按文件全部字节算摘要（注释、空白、键顺序都进指纹），其余组件按解析后的内容；Gmsh 场节点另将网格身份（自动生成的 `(generated, M, D)` 或外部文件的 `(external, D)`）纳入输入，缺此身份的旧 Gmsh 场节点不复用；
 - 上游各节点的节点号；
-- 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：只由主种子、作业号、环节名以及走到本环节为止实际读过的扫描参数经 `numpy.random.SeedSequence` 派生，且实际整数种子明文记入 `run.json`（`job_seeds`）与 `node.json`（`inputs.seed`、`job.seed`），见[实验、扫描点与种子](experiments.md#种子)。
+- 测量环节（`deposit`、`current`）的种子，以及 `readout`（NGspice 噪声）、`digitizer`（时钟相位、孔径抖动）自己的种子，构成确定性参数树：只由主种子、作业号、环节名以及走到本环节为止实际读过的扫描参数经 `numpy.random.SeedSequence` 派生，且实际整数种子明文记入 `run.json`（`job_seeds`）与 `node.json`（`inputs.seed`、`job.seed`），见[实验、扫描点与种子](experiments.md#种子)。一个作业把本作业各环节的种子一并交给每个环节（`_slice_seeds`），读别的环节文件的环节按这些种子复现它们的抽样。
 
-环节写出的文件格式改过时，它的格式版本 `Slice.version`（大于 `0`）也进输入，并记进 `run.json` 里这个环节读的东西：旧格式的节点不再复用，已跑完的运行原样再跑时这个环节和读它的下游重算，上游照常复用；版本须为不小于 `0` 的整数。标准 `current` 为 `2`：能损步按导电边界切开。声明了 `reconstruction.hits` 且取 `"signal"` 或 `"deposit"` 的重建为 `1`；`"signal"` 的像素表带二维团簇列，`"deposit"` 的团簇按槽位能量窗筛选事例。`readout` 为 `2`：器件电阻的热噪声按器件温度计算。
+环节写出的文件格式改过时，它的格式版本 `Slice.version`（大于 `0`）也进输入，并记进 `run.json` 里这个环节读的东西：旧格式的节点不再复用，已跑完的运行原样再跑时这个环节和读它的下游重算，上游照常复用；若旧完成标记里记录的节点号与当前计划节点号不一致，该标记及其下游完成标记一并失效并重算；版本须为不小于 `0` 的整数。标准 `current` 为 `3`（2：能损步按导电边界切开；3：无击中位置也写出空事例文件）。`readout` 为 `4`（2：器件电阻热噪声按器件温度计算；3：噪声谱写入文件供数字化噪声窗使用；4：事例电流 PWL 源省略连续零段冗余零点）。`digitizer` 为 `5`（自动量程计入纯噪声窗在内的全部采样极值；含各窗口长度的噪声相关与基线 RMS）。`trigger` 为 `1`（记录 `mode`、`source` 等属性）。声明了 `reconstruction.hits` 且取 `"signal"` 或 `"deposit"` 的重建为 `1`（`"signal"` 的像素表带二维团簇列，`"deposit"` 的团簇按槽位能量窗筛选事例）。
 
-指纹由这些输入算出，指纹就是节点号。节点文件夹里有这个环节写出的文件和一份 `node.json`。`node.json` 原样记下输入，另记代码版本和运行状态。器件的场同样是节点，存在 `work/<器件>/field/` 下。
+指纹由这些输入算出，指纹就是节点号。节点文件夹里有这个环节写出的文件和一份 `node.json`。`node.json` 原样记下输入，另记代码版本和运行状态。器件的场同样是节点，存在 `./<器件>/field/` 下。
 
 上游的节点号是下游的输入。一个节点变了，直接或间接读它的环节都得到新节点号，其余环节的节点号保持不变。例如只改 `readout` 段的一个设置：`field`、`deposit`、`current` 的节点照常复用，`readout` 和下游的 `digitizer`、`trigger`、`reconstruction`、`analysis` 算成新节点。
 
@@ -82,6 +82,8 @@
 
 每个节点单独加锁。写到一半的节点带 `.part` 后缀，写完才改成正式的名字，正式名字的节点都是完整结果。每个写者写自己的 `<节点号>.<进程号>_<随机数>.part`，不碰别人的；文件系统加不了锁、两个写者同时写同一个节点时，先写完的得名，后写完的删掉自己那份、用已得名的节点。中断的写者留下的 `.part` 留在原处，不算节点。
 
+Gmsh 网格缓存目录 `<器件场项目>/field/mesh/<M[:12]>/` 的锁与发布见[`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。
+
 ### 提前结束
 
 一个环节没给下游留下可算的东西时，这个作业到此结束。例如 `deposit` 一个事例也没记录：下游环节直接记为完成。记为完成的只是读它的环节（直接读，或经别的环节读）；不读它的环节，例如另一个位置的，仍要有自己的节点，作业才算完成。
@@ -90,15 +92,15 @@
 
 ### 查看进度
 
-`raser status [路径]` 打印 project 各实验、各扫描点、各环节的状态和节点号。点和节点号按 `config.json` 现在要的算，作业的状态按 `runs/` 里的运行记录、完成标记、日志和锁数，不读 `points.json` 和视图；读一个文件夹的途中同一种子标签的另一条命令换了运行的代或 `run_id`（`run.json` 里的 `generation` / `run_id`）时，按新的 `run.json` 把这个文件夹重读一遍，连第一次在内至多读 3 次；若重读时旧目录刚被移走而新 `run.json` 尚未写出，则保留本次已读结果并继续。路径可以是实验文件夹、project 文件夹，或 project 的名字（按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找）。
+`raser status [路径]` 打印 project 各实验、各扫描点、各环节的状态和节点号。扫描点按 `config.json` 现在要的展开，已有运行记录的节点号按其 `run.json` 记下的片版本计算，作业的状态按 `runs/` 里的运行记录、完成标记（若标记记下的节点号与该运行计划不符，则不计为 `done`）、日志和锁数，不读 `points.json` 和视图；读一个文件夹的途中同一种子标签的另一条命令换了运行的代或 `run_id`（`run.json` 里的 `generation` / `run_id`）时，按新的 `run.json` 把这个文件夹重读一遍，连第一次在内至多读 3 次；若重读时旧目录刚被移走而新 `run.json` 尚未写出，则保留本次已读结果并继续。路径可以是实验文件夹、project 文件夹，或 project 的名字（即当前文件夹下的 `./<名字>/`）。
 
 如果换代时目录改名，尚未打开的锁和日志按缺失处理，已经读取的作业状态仍然保留。首次读取前就已移走的运行记录不参与统计。当前配置的扫描点没有可用记录时，命令显示 `not started`。
 
 ```bash
-raser status work/my-PiN
+raser status ./my-PiN
 ```
 
-每一格写这个点在这个环节的状态和节点号。状态写成 `<已完成的作业数>/<作业数> done`，例如 `2/2 done`；没完成的作业在分号后按状态列出作业号；行末 `node <节点号>`，多个作业的节点号按作业号依次用逗号隔开，场写这次运行记录下的节点号，当前配置的运行没记录时在场就绪后才写；参数树之前留下、没记 `axes` 的运行，本身的环节写 `node unknown (legacy run)`。配置改成扫描以后，先前不扫描的运行照样列出，标 `not in this config`。作业的状态有七种：
+每一格写这个点在这个环节的状态和节点号。状态写成 `<已完成的作业数>/<作业数> done`，例如 `2/2 done`；没完成的作业在分号后按状态列出作业号；行末 `node <节点号>`，多个作业的节点号按作业号依次用逗号隔开，场写这次运行记录下的节点号，当前配置中尚未完成的运行没记录时在场就绪后才写；参数树之前留下、没记 `axes` 的运行，本身的环节写 `node unknown (legacy run)`。配置改成扫描以后，先前不扫描的运行照样列出，标 `not in this config`。不在当前配置里的运行，以及已经做完的共享环节，不按当前 `config.json` 的器件查场是否就绪（当前器件可能已换成另一个），只写运行记录下的节点号。作业的状态有七种：
 
 - **`done`**：这个作业在这个环节的结果已经写完。
 - **`running`**：正在运行。
@@ -133,7 +135,7 @@ raser status work/my-PiN
 - `src/raser/lifecycle/nodes.py`：节点本身：输入的规范写法与指纹（`fingerprint`、`node_of`）、基于 `numpy.random.SeedSequence` 的确定性参数树种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点的加锁与写入（`lock`、`start`、`finish`、`found`）、视图链接（`link`）和参数表文件（`write_points`）。
 - `src/raser/lifecycle/workflow.py`：判断哪些结果复用、哪些新算，安排扫描点之间的共用和各扫描点的运行顺序；按槽位读器件文件（包括全是参考槽位、不写顶层 `device` 的应用），核对槽位的 `direct_edep` 声明与器件文件，并在任何作业开始前对每个扫描点调用实验的 `validate`。
 - `src/raser/lifecycle/status.py`：`raser status` 子命令。
-- `src/raser/stages/chain.py`：把各环节组装成标准链。
+- `src/raser/stages/chain.py`：把各环节组装成标准链；`expand` 的 `together=True` 把一个器件的各信号位置当作同一读出链：先跑完全部 `readout.<位置>`，再跑全部 `digitizer.<位置>`、全部 `trigger.<位置>`，每个 `digitizer.<位置>` 读全部 `readout.<位置>`，每个 `trigger.<位置>` 读全部 `digitizer.<位置>`，留空的量程与触发电平由全部位置共定。
 
 ## 接口
 
@@ -154,11 +156,12 @@ raser status work/my-PiN
 - `<实验>/config.json`：本模块只读。写全这次运行用的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段分开，格式见 [实验、扫描点与种子](experiments.md)。
 - `<实验>/nodes/table/<节点号>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个这次要的扫描点，写着各扫描轴的取值和每个环节用的节点号。`<实验>/points.json` 是指向 `points/latest/points.json` 的固定软链接。
 - `<实验>/nodes/<环节>/<节点号>/`：节点。内有这个环节写出的文件和 `node.json`；写到一半带 `.part` 后缀。
-- `work/<器件>/field/nodes/<节点号>/`：器件的场节点，被这块器件的各个实验引用。
-- `work/<器件>/field/points.json` 与 `work/<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
+- `./<器件>/field/nodes/<节点号>/`：器件的场节点，被这块器件的各个实验引用。
+- `./<器件>/field/mesh/<M[:12]>/`：已注册参数化 Gmsh 网格缓存目录（内含 `<file>` 与 `node.json`），见[`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。
+- `./<器件>/field/points.json` 与 `./<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
 - `<实验>/points/<代>/<点名>/<环节>/<作业号>`：视图，指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`。`points/latest` 和 `points/.<种子标签>` 是指向某一代的软链接；不给 `--seed` 的一代被 `points/latest` 换下时删掉，从未成为 `points/latest` 的留着。
 - `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点，一代视图里的 `analysis` 指向它，`<实验>/analysis` 是指向 `points/latest/analysis` 的固定软链接；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
-- `<实验>/runs/<点名>/<种子标签>/`：运行记录，每次运行写入自己的 `run.<代>.json` 或 `run.<run_id>.json` 并由 `run.json` 软链接指向最新的一份，以及放各作业日志、按运行隔离的作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `work/<器件>/field/runs/<点名>/`。
+- `<实验>/runs/<点名>/<种子标签>/`：运行记录，每次运行写入自己的 `run.<代>.json` 或 `run.<run_id>.json` 并由 `run.json` 软链接指向最新的一份，以及放各作业日志、按运行隔离的作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `./<器件>/field/runs/<点名>/`。
 
 各作业把环节完成标记写入运行目录旁各自独立的临时文件 `<环节>_<作业号>.done.<随机串>.part`。旧运行目录改名时，临时文件仍在原处。作业取得等待列表锁，有视图代时再取得视图锁，在锁内核对运行标识、作业号和环节输入，再将临时文件原子替换为 `batch/<环节>_<作业号>.done`。即使两次运行复用同一节点，也只有当前运行的作业可以发布标记。上游没有记录到事例而跳过的环节也遵守这项规则。
 
@@ -185,7 +188,7 @@ raser status work/my-PiN
 | `state` | 字符串 | 否 | `running`（在 `.part` 里写）、`done`、`ended`（这个环节没给下游留下可算的东西，例如 `deposit` 一个事例也没记录；这个作业的下游环节没有节点） |
 | `notes` | 对象 | 否 | 环节运行后留下的记录 |
 
-环节自己要记的东西用自己的顶层键，例如 `field` 的 `axes`、`read`、`solved`，写入时与上表的键合并。
+环节自己要记的东西用自己的顶层键，例如 `field` 的 `axes`、`read`、`solved`（Gmsh 场节点还记录 `inputs.mesh`），写入时与上表的键合并。`field/mesh/<M[:12]>/node.json` 的 `inputs` 与 `notes` 字段定义见[`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。
 
 `points.json` 是一个对象，键是点名，每个点有三项：`measures` 是各环节“测的是什么”的指纹（见上面“`analysis` 统计哪些作业”），`analysis` 靠它找这个点的作业；`values` 是各扫描轴的“段.键”和取值；`nodes` 是各环节的节点号，`field`、`analysis` 是一个节点号，`deposit` 到 `reconstruction` 是按作业号排列的节点号列表。
 

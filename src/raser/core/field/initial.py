@@ -7,6 +7,7 @@ Description:  Initial.py
 
 import devsim
 
+from .terminals import floating_node
 from .create_parameter import oxide_regions
 from .model_create import CreateNodeModel, CreateSolution
 from .physics_drift_diffusion import (
@@ -32,10 +33,14 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
     CreateNodeModel(device, region, "InitialHole", "abs(NetDoping)")
     devsim.edge_from_node_model(device=device,region=region,node_model="InitialElectron")
     devsim.edge_from_node_model(device=device,region=region,node_model="InitialHole")
-    CreateSiliconPotentialOnly(device, region)
+    CreateSiliconPotentialOnly(device, region, front_sheet=paras.get("front_sheet", False))
     # the weighting field of a mesh that has oxide regions is solved in them too
     oxides = oxide_regions(device) if paras["weightfield"] is True else []
     if oxides:
+        # create2DMesh has already checked every interface of
+        # mesh.2D_mesh.interface against the regions of the mesh; a mesh of
+        # another kind (1D, Gmsh) registers no interface, and an oxide of it
+        # would have no equation.
         if not devsim.get_interface_list(device=device):
             raise ValueError(
                 f"{device}: the mesh has the oxide regions {', '.join(oxides)} but no interface "
@@ -92,14 +97,19 @@ def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None,
     ### Set up equations
     ###
     
-    CreateSiliconDriftDiffusion(device, region, mobility_model=mobility_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model, custom_defect=custom_defect)
+    CreateSiliconDriftDiffusion(device, region, mobility_model=mobility_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, impact_model=impact_model, custom_defect=custom_defect,
+                                 front_sheet=paras.get("front_sheet", False), cut_recombination=paras.get("cut_recombination", False))
     for i in devsim.get_contact_list(device=device):
         if set_contact_type and i in set_contact_type:
             contact_type = set_contact_type[i]
         else:
             contact_type = {"type" : "Ohmic"}
 
-        if str(circuit_contacts) in i:
+        if i in paras.get("floating_contacts", {}):
+            node = floating_node(i)
+            CreateSiliconPotentialOnlyContact(device, region, i, contact_type, True, circuit_node=node)
+            CreateSiliconDriftDiffusionAtContact(device, region, i, contact_type, True, circuit_node=node)
+        elif str(circuit_contacts) in i:
             devsim.set_parameter(device=device, name=GetContactBiasName(i), value="0.0")
             CreateSiliconDriftDiffusionAtContact(device, region, i, contact_type, True)
         else:

@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     current_seed,
@@ -53,18 +53,28 @@ _PLACEMENT_KEYS = (*SOURCE_PLACEMENT_KEYS, "angle", "par_in", "par_out", "par_an
 def layout_of(devices: Mapping, g4setup: dict | None) -> Layout:
     """Where the slots and objects of the g4setup lie in the Geant4 world
     (`parse_along_beam`), for the devices of its slots. A g4setup that
-    imports a GDML file has no along_beam: its one slot, "Device", has the
-    face z = 0 of its device at the origin, facing the source."""
+    imports a GDML file takes no device metal_layers; without along_beam it
+    takes no objects, and its one slot, "Device", has the face z = 0 of its
+    device at the origin, facing the source."""
     setup = DEVICE_ALONE if g4setup is None else g4setup
     if setup.get("geant4_model") != "gdml_import":
+        return parse_along_beam(setup, devices)
+    for my_d in devices.values():
+        if getattr(my_d, "metal_layers", None) is not None:
+            raise ValueError("GDML imports take no device metal_layers; include metal in the GDML")
+    if "along_beam" in setup:
         return parse_along_beam(setup, devices)
     if list(devices) != ["Device"]:
         raise ValueError(
             f"the g4setup places ['Device'], the devices are {list(devices)}"
         )
+    if setup.get("objects"):
+        raise ValueError(
+            "the objects of a g4setup of geant4_model 'gdml_import' without "
+            "along_beam have no place: list them in along_beam, or let the GDML "
+            "file hold the surroundings"
+        )
     my_d = devices["Device"]
-    if getattr(my_d, "metal_layers", None) is not None:
-        raise ValueError("GDML imports take no device metal_layers; include metal in the GDML")
     return Layout(
         (),
         (

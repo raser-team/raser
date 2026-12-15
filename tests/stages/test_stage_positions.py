@@ -18,13 +18,23 @@ def _job(tmp_path: Path) -> dict:
     return {"job_index": 0, "_node_paths": dict.fromkeys(names, str(node))}
 
 
-def test_a_position_with_no_deposit_in_the_job_leaves_no_currents(tmp_path: Path) -> None:
-    kwargs = _job(tmp_path)
+def test_a_position_with_no_deposit_in_the_job_writes_currents_without_events_and_no_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kwargs = {**_job(tmp_path), "det_name": "D", "_files": {"device": {}}, "plots": 0}
     in_a = EventDeposits(0, ["A"], [1.0], [1.0], [1.0], [0.0], [0.1], pairs=[10.0])
     write_deposits(str(tmp_path / "node" / "deposit.h5"), Deposits(1, {}, "any", None, [in_a]))
+    written: list[tuple[str, object, list]] = []
+    monkeypatch.setattr(current, "signal_device", lambda files, name: object())
+    monkeypatch.setattr(current, "solved", lambda my_d, kwargs: pytest.fail("the field was loaded"))
+
+    def write(deposits, out, my_d, field, *args, **options) -> None:
+        written.append((out, field, options["events"]))
+
+    monkeypatch.setattr(current, "write_induced_currents", write)
 
     assert current.currents(kwargs, "B") == {"events": 0}
-    assert not (tmp_path / "node" / "current.B.h5").exists()
+    assert written == [(str(tmp_path / "node" / "current.B.h5"), None, [])]
 
 
 def test_a_position_that_left_no_currents_leaves_no_readout(tmp_path: Path) -> None:
@@ -57,7 +67,7 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     monkeypatch.setattr(readout, "field_circuit", lambda folder, my_d: (None, None, None))
     monkeypatch.setattr(
         readout,
-        "device_circuit",
+        "device_circuit_of",
         lambda my_d, names, *a, **k: (
             type("Circuit", (), {"outputs": []})(),
             {"junction_capacitance": {"farad": {"top": 1e-12}}},

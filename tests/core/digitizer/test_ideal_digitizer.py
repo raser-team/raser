@@ -58,7 +58,6 @@ def test_the_readout_bins_pass_through_without_a_range_or_a_code(tmp_path):
         3,
         0,
         tmp_path / "plots",
-        lambda event: [],
     )
 
     result = read_digitized(digitized_path)
@@ -103,7 +102,6 @@ def test_a_written_sampling_rate_resamples_without_clipping(tmp_path):
         3,
         0,
         tmp_path / "plots",
-        lambda event: [],
     )
 
     result = read_digitized(digitized_path)
@@ -141,7 +139,6 @@ def test_a_real_file_keeps_its_code_dataset(tmp_path):
         3,
         0,
         tmp_path / "plots",
-        lambda event: [],
     )
 
     with h5py.File(digitized_path, "r") as file:

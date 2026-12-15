@@ -1,0 +1,174 @@
+{
+    "det_name": "ATLAS18SS",
+    "det_model": "strip",
+    "electrodes": "strip",
+    "material": "Si",
+    "comment": "The 254 K, 1.7e15 n_eq/cm^2 step-profile comparison uses ITk-Si-strip (843f3ed23), not measured ATLAS18 implant profiles. Nominal length in cm from Unno 2023 abstract. ATLAS ITk barrel short-strip sensor (ATLAS18SS): Y. Unno et al., 2023 JINST 18 T03008 (doi:10.1088/1748-0221/18/03/T03008), Fig. 2(a), Tables 1, 3, 5. Whole die 97950 +/- 20 um x 97621 +/- 20 um, physical thickness 320 +/- 15 um (active spec > 270 um, expected mean 290-300 um), 4 rows x 1280 readout strips + 2 outer AC-grounded field-shaping strips per row at 75.5 um pitch. Central 2D section retains the 305 um field depth and 3.2e12 cm^-3 bulk doping (close to Jessiman et al., ATL-ITK-PROC-2024-012 Sec. 3.1 CV fit 304 um, 3.2e12 cm^-3) and step implant model; local rail/ring/oxide/Q_ox/implant-depth/cut-edge process parameters are not given in the literature and are outside the central model.",
+
+    "l_x": 97950,
+    "l_y": 97621,
+    "l_z": 320,
+    "depletion_depth": 305,
+
+    "p_x": 75.5,
+    "read_ele_num": 5120,
+
+    "doping": {
+        "Acceptors": "3.2e12+1e15*step(x-304e-4)+4e16*step(1e-4-x)*(step(3e-4-y)+step(y-72.5e-4))",
+        "Donors": "1e19*step(1e-4-x)*step(y-29.75e-4)*step(45.75e-4-y)"
+    },
+
+    "bias": {
+        "electrode": "bot",
+        "voltage": -500
+    },
+
+    "temperature": 254.0,
+    "defect": {
+        "irradiation_model": "Schwandt",
+        "irradiation_flux": 1.7e15
+    },
+
+    "area_factor": 2.4,
+    "default_dimension": 2,
+    "read_out_contact": [{"name": "top"}],
+
+    "layout": {
+        "ac_pad_um": [56.0, 200.0],
+        "outer_near_pad_um": 675.0,
+        "pad_spacing_um": 350.0,
+        "sections": {
+            "central": {
+                "name": "ATLAS18-central-strip-305um",
+                "depth_um": 305.0,
+                "translation_invariant_axis": "y"
+            }
+        },
+        "rows": [
+            {
+                "name": "row1",
+                "ends": ["1A", "1B"],
+                "y_um": [450.0, 24630.25],
+                "readout_strips": 1280,
+                "field_shaping_strips": {"left": 1, "right": 1, "ac_pad": "GND"}
+            },
+            {
+                "name": "row2",
+                "ends": ["2A", "2B"],
+                "y_um": [24630.25, 48810.5],
+                "readout_strips": 1280,
+                "field_shaping_strips": {"left": 1, "right": 1, "ac_pad": "GND"}
+            },
+            {
+                "name": "row3",
+                "ends": ["3A", "3B"],
+                "y_um": [48810.5, 72990.75],
+                "readout_strips": 1280,
+                "field_shaping_strips": {"left": 1, "right": 1, "ac_pad": "GND"}
+            },
+            {
+                "name": "row4",
+                "ends": ["4A", "4B"],
+                "y_um": [72990.75, 97171.0],
+                "readout_strips": 1280,
+                "field_shaping_strips": {"left": 1, "right": 1, "ac_pad": "GND"}
+            }
+        ],
+        "inter_row_regions": [
+            {
+                "name": "1B/2A",
+                "kind": "no_bias_rail",
+                "center_y_um": 24630.25,
+                "has_bias_rail": false,
+                "has_resistors": false,
+                "implant_gap_um": 70.0,
+                "tip_to_near_ac_pad_um": 410.0,
+                "near_ac_pad_from_center_um": 445.0,
+                "far_ac_pad_from_center_um": 795.0,
+                "staggered_ac_pads": true,
+                "standalone": false,
+                "mirror_proven": true,
+                "evidence": "direct",
+                "provenance": "Unno et al., 2023 JINST 18 T03008 p. 5, Fig. 2(a): 70 um between tips, 410 um from tip to near AC pad center"
+            },
+            {
+                "name": "2B/3A",
+                "kind": "central_bias_rail",
+                "center_y_um": 48810.5,
+                "has_bias_rail": true,
+                "has_resistors": true,
+                "implant_gap_um": null,
+                "tip_to_near_ac_pad_um": null,
+                "near_ac_pad_from_center_um": 675.0,
+                "far_ac_pad_from_center_um": null,
+                "staggered_ac_pads": true,
+                "standalone": true,
+                "mirror_proven": false,
+                "evidence": "direct",
+                "provenance": "Unno et al., 2023 JINST 18 T03008 Fig. 2(a); central bias rail width and rail-to-implant gap not given in literature"
+            },
+            {
+                "name": "3B/4A",
+                "kind": "no_bias_rail",
+                "center_y_um": 72990.75,
+                "has_bias_rail": false,
+                "has_resistors": false,
+                "implant_gap_um": 70.0,
+                "tip_to_near_ac_pad_um": 410.0,
+                "near_ac_pad_from_center_um": 445.0,
+                "far_ac_pad_from_center_um": 795.0,
+                "staggered_ac_pads": true,
+                "standalone": false,
+                "mirror_proven": true,
+                "evidence": "direct",
+                "provenance": "Unno et al., 2023 JINST 18 T03008 p. 5, Fig. 2(a): 70 um between tips, 410 um from tip to near AC pad center"
+            }
+        ]
+    },
+
+    "mesh": {
+        "2D_mesh": {
+            "symmetric_triangles": true,
+            "mesh_line": [
+                {"dir": "x", "pos": -2e-4,    "ps": 2e-4},
+                {"dir": "x", "pos": 0,        "ps": 1e-4},
+                {"dir": "x", "pos": 10e-4,    "ps": 2e-4},
+                {"dir": "x", "pos": 60e-4,    "ps": 10e-4},
+                {"dir": "x", "pos": 290e-4,   "ps": 10e-4},
+                {"dir": "x", "pos": 304e-4,   "ps": 1e-4},
+                {"dir": "x", "pos": 305e-4,   "ps": 1e-4},
+                {"dir": "x", "pos": 307e-4,   "ps": 2e-4},
+                {"dir": "y", "pos": 0,        "ps": 1e-4},
+                {"dir": "y", "pos": 3e-4,     "ps": 1e-4},
+                {"dir": "y", "pos": 29e-4,    "ps": 1e-4},
+                {"dir": "y", "pos": 29.75e-4, "ps": 1e-4},
+                {"dir": "y", "pos": 45.75e-4, "ps": 1e-4},
+                {"dir": "y", "pos": 46.5e-4,  "ps": 1e-4},
+                {"dir": "y", "pos": 72.5e-4,  "ps": 1e-4},
+                {"dir": "y", "pos": 75.5e-4,  "ps": 1e-4}
+            ],
+            "region": [
+                {
+                    "material": "Silicon",
+                    "region": "ATLAS18SS"
+                },
+                {
+                    "material": "air",
+                    "region": "air1",
+                    "xl": -2e-4,
+                    "xh": 0
+                },
+                {
+                    "material": "air",
+                    "region": "air2",
+                    "xl": 3050e-5,
+                    "xh": 3070e-5
+                }
+            ],
+            "contact": [
+                {"name": "top", "material": "metal", "region": "ATLAS18SS", "xl": 0, "xh": 0, "yl": 29.75e-4, "yh": 45.75e-4, "bloat": 1e-10},
+                {"name": "bot", "material": "metal", "region": "ATLAS18SS", "xl": 30.5e-3, "xh": 30.5e-3, "bloat": 1e-10}
+            ]
+        }
+    }
+}

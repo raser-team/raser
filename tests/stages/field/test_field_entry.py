@@ -21,14 +21,20 @@ from raser.cli.raser import main
 from raser.lifecycle import scheduler
 from raser.lifecycle import workflow
 
-EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
+TEMPLATES_ROOT = Path(__file__).resolve().parents[3] / "src" / "raser" / "templates"
 COMPONENTS = Path(__file__).resolve().parents[3] / "src" / "raser" / "components"
 DEVICE = "HPK-Si-LGAD"
-# What the first run writes: examples/HPK-Si-PiN/field/config.json, of this device.
+# What the first run writes: the field config.json of the template
+# HPK-Si-PiN, of this device.
 FIRST = {
-    **json.loads((EXAMPLES_ROOT / "HPK-Si-PiN" / "field" / "config.json").read_text()),
+    **json.loads((TEMPLATES_ROOT / "HPK-Si-PiN" / "field" / "config.json").read_text()),
     "device": DEVICE,
 }
+
+
+def _copy(name: str, into: Path) -> Path:
+    """A copy of the built-in template of that name, in into/<name>."""
+    return Path(shutil.copytree(TEMPLATES_ROOT / name, into / name))
 
 
 def _field(**given: Any) -> dict[str, Any]:
@@ -38,17 +44,15 @@ def _field(**given: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """work/ of raser, a folder to run in, and no RASER_PROJECT_PATH: the
-    command finds the project itself."""
-    root = tmp_path / "work"
+    """The folder run in, where a bare device name is ./<device>/, and no
+    RASER_PROJECT_PATH: the command finds the project itself."""
     here = tmp_path / "here"
     here.mkdir()
     monkeypatch.chdir(here)
-    monkeypatch.setenv("RASER_WORK_PATH", str(root))
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    return root
+    return here
 
 
 @pytest.fixture
@@ -116,7 +120,7 @@ def test_a_dry_run_and_a_test_submission_make_nothing(
     assert main(["-b", "-t", "field", DEVICE]) == 0
 
     assert sorted(tmp_path.rglob("*")) == before
-    assert not work.exists()
+    assert not (work / DEVICE).exists()
     assert started == []
 
 
@@ -138,7 +142,7 @@ def test_a_field_folder_run_in_is_the_project_of_its_device(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A project named otherwise than its device: work/<device> before the fix.
+    # A project named otherwise than its device: ./<device> before the fix.
     mine = tmp_path / "mine"
     text = _write(mine / "field", FIRST)
     monkeypatch.chdir(mine / "field")
@@ -150,10 +154,10 @@ def test_a_field_folder_run_in_is_the_project_of_its_device(
         True,
         True,
     ]
-    # Red before the fix: the nodes of the field went to work/<device>.
+    # Red before the fix: the nodes of the field went to ./<device>.
     assert [job["project"] for job in started] == [str(mine)] * 2
     assert (mine / "field" / "config.json").read_text() == text
-    assert not work.exists()
+    assert not (work / DEVICE).exists()
 
 
 @pytest.mark.parametrize("given", ["absolute", "../../custom"])
@@ -191,7 +195,7 @@ def test_raser_project_path_comes_before_the_field_folder_run_in(
     assert {
         path: path.read_bytes() if path.is_file() else None for path in mine.rglob("*")
     } == before
-    assert not work.exists()
+    assert not (work / DEVICE).exists()
 
 
 def test_a_field_folder_of_another_device_is_not_its_project(
@@ -206,8 +210,11 @@ def test_a_field_folder_of_another_device_is_not_its_project(
 
     assert main(["field", DEVICE]) == 0
 
-    assert _config(work / DEVICE / "field") == FIRST
-    assert started[0]["folder"].is_relative_to(work / DEVICE / "field")
+    # The bare name is ./<device> of the folder run in, as anywhere else.
+    project = other / "field" / DEVICE
+    assert _config(project / "field") == FIRST
+    assert started[0]["folder"].is_relative_to(project / "field")
+    assert _config(other / "field") == {**FIRST, "device": "HPK-Si-PiN"}
 
 
 def test_the_project_raser_project_path_gives_is_kept(
@@ -223,7 +230,7 @@ def test_the_project_raser_project_path_gives_is_kept(
 
     assert _config(custom / "field") == FIRST
     assert started[0]["folder"].is_relative_to(custom / "field")
-    assert not work.exists()
+    assert not (work / DEVICE).exists()
 
 
 def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
@@ -232,7 +239,7 @@ def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # work/<device> has a device of that name too, at another bias.
+    # ./<device> has a device of that name too, at another bias.
     (work / DEVICE).mkdir(parents=True)
     (work / DEVICE / "device.json").write_text(json.dumps(_device(100.0)))
     custom = tmp_path / "custom"
@@ -245,7 +252,7 @@ def test_the_device_of_the_project_raser_project_path_gives_is_the_one_solved(
     assert main(["field", DEVICE]) == 0
 
     assert _config(custom / "field") == FIRST
-    # Red before the fix: 100.0, the device of work/<device>.
+    # Red before the fix: 100.0, the device of ./<device>.
     assert [job["voltage"] for job in started] == [150.0]
     # the nodes of the job: <project>/field/nodes
     assert started[0]["project"] == str(custom)
@@ -300,7 +307,7 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     saved = tmp_path / "saved-field"
     text = _write(saved, _field(irradiation_flux=1e14))
     monkeypatch.chdir(saved)
-    project = tmp_path / "custom" if chosen else work / DEVICE
+    project = tmp_path / "custom" if chosen else saved / DEVICE
     if chosen:
         monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
 
@@ -313,7 +320,9 @@ def test_a_config_of_a_folder_not_named_field_is_not_read(
     assert [job["irradiation_flux"] for job in started] == [None]
     assert started[0]["project"] == str(project)
     assert started[0]["folder"] == field / "runs" / "default"
-    assert sorted(path.name for path in saved.iterdir()) == ["config.json"]
+    assert sorted(path.name for path in saved.iterdir()) == (
+        ["config.json"] if chosen else [DEVICE, "config.json"]
+    )
     assert (saved / "config.json").read_text() == text
     assert os.environ.get("RASER_PROJECT_PATH") == (str(project) if chosen else None)
 
@@ -387,31 +396,30 @@ def test_a_shared_field_without_a_config_writes_the_first_one_and_status_reads_i
     assert f"{started[0]['folder']}: asked for by another experiment, not in this config" in out
 
 
-def test_an_example_without_a_field_gets_its_field_in_work(
-    work: Path, started: list[dict[str, Any]]
+def test_a_template_name_runs_the_field_of_its_copy_in_the_folder_run_in(
+    work: Path, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Only the signal of the example is copied, for an example with a signal
-    # and no field: before the fix the field was the project of that example.
+    # The first run copies the template to ./<name>/ and solves the field
+    # config.json of the copy; the templates are only read.
     from raser.supports import paths
 
+    monkeypatch.setattr(paths, "TEMPLATES", TEMPLATES_ROOT)
     name = "Virtual-HEPHY-SiC-AC-LGAD"
-    example = paths.examples_root() / name
-    shutil.copytree(EXAMPLES_ROOT / name / "signal", example / "signal")
-    before = sorted(path.relative_to(example) for path in example.rglob("*"))
+    before = {path: path.read_bytes() for path in (TEMPLATES_ROOT / name).rglob("*") if path.is_file()}
 
     assert main(["field", name]) == 0
 
-    assert _config(work / name / "field") == {**FIRST, "device": name}
-    assert started[0]["folder"].is_relative_to(work / name / "field")
-    assert sorted(path.relative_to(example) for path in example.rglob("*")) == before
+    for path, text in before.items():
+        assert (work / name / path.relative_to(TEMPLATES_ROOT / name)).read_bytes() == text
+    assert [job["folder"].is_relative_to(work / name / "field") for job in started] == [True]
+    assert started[0]["project"] == str(work / name)
+    assert {path: path.read_bytes() for path in (TEMPLATES_ROOT / name).rglob("*") if path.is_file()} == before
 
 
 @pytest.mark.parametrize("written", [f"./{DEVICE}", f"{DEVICE}/", f"../here/{DEVICE}"])
 def test_a_path_that_is_not_there_is_refused_before_anything_is_made(
     work: Path, started: list[dict[str, Any]], tmp_path: Path, written: str
 ) -> None:
-    # A project of that name in work/ is not what a path names.
-    (work / DEVICE).mkdir(parents=True)
     before = sorted(tmp_path.rglob("*"))
 
     with pytest.raises(
@@ -628,6 +636,27 @@ def test_a_bias_given_twice_is_refused_before_anything_is_made(
     assert sorted(job["voltage"] for job in started) == [100.0, 200.0]
 
 
+def test_signal_refuses_conflicting_field_voltage_and_device_bias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj = tmp_path / "HPK-Si-PiN"
+    sig = proj / "signal"
+    base = json.loads(
+        (TEMPLATES_ROOT / "HPK-Si-PiN" / "signal" / "config.json").read_text()
+    )
+    base["field"]["voltage"] = 200.0
+    base["field"]["device"] = {"bias": {"voltage": 100.0}}
+    _write(sig, base)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(proj))
+
+    with pytest.raises(ValueError, match="are both the bias of the device"):
+        main(["signal", "HPK-Si-PiN", "--dry-run"])
+
+    base["field"]["device"]["bias"]["voltage"] = 200.0
+    _write(sig, base)
+    assert main(["signal", "HPK-Si-PiN", "--dry-run"]) == 0
+
+
 @pytest.mark.devsim
 def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
     work: Path, started: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -651,24 +680,25 @@ def test_a_tcad_file_is_planned_on_the_electrode_config_json_biases(
     ("-iv",), ("-cv",), ("-cv", "0"), ("-cv", "200"), ("-wf",),
     ("-umf",), ("-bias", "0"), ("-irr", "0"), ("--mode", "full"),
 ])
-def test_real_experiment_rejects_direct_field_options(options: tuple[str, ...]) -> None:
+def test_real_experiment_rejects_direct_field_options(options: tuple[str, ...], tmp_path: Path) -> None:
+    project = _copy("HPK-Si-PiN", tmp_path)
     with pytest.raises(ValueError, match=options[0]) as error:
-        main(["field", "examples/HPK-Si-PiN/signal", *options])
+        main(["field", str(project / "signal"), *options])
     assert "raser field <device>" in str(error.value)
 
 
 @pytest.mark.parametrize(
     ("in_folder", "argv"),
     [
-        (False, ["field", "examples/HPK-Si-PiN/field", "-cv"]),
+        (False, ["field", "HPK-Si-PiN/field", "-cv"]),
         (True, ["field", "-bias", "200"]),
     ],
 )
 def test_field_folder_is_identified_before_rejecting_options(
-    in_folder: bool, argv: list[str], monkeypatch: pytest.MonkeyPatch
+    in_folder: bool, argv: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    if in_folder:
-        monkeypatch.chdir("examples/HPK-Si-PiN/field")
+    project = _copy("HPK-Si-PiN", tmp_path)
+    monkeypatch.chdir(project / "field" if in_folder else tmp_path)
     with pytest.raises(SystemExit, match="this is the field itself; give its device, raser field HPK-Si-PiN"):
         main(argv)
 
@@ -676,7 +706,7 @@ def test_field_folder_is_identified_before_rejecting_options(
 def test_application_advice_names_its_target(tmp_path: Path) -> None:
     target = tmp_path / "work" / "my-hemt"
     target.mkdir(parents=True)
-    (target / "config.json").write_text(Path("examples/hemt/config.json").read_text())
+    (target / "config.json").write_text((TEMPLATES_ROOT / "hemt" / "config.json").read_text())
     with pytest.raises(ValueError) as error:
         main(["field", str(target), "-cv", "--dry-run"])
     message = str(error.value)
@@ -689,7 +719,7 @@ def test_broken_configuration_is_read_before_options(tmp_path: Path) -> None:
     target = tmp_path / "signal"
     target.mkdir()
     config = target / "config.json"
-    config.write_text(Path("examples/HPK-Si-PiN/signal/config.json").read_text() + "{")
+    config.write_text((TEMPLATES_ROOT / "HPK-Si-PiN" / "signal" / "config.json").read_text() + "{")
     for options in ([], ["-bias", "200"]):
         with pytest.raises(json.JSONDecodeError):
             main(["field", str(target), *options])
@@ -698,7 +728,7 @@ def test_broken_configuration_is_read_before_options(tmp_path: Path) -> None:
 def test_field_configuration_needs_a_device(tmp_path: Path) -> None:
     target = tmp_path / "field"
     target.mkdir()
-    config = json.loads(Path("examples/HPK-Si-PiN/field/config.json").read_text())
+    config = json.loads((TEMPLATES_ROOT / "HPK-Si-PiN" / "field" / "config.json").read_text())
     config["device"] = None
     (target / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="field has no valid device"):
@@ -709,7 +739,7 @@ def test_field_configuration_needs_a_device(tmp_path: Path) -> None:
 def test_empty_workflow_keeps_the_same_error_with_or_without_options(tmp_path: Path, value: str) -> None:
     target = tmp_path / "signal"
     target.mkdir()
-    config = json.loads(Path("examples/HPK-Si-PiN/signal/config.json").read_text())
+    config = json.loads((TEMPLATES_ROOT / "HPK-Si-PiN" / "signal" / "config.json").read_text())
     config["workflow"] = value
     (target / "config.json").write_text(json.dumps(config))
     for options in ([], ["-bias", "200"]):
@@ -748,7 +778,7 @@ def test_field_draw_rejects_solve_import_and_mem_options(
 ) -> None:
     monkeypatch.setitem(
         sys.modules,
-        "raser.stages.field.draw",
+        "raser.core.field.mesh_draw",
         types.SimpleNamespace(draw=lambda *_args, **_kwargs: pytest.fail("draw() ran")),
     )
 
@@ -1117,13 +1147,24 @@ def test_thread_override_is_used_for_solve_and_cv_without_changing_the_field_nod
 
     monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
     monkeypatch.setenv("RASER_LOCAL_WORKERS", "8")
+    seen_threads: list[int] = []
+    real_solve = devsim.solve
+
+    def record_solve(*args: Any, **kwargs: Any) -> Any:
+        seen_threads.append(int(devsim.get_parameter(name="threads_available")))
+        return real_solve(*args, **kwargs)
+
+    monkeypatch.setattr(devsim, "solve", record_solve)
     name = "HPK-Si-PiN"
     folder = work / name / "field"
     command = ["field", name, "-bias", "10"]
     solver_section._empty_devsim()
     try:
         assert main([*command, "-iv", "--threads", "8"]) == 0
-        assert devsim.get_parameter(name="threads_available") == 8
+        assert seen_threads
+        assert set(seen_threads) == {8}
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
         (node_file,) = (folder / "nodes").glob("*/node.json")
         saved = node_file.with_name("10.0V.parameters.json")
         before = node_file.read_bytes()
@@ -1132,17 +1173,21 @@ def test_thread_override_is_used_for_solve_and_cv_without_changing_the_field_nod
         for content in (before, parameters, config):
             assert b"threads" not in content
 
+        seen_threads.clear()
         capsys.readouterr()
         assert main([*command, "-iv", "--threads", "1"]) == 0
         assert "already solved" in capsys.readouterr().out
+        assert seen_threads == []
         assert list((folder / "nodes").glob("*/node.json")) == [node_file]
         assert node_file.read_bytes() == before
         assert saved.read_bytes() == parameters
         assert (folder / "config.json").read_bytes() == config
 
-        solver_section._empty_devsim()
         assert main([*command, "-cv", "--threads", "16"]) == 0
-        assert devsim.get_parameter(name="threads_available") == 16
+        assert seen_threads
+        assert set(seen_threads) == {16}
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
         assert node_file.with_name("10.0V.cv.json").is_file()
         assert list((folder / "nodes").glob("*/node.json")) == [node_file]
         assert b"threads" not in node_file.read_bytes()

@@ -17,6 +17,19 @@ def test_values_inside_one_sigma_give_the_width_of_the_whole_gaussian() -> None:
     assert sigma_error == pytest.approx(4.8 * 30.0 / np.sqrt(2 * len(inside)), rel=0.05)
 
 
+# A window this much wider than the values: the fit starts at its minimum,
+# where a likelihood summed over the values had only round-off as gradient.
+@pytest.mark.parametrize(("seed", "half_width"), [(4, 10.0), (11, 7.0)])
+def test_a_window_much_wider_than_the_values_gives_their_mean_and_spread(seed, half_width) -> None:
+    values = np.random.default_rng(seed).normal(0.0, 1.0, 3000)
+    edge = half_width * np.std(values)
+
+    mean, _, sigma, _ = truncated_gaussian(values, -edge, edge)
+
+    assert mean == pytest.approx(np.mean(values), abs=1e-3)
+    assert sigma == pytest.approx(np.std(values), rel=1e-4)
+
+
 def test_fit_of_a_tail_without_a_core_keeps_its_mean_inside_the_window() -> None:
     # values that only rise towards the upper edge: a Gaussian far beyond
     # it with a large sigma fits them best, unless the mean is held inside

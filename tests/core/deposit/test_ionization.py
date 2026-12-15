@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.deposit import ionization
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.ionization import ionized_pairs

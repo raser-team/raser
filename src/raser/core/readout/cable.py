@@ -170,3 +170,55 @@ def through_cable(component, length_m, voltage, dt):
     spectrum = np.fft.rfft(voltage - reference, n=record)
     factor = transfer_factor(component, length_m, np.fft.rfftfreq(record, d=dt))
     return np.fft.irfft(spectrum * factor, n=record)[..., :bins] + reference
+
+
+def cable_of(kwargs, det_name, outputs):
+    """The cable.Cable the settings give behind the outputs of the device,
+    or None for a read-out without cable.
+
+    kwargs["cable"] is None or missing for no cable; otherwise the name of a
+    cable component, or an object with its "name" and "length_m", the length
+    [m] of the cable of each output by the name of the output. Every output
+    needs a length, a finite number of at least zero.
+    """
+    given = kwargs.get("cable")
+    if given is None:
+        return None
+    if isinstance(given, str):
+        given = {"name": given}
+    if "name" not in given:
+        raise ValueError("readout.cable needs the name of a cable component")
+    lengths = given.get("length_m", {})
+    for channel in outputs:
+        if channel not in lengths:
+            raise ValueError(
+                f"readout.cable.length_m.{channel} is missing: give a cable "
+                f"length in m for each output of {det_name} ({outputs})"
+            )
+    unknown = [channel for channel in lengths if channel not in outputs]
+    if unknown:
+        raise ValueError(
+            f"readout.cable.length_m has unknown channels {unknown}; "
+            f"the outputs of {det_name} are {outputs}"
+        )
+    for channel, value in lengths.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise ValueError(
+                f"readout.cable.length_m.{channel} must be a finite "
+                f"non-negative number in m, not {value}"
+            )
+    snapshot = (kwargs.get("_files") or {}).get("cable")
+    component = (
+        component_of_snapshot(snapshot)
+        if isinstance(snapshot, dict) and "sha256" in snapshot
+        else read_cable(given["name"])
+    )
+    return Cable(
+        component,
+        {channel: float(lengths[channel]) for channel in outputs},
+    )

@@ -208,5 +208,5 @@ jobs:
       - name: Run CLI end-to-end smoke check
         shell: bash -el {0}
         run: bash .github/scripts/check_cli_smoke.sh
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short --ignored=matching examples/)"
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short --ignored=matching examples/ src/raser/templates/)"

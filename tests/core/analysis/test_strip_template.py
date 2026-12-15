@@ -13,6 +13,7 @@ from raser.core.analysis.strip_angle.joint_features import (
 )
 from raser.core.analysis.strip_angle.joint_strip import JointStripResponse
 from raser.core.analysis.strip_angle.response import (
+    Sublevel,
     _sublevel_projection,
     conformal_quantile,
 )
@@ -345,8 +346,10 @@ def _metric_row(event_id):
 
 
 class _ZeroLoss:
-    def loss_at(self, values, truth):
-        return 0.0
+    """Every truth lies in every region."""
+
+    def covers(self, values, region, truth):
+        return True
 
 
 def test_metrics_refuse_empty_rows_and_require_equal_lengths() -> None:
@@ -391,7 +394,9 @@ def test_the_sublevel_projection_is_the_disk_cut_by_the_triangle(scale) -> None:
     whatever the scale."""
     residual = (TRIANGLE - 0.25) * scale
     for rho, expected in [(0.0, [0.25, 0.25]), (0.2, [0.05, 0.45]), (0.3, [0.0, 0.55])]:
-        projected = _sublevel_projection(TRIANGLE, residual, scale**2 * rho**2)
+        projected = _sublevel_projection(
+            TRIANGLE, residual, Sublevel(scale**2 * rho**2)
+        )
         assert projected == pytest.approx(expected, rel=0, abs=1e-6)
 
 
@@ -447,7 +452,7 @@ def _current_pulses(times_ns):
 
 
 def test_a_microampere_current_pulse_is_timed_and_integrated_in_fc() -> None:
-    """Two 10 uA pulses pass the default 10 nA floor: their CFD times differ by
+    """Two 10 uA pulses pass the default 1 pA floor: their CFD times differ by
     0.2 ns and each integral is 10 uA * 0.1 ns * sqrt(2 pi) = 2.5066 fC."""
     times_ns = np.linspace(-12, 8, 2001)
     f = joint_features(
@@ -459,7 +464,7 @@ def test_a_microampere_current_pulse_is_timed_and_integrated_in_fc() -> None:
     )
     d = f.diagnostics
     assert f.usable
-    assert d["baseline_noise"] == [1e-8, 1e-8]
+    assert d["baseline_noise"] == [1e-12, 1e-12]
     assert d["cfd_ns"][1] - d["cfd_ns"][0] == pytest.approx(0.2, rel=1e-6, abs=0)
     charge = 10e-6 * 0.1e-9 * np.sqrt(2 * np.pi) * 1e15
     assert d["negative_integrals"] == pytest.approx([charge] * 2, rel=1e-6, abs=0)
@@ -551,8 +556,6 @@ def test_the_signal_window_is_integrated_from_edge_to_edge() -> None:
 
 
 def test_asymmetric_triangle_weak_edge_is_not_included_at_zero_limit() -> None:
-    from raser.core.analysis.strip_angle.response import _sublevel_projection
-
     params = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=float)
     r0 = np.array([-0.75e-6, 1.0e-6], dtype=float)
     ds = np.array([3.0e-6, 0.0], dtype=float)
@@ -563,12 +566,12 @@ def test_asymmetric_triangle_weak_edge_is_not_included_at_zero_limit() -> None:
     )
     # Exact zero-loss interior point is (0.18333333333333332, 1e-6).
     expected_s = (0.75e-6 - 0.20e-6) / 3.0e-6
-    lo_s, hi_s = _sublevel_projection(params, residual, 0.0)
+    lo_s, hi_s = _sublevel_projection(params, residual, Sublevel(0.0))
     assert lo_s == pytest.approx(expected_s, rel=1e-9, abs=0)
     assert hi_s == pytest.approx(expected_s, rel=1e-9, abs=0)
 
     swapped = params[:, [1, 0]]
-    lo_u, hi_u = _sublevel_projection(swapped, residual, 0.0)
+    lo_u, hi_u = _sublevel_projection(swapped, residual, Sublevel(0.0))
     assert lo_u == pytest.approx(1.0e-6, rel=1e-9, abs=0)
     assert hi_u == pytest.approx(1.0e-6, rel=1e-9, abs=0)
 

@@ -34,7 +34,7 @@ def test_readout_waveforms_reads_only_dt_without_calling_read_currents(
     monkeypatch.setattr(readout, "field_circuit", lambda folder, my_d: (None, None, None))
     monkeypatch.setattr(
         readout,
-        "_device_circuit_of",
+        "device_circuit_of",
         lambda *args, **kwargs: (
             SimpleNamespace(outputs=["top"]),
             {"junction_capacitance": {"farad": {"top": 1e-12}}},

@@ -6,7 +6,7 @@ from dataclasses import KW_ONLY, dataclass
 import numpy as np
 
 from raser.core.device.build_device import TRAPPING_MODEL_TREE
-from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
+from raser.supports.seeding import MAX_INT64, as_positive_seed, current_seed, derive_seed, generator_for_seed, reset_count, stream
 
 MODES = ("deterministic", "stochastic")
 MODEL_KEYS = set(TRAPPING_MODEL_TREE)

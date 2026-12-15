@@ -9,10 +9,13 @@ from scipy.special import erf
 
 from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.field.device_circuit import DeviceCircuit
+from raser.core.readout import cable as cable_mod
+from raser.core.readout import job
 from raser.core.readout.cable import (
     SPEED_OF_LIGHT,
     Cable,
     attenuation_db_per_m,
+    cable_of,
     read_cable,
     through_cable,
     transfer_factor,
@@ -20,8 +23,11 @@ from raser.core.readout.cable import (
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
 from raser.core.readout.spectral_noise import noise_from_spectrum
 from raser.core.readout.spice import solve
-from raser.core.readout.waveforms import read_waveforms
-from raser.stages.readout import cable_of
+from raser.core.readout.waveforms import (
+    EventWaveforms,
+    append_waveforms,
+    read_waveforms,
+)
 
 BELDEN = read_cable("Belden8259")
 # one metre of Belden 8259: 1 / (c * 0.66)
@@ -162,6 +168,94 @@ def _pulse_events(path, bins):
     )
 
 
+def test_setup_failure_preserves_the_previous_waveforms(tmp_path, monkeypatch):
+    currents = tmp_path / "currents.h5"
+    out = tmp_path / "readout.h5"
+    _pulse_events(currents, 1000)
+    old = EventWaveforms(3, 0.0, np.array([[0.0, -1e-3, 0.0]]))
+    append_waveforms(out, ["top"], DT_S, 0.0, old, pulse_edge=["falling"])
+    previous = out.read_bytes()
+
+    def run(seed, cable):
+        write_waveforms(
+            currents,
+            out,
+            CHAIN,
+            SOURCE_ON_50_OHM,
+            seed,
+            cable,
+            pulse_edge=["falling"],
+            pre_window_s=0.0,
+            post_window_s=0.0,
+        )
+
+    with pytest.raises(ValueError, match="no length.*top"):
+        run(None, Cable(BELDEN, {}))
+    assert out.read_bytes() == previous
+
+    def failed_spectrum(*args):
+        raise RuntimeError("noise analysis failed")
+
+    monkeypatch.setattr(job, "noise_spectra", failed_spectrum)
+    with pytest.raises(RuntimeError, match="noise analysis failed"):
+        run(17, None)
+    assert out.read_bytes() == previous
+
+
+@pytest.mark.parametrize("window", ["pre_window_s", "post_window_s"])
+@pytest.mark.parametrize("duration", [-2 * DT_S, -0.1 * DT_S, np.nan, np.inf, -np.inf])
+def test_invalid_window_on_a_miss_preserves_previous_waveforms(
+    tmp_path, window, duration
+):
+    currents = tmp_path / "currents.h5"
+    out = tmp_path / "readout.h5"
+    event = EventCurrents(7, -1e-9, np.zeros((1, 10)), np.zeros(1), 0.0)
+    append_currents(currents, ["top"], DT_S, event)
+    old = EventWaveforms(3, 0.0, np.array([[0.0, -1e-3, 0.0]]))
+    append_waveforms(out, ["top"], DT_S, 0.0, old, pulse_edge=["falling"])
+    previous = out.read_bytes()
+    windows = {"pre_window_s": 0.0, "post_window_s": 0.0}
+    windows[window] = duration
+
+    with pytest.raises(ValueError, match=window):
+        write_waveforms(
+            currents,
+            out,
+            CHAIN,
+            SOURCE_ON_50_OHM,
+            None,
+            None,
+            pulse_edge=["falling"],
+            **windows,
+        )
+    assert out.read_bytes() == previous
+
+
+def test_miss_keeps_the_window_without_padding_currents_or_adding_cable_delay(
+    tmp_path, monkeypatch
+):
+    currents = tmp_path / "currents.h5"
+    out = tmp_path / "readout.h5"
+    event = EventCurrents(7, -1e-9, np.zeros((1, 10)), np.zeros(1), 0.0)
+    append_currents(currents, ["top"], DT_S, event)
+    monkeypatch.setattr(np, "pad", lambda *args: pytest.fail("padded a miss"))
+    write_waveforms(
+        currents,
+        out,
+        CHAIN,
+        SOURCE_ON_50_OHM,
+        None,
+        Cable(BELDEN, {"top": 1.0}),
+        pulse_edge=["falling"],
+        pre_window_s=3 * DT_S,
+        post_window_s=5 * DT_S,
+    )
+    (record,) = read_waveforms(out).events
+    assert record.event == 7 and record.electrodes == []
+    assert record.t0 == event.t0 - 3 * DT_S
+    assert record.voltage.shape == (0, 18)
+
+
 @pytest.mark.ngspice
 def test_waveforms_of_a_cable_are_longer_by_its_delay_and_come_later_by_it(tmp_path):
     bins = 1000
@@ -280,3 +374,35 @@ def test_a_length_that_is_not_a_finite_non_negative_number_is_refused(value):
         match=r"^readout\.cable\.length_m\.a must be a finite non-negative number in m, not ",
     ):
         cable_of(_kwargs({"a": value}), "det", ["a"])
+
+
+def test_cable_of_uses_recorded_snapshot_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        cable_mod,
+        "read_cable",
+        lambda name: (_ for _ in ()).throw(
+            AssertionError("should not read disk when _files['cable'] is present")
+        ),
+    )
+    cable = cable_of(
+        {
+            "cable": {"name": "BeldenX", "length_m": {"top": 1.5}},
+            "_files": {
+                "cable": {
+                    "name": "BeldenX",
+                    "sha256": "0" * 64,
+                    "impedance_ohm": 50,
+                    "velocity_factor": 0.5,
+                    "attenuation_db_per_m": {"100": 0.177, "1000": 0.748},
+                    "source": "test data sheet",
+                }
+            },
+        },
+        "dev",
+        ["top"],
+    )
+
+    assert cable.component.impedance_ohm == 50.0
+    assert cable.delay_s("top") == pytest.approx(1.5 / (SPEED_OF_LIGHT * 0.5))

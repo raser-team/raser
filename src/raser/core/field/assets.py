@@ -16,6 +16,16 @@ def voltage_label(voltage):
     return format(value, ".12g")
 
 
+def bias_file_name(voltage, suffix):
+    """<V>V<suffix> of a file saved at the bias `voltage` [V], in float
+    format; a bias of zero, -0.0 included, is always 0.0V. The state
+    (.devsim, .dd), the single-point capacitance (.cv.json) and the
+    undepleted bulk (.undepleted.json) of a bias are named only here, by
+    their writers and their readers alike."""
+    value = float(voltage)
+    return f"{value if value else 0.0}V{suffix}"
+
+
 def field_pickle_name(prefix, voltage):
     return f"{prefix}_{voltage_label(voltage)}V.pkl"
 

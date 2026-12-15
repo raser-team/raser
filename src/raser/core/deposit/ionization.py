@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     current_seed,

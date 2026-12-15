@@ -8,10 +8,12 @@ section are in cm. See docs/cn/core/device.md.
 
 from __future__ import annotations
 
+import copy
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from operator import itemgetter
+from typing import Any
 
 
 def mesh_axes(my_d):
@@ -58,6 +60,7 @@ class Placement:
     mirrored: tuple[str, ...] = ()
     repeats: tuple[Repeat, ...] = ()
     valid_um: tuple[tuple[str, float, float], ...] = ()
+    open_axes: tuple[str, ...] = ()
     _indices: tuple[int, ...] = field(init=False, repr=False, compare=False)
     _signs: tuple[float, ...] = field(init=False, repr=False, compare=False)
     _select: Callable[[tuple[float, float, float]], tuple[float, ...]] = field(
@@ -165,8 +168,12 @@ class Placement:
     def _check_valid(self, position, um_per_unit):
         for axis, low, high in self.valid_um:
             value = position["xyz".index(axis)]
-            # a point on an edge may come out one float spacing beyond it
-            if not math.nextafter(low / um_per_unit, -math.inf) <= value <= math.nextafter(high / um_per_unit, math.inf):
+            if axis in self.open_axes:
+                inside = low / um_per_unit < value < high / um_per_unit
+            else:
+                # A point on a closed edge may come out one float spacing beyond it.
+                inside = math.nextafter(low / um_per_unit, -math.inf) <= value <= math.nextafter(high / um_per_unit, math.inf)
+            if not inside:
                 x, y, z = (c * um_per_unit for c in position)
                 raise OutsideSection(
                     f"x, y, z = {x:.17g}, {y:.17g}, {z:.17g} um is outside the section placed from "
@@ -195,6 +202,7 @@ class Electrode:
     extent_x: tuple[float, float] | None = None
     extent_y: tuple[float, float] | None = None
     extent_of: str | None = None
+    ac_pad: str | None = None
 
 
 def electrode_names(read_out_contact, read_ele_num):
@@ -226,6 +234,19 @@ def first_edge(length, pitch, count):
 
 def electrode_under(x, y, my_d):
     """Numbers along x and y of the electrode a position [um] is under."""
+    rows = layout_rows(my_d)
+    if rows:
+        x_edge = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
+        x_number = math.floor((x - x_edge) / my_d.p_x)
+        if x == x_edge + my_d.x_ele_num * my_d.p_x:
+            x_number = my_d.x_ele_num - 1
+        y_number = -1
+        for index, row in enumerate(rows):
+            low, high = row.central_y_um
+            if low <= y <= high and row.y_um[0] < y < row.y_um[1]:
+                y_number = index
+                break
+        return [x_number, y_number]
     numbers = []
     for here, length, pitch, count in (
         (x, my_d.l_x, my_d.p_x, my_d.x_ele_num), (y, my_d.l_y, my_d.p_y, my_d.y_ele_num)
@@ -235,6 +256,316 @@ def electrode_under(x, y, my_d):
         # the far edge of the last electrode belongs to it
         numbers.append(count - 1 if here == edge + count * pitch else number)
     return numbers
+
+
+def channel_names(my_d) -> list[str]:
+    """Readout channel names of `my_d` in current-row order."""
+    rows = layout_rows(my_d)
+    if rows:
+        if len(my_d.read_out_contact) != 1:
+            raise ValueError(
+                f"{my_d.det_name}: multi-row strip layout requires one repeated read_out_contact, "
+                f"got {len(my_d.read_out_contact)}"
+            )
+        prefix = my_d.read_out_contact[0]["name"]
+        return [
+            f"{row.name}_{prefix}{strip}"
+            for row in rows
+            for strip in range(1, row.readout_strips + 1)
+        ]
+    return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
+
+
+def channel_index(x_index: int, y_index: int, my_d) -> int:
+    """Index into the currents array for electrode cell `(x_index, y_index)`."""
+    if layout_rows(my_d):
+        if not (0 <= x_index < my_d.x_ele_num and 0 <= y_index < my_d.y_ele_num):
+            raise IndexError(f"outside readout rows: strip={x_index}, row={y_index}")
+        return y_index * my_d.x_ele_num + x_index
+    return x_index * my_d.y_ele_num + y_index
+
+
+@dataclass(frozen=True)
+class StripRow:
+    """One strip row in a multi-row sensor layout, lengths in um."""
+
+    name: str
+    y_um: tuple[float, float]
+    central_y_um: tuple[float, float]
+    readout_strips: int
+    field_shaping_left: int = 0
+    field_shaping_right: int = 0
+    field_shaping_ac_pad: str | None = None
+
+
+def _require_boolean_flags(**flags: object) -> None:
+    for name, value in flags.items():
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be a boolean, got {value!r}")
+
+
+def _check_region_evidence(name: str, evidence: str) -> None:
+    if not isinstance(evidence, str) or evidence not in ("direct", "predecessor_inheritance"):
+        raise ValueError(
+            f"{name}: evidence must explicitly be 'direct' or 'predecessor_inheritance', got {evidence!r}"
+        )
+
+
+@dataclass(frozen=True)
+class InterRowRegion:
+    """One row boundary. All distances are in um."""
+
+    name: str
+    kind: str
+    center_y_um: float
+    evidence: str
+    standalone: bool
+    mirror_proven: bool
+    has_bias_rail: bool | None = None
+    has_resistors: bool | None = None
+    staggered_ac_pads: bool | None = None
+    implant_gap_um: float | None = None
+    tip_to_near_ac_pad_um: float | None = None
+    near_ac_pad_from_center_um: float | None = None
+    far_ac_pad_from_center_um: float | None = None
+    provenance: str = ""
+
+    def __post_init__(self) -> None:
+        _check_region_evidence(self.name, self.evidence)
+        _require_boolean_flags(standalone=self.standalone, mirror_proven=self.mirror_proven)
+        if self.kind in ("unresolved", "nominal_partition"):
+            if (not self.standalone or self.mirror_proven or any(value is not None for value in (
+                self.has_bias_rail, self.has_resistors, self.staggered_ac_pads,
+                self.implant_gap_um, self.tip_to_near_ac_pad_um, self.near_ac_pad_from_center_um,
+                self.far_ac_pad_from_center_um,
+            ))):
+                raise ValueError(f"{self.name}: unresolved boundary cannot supply pad offsets or symmetry")
+            return
+        _require_boolean_flags(
+            has_bias_rail=self.has_bias_rail, has_resistors=self.has_resistors,
+            staggered_ac_pads=self.staggered_ac_pads,
+        )
+
+    def setback(self, spacing: float, half_pad: float) -> float:
+        """Distance to the outside of the last pad, without placing a local field."""
+        near = _distance(self.near_ac_pad_from_center_um)
+        if self.has_bias_rail:
+            if not self.standalone or not self.has_resistors or self.mirror_proven or self.kind != "central_bias_rail":
+                raise ValueError(f"{self.name}: a bias rail requires a separate non-mirrored region")
+        elif (self.kind != "no_bias_rail" or self.has_resistors or not self.mirror_proven
+              or self.standalone or not self.staggered_ac_pads
+              or near != _distance(self.implant_gap_um) / 2 + _distance(self.tip_to_near_ac_pad_um)
+              or self.far_ac_pad_from_center_um != near + spacing):
+            raise ValueError(f"{self.name}: unproven symmetry or inconsistent rail-free pad offsets")
+        return near + spacing + half_pad
+
+
+def _distance(value) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError("pad offsets and dimensions must be finite positive lengths in um")
+    return float(value)
+
+
+def inter_row_regions(my_d) -> tuple[InterRowRegion, ...]:
+    """Check source and permission before interpreting any dimensions."""
+    layout = _layout(my_d)
+    allowed = layout.get("allow_predecessor_inheritance", False)
+    _require_boolean_flags(allow_predecessor_inheritance=allowed)
+    regions = []
+    for entry in layout.get("inter_row_regions", ()):
+        name, evidence = entry["name"], entry.get("evidence")
+        _check_region_evidence(name, evidence)
+        if evidence == "predecessor_inheritance" and not allowed:
+            raise ValueError(f"{name}: inherited dimensions require explicit allow_predecessor_inheritance=true")
+        try:
+            regions.append(InterRowRegion(**entry))
+        except TypeError as exc:
+            raise ValueError(f"{name}: invalid inter-row definition: {exc}") from exc
+    return tuple(regions)
+
+
+def _layout(device):
+    raw = device if isinstance(device, Mapping) else getattr(device, "device_dict", None)
+    if not isinstance(raw, Mapping):
+        return {}
+    return raw.get("layout") or {}
+
+
+def layout_rows(my_d) -> tuple[StripRow, ...]:
+    """Rows for channel routing and field placement, empty without a layout."""
+    layout = _layout(my_d)
+    if not layout:
+        return ()
+    raw_rows = layout.get("rows")
+    if not raw_rows:
+        raise ValueError("multi-row strips require layout.rows")
+    regions = inter_row_regions(my_d)
+    if len(regions) != len(raw_rows) - 1:
+        raise ValueError("each pair of rows needs an inter-row region")
+    for below, above, region in zip(raw_rows[:-1], raw_rows[1:], regions, strict=True):
+        if (region.name != below["ends"][1] + "/" + above["ends"][0]
+                or region.center_y_um != below["y_um"][1] or region.center_y_um != above["y_um"][0]):
+            raise ValueError(f"{region.name}: inter-row boundary disagrees with row endpoints")
+
+    # Nominal row boundaries select a channel, not a physical pad or implant.
+    nominal = any(r.kind == "nominal_partition" for r in regions)
+    margins: list[float | None] = [None] * (len(raw_rows) + 1)
+    if nominal:
+        if any(r.kind != "nominal_partition" for r in regions) or "outer_near_pad_um" in layout:
+            raise ValueError("nominal_partition requires all interfaces and no outer pad offset")
+    elif any(r.kind != "unresolved" for r in regions):
+        spacing = _distance(layout["pad_spacing_um"])
+        half_pad = _distance(layout["ac_pad_um"][1]) / 2
+        margins[0] = margins[-1] = _distance(layout["outer_near_pad_um"]) + spacing + half_pad
+        for i, region in enumerate(regions, 1):
+            if region.kind != "unresolved":
+                margins[i] = region.setback(spacing, half_pad)
+
+    rows = []
+    for index, entry in enumerate(raw_rows):
+        low, high = entry["y_um"]
+        before, after = margins[index:index + 2]
+        if nominal:
+            first, last = low, high
+        elif before is None or after is None:
+            first = last = (low + high) / 2
+        else:
+            first, last = low + before, high - after
+            if not low < first < last < high:
+                raise ValueError(f"{entry['name']}: invalid central strip coverage")
+        fs = entry.get("field_shaping_strips", {})
+        left, right, pad = fs.get("left", 0), fs.get("right", 0), fs.get("ac_pad")
+        if any(type(n) is not int or n < 0 for n in (left, right)):
+            raise ValueError("field_shaping_strips counts must be non-negative integers")
+        if (left or right) and (not isinstance(pad, str) or not pad.strip()):
+            raise ValueError("field_shaping_strips require an ac_pad connection")
+        rows.append(StripRow(
+            name=entry["name"], y_um=(low, high), central_y_um=(first, last),
+            readout_strips=entry["readout_strips"], field_shaping_left=left,
+            field_shaping_right=right, field_shaping_ac_pad=pad,
+        ))
+    return tuple(rows)
+
+
+def central_section_depth_um(my_d) -> float | None:
+    """Depth [um] of `layout.sections.central`, or None when not declared."""
+    device_dict = getattr(my_d, "device_dict", None)
+    if not isinstance(device_dict, dict):
+        return None
+    central = ((device_dict.get("layout") or {}).get("sections") or {}).get("central")
+    if not isinstance(central, dict) or "depth_um" not in central:
+        return None
+    return float(central["depth_um"])
+
+
+def central_section_placements(my_d) -> dict[str, Placement]:
+    """Per-row `Placement` objects for a multi-row device's central 2D section.
+
+    Each placement repeats along `x` at `p_x` strictly over the row's readout
+    strips (excluding outer field-shaping strips and outer margins), covers the
+    row's `central_y_um` span, and confines `z` to `[0, depth_um]` (distinct from `l_z`).
+    """
+    rows = layout_rows(my_d)
+    if not rows:
+        raise ValueError(f"{my_d.det_name}: has no layout.rows for central section placements")
+    shared_central_section_name(my_d.device_dict)
+    depth_um = central_section_depth_um(my_d)
+    if depth_um is None:
+        depth_um = float(my_d.l_z)
+    axes = mesh_axes(my_d)
+    pitch_um = float(my_d.p_x)
+    placements: dict[str, Placement] = {}
+    for row in rows:
+        x_low = first_edge(float(my_d.l_x), pitch_um, row.readout_strips)
+        x_high = x_low + row.readout_strips * pitch_um
+        y_low, y_high = row.central_y_um
+        placements[row.name] = Placement(
+            axes=axes,
+            repeats=(Repeat("x", x_low / 1e4, pitch_um / 1e4, 0.0),),
+            valid_um=(("x", x_low, x_high), ("y", y_low, y_high), ("z", 0.0, depth_um)),
+            open_axes=("y",) if row.central_y_um == row.y_um else (),
+        )
+    return placements
+
+
+def shared_central_section_name(device_dict: Mapping[str, Any]) -> str | None:
+    """Canonical section name when `device_dict` declares a reusable central section."""
+    central = ((device_dict.get("layout") or {}).get("sections") or {}).get("central")
+    if not isinstance(central, dict):
+        return None
+    name = central.get("name")
+    if not isinstance(name, str) or not name.strip() or name.strip() in (".", "..") or "/" in name:
+        raise ValueError("layout.sections.central.name must be a non-empty string")
+    if extra := central.keys() - {"name", "depth_um", "translation_invariant_axis"}:
+        raise ValueError(f"unsupported central section conditions {sorted(extra)}: only translation is proven")
+    if central.get("translation_invariant_axis") != "y":
+        raise ValueError(f"{name}: shared central section requires translation_invariant_axis='y'")
+    return name.strip()
+
+
+def section_solve_device(
+    device_dict: Mapping[str, Any],
+    *,
+    voltage: float | None = None,
+    irradiation_flux: float | None = None,
+) -> dict[str, Any]:
+    """Canonicalize a device dict to its translation-invariant central section for solving.
+
+    Devices without `layout.sections.central` are returned unchanged (as a copy).
+    For devices declaring a translation-invariant central section along `y`, the
+    device name, semiconductor region name, whole-die envelope, row count, and
+    strip length (`area_factor`) are normalized to the section's own geometry so
+    different layouts share one field node whenever
+    geometry, material, temperature, irradiation, bias, and port conditions match.
+    """
+    central = ((device_dict.get("layout") or {}).get("sections") or {}).get("central")
+    if not isinstance(central, dict):
+        return dict(device_dict)
+    section_name = shared_central_section_name(device_dict)
+    assert section_name is not None
+    depth_um = float(central["depth_um"])
+    if not (math.isfinite(depth_um) and 0 < depth_um <= float(device_dict["l_z"])):
+        raise ValueError(
+            f"{device_dict.get('det_name')}: central section depth_um={depth_um:g} must satisfy "
+            f"0 < depth_um <= l_z ({device_dict['l_z']})"
+        )
+
+    rows = layout_rows(device_dict)
+    old_name = str(device_dict["det_name"])
+    canonical = copy.deepcopy(dict(device_dict))
+    canonical.pop("layout", None)
+    canonical.pop("comment", None)
+    canonical["det_name"] = section_name
+    canonical["l_x"] = float(canonical["p_x"])
+    canonical["l_y"] = 10000.0  # 1 cm unit out-of-plane length
+    canonical["l_z"] = depth_um
+    canonical["area_factor"] = 1.0  # per-cm unit length for translation-invariant 2D section
+    if len(canonical.get("read_out_contact", ())) == 1 and int(canonical.get("read_ele_num", 1)) > 1:
+        # Row-of-cells weighting field depends only on repeated-readout mode, not total strip count.
+        canonical["read_ele_num"] = rows[0].readout_strips
+
+    if voltage is not None and "bias" in canonical:
+        canonical["bias"]["voltage"] = float(voltage)
+    if irradiation_flux is not None and "defect" in canonical:
+        canonical["defect"]["irradiation_flux"] = float(irradiation_flux)
+
+    mesh = canonical.get("mesh")
+    if isinstance(mesh, dict):
+        for block_name in ("1D_mesh", "2D_mesh", "3D_mesh", "gmsh_mesh"):
+            block = mesh.get(block_name)
+            if not isinstance(block, dict):
+                continue
+            for region in block.get("region", ()):
+                if region.get("region") == old_name:
+                    region["region"] = section_name
+            for contact in block.get("contact", ()):
+                if contact.get("region") == old_name:
+                    contact["region"] = section_name
+            for interface in block.get("interface", ()):
+                for key in ("region0", "region1"):
+                    if interface.get(key) == old_name:
+                        interface[key] = section_name
+    return canonical
 
 
 def _contact_windows(my_d, repeated):
@@ -259,6 +590,18 @@ def _contact_windows(my_d, repeated):
     }
 
 
+def _rc_span(value, count: int, kind: str, name: str, det_name: str) -> tuple[int, ...]:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != count
+        or any(isinstance(index, bool) or not isinstance(index, int) for index in value)
+    ):
+        raise ValueError(
+            f"{kind} {name} of {det_name} needs {count} integer RC node indices, not {value!r}"
+        )
+    return tuple(value)
+
+
 def physical_electrodes(my_d):
     """The read-out electrodes of a device as they are laid out.
 
@@ -279,10 +622,41 @@ def physical_electrodes(my_d):
 
     layer = getattr(my_d, "resistive_layer", None)
     if layer is None:
+        rows = layout_rows(my_d)
+        if rows:
+            if len(my_d.read_out_contact) != 1:
+                raise ValueError(
+                    f"{my_d.det_name}: multi-row strip layout requires one repeated read_out_contact"
+                )
+            contact_name = my_d.read_out_contact[0]["name"]
+            windows = _contact_windows(my_d, repeated=True)
+            window = windows.get(contact_name)
+            if window is not None and window[0] > window[1]:
+                raise ValueError(
+                    f"the contact window of {contact_name} in {my_d.det_name} has its yl above its yh"
+                )
+            extent_of = None if window is None else "contact window"
+            electrodes: list[Electrode] = []
+            pad: str | None
+            for row in rows:
+                for strip in range(-row.field_shaping_left, row.readout_strips + row.field_shaping_right):
+                    cell = along_x(strip, strip)
+                    extent = None if window is None else (cell[0] + window[0], cell[0] + window[1])
+                    if 0 <= strip < row.readout_strips:
+                        name = f"{row.name}_{contact_name}{strip + 1}"
+                        output = pad = name
+                    else:
+                        name = f"{row.name}_fs_left" if strip < 0 else f"{row.name}_fs_right"
+                        distance = -strip if strip < 0 else strip - row.readout_strips + 1
+                        if distance > 1:
+                            name += str(distance)
+                        output, pad = None, row.field_shaping_ac_pad
+                    electrodes.append(Electrode(name, output, cell, row.y_um, extent, None, extent_of, pad))
+            return tuple(electrodes)
         names = electrode_names(my_d.read_out_contact, my_d.read_ele_num)
         repeated = len(my_d.read_out_contact) != len(names)
         windows = _contact_windows(my_d, repeated)
-        electrodes: list[Electrode] = []
+        electrodes = []
         placed: dict[tuple[int, int], str] = {}
         for number, name in enumerate(names):
             i, j = divmod(number, my_d.y_ele_num)
@@ -312,14 +686,72 @@ def physical_electrodes(my_d):
                 )
             )
         return tuple(electrodes)
-    if "pads" in layer:
-        return tuple(
-            Electrode(name, name, None, None, along_x(*span[:2]), along_y(*span[2:]), "pad")
-            for name, span in layer["pads"].items()
-        )
-    if "strips" in layer:
-        return tuple(
-            Electrode(name, name, None, None, along_x(*span), along_y(0, my_d.y_ele_num - 1), "strip")
-            for name, span in layer["strips"].items()
-        )
+    has_pads, has_strips = "pads" in layer, "strips" in layer
+    if has_pads and has_strips:
+        raise ValueError(f"the resistive_layer of {my_d.det_name} has both pads and strips")
+    if has_pads:
+        pads = layer["pads"]
+        if not isinstance(pads, Mapping):
+            raise ValueError(f"resistive_layer.pads of {my_d.det_name} must be a mapping")
+        placed_pads: list[tuple[str, tuple[int, int, int, int]]] = []
+        electrodes = []
+        for name, raw_span in pads.items():
+            x0, x1, y0, y1 = _rc_span(raw_span, 4, "pad", name, my_d.det_name)
+            if x0 > x1 or y0 > y1:
+                raise ValueError(
+                    f"pad {name} of {my_d.det_name} ends before it starts: "
+                    f"{x0} to {x1} by {y0} to {y1}"
+                )
+            if not (0 <= x0 and x1 < my_d.x_ele_num and 0 <= y0 and y1 < my_d.y_ele_num):
+                raise ValueError(
+                    f"pad {name} of {my_d.det_name} covers RC nodes {x0} to {x1} by {y0} to {y1}, "
+                    f"outside the {my_d.x_ele_num} by {my_d.y_ele_num} RC nodes"
+                )
+            for other, (ox0, ox1, oy0, oy1) in placed_pads:
+                if x0 <= ox1 and ox0 <= x1 and y0 <= oy1 and oy0 <= y1:
+                    raise ValueError(
+                        f"pads {other} and {name} of {my_d.det_name} both cover RC node "
+                        f"({max(x0, ox0)}, {max(y0, oy0)})"
+                    )
+            placed_pads.append((name, (x0, x1, y0, y1)))
+            electrodes.append(
+                Electrode(name, name, None, None, along_x(x0, x1), along_y(y0, y1), "pad")
+            )
+        return tuple(electrodes)
+    if has_strips:
+        strips = layer["strips"]
+        if not isinstance(strips, Mapping):
+            raise ValueError(f"resistive_layer.strips of {my_d.det_name} must be a mapping")
+        placed_strips: list[tuple[str, tuple[int, int]]] = []
+        electrodes = []
+        for name, raw_span in strips.items():
+            first, last = _rc_span(raw_span, 2, "strip", name, my_d.det_name)
+            if first > last:
+                raise ValueError(
+                    f"strip {name} of {my_d.det_name} ends before it starts: {first} to {last}"
+                )
+            if not (0 <= first and last < my_d.x_ele_num):
+                raise ValueError(
+                    f"strip {name} of {my_d.det_name} covers RC nodes {first} to {last}, "
+                    f"outside the {my_d.x_ele_num} RC nodes"
+                )
+            for other, (o_first, o_last) in placed_strips:
+                if first <= o_last and o_first <= last:
+                    raise ValueError(
+                        f"strips {other} and {name} of {my_d.det_name} both cover RC node "
+                        f"{max(first, o_first)}"
+                    )
+            placed_strips.append((name, (first, last)))
+            electrodes.append(
+                Electrode(
+                    name,
+                    name,
+                    None,
+                    None,
+                    along_x(first, last),
+                    along_y(0, my_d.y_ele_num - 1),
+                    "strip",
+                )
+            )
+        return tuple(electrodes)
     raise ValueError(f"the resistive_layer of {my_d.det_name} has neither pads nor strips")

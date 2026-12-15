@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -10,14 +9,15 @@ from raser.cli.raser import main
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
+from raser.core.readout import draw_network as network_plots
+from raser.core.readout.network import NETWORK_BINS
+from raser.core.readout.network import NETWORK_DT_S
 from raser.lifecycle import nodes
-from raser.stages import chain
 from raser.stages import field
 from raser.stages import readout
-from raser.supports import paths
 
-DT_S = readout.NETWORK_DT_S
-BINS = readout.NETWORK_BINS
+DT_S = NETWORK_DT_S
+BINS = NETWORK_BINS
 
 
 def _strip_device():
@@ -139,14 +139,14 @@ def test_removed_chain_options_are_refused_by_argument_parsing(extra, capsys):
     assert f"unrecognized arguments: {extra[0]}" in capsys.readouterr().err
 
 
-def test_experiment_folder_uses_its_own_project_not_work_root(tmp_path, monkeypatch):
-    # Even if RASER_WORK_PATH holds a project for the same device, an explicit
+def test_experiment_folder_uses_its_own_project_not_the_device_project_here(tmp_path, monkeypatch):
+    # Even if the folder run in holds a project for the same device, an explicit
     # experiment folder must look for its field and write its network node
     # under its own project (folder.parents[len(workflow) - 1]).
     work = tmp_path / "work"
     (work / "SiC_DC-RSD_strip").mkdir(parents=True)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
-
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     custom_project = tmp_path / "custom_project"
     experiment = custom_project / "signal"
     experiment.mkdir(parents=True)
@@ -388,11 +388,17 @@ def test_a_project_folder_without_device_json_reads_as_its_signal_experiment(tmp
     }
     (project / "signal" / "config.json").write_text(json.dumps(config))
 
-    from_project = readout._network_config(str(project))
-    from_signal = readout._network_config(str(project / "signal"))
+    from_project = readout._resolve_network_config(str(project))
+    from_signal = readout._resolve_network_config(str(project / "signal"))
 
     assert from_project == from_signal
-    assert from_project == ("Virtual-HEPHY-SiC-AC-LGAD", project.resolve(), "signal", config)
+    assert from_project == (
+        "Virtual-HEPHY-SiC-AC-LGAD",
+        project.resolve(),
+        "signal",
+        config,
+        False,
+    )
 
 
 @pytest.mark.parametrize(
@@ -444,7 +450,7 @@ def _interrupted(tmp_path, monkeypatch, plots_gone):
     def no_drawing(*_):
         raise AssertionError("a complete node is drawn again")
 
-    monkeypatch.setattr(readout, "_draw_network_figures", no_drawing)
+    monkeypatch.setattr(network_plots, "draw_network_figures", no_drawing)
     again = _network({}, monkeypatch, project, field)
     assert again == node
     assert {path.name: path.read_bytes() for path in plots.iterdir()} == figures
@@ -464,98 +470,6 @@ def test_a_node_whose_plots_were_moved_aside_gets_them_back_and_is_reused(
 ):
     _interrupted(tmp_path, monkeypatch, plots_gone=True)
     assert "reusing its node" in capsys.readouterr().out
-
-
-def _circuit(rc_nodes):
-    """A stand-in circuit of `rc_nodes` RC nodes in a row, two read-outs."""
-    return SimpleNamespace(
-        lines=[f"Rxlayer_{k} n{k} n{k + 1} 1k" for k in range(rc_nodes - 1)],
-        sources={f"cell{k}": (f"n{k}", "0") for k in range(rc_nodes)},
-        outputs={"left": "n0", "right": f"n{rc_nodes - 1}"},
-    )
-
-
-SMALL = _circuit(3)
-LARGE = _circuit(readout.network_plots.MAX_SCHEMATIC_1D_NODES + 1)
-SCAN_FIGURES = [
-    f"{stem}{suffix}"
-    for stem in ("network_layout", "network_waveforms", "network_sharing")
-    for suffix in (".png", ".pdf")
-]
-
-
-def _node(folder, names):
-    (folder / "plots").mkdir(parents=True)
-    (folder / "network.h5").write_bytes(b"h5")
-    for name in names:
-        (folder / "plots" / name).write_text("old")
-    return folder
-
-
-def test_a_node_is_complete_only_with_every_figure_of_its_mode(tmp_path):
-    assert readout.network_plots.schematic_drawn(SMALL)
-    assert not readout.network_plots.schematic_drawn(LARGE)
-    every = [*SCAN_FIGURES, "network_schematic.png"]
-
-    assert readout._network_complete(_node(tmp_path / "all", every), "scan", SMALL)
-    no_pdf = [name for name in every if name != "network_sharing.pdf"]
-    assert not readout._network_complete(_node(tmp_path / "pdf", no_pdf), "scan", SMALL)
-    no_schematic = _node(tmp_path / "schematic", SCAN_FIGURES)
-    assert not readout._network_complete(no_schematic, "scan", SMALL)
-    # a circuit too large for a schematic is complete without it
-    assert readout._network_complete(no_schematic, "scan", LARGE)
-
-
-def _draw_all(folder, my_d, circuit, points_um, voltage, mode, sheet_ohm, *, skip=()):
-    folder.mkdir(parents=True, exist_ok=True)
-    written = []
-    for name in [*SCAN_FIGURES, "network_schematic.png"]:
-        if name not in skip:
-            (folder / name).write_text("new")
-            written.append(folder / name)
-    return written
-
-
-def _replace(plots):
-    return readout._replace_plots(plots, None, SMALL, None, None, "scan", 1000.0)
-
-
-def test_replacing_the_figures_never_loses_the_old_ones(tmp_path, monkeypatch):
-    every = [*SCAN_FIGURES, "network_schematic.png"]
-    plots = _node(tmp_path / "node", every[:2]) / "plots"
-    monkeypatch.setattr(readout, "_draw_network_figures", _draw_all)
-
-    # the rename of the new figures into place fails: the old ones come back
-    real_replace = readout.os.replace
-
-    def failing(source, target):
-        if str(source).endswith("plots.part"):
-            raise OSError("rename refused")
-        return real_replace(source, target)
-
-    monkeypatch.setattr(readout.os, "replace", failing)
-    with pytest.raises(OSError, match="rename refused"):
-        _replace(plots)
-    assert sorted(path.name for path in plots.iterdir()) == sorted(every[:2])
-    assert all(path.read_text() == "old" for path in plots.iterdir())
-    assert not (plots.parent / "plots.old").exists()
-    monkeypatch.setattr(readout.os, "replace", real_replace)
-
-    # a figure that is not drawn stops the swap before the old ones are touched
-    def drawn_without_a_pdf(*arguments):
-        return _draw_all(*arguments, skip=("network_layout.pdf",))
-
-    monkeypatch.setattr(readout, "_draw_network_figures", drawn_without_a_pdf)
-    with pytest.raises(RuntimeError, match="network_layout.pdf"):
-        _replace(plots)
-    assert all(path.read_text() == "old" for path in plots.iterdir())
-
-    monkeypatch.setattr(readout, "_draw_network_figures", _draw_all)
-    _replace(plots)
-    assert sorted(path.name for path in plots.iterdir()) == sorted(every)
-    assert all(path.read_text() == "new" for path in plots.iterdir())
-    assert not (plots.parent / "plots.part").exists()
-    assert not (plots.parent / "plots.old").exists()
 
 
 def _solved_strip_field(project, device):
@@ -609,13 +523,8 @@ def test_application_folder_finds_shared_field_in_device_project(
     tmp_path, monkeypatch, app
 ):
     work = tmp_path / "work"
-    examples = tmp_path / "examples"
-    examples.mkdir()
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.setattr(readout, "impulse_response", _fake_response)
 
@@ -649,26 +558,16 @@ def test_application_folder_finds_shared_field_in_device_project(
     assert (node / "plots" / "network_waveforms.png").is_file()
 
 
-def test_application_alias_device_uses_det_name_field_and_never_reads_examples(
+def test_application_alias_device_uses_the_field_of_its_det_name(
     tmp_path, monkeypatch
 ):
     work = tmp_path / "work"
-    examples = tmp_path / "examples"
-    monkeypatch.setattr(paths, "work_root", lambda: work)
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(chain, "work_root", lambda: work)
-    monkeypatch.setattr(chain, "examples_root", lambda: examples)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.setattr(readout, "impulse_response", _fake_response)
 
     device = _strip_device_with_contact()
-    # An example field exists, but work/hbf must never read from examples/.
-    ex_dev = examples / device["det_name"]
-    ex_dev.mkdir(parents=True)
-    (ex_dev / "device.json").write_text(json.dumps(device))
-    _solved_strip_field(ex_dev, device)
-
     alias = work / "tested-alias"
     alias.mkdir(parents=True)
     (alias / "device.json").write_text(json.dumps(device))
@@ -689,7 +588,7 @@ def test_application_alias_device_uses_det_name_field_and_never_reads_examples(
     with pytest.raises(FileNotFoundError, match=device["det_name"]):
         main(["rdo", "--draw", "network", str(app_dir), "--at", "75"])
 
-    # Once solved in the device project under work/, it succeeds; never in alias/.
+    # Once solved in the device project ./<det_name>, it succeeds; never in alias/.
     work_dev = work / device["det_name"]
     work_dev.mkdir(parents=True)
     (work_dev / "device.json").write_text(json.dumps(device))
@@ -700,35 +599,13 @@ def test_application_alias_device_uses_det_name_field_and_never_reads_examples(
     assert json.loads((node / "node.json").read_text())["inputs"]["field_node"] == field_node.name
     assert not (alias / "network").exists()
 
-    # Running directly on an example application folder may use the example device field
-    # when no work/<device> overrides it.
-    ex_app = examples / "hbf"
-    ex_app.mkdir(parents=True)
-    (ex_app / "config.json").write_text(
-        json.dumps(
-            {
-                "workflow": "hbf",
-                "device": device["det_name"],
-                "field": {"voltage": None, "irradiation_flux": None, "mode": "full"},
-                "readout": {"amplifier": "Termination50"},
-            }
-        )
-    )
-    monkeypatch.setattr(paths, "work_root", lambda: tmp_path / "empty_work")
-    monkeypatch.setattr(chain, "work_root", lambda: tmp_path / "empty_work")
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "empty_work"))
-    ex_field_node = next((ex_dev / "field" / "nodes").iterdir())
-
-    assert main(["rdo", "--draw", "network", str(ex_app), "--at", "75"]) == 0
-    (ex_node,) = [p for p in (ex_app / "network").iterdir() if p.is_dir()]
-    assert json.loads((ex_node / "node.json").read_text())["inputs"]["field_node"] == ex_field_node.name
-
 
 def test_standard_test_experiment_finds_field_in_its_own_project(
     tmp_path, monkeypatch
 ):
     work = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.setattr(readout, "impulse_response", _fake_response)
 
@@ -777,3 +654,20 @@ def test_redirected_signal_config_with_another_workflow_is_refused(tmp_path):
         main(["rdo", "--draw", "network", str(project), "--at", "100"])
 
     assert not [path for path in tmp_path.rglob("network") if path.is_dir()]
+
+
+def test_missing_network_h5_preserves_existing_plots_and_node(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    field_dir = tmp_path / "field-node"
+    node = _network({"at": "75,500"}, monkeypatch, project, field_dir)
+    waveform_png = node / "plots" / "network_waveforms.png"
+    old_png = waveform_png.read_bytes()
+    old_node_json = (node / "node.json").read_text()
+    (node / "network.h5").unlink()
+
+    with pytest.raises(FileNotFoundError, match=r"network\.h5"):
+        _network({"at": "75,500"}, monkeypatch, project, field_dir)
+
+    assert waveform_png.read_bytes() == old_png
+    assert (node / "node.json").read_text() == old_node_json

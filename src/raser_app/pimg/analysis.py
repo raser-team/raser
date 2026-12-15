@@ -54,8 +54,9 @@ from raser.lifecycle import workflow
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
-from raser.stages.analysis.files import job_file
-from raser.stages.analysis.files import slice_file
+from raser.stages.analysis import components_of
+from raser.stages.analysis import job_file
+from raser.stages.analysis import slice_file
 from raser.supports import figures
 
 from . import CALORIMETER
@@ -107,28 +108,6 @@ def settings_of(root: str | Path) -> tuple[float, int]:
             f"analysis.plots is {drawn!r}: it is a non-negative whole number of track pictures"
         )
     return float(bin_mm), drawn
-
-
-def components_of(jobs, name: str) -> dict[str, Any]:
-    """The component files every job of the point read: the "components" of
-    the inputs of its deposit node. Two jobs that read others are an error:
-    the analysis takes the jobs of one setup."""
-    if not jobs:
-        raise ValueError(f"{name}: no jobs to analyse")
-    found = None
-    first = None
-    for experiment, chain in jobs:
-        folder = nodes.node_dir(experiment, "deposit", chain["deposit"])
-        components = nodes.read(folder)["inputs"]["components"]
-        if found is None:
-            found, first = components, folder
-        elif components != found:
-            raise ValueError(
-                f"{first} and {folder}: the jobs of {name} read different components; "
-                "an analysis takes the jobs of one setup"
-            )
-    assert found is not None
-    return found
 
 
 def devices_of(components, source: str | Path) -> dict[str, Any]:
@@ -558,6 +537,8 @@ def collect(root: str | Path, generation: str) -> None:
     root = Path(root)
     bin_mm, drawn = settings_of(root)
     whole = complete_points(root, generation)
+    if not whole:
+        return
     point_nodes: list[tuple[str, Path]] = []
     for name, _, jobs, others in jobs_of_points(root, generation):
         if name not in whole:

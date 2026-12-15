@@ -27,7 +27,7 @@ from raser_bench.signal import WORKFLOW as SIGNAL
 @pytest.fixture
 def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """The job commands handed to the local pool or the cluster; they finish."""
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.chdir(tmp_path)
     calls: list[Any] = []
@@ -55,7 +55,7 @@ def started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 def seeded(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """The seeds given to the generators, without loading ROOT."""
     seeds: list[int] = []
-    monkeypatch.setattr("raser.core.seeding.seed_generators", seeds.append)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", seeds.append)
     return seeds
 
 
@@ -3514,7 +3514,7 @@ def test_running_in_a_custom_project_without_env_uses_its_project_components_in_
     proj = tmp_path / f"TAICHU3-tilt15-{layout}"
     exp = proj / "telescope" if layout == "nested" else proj
     exp.mkdir(parents=True)
-    cfg = json.loads((repo / "examples/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
+    cfg = json.loads((repo / "src/raser/templates/telescope/TAICHU3/config.json").read_text(encoding="utf-8"))
     cfg["deposit"]["events_per_job"] = 20
     (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
@@ -3554,7 +3554,7 @@ def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
     explicit.mkdir()
     app_dir = (tmp_path / "work" / "pimg-custom").resolve()
     app_dir.mkdir(parents=True)
-    shutil.copyfile(repo / "examples/pimg/config.json", app_dir / "config.json")
+    shutil.copyfile(repo / "src/raser/templates/pimg/config.json", app_dir / "config.json")
     outside = (tmp_path / "outside").resolve()
     outside.mkdir()
 
@@ -3570,7 +3570,9 @@ def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
         seen.append(project_root().resolve())
         return real_points(*args, **kwargs)
 
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.chdir(tmp_path / "work")
     monkeypatch.setenv("RASER_PROJECT_PATH", str(explicit))
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
@@ -3616,8 +3618,9 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
     from raser.supports.paths import project_root_context
 
     work = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     project = work / "HPK-Si-PiN"
     root = project / "signal"
     signal_config(root, "HPK-Si-PiN", scan={axis: values})
@@ -3717,7 +3720,7 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Scanning close HEMT field.drain_bias values on examples/hemt/config.json
+    """Scanning close HEMT field.drain_bias values on the hemt template config.json
     must produce distinct views in both hemt/points and field/points."""
     import importlib
 
@@ -3727,9 +3730,10 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     HEMT = importlib.import_module("raser_app.hemt").WORKFLOW
 
     work = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     repo = Path(__file__).resolve().parents[2]
-    cfg = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    cfg = json.loads((repo / "src/raser/templates/hemt/config.json").read_text(encoding="utf-8"))
     cfg["field"]["drain_bias"] = [0.05, 0.05000001]
     app_root = work / "hemt"
     app_root.mkdir(parents=True)
@@ -3840,9 +3844,10 @@ def test_a_reused_field_gets_back_the_views_that_two_close_values_had_shared(
     hemt = importlib.import_module("raser_app.hemt").WORKFLOW
     name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
     work = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     repo = Path(__file__).resolve().parents[2]
-    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config = json.loads((repo / "src/raser/templates/hemt/config.json").read_text(encoding="utf-8"))
     config["field"]["drain_bias"] = [0.05, 0.05000001]
     app_root = work / "hemt"
     app_root.mkdir(parents=True)
@@ -3941,9 +3946,10 @@ def _setup_reused_hemt_field(
     hemt = importlib.import_module("raser_app.hemt").WORKFLOW
     name = "AlGaN_GaN_HEMT_TRANSPORT_V1"
     work = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     repo = Path(__file__).resolve().parents[2]
-    config = json.loads((repo / "examples/hemt/config.json").read_text(encoding="utf-8"))
+    config = json.loads((repo / "src/raser/templates/hemt/config.json").read_text(encoding="utf-8"))
     config["field"]["drain_bias"] = [0.05]
     app_root = work / "hemt"
     app_root.mkdir(parents=True)
@@ -4476,7 +4482,7 @@ def test_master_seed_range_rejects_out_of_bounds_and_keeps_submission_record_nam
     from raser.lifecycle import scheduler
 
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
@@ -4522,7 +4528,7 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
     device["bias"]["voltage"] = 200.0
     monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
 
     field_node = project / "field" / "nodes" / "abcd"
 
@@ -4830,7 +4836,7 @@ def test_shared_snapshot_skips_holder_point_that_does_not_read_shared_slice(
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow_module,
         "_own_process",
@@ -4859,3 +4865,888 @@ def test_shared_snapshot_skips_holder_point_that_does_not_read_shared_slice(
 
     assert set(seen_voltages) == {100, 300}
     assert 200 not in seen_voltages
+
+
+def test_joined_merges_eight_plane_jobs_without_subset_blowup() -> None:
+    chains = [
+        {"deposit": f"d{job:03d}", f"reconstruction.{plane}": f"r{job:03d}_{plane}"}
+        for job in range(100)
+        for plane in range(8)
+    ]
+    joined = workflow_module._joined(chains)
+    assert len(joined) == 100
+    assert joined[0] == {"deposit": "d000", **{f"reconstruction.{p}": f"r000_{p}" for p in range(8)}}
+    assert joined[-1] == {"deposit": "d099", **{f"reconstruction.{p}": f"r099_{p}" for p in range(8)}}
+
+
+def test_joined_preserves_conflicts_ended_jobs_and_rootless_chains() -> None:
+    chains = [
+        {"deposit": "d0", "reconstruction.0": "r0a"},
+        {"deposit": "d0", "reconstruction.0": "r0b"},
+        {"deposit": "d0", "reconstruction.1": "r1"},
+        {"deposit": "d1"},  # ended early before any reconstruction
+        {"reconstruction.0": "r0a", "reconstruction.2": "r2"},  # rootless chain compatible with d0/r0a and d1
+    ]
+    joined = workflow_module._joined(chains)
+    assert joined == [
+        {"deposit": "d0", "reconstruction.0": "r0a", "reconstruction.1": "r1", "reconstruction.2": "r2"},
+        {"deposit": "d0", "reconstruction.0": "r0b", "reconstruction.1": "r1"},
+        {"deposit": "d1", "reconstruction.0": "r0a", "reconstruction.2": "r2"},
+    ]
+
+
+def test_regular_file_at_analysis_is_refused_without_overwriting_bytes(tmp_path: Path) -> None:
+    root = tmp_path / "exp"
+    root.mkdir()
+    notes = root / "analysis"
+    payload = b"lab notes that must survive\n"
+    notes.write_bytes(payload)
+
+    with pytest.raises(SystemExit, match="not a link"):
+        workflow_module._check_layout(root)
+    assert notes.read_bytes() == payload
+
+    # Regular points.json (older layout migration) remains accepted.
+    notes.unlink()
+    (root / "points.json").write_text("{}")
+    workflow_module._check_layout(root)
+
+    # Under views_lock in publish_latest, a regular file appearing at root/analysis
+    # before publication must also be refused with its bytes intact.
+    gen = ".seed_1.20261214_120000_aaa111"
+    points_dir = root / "points"
+    place = points_dir / gen
+    place.mkdir(parents=True)
+    (points_dir / ".seed_1").symlink_to(gen)
+    rows = {"p1": {"values": {"v": 1}, "nodes": {}}, "p2": {"values": {"v": 2}, "nodes": {}}}
+    table_node = root / "nodes" / "table" / "t1"
+    table_node.mkdir(parents=True)
+    (table_node / "points.json").write_text(json.dumps(rows))
+    (place / "points.json").symlink_to(table_node / "points.json")
+    across_node = root / "nodes" / "across" / "a1"
+    across_node.mkdir(parents=True)
+    (across_node / "node.json").write_text(json.dumps({"state": "done", "inputs": {"points": []}}))
+    (place / "analysis").symlink_to(across_node)
+    notes.write_bytes(payload)
+
+    with pytest.raises(FileExistsError, match="not a link"):
+        workflow_module.publish_latest(root, gen, analysed=False, pieces=())
+    assert notes.is_file() and not notes.is_symlink()
+    assert notes.read_bytes() == payload
+    assert not (points_dir / "latest").exists()
+
+
+def test_scan_label_with_slash_is_refused_before_creating_run_directories(tmp_path: Path) -> None:
+    flow = Workflow(name="toy", job=lambda o: None, keys=("voltage",), device=False)
+    config = {"workflow": "toy", "set": {}, "scan": {"voltage": [100, 200]}, "names": {"voltage": "bias/V"}}
+    with pytest.raises(ValueError, match="not a single folder name"):
+        workflow_module._points(flow, {}, config, {})
+    assert nodes.check_name("") == ""
+    assert nodes.check_name("bias_100") == "bias_100"
+    for bad in ("bias/V_100", "a\\b", ".", ".."):
+        with pytest.raises(ValueError, match="not a single folder name"):
+            nodes.check_name(bad)
+
+
+def test_zero_or_negative_jobs_is_refused_before_any_files_or_submission(tmp_path: Path) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    workflow_module.run_arguments(parser, seeds=True)
+    assert parser.parse_args([]).jobs is None
+    assert parser.parse_args(["-s", "2"]).jobs == 2
+    for bad in ("0", "-1"):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["-s", bad])
+
+    flow = Workflow(name="toy", job=lambda o: None, keys=(), device=False)
+    for bad_jobs in (0, -1):
+        with pytest.raises(ValueError, match="positive integer"):
+            execute(flow, {"jobs": bad_jobs, "batch": True, "mem": 1, "seed": 1, "dry_run": False})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_collection_reads_each_stage_directory_and_measures_each_node_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planes = tuple(f"reco.p{i}" for i in range(4))
+    flow = Workflow(
+        name="toy_col",
+        keys=("v",),
+        slices=(
+            Slice("deposit", lambda o: None),
+            *(Slice(p, lambda o: None, keys=("v",), needs=("deposit",)) for p in planes),
+        ),
+        device=False,
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy_col", flow)
+    monkeypatch.setattr(
+        workflow_module,
+        "_start",
+        lambda wf, kw, folder, indices, alone=False: [
+            workflow_module._run_job(
+                wf,
+                {
+                    **kw,
+                    "job_dir": str(folder),
+                    "job_index": i,
+                    "generation": kw.get("_generation"),
+                    "run_id": kw.get("_run_id"),
+                },
+            )
+            for i in indices
+        ],
+    )
+    root = tmp_path / "toy_col"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy_col", "set": {}, "scan": {"v": [1, 2, 3]}}))
+    execute(flow, {"jobs": 2, "batch": False, "mem": 1, "seed": 7, "dry_run": False})
+
+    read_calls = 0
+    real_read = nodes.read
+
+    def counting_read(folder: Any) -> dict:
+        nonlocal read_calls
+        read_calls += 1
+        return real_read(folder)
+
+    measured_calls = 0
+    real_measured = workflow_module.measured_thing
+
+    def counting_measured(wf: Any, inputs: dict) -> Any:
+        nonlocal measured_calls
+        measured_calls += 1
+        return real_measured(wf, inputs)
+
+    monkeypatch.setattr(nodes, "read", counting_read)
+    monkeypatch.setattr(workflow_module, "measured_thing", counting_measured)
+
+    collected = workflow_module.jobs_of_points(root)
+    assert len(collected) == 3
+    assert all(len(jobs) == 2 for _, _, jobs, _ in collected)
+    # 2 deposit nodes + 3*2*4 = 24 reco nodes = 26 node.json files; each read once (not 4x for 4 reco slices).
+    assert read_calls == 26
+    # Each distinct (slice, node) is fingerprinted at most once across all chains x points.
+    assert measured_calls == 26
+
+
+def test_joined_partitions_24_pad_readout_scan_sharing_deposit_without_2_to_n_hybrids() -> None:
+    """Reproduces the 24-pad CFLM counterexample where two scan points
+    (readout.pre_window_ns = 12.0 vs 15.0) share 1 deposit and 24 current nodes."""
+    pads = [f"p{i}" for i in range(24)]
+    written: dict[str, dict[str, dict]] = {"deposit": {"dep0": {"inputs": {"settings": {"deposit.events": 100}}}}}
+    chains: list[dict[str, str]] = []
+    for pad in pads:
+        written[f"current.{pad}"] = {
+            f"cur_{pad}": {"inputs": {"settings": {"deposit.events": 100}}}
+        }
+        written[f"readout.{pad}"] = {}
+        written[f"reco.{pad}"] = {}
+        for tag, pre_ns in (("12", 12.0), ("15", 15.0)):
+            r_id = f"r_{pad}_{tag}"
+            rec_id = f"rec_{pad}_{tag}"
+            written[f"readout.{pad}"][r_id] = {
+                "inputs": {"settings": {"deposit.events": 100, "readout.pre_window_ns": pre_ns}}
+            }
+            written[f"reco.{pad}"][rec_id] = {
+                "inputs": {"settings": {"deposit.events": 100, "readout.pre_window_ns": pre_ns}}
+            }
+            chains.append(
+                {
+                    "deposit": "dep0",
+                    f"current.{pad}": f"cur_{pad}",
+                    f"readout.{pad}": r_id,
+                    f"reco.{pad}": rec_id,
+                }
+            )
+
+    joined = workflow_module._joined(chains, written)
+    assert len(joined) == 2
+    for tag in ("12", "15"):
+        expected = {
+            "deposit": "dep0",
+            **{f"current.{pad}": f"cur_{pad}" for pad in pads},
+            **{f"readout.{pad}": f"r_{pad}_{tag}" for pad in pads},
+            **{f"reco.{pad}": f"rec_{pad}_{tag}" for pad in pads},
+        }
+        assert expected in joined
+
+
+def test_joined_partitions_24_pad_multiversion_without_2_to_n_hybrids() -> None:
+    """When 24 pads all carry both v2 and v3 readout nodes on disk with
+    identical settings/components/upstream, _joined must produce 2 coherent
+    jobs rather than 2^24 cross-version hybrids; a single-version sibling slice
+    (e.g. mixed v0/v1 reconstruction) still joins cleanly with each version."""
+    pads = [f"p{i}" for i in range(24)]
+    written: dict[str, dict[str, dict]] = {"deposit": {"dep0": {"inputs": {"settings": {"e": 1}}}}}
+    chains: list[dict[str, str]] = []
+    for pad in pads:
+        written[f"readout.{pad}"] = {}
+        for ver in (2, 3):
+            rid = f"r_{pad}_v{ver}"
+            written[f"readout.{pad}"][rid] = {"inputs": {"settings": {"e": 1}, "version": ver}}
+            chains.append({"deposit": "dep0", f"readout.{pad}": rid})
+    joined = workflow_module._joined(chains, written)
+    assert len(joined) == 2
+    for ver in (2, 3):
+        assert {"deposit": "dep0", **{f"readout.{pad}": f"r_{pad}_v{ver}" for pad in pads}} in joined
+
+    # Mixed per-slice versions: front1 only has v0, while rear1..rear3 each have v0 and v1.
+    mixed_written: dict[str, dict[str, dict]] = {
+        "deposit": {"dep0": {"inputs": {"settings": {}}}},
+        "reconstruction.front1": {"f1_v0": {"inputs": {"settings": {}, "version": 0}}},
+    }
+    mixed_chains: list[dict[str, str]] = [{"deposit": "dep0", "reconstruction.front1": "f1_v0"}]
+    for pos in ("rear1", "rear2", "rear3"):
+        mixed_written[f"reconstruction.{pos}"] = {}
+        for ver in (0, 1):
+            nid = f"{pos}_v{ver}"
+            mixed_written[f"reconstruction.{pos}"][nid] = {"inputs": {"settings": {}, "version": ver}}
+            mixed_chains.append({"deposit": "dep0", f"reconstruction.{pos}": nid})
+    mixed_joined = workflow_module._joined(mixed_chains, mixed_written)
+    assert len(mixed_joined) == 2
+    for ver in (0, 1):
+        expected = {
+            "deposit": "dep0",
+            "reconstruction.front1": "f1_v0",
+            **{f"reconstruction.{pos}": f"{pos}_v{ver}" for pos in ("rear1", "rear2", "rear3")},
+        }
+        assert expected in mixed_joined
+
+
+@pytest.mark.parametrize("n_pads", [6, 24])
+def test_dual_point_readout_scan_end_to_end_collects_exact_jobs_without_hybrids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, n_pads: int
+) -> None:
+    """End-to-end dual-point readout scan (readout.pre_window_ns = [12.0, 15.0])
+    sharing 1 deposit + K current.<pad> nodes and forking readout..reconstruction
+    across K pads (1 + 5K slices; 121 for K=24): complete_points and
+    jobs_of_points must return 2 exact jobs with zero cross-point mixing and
+    no 2^K candidate blowup."""
+    pads = tuple(f"p{i}" for i in range(n_pads))
+    pieces = [Slice("deposit", lambda o: None)]
+    for pad in pads:
+        pieces.append(Slice(f"current.{pad}", lambda o: None, needs=("deposit",)))
+        pieces.append(Slice(f"readout.{pad}", lambda o: None, keys=("pre_window_ns",), needs=(f"current.{pad}",)))
+        pieces.append(Slice(f"digitizer.{pad}", lambda o: None, needs=(f"readout.{pad}",)))
+        pieces.append(Slice(f"trigger.{pad}", lambda o: None, needs=(f"digitizer.{pad}",)))
+        pieces.append(Slice(f"reconstruction.{pad}", lambda o: None, needs=(f"trigger.{pad}",)))
+    flow = Workflow(name="toy_dual", keys=("pre_window_ns",), slices=tuple(pieces), device=False)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy_dual", flow)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr(
+        workflow_module,
+        "_start",
+        lambda wf, kw, folder, indices, alone=False: [
+            workflow_module._run_job(
+                wf,
+                {
+                    **kw,
+                    "job_dir": str(folder),
+                    "job_index": i,
+                    "generation": kw.get("_generation"),
+                    "run_id": kw.get("_run_id"),
+                },
+            )
+            for i in indices
+        ],
+    )
+    root = tmp_path / "toy_dual"
+    root.mkdir()
+    (root / "config.json").write_text(
+        json.dumps({"workflow": "toy_dual", "set": {}, "scan": {"pre_window_ns": [12, 15]}})
+    )
+    execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 1, "dry_run": False})
+
+    gen = os.readlink(root / "points" / "latest")
+    assert workflow_module.complete_points(root, gen) == ["pre_window_ns_12", "pre_window_ns_15"]
+
+    joined_sizes: list[tuple[int, int]] = []
+    real_joined = workflow_module._joined
+
+    def spy_joined(chains: Any, written: Any = None) -> list[dict]:
+        out = real_joined(chains, written)
+        joined_sizes.append((len(chains), len(out)))
+        return out
+
+    monkeypatch.setattr(workflow_module, "_joined", spy_joined)
+    collected = workflow_module.jobs_of_points(root, gen)
+
+    assert [name for name, _, _, _ in collected] == ["pre_window_ns_12", "pre_window_ns_15"]
+    assert all(out_len == 1 for _, out_len in joined_sizes)
+    by_point = {name: (jobs_list, apart) for name, _, jobs_list, apart in collected}
+    table = json.loads((root / "points" / gen / "points.json").read_text())
+    for point_name in ("pre_window_ns_12", "pre_window_ns_15"):
+        jobs_list, apart = by_point[point_name]
+        assert len(jobs_list) == 1
+        assert apart == []
+        chain = jobs_list[0][1]
+        assert len(chain) == 1 + 5 * n_pads
+        for slice_name, node_id in chain.items():
+            rec = nodes.read(nodes.node_dir(root, workflow_module.stage_of(slice_name), node_id))
+            assert workflow_module.measured_thing(flow, rec["inputs"]) == table[point_name]["measures"][slice_name]
+
+    job12 = by_point["pre_window_ns_12"][0][0][1]
+    job15 = by_point["pre_window_ns_15"][0][0][1]
+    assert job12["deposit"] == job15["deposit"]
+    for pad in pads:
+        assert job12[f"current.{pad}"] == job15[f"current.{pad}"]
+        for stage in ("readout", "digitizer", "trigger", "reconstruction"):
+            assert job12[f"{stage}.{pad}"] != job15[f"{stage}.{pad}"]
+
+
+@pytest.mark.parametrize(
+    ("extra_reco", "expected_slices"),
+    [
+        ({"hits": "deposit"}, 7),
+        ({"hits": "charge", "charge_threshold_fC": 0.5, "seed_charge_threshold_fC": 1.0}, 13),
+        ({"hits": "deposit", "front1.hits": "charge", "charge_threshold_fC": 0.5, "seed_charge_threshold_fC": 1.0}, 8),
+        (
+            {
+                "hits": "deposit",
+                "front1.hits": "charge",
+                "front2.hits": "signal",
+                "charge_threshold_fC": 0.5,
+                "seed_charge_threshold_fC": 1.0,
+            },
+            12,
+        ),
+    ],
+)
+def test_pimg_mixed_reconstruction_versions_collects_one_complete_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra_reco: dict[str, Any], expected_slices: int
+) -> None:
+    """Pimg mixes reconstruction slices at version=0 (charge) and version=1
+    (deposit/signal) within one experiment; both jobs_of_points and direct
+    _joined(raw_chains, written) must keep all slices together as 1 job."""
+    from raser.stages import field as field_stage
+    from raser_app.pimg import WORKFLOW as PIMG
+
+    root = tmp_path / "pimg"
+    template_dir = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates" / "pimg"
+    shutil.copytree(template_dir, root)
+    cfg = json.loads((root / "config.json").read_text())
+    cfg["reconstruction"].update(extra_reco)
+    (root / "config.json").write_text(json.dumps(cfg))
+
+    field_dir = tmp_path / "field" / "nodes" / "fakefield"
+    field_dir.mkdir(parents=True)
+    (field_dir / "node.json").write_text(json.dumps({"state": "done"}))
+    monkeypatch.setattr(field_stage, "ready", lambda *a, **kw: field_dir)
+    monkeypatch.setattr(field_stage, "stamp", lambda *a, **kw: "fakefield")
+    monkeypatch.setattr(field_stage, "view", lambda *a, **kw: None)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
+
+    orig_reslice = PIMG.reslice
+    assert orig_reslice is not None
+
+    def stub_reslice(opts: dict[str, Any]) -> tuple[Slice, ...]:
+        return tuple(replace(s, run=(lambda o: {})) if not s.shared else s for s in orig_reslice(opts))
+
+    stub_wf = replace(
+        PIMG,
+        slices=tuple(replace(s, run=(lambda o: {})) if not s.shared else s for s in PIMG.slices),
+        reslice=stub_reslice,
+        analysis=None,
+    )
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "pimg", stub_wf)
+    monkeypatch.setattr(
+        workflow_module,
+        "_start",
+        lambda wf, kw, folder, indices, alone=False: [
+            workflow_module._run_job(
+                wf,
+                {
+                    **kw,
+                    "job_dir": str(folder),
+                    "job_index": i,
+                    "generation": kw.get("_generation"),
+                    "run_id": kw.get("_run_id"),
+                },
+            )
+            for i in indices
+        ],
+    )
+    monkeypatch.chdir(root)
+    execute(stub_wf, {"jobs": 1, "batch": False, "mem": 1, "seed": 7, "dry_run": False})
+
+    gen = os.readlink(root / "points" / "latest")
+    assert workflow_module.complete_points(root, gen) == ["default"]
+    collected = workflow_module.jobs_of_points(root, gen)
+    assert len(collected) == 1
+    point_name, _vals, jobs_list, apart = collected[0]
+    assert point_name == "default"
+    assert apart == []
+    assert len(jobs_list) == 1
+    assert len(jobs_list[0][1]) == expected_slices
+
+    # Also verify direct _joined(raw_chains, written) preserves 1 complete job.
+    asked = workflow_module.read_config(stub_wf, root).get("set", {})
+    active_flow = workflow_module.of_run(stub_wf, asked)
+    own = [s for s in active_flow.slices if not s.shared]
+    written: dict[str, dict[str, dict]] = {s.name: {} for s in own}
+    for path in sorted((root / "nodes").rglob("node.json")):
+        rec = nodes.read(path.parent)
+        sname = (rec.get("inputs") or {}).get("slice")
+        if sname in written:
+            written[sname][rec["node"]] = rec
+    raw_chains = workflow_module._chains(active_flow.slices, workflow_module._nodes_of(active_flow.slices, written))
+    joined = workflow_module._joined(raw_chains, written)
+    assert len(joined) == 1
+    assert len(joined[0]) == expected_slices
+
+
+def test_nodes_of_blocks_rootless_orphans_on_24_pad_9_job_legacy_metadata() -> None:
+    """Legacy 9-job x 24-pad metadata whose digitizer/trigger upstream layout no
+    longer matches the active workflow must not leak orphaned reconstruction
+    tails into `_chains`/`_joined` (which otherwise causes 9^25 cross-job
+    Cartesian blowup). Partial-match 4643089-like metadata (24-readout digitizer
+    present, trigger excluded) must likewise exclude reconstruction and keep
+    historical visibility unchanged (0 finished jobs)."""
+    pads = tuple(f"p{i}" for i in range(24))
+    readout_names = tuple(f"readout.{pad}" for pad in pads)
+    digitizer_names = tuple(f"digitizer.{pad}" for pad in pads)
+    pieces = (
+        Slice("deposit", lambda _o: None, needs=()),
+        *(Slice(f"current.{pad}", lambda _o: None, needs=("deposit",)) for pad in pads),
+        *(Slice(f"readout.{pad}", lambda _o: None, needs=(f"current.{pad}",)) for pad in pads),
+        *(Slice(f"digitizer.{pad}", lambda _o: None, needs=readout_names) for pad in pads),
+        *(Slice(f"trigger.{pad}", lambda _o: None, needs=digitizer_names) for pad in pads),
+        *(
+            Slice(f"reconstruction.{pad}", lambda _o: None, needs=(f"trigger.{pad}", f"digitizer.{pad}"))
+            for pad in pads
+        ),
+    )
+
+    def build_written(n_jobs: int, *, multi_readout_digitizer: bool) -> dict[str, dict[str, dict[str, Any]]]:
+        written: dict[str, dict[str, dict[str, Any]]] = {piece.name: {} for piece in pieces}
+        for job in range(n_jobs):
+            dep = f"dep_{job}"
+            written["deposit"][dep] = {
+                "node": dep,
+                "state": "done",
+                "inputs": {"slice": "deposit", "settings": {}, "upstream": {}},
+            }
+            ro_map: dict[str, str] = {}
+            for pad in pads:
+                cur = f"cur_{job}_{pad}"
+                ro = f"ro_{job}_{pad}"
+                ro_map[f"readout.{pad}"] = ro
+                written[f"current.{pad}"][cur] = {
+                    "node": cur,
+                    "state": "done",
+                    "inputs": {"slice": f"current.{pad}", "settings": {}, "upstream": {"deposit": dep}},
+                }
+                written[f"readout.{pad}"][ro] = {
+                    "node": ro,
+                    "state": "done",
+                    "inputs": {"slice": f"readout.{pad}", "settings": {}, "upstream": {f"current.{pad}": cur}},
+                }
+            for pad in pads:
+                digi = f"digi_{job}_{pad}"
+                trig = f"trig_{job}_{pad}"
+                rec = f"rec_{job}_{pad}"
+                digi_up = dict(ro_map) if multi_readout_digitizer else {f"readout.{pad}": ro_map[f"readout.{pad}"]}
+                written[f"digitizer.{pad}"][digi] = {
+                    "node": digi,
+                    "state": "done",
+                    "inputs": {"slice": f"digitizer.{pad}", "settings": {}, "upstream": digi_up},
+                }
+                written[f"trigger.{pad}"][trig] = {
+                    "node": trig,
+                    "state": "done",
+                    "inputs": {"slice": f"trigger.{pad}", "settings": {}, "upstream": {f"digitizer.{pad}": digi}},
+                }
+                written[f"reconstruction.{pad}"][rec] = {
+                    "node": rec,
+                    "state": "done",
+                    "inputs": {
+                        "slice": f"reconstruction.{pad}",
+                        "settings": {},
+                        "upstream": {f"trigger.{pad}": trig, f"digitizer.{pad}": digi},
+                    },
+                }
+        return written
+
+    # 9 jobs x 24 pads legacy 1-readout digitizer: all digitizer/trigger/reconstruction dropped.
+    legacy = build_written(9, multi_readout_digitizer=False)
+    same = workflow_module._nodes_of(pieces, legacy)
+    assert len(same["deposit"]) == 9
+    for pad in pads:
+        assert len(same[f"current.{pad}"]) == 9
+        assert len(same[f"readout.{pad}"]) == 9
+        assert same[f"digitizer.{pad}"] == {}
+        assert same[f"trigger.{pad}"] == {}
+        assert same[f"reconstruction.{pad}"] == {}
+    chains = workflow_module._chains(pieces, same)
+    assert len(chains) == 9 * 24
+    assert all("deposit" in chain for chain in chains)
+    joined = workflow_module._joined(chains)
+    assert len(joined) == 9
+    assert joined == workflow_module._joined(chains, legacy)
+    assert all(
+        not workflow_module._finished(pieces, {name: legacy[name][node]["state"] for name, node in chain.items()})
+        for chain in joined
+    )
+
+    # 2 jobs x 24 pads (4643089-like): 24-readout digitizer matches, 1-digitizer trigger excluded ->
+    # reconstruction (partial upstream missing) is also excluded, finished stays 0.
+    partial = build_written(2, multi_readout_digitizer=True)
+    same_partial = workflow_module._nodes_of(pieces, partial)
+    for pad in pads:
+        assert len(same_partial[f"digitizer.{pad}"]) == 2
+        assert same_partial[f"trigger.{pad}"] == {}
+        assert same_partial[f"reconstruction.{pad}"] == {}
+    chains_partial = workflow_module._chains(pieces, same_partial)
+    assert len(chains_partial) == 2 * 24
+    assert all("deposit" in chain and not any(k.startswith("reconstruction.") for k in chain) for chain in chains_partial)
+    joined_partial = workflow_module._joined(chains_partial)
+    assert len(joined_partial) == 2
+    assert all(
+        not workflow_module._finished(pieces, {name: partial[name][node]["state"] for name, node in chain.items()})
+        for chain in joined_partial
+    )
+
+
+def test_nodes_of_blocks_partial_upstream_missing_from_cross_job_grafting() -> None:
+    """A node declaring multiple own-slice upstreams must be rejected whenever
+    even one upstream node is missing from `_nodes_of`, preventing `_joined`
+    from grafting another job's same-named upstream onto it. Orphaned tails and
+    rootless cycles must likewise be rejected."""
+    pieces = (
+        Slice("deposit", lambda _o: None, needs=()),
+        Slice("digitizer", lambda _o: None, needs=("deposit",)),
+        Slice("trigger", lambda _o: None, needs=("deposit",)),
+        Slice("reconstruction", lambda _o: None, needs=("trigger", "digitizer")),
+    )
+    # Job A has intact deposit+digitizer_a+trigger_a+reco_a.
+    # reco_partial shares deposit+digitizer_a with Job A, but its declared trigger_missing
+    # is absent: without partial-upstream rejection, `_chains` would drop trigger from
+    # reco_partial and `_joined` could fuse reco_partial with trigger_a or another job's trigger.
+    written: dict[str, dict[str, dict[str, Any]]] = {
+        "deposit": {
+            "dep_0": {"node": "dep_0", "state": "done", "inputs": {"slice": "deposit", "settings": {}, "upstream": {}}},
+            "dep_ended": {
+                "node": "dep_ended",
+                "state": "ended",
+                "inputs": {"slice": "deposit", "settings": {}, "upstream": {}},
+            },
+        },
+        "digitizer": {
+            "digi_a": {
+                "node": "digi_a",
+                "state": "done",
+                "inputs": {"slice": "digitizer", "settings": {}, "upstream": {"deposit": "dep_0"}},
+            },
+        },
+        "trigger": {
+            "trig_a": {
+                "node": "trig_a",
+                "state": "done",
+                "inputs": {"slice": "trigger", "settings": {}, "upstream": {"deposit": "dep_0"}},
+            },
+            "trig_other": {
+                "node": "trig_other",
+                "state": "done",
+                "inputs": {"slice": "trigger", "settings": {}, "upstream": {"deposit": "dep_0"}},
+            },
+        },
+        "reconstruction": {
+            "reco_a": {
+                "node": "reco_a",
+                "state": "done",
+                "inputs": {
+                    "slice": "reconstruction",
+                    "settings": {},
+                    "upstream": {"trigger": "trig_a", "digitizer": "digi_a"},
+                },
+            },
+            "reco_partial": {
+                "node": "reco_partial",
+                "state": "done",
+                "inputs": {
+                    "slice": "reconstruction",
+                    "settings": {},
+                    "upstream": {"trigger": "trig_missing", "digitizer": "digi_a"},
+                },
+            },
+            "reco_orphan": {
+                "node": "reco_orphan",
+                "state": "done",
+                "inputs": {
+                    "slice": "reconstruction",
+                    "settings": {},
+                    "upstream": {"trigger": "trig_missing", "digitizer": "digi_missing"},
+                },
+            },
+        },
+    }
+    same = workflow_module._nodes_of(pieces, written)
+    assert set(same["reconstruction"]) == {"reco_a"}
+    chains = workflow_module._chains(pieces, same)
+    joined = workflow_module._joined(chains, written)
+    assert {"deposit": "dep_0", "digitizer": "digi_a", "trigger": "trig_a", "reconstruction": "reco_a"} in joined
+    assert {"deposit": "dep_ended"} in joined
+    assert all(chain.get("reconstruction") not in {"reco_partial", "reco_orphan"} for chain in joined)
+
+    # Rootless cyclic metadata on disk cannot enter `_nodes_of`.
+    cyc_pieces = (
+        Slice("root", lambda _o: None, needs=()),
+        Slice("a", lambda _o: None, needs=("b",)),
+        Slice("b", lambda _o: None, needs=("a",)),
+    )
+    cyc_written: dict[str, dict[str, dict[str, Any]]] = {
+        "root": {"r0": {"node": "r0", "state": "done", "inputs": {"slice": "root", "settings": {}, "upstream": {}}}},
+        "a": {"a0": {"node": "a0", "state": "done", "inputs": {"slice": "a", "settings": {}, "upstream": {"b": "b0"}}}},
+        "b": {"b0": {"node": "b0", "state": "done", "inputs": {"slice": "b", "settings": {}, "upstream": {"a": "a0"}}}},
+    }
+    cyc_same = workflow_module._nodes_of(cyc_pieces, cyc_written)
+    assert set(cyc_same["root"]) == {"r0"}
+    assert cyc_same["a"] == {}
+    assert cyc_same["b"] == {}
+
+
+def test_nodes_of_preserves_ended_history_multipoint_mixed_versions_set_apart_and_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positive reachability filtering in `_nodes_of` must keep intact:
+    early-ended jobs, complete historical jobs, multi-point scans, mixed
+    per-slice versions, set-apart (`not counted`) jobs, and `status`."""
+    from raser.lifecycle import slices as slices_mod
+    from raser.lifecycle import status as status_mod
+
+    def run_dep(options: dict[str, Any]) -> None:
+        if options.get("end_early") == 1:
+            raise slices_mod.Ended()
+
+    def make_flow() -> Workflow:
+        return Workflow(
+            name="toy_preserve",
+            keys=("opt", "end_early", "mode"),
+            slices=(
+                Slice("deposit", run_dep, keys=("end_early",), needs=()),
+                Slice("reco.a", lambda _o: None, keys=("opt", "mode"), needs=("deposit",), version=0),
+                Slice("reco.b", lambda _o: None, keys=("opt", "mode"), needs=("deposit",), version=1),
+            ),
+            device=False,
+        )
+
+    flow = make_flow()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy_preserve", flow)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda _seed: None)
+    monkeypatch.setattr(
+        workflow_module,
+        "_start",
+        lambda wf, kw, folder, indices, alone=False: [
+            workflow_module._run_job(
+                wf,
+                {
+                    **kw,
+                    "job_dir": str(folder),
+                    "job_index": i,
+                    "generation": kw.get("_generation"),
+                    "run_id": kw.get("_run_id"),
+                },
+            )
+            for i in indices
+        ],
+    )
+
+    root = tmp_path / "toy_preserve"
+    root.mkdir()
+
+    # 1. Historical complete job with mode="old" (counted under its own generation,
+    #    and becomes `not counted` under opt_1 after switching to mode="new").
+    (root / "config.json").write_text(
+        json.dumps({"workflow": "toy_preserve", "set": {"opt": 1, "end_early": 0, "mode": "old"}, "scan": {}})
+    )
+    execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 1, "dry_run": False})
+    hist_gen = os.readlink(root / "points" / "latest")
+    hist_collected = workflow_module.jobs_of_points(root, hist_gen)
+    assert len(hist_collected) == 1
+    assert len(hist_collected[0][2]) == 1
+    assert set(hist_collected[0][2][0][1]) == {"deposit", "reco.a", "reco.b"}
+
+    # 2. Early-ended job (deposit raises Ended -> no downstream reco nodes, still complete).
+    (root / "config.json").write_text(
+        json.dumps({"workflow": "toy_preserve", "set": {"opt": 1, "end_early": 1, "mode": "new"}, "scan": {}})
+    )
+    execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 2, "dry_run": False})
+    ended_gen = os.readlink(root / "points" / "latest")
+    ended_collected = workflow_module.jobs_of_points(root, ended_gen)
+    assert len(ended_collected) == 1
+    assert len(ended_collected[0][2]) == 1
+    assert set(ended_collected[0][2][0][1]) == {"deposit"}
+
+    # 3. Multi-point scan (opt=[1, 2]) with mixed per-slice versions (reco.a v0, reco.b v1)
+    #    plus historical mode="old" job retained in `apart`.
+    (root / "config.json").write_text(
+        json.dumps({"workflow": "toy_preserve", "set": {"end_early": 0, "mode": "new"}, "scan": {"opt": [1, 2]}})
+    )
+    execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 3, "dry_run": False})
+    gen = os.readlink(root / "points" / "latest")
+    assert workflow_module.complete_points(root, gen) == ["opt_1", "opt_2"]
+
+    collected = workflow_module.jobs_of_points(root, gen)
+    by_point = {name: (jobs_list, apart) for name, _vals, jobs_list, apart in collected}
+    assert set(by_point) == {"opt_1", "opt_2"}
+    for pt in ("opt_1", "opt_2"):
+        jobs_list, apart = by_point[pt]
+        assert len(jobs_list) == 1
+        assert set(jobs_list[0][1]) == {"deposit", "reco.a", "reco.b"}
+    assert any(diff.get("mode") == "old" for _count, diff in by_point["opt_1"][1])
+    assert not any(diff.get("mode") == "old" for _count, diff in by_point["opt_2"][1])
+
+    # 4. Status reports all slices done for both scan points.
+    for pt in ("opt_1", "opt_2"):
+        folder = root / "runs" / pt / "seed_3"
+        rec = json.loads((folder / "run.json").read_text())
+        states = status_mod.folder_states(flow, folder, rec)
+        nonempty = {name: {k: v for k, v in by_state.items() if v} for name, by_state in states.items()}
+        assert nonempty == {name: {"done": [0]} for name in ("deposit", "reco.a", "reco.b")}
+
+
+def test_collect_rejects_cross_job_119_plus_2_hybrid_when_partial_nodes_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With 3 jobs on a 24-pad (121-slice) workflow where job 0 is missing
+    `digitizer.p0`, job 1 is missing `trigger.p0` and `reconstruction.p0`, and
+    job 2 is complete, `stages.analysis.collect` must pass only complete job 2
+    to `write` and never fuse job 1's 119 slices with job 0's orphaned 2 slices."""
+    from raser.stages import analysis as stage_analysis
+
+    pads = tuple(f"p{i}" for i in range(24))
+    readout_names = tuple(f"readout.{pad}" for pad in pads)
+    pieces = (
+        Slice("deposit", lambda _o: None, needs=()),
+        *(Slice(f"current.{pad}", lambda _o: None, needs=("deposit",)) for pad in pads),
+        *(Slice(f"readout.{pad}", lambda _o: None, needs=(f"current.{pad}",)) for pad in pads),
+        *(Slice(f"digitizer.{pad}", lambda _o: None, needs=readout_names) for pad in pads),
+        *(Slice(f"trigger.{pad}", lambda _o: None, needs=(f"digitizer.{pad}",)) for pad in pads),
+        *(
+            Slice(f"reconstruction.{pad}", lambda _o: None, needs=(f"trigger.{pad}", f"digitizer.{pad}"))
+            for pad in pads
+        ),
+    )
+    flow = Workflow(name="toy_cflm_partial", keys=(), slices=pieces, device=False)
+    monkeypatch.setitem(workflow_module.WORKFLOWS, "toy_cflm_partial", flow)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+
+    root = tmp_path / "toy_cflm_partial"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy_cflm_partial", "set": {}, "scan": {}}))
+
+    hiding = {
+        (0, "digitizer.p0"),
+        (1, "trigger.p0"),
+        (1, "reconstruction.p0"),
+    }
+    written_ids: dict[tuple[int, str], str] = {}
+    measures: dict[str, str] = {}
+    job2_nodes: dict[str, list[str]] = {}
+    for job in range(3):
+        dep_inputs: dict[str, Any] = {"slice": "deposit", "settings": {}, "components": {}, "upstream": {}, "seed": 100 + job}
+        dep_id = nodes.node_of(dep_inputs)
+        written_ids[(job, "deposit")] = dep_id
+        part = nodes.start(nodes.node_dir(root, "deposit", dep_id), "deposit", dep_inputs, {"job": {"run": "seed_1", "index": job}})
+        nodes.finish(part)
+        measures.setdefault("deposit", workflow_module.measured_thing(flow, dep_inputs))
+        if job == 2:
+            job2_nodes["deposit"] = [dep_id]
+
+        ro_map: dict[str, str] = {}
+        for pad in pads:
+            cur_name = f"current.{pad}"
+            cur_inputs = {"slice": cur_name, "settings": {}, "components": {}, "upstream": {"deposit": dep_id}, "seed": 200 + job}
+            cur_id = nodes.node_of(cur_inputs)
+            written_ids[(job, cur_name)] = cur_id
+            part = nodes.start(nodes.node_dir(root, "current", cur_id), "current", cur_inputs, {"job": {"run": "seed_1", "index": job}})
+            nodes.finish(part)
+            measures.setdefault(cur_name, workflow_module.measured_thing(flow, cur_inputs))
+            if job == 2:
+                job2_nodes[cur_name] = [cur_id]
+
+            ro_name = f"readout.{pad}"
+            ro_inputs = {"slice": ro_name, "settings": {}, "components": {}, "upstream": {cur_name: cur_id}, "seed": 300 + job}
+            ro_id = nodes.node_of(ro_inputs)
+            written_ids[(job, ro_name)] = ro_id
+            ro_map[ro_name] = ro_id
+            part = nodes.start(nodes.node_dir(root, "readout", ro_id), "readout", ro_inputs, {"job": {"run": "seed_1", "index": job}})
+            nodes.finish(part)
+            measures.setdefault(ro_name, workflow_module.measured_thing(flow, ro_inputs))
+            if job == 2:
+                job2_nodes[ro_name] = [ro_id]
+
+        for pad in pads:
+            digi_name = f"digitizer.{pad}"
+            digi_inputs = {"slice": digi_name, "settings": {}, "components": {}, "upstream": dict(ro_map), "seed": 400 + job}
+            digi_id = nodes.node_of(digi_inputs)
+            written_ids[(job, digi_name)] = digi_id
+            measures.setdefault(digi_name, workflow_module.measured_thing(flow, digi_inputs))
+            if (job, digi_name) not in hiding:
+                part = nodes.start(nodes.node_dir(root, "digitizer", digi_id), "digitizer", digi_inputs, {"job": {"run": "seed_1", "index": job}})
+                nodes.finish(part)
+            if job == 2:
+                job2_nodes[digi_name] = [digi_id]
+
+            trig_name = f"trigger.{pad}"
+            trig_inputs = {"slice": trig_name, "settings": {}, "components": {}, "upstream": {digi_name: digi_id}, "seed": 500 + job}
+            trig_id = nodes.node_of(trig_inputs)
+            written_ids[(job, trig_name)] = trig_id
+            measures.setdefault(trig_name, workflow_module.measured_thing(flow, trig_inputs))
+            if (job, trig_name) not in hiding:
+                part = nodes.start(nodes.node_dir(root, "trigger", trig_id), "trigger", trig_inputs, {"job": {"run": "seed_1", "index": job}})
+                nodes.finish(part)
+            if job == 2:
+                job2_nodes[trig_name] = [trig_id]
+
+            reco_name = f"reconstruction.{pad}"
+            reco_inputs = {
+                "slice": reco_name,
+                "settings": {},
+                "components": {},
+                "upstream": {trig_name: trig_id, digi_name: digi_id},
+                "seed": 600 + job,
+            }
+            reco_id = nodes.node_of(reco_inputs)
+            written_ids[(job, reco_name)] = reco_id
+            measures.setdefault(reco_name, workflow_module.measured_thing(flow, reco_inputs))
+            if (job, reco_name) not in hiding:
+                part = nodes.start(nodes.node_dir(root, "reconstruction", reco_id), "reconstruction", reco_inputs, {"job": {"run": "seed_1", "index": job}})
+                nodes.finish(part)
+            if job == 2:
+                job2_nodes[reco_name] = [reco_id]
+
+    gen = ".seed_1.20261215_000000_aaa111"
+    view = root / "points" / gen
+    view.mkdir(parents=True)
+    (view / "points.json").write_text(
+        json.dumps({"default": {"values": {}, "nodes": job2_nodes, "measures": measures}})
+    )
+
+    received: list[list[dict[str, str]]] = []
+
+    def fake_write(point_jobs: list[tuple[Path, dict[str, str]]], folder: Path) -> None:
+        received.append([dict(chain) for _, chain in point_jobs])
+        (folder / "result.json").write_text(json.dumps({"ok": True}))
+
+    stage_analysis.collect(
+        root,
+        gen,
+        write=fake_write,
+        form=1,
+        check_result=lambda _result, _folder: None,
+        summary=lambda _result: "ok",
+    )
+    assert len(received) == 1
+    assert len(received[0]) == 1
+    only_chain = received[0][0]
+    assert len(only_chain) == 121
+    assert only_chain == {name: ids[0] for name, ids in job2_nodes.items()}

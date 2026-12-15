@@ -3,22 +3,28 @@
 import numpy as np
 
 
-def range_from_waveforms(maxima, minima, bits):
-    """Return the range that holds the sampled waveforms of one node.
+def range_from_waveforms(
+    maxima,
+    minima,
+    bits,
+    *,
+    full_scale_key="digitizer.full_scale_V",
+    offset_key="digitizer.offset_V",
+):
+    """Return the range that holds all sampled waveforms of one node.
 
     ``maxima`` and ``minima`` are the largest and smallest sampled voltage of
-    each event with an electrode, in V. The far fences of Tukey keep the few
-    events far outside the bulk from stretching the range: ``upper`` is the
-    largest maximum not above ``Q3(maxima) + 3 IQR(maxima)`` and ``lower`` the
-    smallest minimum not below ``Q1(minima) - 3 IQR(minima)``. The full scale
-    puts ``upper`` in the middle of the top code and ``lower`` in the middle of
+    each sampled event (including pure-noise windows), in V. ``upper`` is the
+    overall maximum and ``lower`` is the overall minimum. The full scale puts
+    ``upper`` in the middle of the top code and ``lower`` in the middle of
     code 0, half a code from either end, so that neither is clipped.
 
     Returns ``(full_scale_V, offset_V, lower, upper, beyond)``, where
-    ``beyond`` counts the events whose maximum is above ``upper`` or whose
-    minimum is below ``lower``. Flat waveforms, a span too narrow for the
-    floating point to put ``upper`` and ``lower`` in the top code and code 0,
-    and an empty node raise ValueError.
+    ``beyond`` is ``0`` because all finite extrema lie inside the range. Flat
+    waveforms, a span too narrow for the floating point to put ``upper`` and
+    ``lower`` in the top code and code 0, and an empty input raise ValueError;
+    the two failures that ask for a given range name ``full_scale_key`` and
+    ``offset_key``, the keys in effect.
     """
     maxima = np.asarray(maxima, dtype=np.float64)
     minima = np.asarray(minima, dtype=np.float64)
@@ -35,18 +41,13 @@ def range_from_waveforms(maxima, minima, bits):
     if isinstance(bits, bool) or not isinstance(bits, int) or not 1 <= bits <= 15:
         raise ValueError("bits must be an integer from 1 through 15")
 
-    q1, q3 = np.percentile(maxima, [25, 75])
-    above = maxima[maxima <= q3 + 3 * (q3 - q1)]
-    upper = float(np.max(above))
-
-    q1, q3 = np.percentile(minima, [25, 75])
-    below = minima[minima >= q1 - 3 * (q3 - q1)]
-    lower = float(np.min(below))
+    upper = float(np.max(maxima))
+    lower = float(np.min(minima))
 
     if upper == lower:
         raise ValueError(
             "the waveforms are flat: the range has to be given in "
-            "digitizer.full_scale_V and digitizer.offset_V"
+            f"{full_scale_key} and {offset_key}"
         )
 
     codes = 1 << int(bits)
@@ -64,8 +65,7 @@ def range_from_waveforms(maxima, minima, bits):
     ):
         raise ValueError(
             f"the waveforms span {lower!r} V to {upper!r} V, too narrow to "
-            "quantize: the range has to be given in digitizer.full_scale_V "
-            "and digitizer.offset_V"
+            f"quantize: the range has to be given in {full_scale_key} "
+            f"and {offset_key}"
         )
-    beyond = int(np.count_nonzero((maxima > upper) | (minima < lower)))
-    return full_scale_V, offset_V, lower, upper, beyond
+    return full_scale_V, offset_V, lower, upper, 0

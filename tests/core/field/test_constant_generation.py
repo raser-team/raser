@@ -10,7 +10,7 @@ from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 
 def test_old_recombination_key_is_rejected_on_load_and_replay(tmp_path: Path) -> None:
-    content = device_json("SICAR-1-PiN")
+    content = device_json("SICAR-1.4-PiN")
     content["U_const"] = -content.pop("G_const")
     path = tmp_path / "device.json"
     path.write_text(json.dumps(content))
@@ -22,7 +22,7 @@ def test_old_recombination_key_is_rejected_on_load_and_replay(tmp_path: Path) ->
 
 
 def test_generation_map_ignores_notes_but_keeps_the_material_rate() -> None:
-    name = "SICAR-1-PiN"
+    name = "SICAR-1.4-PiN"
     settings = device_json(name)
     rate = settings["G_const"]
     settings["G_const"] = {"SiC": rate, "comment": "bulk generation"}
@@ -70,7 +70,7 @@ def test_omitted_and_explicit_zero_give_the_same_field_record() -> None:
 def test_sic_generation_enters_only_the_carrier_equations() -> None:
     import devsim
 
-    name = "SICAR-1-PiN"
+    name = "SICAR-1.4-PiN"
     settings = dict(target=name, bias=-50, cv=False, irradiation_flux=None)
     for weighting in (False, True):
         try:

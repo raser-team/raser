@@ -19,6 +19,8 @@ _FUNCTIONS = {
     "pow": math.pow,
     "tanh": math.tanh,
 }
+# Python evaluates a formula with these globals only: the functions and no builtins.
+_GLOBALS = {"__builtins__": {}, **_FUNCTIONS}
 
 
 def _substitute(text, values):
@@ -93,14 +95,15 @@ class Formula:
 
     def __init__(self, text, variables, **parameters):
         self.variables = tuple(variables)
+        self._names = frozenset(self.variables)
         self.text = _substitute(text, parameters)
         self._code = compile(_python(self.text), "<formula>", "eval")
 
     def value(self, **variables):
         """The formula at these values of its variables."""
-        if set(variables) != set(self.variables):
+        if variables.keys() != self._names:
             raise ValueError(f"the formula takes {self.variables}, not {tuple(variables)}")
-        return eval(self._code, {"__builtins__": {}, **_FUNCTIONS}, variables)
+        return eval(self._code, _GLOBALS, variables)
 
     def devsim(self, in_conditions=None, **variables):
         """The text for devsim, each variable replaced by the solver's expression.
@@ -109,6 +112,6 @@ class Formula:
         conditions of `ifelse`: the solver's guard against dividing by zero
         must not move a threshold.
         """
-        if set(variables) != set(self.variables):
+        if variables.keys() != self._names:
             raise ValueError(f"the formula takes {self.variables}, not {tuple(variables)}")
         return _substitute(_substitute_in_conditions(self.text, in_conditions or {}), variables)

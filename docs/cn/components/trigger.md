@@ -21,17 +21,16 @@
 
 | 键 | 单位 | 含义 | `coincidence` 的值 |
 | --- | --- | --- | --- |
-| `level_V` | $\text{V}$ | 幅度阈值。一个数时各槽位共用；写成按槽位名的对象时各槽位分别设，如 `{"dut": -0.002, "ref": -0.005}` | `-0.002` |
-| `slope` | 无 | 越过阈值的方向，`"falling"` 或 `"rising"` | `"falling"` |
+| `level_V` | $\text{V}$ | 幅度阈值。`null` 时各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平（$b \mp 5s$），真实数字化器再按该槽位量程的 `lsb_V` 码点中心网格向远离基线方向对齐（见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）；单值时各槽位共用；写成按槽位名的字典时各槽位分别设（每项可为数值或 `null`），如 `{"dut": 0.002, "ref": -0.005}`；字典须恰好含全部槽位，缺、多或空字典报错 | `-0.002` |
+| `slope` | 无 | 越过阈值的方向。`null` 时各槽位取各自 `digitizer.<槽位>.h5` 中由 `readout` 写出的 `pulse_edge`；`"falling"` 或 `"rising"` 时各槽位共用；写成按槽位名的字典时各槽位分别设（每项可为 `"falling"`、`"rising"` 或 `null`），支持负脉冲 `ref` 与正脉冲 `dut` 混合极性，如 `{"ref": "falling", "dut": "rising"}` | `"falling"` |
 | `require` | 无 | 符合条件的逻辑式 | `"all"` |
 | `coincidence_window_ns` | $\text{ns}$ | 符合时间窗，$\ge 0$；`null` 为不卡时间 | `null` |
 
 ### 符合条件
 
-- **槽位与命中**：逻辑式的操作数是实验器件表里的槽位名（由字母、数字、`_`、`-` 组成）。一个槽位命中，指它的任一电极的波形按 `slope` 越过 `level_V`；命中时刻取其中最早的越过时刻。越过的判断和时刻见[触发（`core/trigger`）](../core/trigger.md#越过电平)。
-- **逻辑式**：槽位名用 `AND`、`OR` 和括号连接，例如 `"dut AND (ref1 OR ref2)"`。`AND` 比 `OR` 先结合。`"all"` 是全部槽位用 `AND` 连接的简写，`"any"` 是全部槽位用 `OR` 连接的简写。式里出现器件表里没有的槽位名，或器件表里有槽位没出现在式里，报错。
+- **槽位与命中**：逻辑式的操作数是实验器件表里的槽位名（由字母、数字、`_`、`-` 组成）。一个槽位命中，指它的任一电极的波形按该槽位解析后的 `slope` 越过该槽位解析后的 `level_V`（`null` 取该槽位的 `pulse_edge` 和自身脉冲前样点所定的 5σ 电平；`level_V` 为 `null` 且本作业该槽位无波形时电平未定、不命中）；命中时刻取其中最早的越过时刻。越过的判断和时刻见[触发（`core/trigger`）](../core/trigger.md#越过电平)。
+- **逻辑式**：槽位名用 `AND`、`OR` 和括号连接，例如 `"dut AND (ref1 OR ref2)"`，也可以只写部分槽位（例如只由参考道开窗的 `"ref"`）。`AND` 比 `OR` 先结合。`"all"` 是全部槽位用 `AND` 连接的简写，`"any"` 是全部槽位用 `OR` 连接的简写。式里出现器件表里没有的槽位名时报错；未出现在式里的槽位不参与触发判断，但整窗随同一批被记录事例读出。
 - **时间窗**：`coincidence_window_ns` 为 $W$ 时，只有命中时刻落在同一个宽 $W$ 的时间段里的槽位才一起算：存在一个时刻 $t$，命中时刻在 $[t - W,\ t]$ 里的那些槽位使逻辑式成立，这个事例才被记录，触发时刻取最早的这样的 $t$。`null` 时所有命中的槽位一起算，触发时刻取使逻辑式成立的最早时刻。
-
 - **$N$ 个里至少 $k$ 个**：`AT_LEAST(k: a, b, c)`，槽位 `a`、`b`、`c` 里至少 $k$ 个命中时为真，可以和 `AND`、`OR` 混用，例如 `"AT_LEAST(6: l1, l2, l3, l4, l5, l6, l7, l8) AND dut"`。
 
 一个事例记不记录，由这里的触发条件决定；要调触发阈值，改触发条件。[`reconstruction`](../stages/reconstruction.md) 段里的 `reconstruction.threshold` 和 `reconstruction.amplitude_threshold` 是重建用的阈值，作用在已被记录的事例上：`reconstruction.threshold` 用于过阈定时；`reconstruction.amplitude_threshold` 是团簇种子通道的幅度阈值，被记录的事例里找到种子的记为 `selected`。

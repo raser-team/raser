@@ -18,7 +18,7 @@ from raser.supports import process
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src"
-EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
 @pytest.fixture
@@ -26,7 +26,8 @@ def work_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fields_ready: None
 ) -> Path:
     root = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(root))
+    root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     return root

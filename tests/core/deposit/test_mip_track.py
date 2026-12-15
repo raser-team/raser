@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.mip_track import LANDAU_WIDTH_MEV_PER_UM
 from raser.core.deposit.mip_track import mip_deposits
@@ -239,7 +239,15 @@ def _mip_slots(devices, layout, require, windows=None, source=None, generated=1)
     windows = windows or {name: (None, None) for name in devices}
     source = source or {"landau_sampling": False}
     return mip_deposits(
-        devices, layout, source, None, 2.0, windows, require, None, generated=generated,
+        devices,
+        layout,
+        source,
+        None,
+        2.0,
+        windows,
+        require,
+        None,
+        generated=generated,
         generated_limit=10_000_000,
     )
 
@@ -344,8 +352,15 @@ def test_single_slot_toy_mip_refuses_a_tilted_slot() -> None:
     source = {"kind": "toy_mip", "landau_sampling": False}
     with pytest.raises(ValueError, match="single-slot toy MIP does not tilt"):
         simulate_deposits(
-            devices, source, setup, 1, 0, {"Device": (None, None)}, "all", None,
-        generated_limit=10_000_000,
+            devices,
+            source,
+            setup,
+            1,
+            0,
+            {"Device": (None, None)},
+            "all",
+            None,
+            generated_limit=10_000_000,
         )
 
 
@@ -402,3 +417,38 @@ def test_parallel_toy_mip_hits_only_if_the_ray_is_inside_the_tilted_box(
     assert "ref" in event.detector
     deposited = sum(e for slot, e in zip(event.detector, event.e) if slot == "dut")
     assert deposited == pytest.approx(80 * 3.6e-6 * 100 if inside else 0.0)
+
+
+def test_landau_track_repeats_with_the_seed_and_never_loses_negative_energy() -> None:
+    # pieces of 0.05 um: a Landau of location 0.0144e-3 and width 0.89e-6 MeV
+    # falls below zero about once in 10^4 draws, which the clip sets to zero
+    source = {"landau_sampling": True, "packets": 6000}
+
+    seeding.seed_generators(21)
+    first = _mip(_device("Si"), source, 2, 50.0).events
+    seeding.seed_generators(21)
+    again = _mip(_device("Si"), source, 2, 50.0).events
+    seeding.seed_generators(22)
+    other = _mip(_device("Si"), source, 2, 50.0).events
+
+    assert [list(event.e) for event in first] == [list(event.e) for event in again]
+    assert list(first[0].e) != list(other[0].e)
+    assert list(first[0].e) != list(first[1].e)
+    assert min(min(event.e) for event in first + other) >= 0.0
+
+
+def test_a_landau_draw_below_zero_deposits_nothing() -> None:
+    class Negative:
+        def Landau(self, mpv, sigma, size=None):
+            return np.array([-1.0, 0.5, -0.2])[:size]
+
+    from raser.core.deposit.mip_track import _energies
+
+    assert _energies("Si", {"landau_sampling": True}, Negative(), 3, 1.0) == [
+        0.0,
+        0.5,
+        0.0,
+    ]
+    assert _energies(
+        "Si", {"landau_sampling": False}, Negative(), 2, 50.0
+    ) == pytest.approx([0.0144, 0.0144])

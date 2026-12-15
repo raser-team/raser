@@ -1,10 +1,15 @@
 """The digitized waveforms slice of a signal job."""
 
+import atexit
 import os
+from typing import IO
 
+from raser.core.digitizer.job import DigitizerRange
+from raser.core.digitizer.job import _close_spool
 from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.settings import DigitizerSettings
+from raser.core.digitizer.settings import number
 from raser.stages.files import output
 from raser.stages.files import plots
 
@@ -21,62 +26,194 @@ def _settings(kwargs, slot=None):
     component = str(kwargs["device"])
     values = kwargs["_files"]["digitizer"]
     full_scale = kwargs["full_scale_V"]
+    offset = kwargs["offset_V"]
+    full_scale_key = "digitizer.full_scale_V"
+    offset_key = "digitizer.offset_V"
     if slot is not None:
-        full_scale = kwargs.get(f"{slot}.full_scale_V", full_scale)
+        if f"{slot}.full_scale_V" in kwargs:
+            full_scale = kwargs[f"{slot}.full_scale_V"]
+            full_scale_key = f"digitizer.{slot}.full_scale_V"
+        if f"{slot}.offset_V" in kwargs:
+            offset = kwargs[f"{slot}.offset_V"]
+            offset_key = f"digitizer.{slot}.offset_V"
+    for value, key in ((full_scale, full_scale_key), (offset, offset_key)):
+        if value is not None:
+            number(value, key)
+    if (full_scale is None) != (offset is None):
+        raise ValueError(
+            f"config.json {full_scale_key} and {offset_key} must both be null "
+            "or both be given"
+        )
     settings = DigitizerSettings.from_component(
         component,
         values,
         kwargs["sampling_rate_GSps"],
         full_scale,
-        kwargs["offset_V"],
+        offset,
+        full_scale_key,
+        offset_key,
     )
     return component, values, settings
 
 
-def digitized(kwargs, position=None, *, slot=None):
+# The range set from the readouts of the positions of one job, by the files
+# and seeds it was set from: the digitizer of each position asks for it.
+def _readout_paths(kwargs: dict) -> list[str]:
+    return [
+        output(kwargs, slice_name)
+        for slice_name in sorted(kwargs["_node_paths"])
+        if slice_name.startswith("readout.")
+        and os.path.exists(output(kwargs, slice_name))
+    ]
+
+
+def _readout_others(kwargs: dict, upstream: str) -> list[str]:
+    return [
+        output(kwargs, slice_name)
+        for slice_name in sorted(kwargs["_node_paths"])
+        if slice_name.startswith("readout.")
+        and slice_name != upstream
+        and os.path.exists(output(kwargs, slice_name))
+    ]
+
+
+_ranges_together: dict[
+    tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...], str],
+    tuple[DigitizerRange, dict[str, IO[bytes]]],
+] = {}
+
+
+def _clear_ranges_together() -> None:
+    for _, spool in _ranges_together.values():
+        _close_spool(spool)
+    _ranges_together.clear()
+
+
+atexit.register(_clear_ranges_together)
+
+
+def _range_together(kwargs, positions, settings):
+    """The one range of the positions `positions` of this job, set from all
+    their readout files (including pure-noise windows), each sampled with the
+    seed of its digitizer slice; None when none of them left a readout."""
+    paths, seeds = [], []
+    for position in positions:
+        path = output(kwargs, f"readout.{position}")
+        if os.path.exists(path):
+            paths.append(path)
+            seeds.append(int(kwargs["_slice_seeds"][f"digitizer.{position}"]))
+    if not paths:
+        return None, None
+    ordered = _readout_paths(kwargs)
+    key = (tuple(paths), tuple(ordered), tuple(seeds), repr(settings))
+    if key not in _ranges_together:
+        _clear_ranges_together()
+        others_per_file = [
+            [other for other in ordered if other != path] for path in paths
+        ]
+        spool: dict[str, IO[bytes]] = {}
+        try:
+            found = range_from_readout_files(
+                paths,
+                settings,
+                seeds,
+                same_job=True,
+                others_per_file=others_per_file,
+                spool=spool,
+            )
+        except BaseException:
+            _close_spool(spool)
+            raise
+        _ranges_together[key] = (found, spool)
+    return _ranges_together[key]
+
+
+def digitized(kwargs, position=None, *, slot=None, together=None):
     """The output voltages of the electronics sampled and quantized by the
     digitizer component of the slot digitizer.device, whose content lifecycle
     gives as kwargs["_files"]["digitizer"] and whose name is kwargs["device"]:
     digitizer.h5, and the pictures samples_<event> (the first kwargs["plots"]
     events) and codes in plots/ of its node. The clock phase and the aperture
-    jitter are drawn from kwargs["seed"], an integer; no electrode is
-    digitized as noise only.
+    jitter are drawn from kwargs["seed"], an integer.
 
-    With a position, digitizer.<position> reads readout.<position>. A position
-    that left no readout leaves no file and {"events": 0} with its mark. Its
-    device slot supplies an optional override of the common full scale.
+    With a position, the slice digitizer.<position> reads readout.<position>,
+    with the readout files of the other positions of the job as `others` of
+    write_digitized: the events this position missed are windows of its noise.
+    A position that left no readout leaves no file and {"events": 0} with its
+    mark. Its device slot supplies optional overrides of the common full scale and range centre.
 
     A missing kwargs["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"],
     or a missing content of the component, is a ValueError naming it. The range
     may be null in both ["full_scale_V"] and ["offset_V"]: then the samples of
     the node set it, and a node without a waveform leaves it unset. The optional
-    kwargs["_resolved_range"] is the one range of the scan point."""
+    kwargs["_resolved_range"] is the one range of the scan point.
+
+    `together` are the positions of this job read as one chain, this one
+    among them: a range left null on a real digitizer is set once from the
+    readouts of all of them, the extremes of an event taken over all its
+    positions (kwargs["_slice_seeds"] gives the seed of each digitizer
+    slice), and one line printed says what it is."""
     component, _, settings = _settings(kwargs, slot)
     upstream = "readout" if position is None else f"readout.{position}"
     name = "digitizer" if position is None else f"digitizer.{position}"
-    if position is not None and not os.path.exists(output(kwargs, upstream)):
-        return {"events": 0}
-    write_digitized(
-        output(kwargs, upstream),
-        output(kwargs, name),
-        settings,
-        component,
-        int(kwargs["seed"]),
-        int(kwargs["plots"]),
-        plots(kwargs, name),
-        lambda event: [],
-        resolved_range=kwargs.get("_resolved_range"),
-    )
+    others = []
+    if position is not None:
+        if not os.path.exists(output(kwargs, upstream)):
+            return {"events": 0}
+        others = _readout_others(kwargs, upstream)
+    spool: dict[str, IO[bytes]] | None = None
+    try:
+        if together and not settings.ideal and settings.full_scale_V is None:
+            found, spool = _range_together(kwargs, together, settings)
+            if found is None:
+                return {"events": 0}
+            if found.range_from == "none":
+                print(
+                    f"{output(kwargs, name)}: no waveform in the positions together, the range stays unset"
+                )
+            else:
+                print(
+                    f"{output(kwargs, name)}: range from the waveforms of {len(together)} positions: "
+                    f"{found.lower_V:.4g} V to {found.upper_V:.4g} V; {found.beyond} of "
+                    f"{found.events_seen} events go beyond it"
+                )
+            kwargs = {**kwargs, "_resolved_range": found}
+        write_digitized(
+            output(kwargs, upstream),
+            output(kwargs, name),
+            settings,
+            component,
+            int(kwargs["seed"]),
+            int(kwargs["plots"]),
+            plots(kwargs, name),
+            resolved_range=kwargs.get("_resolved_range"),
+            others=others,
+            _spool=spool,
+        )
+    except BaseException:
+        _close_spool(spool)
+        if together:
+            _clear_ranges_together()
+        raise
     return None
 
 
-def resolve_point_range(readout_paths, kwargs, slot=None):
+def resolve_point_range(
+    readout_paths,
+    kwargs,
+    slot=None,
+    *,
+    others_per_file=None,
+):
     """The range of a scan point's position, set from its readout files.
 
     ``kwargs`` gives the settings shared by the jobs of the point. Returns
     None for an ideal digitizer or when ``full_scale_V`` is given in config.
     The seeds are kwargs["_seeds"] when lifecycle supplies one per file,
-    otherwise kwargs["seed"] for every file."""
+    otherwise kwargs["seed"] for every file. ``others_per_file``, when given,
+    supplies each file's own other-position readout paths in the same order as
+    ``readout_paths``; this low-level helper does not infer other jobs' donor
+    windows from a single ``kwargs``."""
     _, _, settings = _settings(kwargs, slot)
     if settings.ideal or settings.full_scale_V is not None:
         return None
@@ -84,7 +221,12 @@ def resolve_point_range(readout_paths, kwargs, slot=None):
     seeds = kwargs.get("_seeds")
     if seeds is None:
         seeds = [int(kwargs["seed"])] * len(paths)
-    return range_from_readout_files(paths, settings, seeds)
+    return range_from_readout_files(
+        paths,
+        settings,
+        seeds,
+        others_per_file=others_per_file,
+    )
 
 
 def digitized_point(job_kwargs_list, position=None, *, slot=None):
@@ -116,10 +258,19 @@ def digitized_point(job_kwargs_list, position=None, *, slot=None):
         selected = [job for job in jobs if os.path.exists(output(job, upstream))]
         if not selected:
             return None
+    others_per_file = (
+        [_readout_others(job, upstream) for job in selected]
+        if position is not None
+        else None
+    )
     resolved = resolve_point_range(
         [output(job, upstream) for job in selected],
-        {**jobs[0], "_seeds": [int(job["seed"]) for job in selected]},
+        {
+            **jobs[0],
+            "_seeds": [int(job["seed"]) for job in selected],
+        },
         slot,
+        others_per_file=others_per_file,
     )
     if resolved is not None:
         if resolved.range_from == "none":

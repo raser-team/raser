@@ -34,7 +34,7 @@ Avalanche multiplication in the SiC AC-LGAD device is calculated by `CalCurrentG
 
 ### Stages
 
-- [`field`](../stages/field.md): reuses the field node containing the electric field, gain-layer profile, and weighting field of the SiC AC-LGAD pixel device at the operating bias; if no field is found, it is solved before jobs begin and stored in `work/<device>/field/nodes/<node>/`.
+- [`field`](../stages/field.md): reuses the field node containing the electric field, gain-layer profile, and weighting field of the SiC AC-LGAD pixel device at the operating bias; if no field is found, it is solved before jobs begin and stored in `./<device>/field/nodes/<node>/`.
 - [`deposit`](../stages/deposit.md): uses Geant4 to simulate energy deposition and electron-hole pair generation near the entrance surface of the SiC AC-LGAD pixel device by $\alpha$ particles emitted from the hydrogen–boron fusion source in the target-chamber geometry.
 - [`current`](../stages/current.md): simulates electron and hole drift and `"Hatakeyama"` avalanche multiplication in the SiC multiplication field, computing the induced current in each RC node.
 - [`readout`](../stages/readout.md): feeds the induced currents into the 2D resistive-layer and AC-coupling capacitance grid (`device_grid`) of the AC-LGAD and the front-end amplifier chain to solve output voltage waveforms for each pixel channel.
@@ -53,11 +53,11 @@ Avalanche multiplication in the SiC AC-LGAD device is calculated by `CalCurrentG
 Copy the `hbf` example from the source repository and run the application. The `device` key in `config.json` sets the device. To scan the device bias voltage or resistive-layer sheet resistance, use a list in the corresponding stage section, such as `"voltage": [400, 500]` in `field`. See the [Command-Line Interface](../cli.md#commands) for details.
 
 ```bash
-raser new --from hbf work/hbf
+raser new --from hbf ./hbf
 raser hbf
 ```
 
-Experiment configuration is written in `work/hbf/config.json`, sectioned by stage. This scenario requires three types of components: a SiC AC-LGAD pixel device (detector component), a fusion α-particle source `fusion/pB11_alpha`, and a target-chamber-to-device flight-distance setup `target_chamber` (both energy deposition components); the example selects the chamber with `name` and the particle source with the `source` string in `deposit.g4setup`. Only the sections relevant to this page are excerpted below; `examples/hbf/config.json` specifies all eight sections in full.
+Experiment configuration is written in `./hbf/config.json`, sectioned by stage. This scenario requires three types of components: a SiC AC-LGAD pixel device (detector component), a fusion α-particle source `fusion/pB11_alpha`, and a target-chamber-to-device flight-distance setup `target_chamber` (both energy deposition components); the example selects the chamber with `name` and the particle source with the `source` string in `deposit.g4setup`. Only the sections relevant to this page are excerpted below; `config.json` of the built-in template `hbf` specifies all eight sections in full.
 
 ```json
 {
@@ -101,12 +101,12 @@ Experiment configuration is written in `work/hbf/config.json`, sectioned by stag
 }
 ```
 
-The user-configurable keys are listed below. "Value in Example" lists the values written in `examples/hbf/config.json`; if a required key is missing from `config.json`, an error is raised naming the missing `section.key`:
+The user-configurable keys are listed below. "Value in Example" lists the values written in `config.json` of the built-in template `hbf`; if a required key is missing from `config.json`, an error is raised naming the missing `section.key`:
 
 | Section.Key | Value in Example | Unit | Meaning |
 | --- | --- | --- | --- |
 | `field.voltage` | `null` (uses the bias voltage in the device file) | $\text{V}$ | Reverse bias voltage of the SiC AC-LGAD pixel device |
-| `field.irradiation_flux` | `null` (uses the irradiation fluence in the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Device irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence) |
+| `field.irradiation_flux` | `null` (uses the irradiation fluence in the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Device irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `field.mode` | `"full"` | None | How the field is solved, see [`field`](../stages/field.md) |
 | `deposit.g4setup` | `{"name": "target_chamber", "source": "fusion/pB11_alpha"}` | None | The Geant4 setup and its source |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
@@ -115,7 +115,7 @@ The user-configurable keys are listed below. "Value in Example" lists the values
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | Each job sets the range once from its own waveforms (see the [digitizer stage](../stages/digitizer.md)); the $\alpha$ pulses reach volts and their size is not known beforehand |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | Sampling rate |
 | `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | None | Trigger on the rising edge of `CH1` |
-| `trigger.level_V` | `null` | $\text{V}$ | The level is set once from the waveforms of each job, the baseline plus 5 times the noise (see [the trigger stage](../stages/trigger.md#level-from-the-waveforms)); with a noise rms of $2.2$ to $2.7\ \text{mV}$ the level is about $11$ to $14\ \text{mV}$ |
+| `trigger.level_V` | `null` | $\text{V}$ | The level is set once from the waveforms of each job, the baseline plus 5 times the noise aligned upward onto that job's `lsb_V` grid (see [the trigger stage](../stages/trigger.md#level-from-the-waveforms)); with a noise rms of $2.2$ to $2.7\ \text{mV}$ the level is about $11$ to $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | Threshold-crossing timing threshold and cluster-seed channel amplitude threshold for pixel waveforms (events recorded by `trigger` in which a seed is found are marked as `selected`) |
 | `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | The time bin $\Delta t$ of the flux of Eq. (1); must be a finite positive real number (non-boolean, still positive when converted to seconds, and producing at most $10^7$ time-bin × pad cells), or an error is raised before writing outputs |
 
@@ -123,7 +123,7 @@ All other underlying physical and numerical parameters (4H-SiC electron-hole pai
 
 ## Outputs
 
-Results are stored under `work/hbf/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/hbf/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/hbf/points/latest/<point>/<stage>/<job>` (with `points/latest/<point>/field` and `points/latest/<point>/analysis` each being a single symlink), the parameter table is written to `work/hbf/points.json`, the device field nodes are stored under `work/<device>/field/nodes/<node>/`, and cross-point statistical summaries and trend plots are stored under `work/hbf/analysis/`.
+Results are stored under `./hbf/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `./hbf/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `./hbf/points/latest/<point>/<stage>/<job>` (with `points/latest/<point>/field` and `points/latest/<point>/analysis` each being a single symlink), the parameter table is written to `./hbf/points.json`, the device field nodes are stored under `./<device>/field/nodes/<node>/`, and cross-point statistical summaries and trend plots are stored under `./hbf/analysis/`.
 
 The output data files and plots are listed below:
 

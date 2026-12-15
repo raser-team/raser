@@ -17,10 +17,15 @@ from raser.lifecycle import slices
 from raser.lifecycle.workflow import JOB_ENDED
 from raser.lifecycle.workflow import RUNS
 from raser.lifecycle.workflow import WORKFLOWS
+from raser.lifecycle.workflow import Running
+from raser.lifecycle.workflow import _folder_lock
+from raser.lifecycle.workflow import _lock
+from raser.lifecycle.workflow import _device_of_run
 from raser.lifecycle.workflow import _outdated
 from raser.lifecycle.workflow import _points
 from raser.lifecycle.workflow import _read
-from raser.lifecycle.workflow import _submitted
+from raser.lifecycle.workflow import _submitted_from_index
+from raser.lifecycle.workflow import _submitted_index
 from raser.lifecycle.workflow import active_project_root
 from raser.lifecycle.workflow import experiment_of
 from raser.lifecycle.workflow import flat
@@ -31,8 +36,9 @@ from raser.lifecycle.workflow import run_folder
 from raser.lifecycle.workflow import stage_of
 from raser.lifecycle.workflow import waited_for_by
 from raser.supports.paths import project_root_context
-from raser.supports.paths import named_projects
-from raser.supports.paths import work_root
+from raser.supports.paths import calling_folder
+from raser.supports.paths import project_of
+from raser.supports.paths import refuse_in_templates
 
 STATES = ("done", "running", "submitted", "uncertain", "failed", "waiting", "not started")
 # The most times a folder is read: again from its run.json while another
@@ -42,6 +48,7 @@ GENERATION_READS = 3
 
 def _held(lock: Path) -> bool:
     """Whether another process holds the lock file `lock`."""
+    refuse_in_templates(lock)
     if not lock.is_file():
         return False
     try:
@@ -74,25 +81,84 @@ def job_state(done: bool, running: bool, logged: bool, upstream_done: bool) -> s
     return "not started"
 
 
-def _on_cluster(folder: Path, index: int, name: str, generation, asked: dict) -> str | None:
+def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
+    """Under the folder lock, remove `record` only if it still names `job`.
+    Leaves `record` untouched when the lock is busy, unsupported, or another
+    command replaced the submission meanwhile."""
+    try:
+        handle = _lock(_folder_lock(folder), folder)
+    except Running:
+        return False
+    if handle is None:
+        return False
+    try:
+        try:
+            current = json.loads(record.read_text())["job"]
+        except FileNotFoundError:
+            return True
+        if current != job:
+            return False
+        record.unlink(missing_ok=True)
+        return True
+    finally:
+        handle.close()
+
+
+def _on_cluster(
+    folder: Path,
+    index: int,
+    name: str,
+    generation,
+    asked: dict,
+    submitted_by_index: dict[int, list[tuple[str, Path]]] | None = None,
+    parsed_cache: dict[Path, dict | None] | None = None,
+    verdict_cache: dict[Path, str] | None = None,
+) -> str | None:
     """A job submitted for slice `name` in `generation` that has not run it:
     "submitted" while the cluster holds it; when it no more does, "failed",
-    and its record goes; "uncertain" when the scheduler cannot be asked.
-    None: never submitted."""
-    record = _submitted(folder, index, name, generation)
-    if not record.is_file():
+    and its record goes under the folder lock if still naming that job;
+    "uncertain" when the scheduler cannot be asked. None: never submitted."""
+    candidates = (
+        _submitted_index(folder, generation).get(index, [])
+        if submitted_by_index is None
+        else submitted_by_index.get(index, [])
+    )
+    records, _ = _submitted_from_index(candidates, (name,), generation, parsed_cache=parsed_cache)
+    if not records:
         return None
-    try:
-        job = json.loads(record.read_text())["job"]
-    except FileNotFoundError:  # another command switched the generation and cleared it
-        return None
-    if job not in asked:
-        asked[job] = scheduler.job_alive(job)
-    if asked[job] is None:
-        return "uncertain"
-    if asked[job]:
+    verdicts: list[str] = []
+    for record, saved in records:
+        if verdict_cache is not None and record in verdict_cache:
+            verdicts.append(verdict_cache[record])
+            continue
+        job = saved["job"]
+        if job not in asked:
+            asked[job] = scheduler.job_alive(job)
+        if asked[job] is None:
+            verdict = "uncertain"
+        elif asked[job]:
+            verdict = "submitted"
+        else:
+            verdict = "failed"
+            if not _remove_dead_submitted(folder, record, job):
+                try:
+                    replacement = json.loads(record.read_text())["job"]
+                except FileNotFoundError:
+                    replacement = job
+                if replacement != job:
+                    if replacement not in asked:
+                        asked[replacement] = scheduler.job_alive(replacement)
+                    if asked[replacement] is None:
+                        verdict = "uncertain"
+                    elif asked[replacement]:
+                        verdict = "submitted"
+        if verdict_cache is not None:
+            verdict_cache[record] = verdict
+        verdicts.append(verdict)
+    if "submitted" in verdicts:
         return "submitted"
-    record.unlink(missing_ok=True)
+    if "uncertain" in verdicts:
+        return "uncertain"
     return "failed"
 
 
@@ -150,6 +216,9 @@ def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, 
     states: dict[str, dict[str, list[int]]] = {}
     asked: dict = {}
     tag = record.get("generation") or record.get("run_id")
+    submitted_by_index: dict[int, list[tuple[str, Path]]] | None = None
+    parsed_cache: dict[Path, dict | None] = {}
+    verdict_cache: dict[Path, str] = {}
     lock_suffix = f".{tag.lstrip('.')}" if tag else ""
     for i in range(count):
         running = _held(folder / "batch" / f"job_{i}{lock_suffix}.lock") or _held(folder / "batch" / f"job_{i}.lock")
@@ -159,30 +228,69 @@ def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, 
             logged = log.is_file() and (not workflow.slices or JOB_ENDED not in log.read_text(errors="replace"))
         except FileNotFoundError:  # the run folder moved after is_file()
             logged = False
+        planned: dict[str, tuple[Any, str]] = {}
+        if workflow.slices and record.get("slices"):
+            try:
+                planned = job_nodes(workflow, record, i, recorded_version=True)
+            except (KeyError, TypeError, ValueError):
+                planned = {}
         done_of: dict[int, bool] = {}
         for k, piece in enumerate(pieces):
             name = piece.name if piece else "job"
             if piece:
                 holder = run_folder(root, record["held_in"][piece.name], label)
-                done = slices.mark(holder, i, piece.name).exists()
+                done_path = slices.mark(holder, i, piece.name)
+                done = done_path.exists()
+                if done and piece.name in planned:
+                    try:
+                        recorded_node = json.loads(done_path.read_text() or "{}").get("node")
+                    except (OSError, ValueError):
+                        recorded_node = None
+                    if recorded_node is not None and recorded_node != planned[piece.name][1]:
+                        done = False
             else:
                 done = slices.mark(folder, i).exists()
-            done_of[k] = done
             upstream = piece is None or all(done_of[j] for j in slices.upstream(workflow.slices, k))
+            if done and not upstream:
+                done = False
+            done_of[k] = done
             state = job_state(done, running, logged and not done, upstream)
             if not done and not running:
-                state = _on_cluster(folder, i, name, tag, asked) or state
-            if piece is not None and piece.shared and ready is not None and ready(piece) is None:
-                state = "waiting" if not done else state
+                if submitted_by_index is None:
+                    submitted_by_index = _submitted_index(folder, tag)
+                state = (
+                    _on_cluster(
+                        folder,
+                        i,
+                        name,
+                        tag,
+                        asked,
+                        submitted_by_index=submitted_by_index,
+                        parsed_cache=parsed_cache,
+                        verdict_cache=verdict_cache,
+                    )
+                    or state
+                )
+            if (
+                piece is not None
+                and piece.shared
+                and not done
+                and ready is not None
+                and ready(piece) is None
+            ):
+                state = "waiting"
             states.setdefault(name, {s: [] for s in STATES})[state].append(i)
     return states
 
 
-def _nodes(workflow, record: dict, ready, why: str | None) -> dict[str, list[str]]:
+def _nodes(workflow, record: dict, ready, why: str | None, states=None) -> dict[str, list[str]]:
     """Per slice, its node in each job of the run of `record`. A shared slice:
     the node the run recorded it read; for a run of the current config that
-    recorded none, the node once it is ready. A run recorded before the
-    parameter tree, without the axes of its slices, has no node to show."""
+    recorded none, the node once it is ready, unless `states`, as
+    folder_states gives them, has every job of it done: a field read to the
+    end is not looked up with the device config.json names now. A run
+    recorded before the parameter tree, without the axes of its slices, has
+    no node to show."""
     count = record.get("jobs") or 1
     found: dict[str, list[str]] = {}
     reads = record.get("slices") or {}
@@ -192,15 +300,17 @@ def _nodes(workflow, record: dict, ready, why: str | None) -> dict[str, list[str
                 found[piece.name] = ["unknown (legacy run)"]
     else:
         for index in range(count):
-            for name, (_, node) in job_nodes(workflow, record, index).items():
+            for name, (_, node) in job_nodes(workflow, record, index, recorded_version=True).items():
                 found.setdefault(name, []).append(node)
     for piece in workflow.slices:
         if not piece.shared:
             continue
         recorded = next((r["shared"][piece.name] for r in reads.values() if (r.get("shared") or {}).get(piece.name)), None)
+        by_state = (states or {}).get(piece.name)
+        finished = by_state is not None and all(state == "done" or not jobs for state, jobs in by_state.items())
         if recorded is not None:
             found[piece.name] = [recorded]
-        elif not why and ready is not None and (place := ready(piece)) is not None:
+        elif not why and ready is not None and not finished and (place := ready(piece)) is not None:
             found[piece.name] = [Path(place).name]
     return found
 
@@ -212,7 +322,7 @@ def _folder_lines(workflow, folder: Path, record: dict, view, note: str = "") ->
     if not states:
         return [f"{folder}: out of date (recorded with the slices {sorted(record.get('held_in', {}))})" + note]
     lines = [f"{folder}:" + (f" out of date ({why})" if why else "") + note, *waited_for_by(record)]
-    node_of = _nodes(workflow, record, ready, why) if workflow.slices else {}
+    node_of = _nodes(workflow, record, ready, why, states) if workflow.slices else {}
     width = max(map(len, states), default=0) + 1  # the names in one column, whatever their length
     for piece_name, by_state in states.items():
         count = sum(len(jobs) for jobs in by_state.values())
@@ -279,8 +389,10 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
         if workflow.seeds and path.parent.name.startswith("seed_") and path.parent.name != f"seed_{record['seed']}":
             continue  # kept aside by a rerun
         note = " not in this config" if point == "" else " asked for by another experiment, not in this config"
+        # Its device may be another than the one config.json names now: no
+        # field is looked up for it, its record shows the node it read.
         lines += _folder_lines(
-            workflow, path.parent, record, lambda run: (None, _ready(workflow, run["options"], run["files"]) if workflow.slices else None), note
+            workflow, path.parent, record, lambda run: (None, None), note
         )
     return lines
 
@@ -288,12 +400,12 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
 def experiments(target) -> list[Path]:
     """The experiment folders `target` names: itself when it holds a
     config.json; else those of the project it is, a folder or the name of a
-    device under the work folder, each a folder with a config.json, one or
-    two folders down (work/<device>/signal, work/<device>/tct/<laser>)."""
+    project in the folder the command is given in, each a folder with a
+    config.json, one or two folders down (<device>/signal, <device>/tct/<laser>)."""
     folder = Path(target).expanduser()
     if (folder / "config.json").is_file():
         return [folder.resolve()]
-    for project in (folder, *named_projects(str(target))):
+    for project in (folder, project_of(str(target))):
         if project.is_dir():
             found: set | list = {path.parent.resolve() for depth in ("*", "*/*") for path in project.glob(f"{depth}/config.json")}
             # a folder with a config.json inside an experiment is not one of the project
@@ -302,7 +414,7 @@ def experiments(target) -> list[Path]:
                 return found
     raise SystemExit(
         f"{target}: neither an experiment folder (a folder with a config.json) nor a project that holds one; "
-        f"give one of them, e.g. work/<device>/signal, work/<device> or a device that was run under {work_root()}"
+        f"give one of them, e.g. <device>/signal, <device> or a device that was run under {calling_folder()}"
     )
 
 
@@ -312,8 +424,9 @@ def run(kwargs):
         words = config["workflow"].split()
         workflow = WORKFLOWS[config["workflow"]]
         project = active_project_root(workflow, root, kwargs)
-        with project_root_context(project, kwargs["_components_of"].get(words[0], ())):
-            for line in _lines(workflow, root, {"det_name": config.get("device")}):
+        given = {"det_name": config.get("device"), "_device_of_config": True}
+        with project_root_context(project, kwargs["_components_of"].get(words[0], ())), _device_of_run(workflow, given, root):
+            for line in _lines(workflow, root, given):
                 print(line)
     return 0
 

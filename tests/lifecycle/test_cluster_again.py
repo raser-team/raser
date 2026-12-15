@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import importlib
 import json
 import os
 import threading
@@ -36,7 +37,7 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     for name in ("toy", "shared"):  # the experiments of this file, every setting in config.json
         (tmp_path / name).mkdir(parents=True)
         (tmp_path / name / "config.json").write_text(
@@ -88,10 +89,33 @@ def test_a_job_submitted_is_recorded_for_each_of_its_slices_with_its_name_on_the
     batch = cluster["folder"] / "batch"
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     assert cluster["submitted"] == ["0", "1"]
-    assert json.loads((batch / f"second_1.{generation}.submitted").read_text())["job"] == "101"
+    rec1 = json.loads((batch / f"first_1.{generation}.submitted").read_text())
+    assert rec1["job"] == "101"
+    assert rec1["slices"] == ["first", "second"]
     assert sorted(path.name for path in batch.glob("*.submitted")) == [
-        f"{name}_{index}.{generation}.submitted" for name in ("first", "second") for index in (0, 1)
+        f"first_{index}.{generation}.submitted" for index in (0, 1)
     ]
+
+
+def test_disjoint_partial_submissions_keep_separate_records_and_cover_each_slice(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.lifecycle import status
+
+    folder = cluster["folder"]
+    execute(TOY, _kwargs(until="first", jobs=1))
+    generation = json.loads((folder / "run.json").read_text())["generation"]
+    workflow._note_submitted(folder, 0, ["second"], "200", generation)
+
+    batch = folder / "batch"
+    assert sorted(path.name for path in batch.glob("*.submitted")) == [
+        f"first_0.{generation}.submitted",
+        f"second_0.{generation}.submitted",
+    ]
+    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    assert status._on_cluster(folder, 0, "first", generation, {}) == "submitted"
+    assert status._on_cluster(folder, 0, "second", generation, {}) == "submitted"
+    assert workflow._not_submitted(folder, [0], ["second"], generation) == []
 
 
 @pytest.mark.parametrize(("alive", "again"), [(True, []), (False, ["0", "1"]), (None, [])])
@@ -115,7 +139,6 @@ def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_subm
     execute(TOY, _kwargs())
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     workflow._submitted(cluster["folder"], 1, "first", generation).unlink()
-    workflow._submitted(cluster["folder"], 1, "second", generation).unlink()
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
@@ -137,19 +160,66 @@ def _job(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, flow: Workflo
 
 
 def test_a_job_on_the_cluster_that_made_progress_starts_the_command_again_in_its_seed_folder(
-    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    execute(TOY, _kwargs())
+    scanned = Workflow(
+        name="toy",
+        keys=("b",),
+        slices=(
+            Slice("first", lambda options: None),
+            Slice("second", lambda options: None, keys=("b",), needs=("first",)),
+        ),
+        device=False,
+    )
+    (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {"b": [1, 2]}}))
+    execute(scanned, _kwargs())
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setenv("RASER_RESUBMIT_DEPTH", "1")
 
-    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
-    started = _job(cluster, monkeypatch)
+    holder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    generation = json.loads((holder / "run.json").read_text())["generation"]
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        workflow.subprocess,
+        "run",
+        lambda words, **kwargs: started.append([*words[3:], kwargs["env"]["RASER_RESUBMIT_DEPTH"]]),
+    )
+    workflow._run_job(scanned, {"job_dir": str(holder), "job_index": 0, "job_slices": "first", "generation": generation})
 
     # in the seed folder and in the generation of the views of its run
     assert generation.startswith(".seed_1.")
     assert started == [["-b", "toy", "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", generation, "2"]]
-    assert not list((cluster["folder"] / "batch").glob("*_0.submitted"))  # done: the records go
+    assert not list((holder / "batch").glob(f"*_0.{generation}.submitted"))  # done: the record goes
+
+
+def test_independent_point_jobs_do_not_restart_the_cli_or_scan_history_when_no_point_is_complete(
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.stages import analysis as stage_analysis
+    from raser_app.pimg import analysis as pimg_analysis
+
+    # Imported by name: mypy run on tests/ takes tests/raser_bench/telescope for the package.
+    tel_analysis = importlib.import_module("raser_bench.telescope.analysis")
+
+    execute(TOY, _kwargs())
+    record = json.loads((cluster["folder"] / "run.json").read_text())
+    assert "command" not in record
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    assert _job(cluster, monkeypatch) == []
+
+    # Returning before jobs_of_points when complete_points is empty avoids scanning history.
+    for mod in (stage_analysis, tel_analysis, pimg_analysis):
+        monkeypatch.setattr(mod, "complete_points", lambda root, gen: [])
+        monkeypatch.setattr(
+            mod,
+            "jobs_of_points",
+            lambda *a, **k: pytest.fail(f"{mod.__name__} called jobs_of_points with no complete points"),
+        )
+    monkeypatch.setattr(tel_analysis, "settings_of", lambda root: 0)
+    monkeypatch.setattr(pimg_analysis, "settings_of", lambda root: (1.0, 0))
+    stage_analysis.collect(tmp_path / "toy", record["generation"])
+    tel_analysis.collect(tmp_path / "toy", record["generation"])
+    pimg_analysis.collect(tmp_path / "toy", record["generation"])
 
 
 def test_a_job_without_progress_or_too_deep_does_not_start_the_command_again(
@@ -193,9 +263,19 @@ def test_through_the_queue_of_the_host_nothing_is_recorded_and_the_command_says_
 
 
 def test_a_command_started_again_that_finds_its_folders_held_is_tried_again(
-    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    execute(TOY, _kwargs())
+    scanned = Workflow(
+        name="toy",
+        keys=("b",),
+        slices=(
+            Slice("first", lambda options: None),
+            Slice("second", lambda options: None, keys=("b",), needs=("first",)),
+        ),
+        device=False,
+    )
+    (tmp_path / "toy" / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {"b": [1, 2]}}))
+    execute(scanned, _kwargs())
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setattr(workflow, "_PAUSE", 0)
     codes = iter([1, 1, 0])
@@ -207,8 +287,9 @@ def test_a_command_started_again_that_finds_its_folders_held_is_tried_again(
 
     monkeypatch.setattr(workflow.subprocess, "run", run)
 
-    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
-    workflow._run_job(TOY, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second", "generation": generation})
+    holder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    generation = json.loads((holder / "run.json").read_text())["generation"]
+    workflow._run_job(scanned, {"job_dir": str(holder), "job_index": 0, "job_slices": "first", "generation": generation})
 
     assert len(tries) == 3
 
@@ -302,7 +383,7 @@ def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_i
     execute(toy, _kwargs(seed=None, _argv=["-b", "toy", "-s", "2"]))
 
     (record,) = [json.loads(path.read_text()) for path in (tmp_path / "toy" / "runs").glob("*/*/run.json")]
-    assert record["command"] == ["-b", "toy", "-s", "2"] and cluster["submitted"] == []
+    assert record["jobs"] == 2 and record.get("generation") and "command" not in record and cluster["submitted"] == []
 
 
 def _tree(place: Path) -> dict[str, str]:
@@ -718,7 +799,7 @@ def test_a_newer_generation_submitted_between_the_check_and_the_removal_of_an_ol
     monkeypatch.setattr(Path, "unlink", switched_first)
     workflow._run_job(TOY, {"job_dir": str(folder), "job_index": 0, "job_slices": "first", "generation": older})
 
-    assert newer["generation"] != older and len(newer["records"]) == 4  # the whole chain, jobs 0 and 1
+    assert newer["generation"] != older and len(newer["records"]) == 2  # one record per job (jobs 0 and 1)
     assert _records(folder) == newer["records"]
 
 
@@ -1132,7 +1213,6 @@ def test_cross_workspace_waiting_command_keeps_its_calling_folder_work_root_and_
     (exp / "config.json").write_text(json.dumps({"workflow": "waiter", "set": {}, "scan": {}}))
 
     monkeypatch.chdir(exp)
-    monkeypatch.setenv("RASER_WORK_PATH", str(outer / "work"))
     monkeypatch.setenv("RASER_PROJECT_PATH", str(exp))
     monkeypatch.setenv("RASER_COMPONENT_PATH", str(waiter_extras))
     monkeypatch.setenv("RASER_CALL_PATH", str(outer))
@@ -1147,7 +1227,6 @@ def test_cross_workspace_waiting_command_keeps_its_calling_folder_work_root_and_
     execute(FIELD, _field_kwargs(_waiting=entry))
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
     monkeypatch.setenv("RASER_CALL_PATH", str(producer))
-    monkeypatch.setenv("RASER_WORK_PATH", str(producer / "work"))
     monkeypatch.setenv("RASER_COMPONENT_PATH", str(producer / "extras"))
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "shared_proj"))
     restarted_envs: list[dict[str, str]] = []
@@ -1162,7 +1241,6 @@ def test_cross_workspace_waiting_command_keeps_its_calling_folder_work_root_and_
     assert len(restarted_envs) == 1
     env = restarted_envs[0]
     assert env["RASER_CALL_PATH"] == str(outer)
-    assert env["RASER_WORK_PATH"] == str(outer / "work")
     assert env["RASER_PROJECT_PATH"] == str(exp)
     assert env["RASER_COMPONENT_PATH"] == str(waiter_extras)
     assert paths.Path(env["RASER_CALL_PATH"]) == outer

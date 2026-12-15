@@ -1,4 +1,6 @@
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -14,14 +16,17 @@ from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.quantize import quantize, to_volts
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
-from raser.core.trigger.conditions import TriggerConditions
+from raser.core.trigger.coincidence import CoincidenceSettings
+from raser.core.trigger.conditions import TriggerCondition, TriggerConditions
 from raser.core.trigger.crossing import crossing_time, first_crossing, state_intervals
-from raser.core.trigger.level import level_from_waveforms, samples_before_pulse
+from raser.core.digitizer.bandwidth import samples_before_pulse
+from raser.core.trigger.level import align_level_to_code, level_from_waveforms
 from raser.core.trigger import job
 from raser.core.trigger.draw import amplitude
 from raser.core.trigger.job import (
     edge_from_digitized_files,
     read_triggered,
+    write_coincidence,
     write_triggered,
 )
 
@@ -485,7 +490,7 @@ def test_channel_nine_of_eight_channel_devices_is_on_the_second_device_and_trigg
     )
     digitizer = tmp_path / "digitizer.h5"
     write_digitized(
-        readout, digitizer, config, "test", 0, 0, tmp_path / "p", lambda event: []
+        readout, digitizer, config, "test", 0, 0, tmp_path / "p"
     )
     event = read_digitized(digitizer).events[0]
     assert len(set(event.t0[:8])) == 1
@@ -599,7 +604,7 @@ def test_a_readout_without_events_gives_zero_events_seen_and_empty_datasets(tmp_
     digitizer = tmp_path / "digitizer.h5"
     plots = tmp_path / "plots"
     write_digitized(
-        readout, digitizer, _settings(), "test", 0, 2, plots, lambda event: []
+        readout, digitizer, _settings(), "test", 0, 2, plots
     )
     assert read_digitized(digitizer).events == []
     output = tmp_path / "trigger.h5"
@@ -901,7 +906,7 @@ def test_two_zero_readout_events_cannot_set_a_trigger_level(tmp_path):
         )
     settings = replace(_settings(), bits=10, full_scale_V=0.2)
     plots = tmp_path / "plots"
-    write_digitized(readout, digitizer, settings, "test", 0, 0, plots, lambda event: [])
+    write_digitized(readout, digitizer, settings, "test", 0, 0, plots)
     with pytest.raises(ValueError, match=r"digitizer\.h5 CH1: .*sigma = 0"):
         write_triggered(
             digitizer, output, _from({"mode": "edge", "source": "CH1"}), plots
@@ -1012,7 +1017,12 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path):
             path, output, condition, plot_dir, resolved_edge=(resolved, used)
         )
 
-    expected, _, _ = level_from_waveforms(_pooled_before(paths), "falling")
+    raw_expected, _, _ = level_from_waveforms(_pooled_before(paths), "falling")
+    rec0 = read_digitized(paths[0])
+    assert rec0.bits is not None
+    expected = align_level_to_code(
+        raw_expected, "falling", rec0.bits, rec0.lsb_V, rec0.offset_V
+    )
     assert resolved.channel == "CH1"
     assert used["level_V"] == pytest.approx(expected, rel=0, abs=1e-12)
     assert used["samples_used"] == _pooled_before(paths).size
@@ -1085,3 +1095,260 @@ def test_write_triggered_rejects_a_resolved_edge_of_another_channel(tmp_path):
             plot_path=tmp_path / "plots",
             resolved_edge=resolved,
         )
+
+
+@pytest.mark.parametrize("level_V", [-0.010, None])
+def test_write_triggered_reuses_single_read_for_unresolved_edge(
+    tmp_path, monkeypatch, level_V
+):
+    path = tmp_path / "digitizer.h5"
+    _store(path, _waves(12, -0.020, seed=21), "falling")
+    condition = _from(
+        {"mode": "edge", "source": "CH1", "slope": "falling", "level_V": level_V}
+    )
+    resolved = edge_from_digitized_files([path], condition.conditions[0])
+
+    calls = 0
+    real_read = job.read_digitized
+
+    def counting_read(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(job, "read_digitized", counting_read)
+    out_single = tmp_path / "single.h5"
+    used_single = write_triggered(
+        path, out_single, condition, plot_path=tmp_path / "plots_single"
+    )
+    assert calls == 1
+
+    out_resolved = tmp_path / "resolved.h5"
+    used_resolved = write_triggered(
+        path,
+        out_resolved,
+        condition,
+        plot_path=tmp_path / "plots_resolved",
+        resolved_edge=resolved,
+    )
+    assert used_single == used_resolved
+    trig_single = read_triggered(out_single)
+    trig_resolved = read_triggered(out_resolved)
+    np.testing.assert_array_equal(trig_single.event, trig_resolved.event)
+    np.testing.assert_array_equal(trig_single.trigger_time, trig_resolved.trigger_time)
+
+
+def test_align_level_to_code_rounds_away_from_baseline_and_handles_boundaries() -> None:
+    """5b-A: exact binary search over to_volts preserves every exact code centre
+    bit-for-bit across high offsets and bit depths, matches first_crossing on
+    real nextafter perturbations, clamps outer half-codes inside rails_V
+    (documented <=0.5 LSB relaxation), and leaves out-of-rail levels unchanged."""
+    bits = 10
+    lsb = 0.04 / (1 << bits)  # 39.0625 uV
+    offset = -0.01
+    lower_rail = offset - (1 << (bits - 1)) * lsb
+    upper_rail = offset + (1 << (bits - 1)) * lsb
+    v_min = float(to_volts(0, bits, lsb, offset))
+    v_max = float(to_volts((1 << bits) - 1, bits, lsb, offset))
+
+    # Interior falling / rising
+    v100 = float(to_volts(100, bits, lsb, offset))
+    mid_fall = v100 + 0.7 * lsb
+    snapped_fall = align_level_to_code(mid_fall, "falling", bits, lsb, offset)
+    assert snapped_fall == v100
+    assert snapped_fall <= mid_fall
+
+    v900 = float(to_volts(900, bits, lsb, offset))
+    v901 = float(to_volts(901, bits, lsb, offset))
+    mid_rise = v900 + 0.2 * lsb
+    snapped_rise = align_level_to_code(mid_rise, "rising", bits, lsb, offset)
+    assert snapped_rise == v901
+    assert snapped_rise >= mid_rise
+
+    # Exhaustive exact code-centre invariance across high-offset & 15-bit grids
+    for b_g, fs_g, off_g in ((10, 0.04, 1.0), (10, 0.04, 1e6), (10, 0.04, -0.01)):
+        lsb_g = fs_g / (1 << b_g)
+        centres = to_volts(np.arange(1 << b_g), b_g, lsb_g, off_g)
+        for v_c in centres:
+            vf = float(v_c)
+            assert align_level_to_code(vf, "falling", b_g, lsb_g, off_g) == vf
+            assert align_level_to_code(vf, "rising", b_g, lsb_g, off_g) == vf
+
+    # 15-bit zero-offset spot & stride coverage (including reviewer-flagged codes)
+    lsb15 = 0.04 / (1 << 15)
+    for c in range(0, 1 << 15, 31):
+        vf = float(to_volts(c, 15, lsb15, 0.0))
+        assert align_level_to_code(vf, "falling", 15, lsb15, 0.0) == vf
+        assert align_level_to_code(vf, "rising", 15, lsb15, 0.0) == vf
+
+    # Reviewer exact level_from_waveforms + first_crossing regression (offset=1.0 V)
+    centres_1v = to_volts(np.arange(1024), 10, 0.04 / 1024, 1.0)
+    for slope_probe, idx in (("falling", 18), ("rising", 74)):
+        pre = np.concatenate(
+            [
+                np.full(25, centres_1v[idx - 1]),
+                np.full(1, centres_1v[idx]),
+                np.full(25, centres_1v[idx + 1]),
+            ]
+        )
+        raw_v, _, _ = level_from_waveforms(pre, slope_probe)
+        snapped_v = align_level_to_code(raw_v, slope_probe, 10, 0.04 / 1024, 1.0)
+        assert snapped_v == raw_v
+        assert first_crossing(np.array([centres_1v[idx], raw_v]), snapped_v, slope_probe, 0.0, 1.0) == 1.0
+
+    # Real nextafter perturbations (explicitly asserting perturbed input != v_c)
+    v767 = float(to_volts(767, bits, lsb, offset))
+    v766 = float(to_volts(766, bits, lsb, offset))
+    v768 = float(to_volts(768, bits, lsb, offset))
+    above_767 = float(np.nextafter(v767, np.inf))
+    below_767 = float(np.nextafter(v767, -np.inf))
+    assert above_767 > v767 and below_767 < v767
+    assert align_level_to_code(above_767, "falling", bits, lsb, offset) == v767
+    assert align_level_to_code(below_767, "falling", bits, lsb, offset) == v766
+    assert align_level_to_code(below_767, "rising", bits, lsb, offset) == v767
+    assert align_level_to_code(above_767, "rising", bits, lsb, offset) == v768
+
+    # Outer half-code (within rails_V, beyond extreme code centre) clamps to v_min / v_max
+    assert align_level_to_code(lower_rail + 0.1 * lsb, "falling", bits, lsb, offset) == v_min
+    assert align_level_to_code(upper_rail - 0.1 * lsb, "rising", bits, lsb, offset) == v_max
+    # 3-bit crossing regression documenting the outer half-code <=0.5 LSB clamp
+    pre_3b = np.array([0.5] * 5 + [1.5] * 5)
+    raw_3b_r, _, _ = level_from_waveforms(pre_3b, "rising")
+    assert 3.5 < raw_3b_r <= 4.0
+    clamped_3b_r = align_level_to_code(raw_3b_r, "rising", 3, 1.0, 0.0)
+    assert clamped_3b_r == 3.5
+    assert first_crossing(np.array([2.5, 3.5]), raw_3b_r, "rising", 0.0, 1.0) is None
+    assert first_crossing(np.array([2.5, 3.5]), clamped_3b_r, "rising", 0.0, 1.0) == 1.0
+    raw_3b_f, _, _ = level_from_waveforms(-pre_3b, "falling")
+    assert -4.0 <= raw_3b_f < -3.5
+    clamped_3b_f = align_level_to_code(raw_3b_f, "falling", 3, 1.0, 0.0)
+    assert clamped_3b_f == -3.5
+    assert first_crossing(np.array([-2.5, -3.5]), raw_3b_f, "falling", 0.0, 1.0) is None
+    assert first_crossing(np.array([-2.5, -3.5]), clamped_3b_f, "falling", 0.0, 1.0) == 1.0
+
+    # Strictly outside rails_V stays unchanged so require_representable handles it
+    too_low = float(np.nextafter(lower_rail, -np.inf))
+    too_high = float(np.nextafter(upper_rail, np.inf))
+    assert align_level_to_code(too_low, "falling", bits, lsb, offset) == too_low
+    assert align_level_to_code(too_high, "rising", bits, lsb, offset) == too_high
+
+
+def test_auto_level_aligns_on_real_adc_while_explicit_level_stays_exact(tmp_path: Path) -> None:
+    """End-to-end check on write_triggered, edge_from_digitized_files (shared range),
+    and write_coincidence: auto 5-sigma aligns to an exact ADC code centre away from
+    baseline, whereas an explicit non-grid level_V is written unchanged."""
+    rng = np.random.default_rng(2026)
+    dt_s = 50e-12
+    bins = 400
+    pre_s = 5e-9
+    comp = json.loads(
+        (Path(__file__).resolve().parents[3] / "src/raser/components/digitizer/MXR608A.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    ds = DigitizerSettings.from_component("MXR608A", comp, 16, 0.04, -0.01)
+
+    dig_paths = []
+    for tag in ("ref", "dut"):
+        rdo = tmp_path / f"readout_{tag}.h5"
+        for ev in range(4):
+            volts = rng.normal(0.0, 1.5e-3, (1, bins))
+            volts[0, 200:240] -= 0.015
+            append_waveforms(rdo, ["a"], dt_s, pre_s, EventWaveforms(ev, 0.0, volts), pulse_edge=["falling"])
+        dig = tmp_path / f"digitizer_{tag}.h5"
+        write_digitized(rdo, dig, ds, "MXR608A", 11 if tag == "ref" else 12, 0, tmp_path / f"p_{tag}")
+        dig_paths.append(dig)
+
+    rec0 = read_digitized(dig_paths[0])
+    # 1) Single-file write_triggered auto 5-sigma aligns to an exact code centre <= b - 5s
+    trig_auto = tmp_path / "trigger_auto.h5"
+    used_auto = write_triggered(
+        dig_paths[0],
+        trig_auto,
+        TriggerConditions("edge", (TriggerCondition("CH1", None, slope=None),)),
+        tmp_path / "tp_auto",
+    )
+    raw_5s = used_auto["baseline_V"] - 5.0 * used_auto["noise_V"]
+    lvl_auto = used_auto["level_V"]
+    assert lvl_auto <= raw_5s + 1e-15
+    assert raw_5s - lvl_auto < rec0.lsb_V + 1e-15
+    code_idx = round((lvl_auto - rec0.offset_V) / rec0.lsb_V + (1 << (rec0.bits - 1)) - 0.5)
+    assert lvl_auto == pytest.approx(float(to_volts(code_idx, rec0.bits, rec0.lsb_V, rec0.offset_V)), abs=1e-15)
+
+    # 2) Explicit non-grid level_V is NOT snapped
+    explicit_V = -0.002123456
+    trig_exp = tmp_path / "trigger_exp.h5"
+    used_exp = write_triggered(
+        dig_paths[0],
+        trig_exp,
+        TriggerConditions("edge", (TriggerCondition("CH1", explicit_V, slope="falling"),)),
+        tmp_path / "tp_exp",
+    )
+    assert used_exp["level_V"] == explicit_V
+
+    # 3) Multi-file edge_from_digitized_files with shared range aligns on common lsb_V
+    edge_shared, used_shared = edge_from_digitized_files(
+        dig_paths, TriggerCondition("CH1", None, slope=None)
+    )
+    raw_shared = used_shared["baseline_V"] - 5.0 * used_shared["noise_V"]
+    assert edge_shared.level_V <= raw_shared + 1e-15
+    assert raw_shared - edge_shared.level_V < rec0.lsb_V + 1e-15
+    c_sh = round((edge_shared.level_V - rec0.offset_V) / rec0.lsb_V + (1 << (rec0.bits - 1)) - 0.5)
+    assert edge_shared.level_V == pytest.approx(float(to_volts(c_sh, rec0.bits, rec0.lsb_V, rec0.offset_V)), abs=1e-15)
+
+    # 4) Coincidence write_coincidence with level_V=None aligns each slot to its own lsb_V grid
+    coinc_cfg = CoincidenceSettings.from_component(
+        {"require": "all", "slope": None, "level_V": None, "coincidence_window_ns": None},
+        ("ref", "dut"),
+    )
+    used_coinc = write_coincidence(
+        {"ref": dig_paths[0], "dut": dig_paths[1]},
+        {"ref": tmp_path / "c_ref.h5", "dut": tmp_path / "c_dut.h5"},
+        coinc_cfg,
+        tmp_path / "cp",
+    )
+    for slot_name, dpath in (("ref", dig_paths[0]), ("dut", dig_paths[1])):
+        rec_s = read_digitized(dpath)
+        u_s = used_coinc[slot_name]
+        raw_s = u_s["baseline_V"] - 5.0 * u_s["noise_V"]
+        assert u_s["level_V"] <= raw_s + 1e-15
+        assert raw_s - u_s["level_V"] < rec_s.lsb_V + 1e-15
+        c_s = round((u_s["level_V"] - rec_s.offset_V) / rec_s.lsb_V + (1 << (rec_s.bits - 1)) - 0.5)
+        assert u_s["level_V"] == pytest.approx(float(to_volts(c_s, rec_s.bits, rec_s.lsb_V, rec_s.offset_V)), abs=1e-15)
+
+    # 5) Ideal digitizer still forbids auto 5-sigma and keeps explicit level_V exact
+    rdo_ideal = tmp_path / "readout_ideal.h5"
+    for ev in range(4):
+        volts = rng.normal(0.0, 1.5e-3, (1, bins))
+        volts[0, 200:240] -= 0.015
+        append_waveforms(rdo_ideal, ["a"], dt_s, pre_s, EventWaveforms(ev, 0.0, volts), pulse_edge=["falling"])
+    dig_ideal = tmp_path / "digitizer_ideal.h5"
+    ds_ideal = DigitizerSettings.from_component(
+        "ideal", {"ideal": True}, None, None, None
+    )
+    write_digitized(rdo_ideal, dig_ideal, ds_ideal, "ideal", 13, 0, tmp_path / "p_ideal")
+    with pytest.raises(ValueError, match="only for a real digitizer"):
+        write_triggered(
+            dig_ideal,
+            tmp_path / "trigger_ideal_auto.h5",
+            TriggerConditions("edge", (TriggerCondition("CH1", None, slope=None),)),
+            tmp_path / "tp_ideal_auto",
+        )
+    used_ideal_exp = write_triggered(
+        dig_ideal,
+        tmp_path / "trigger_ideal_exp.h5",
+        TriggerConditions("edge", (TriggerCondition("CH1", explicit_V, slope="falling"),)),
+        tmp_path / "tp_ideal_exp",
+    )
+    assert used_ideal_exp["level_V"] == explicit_V
+
+    # 6) Heterogeneous-range multi-file call keeps the pooled continuous 5-sigma level
+    ds_wide = DigitizerSettings.from_component("MXR608A", comp, 16, 0.16, -0.04)
+    dig_wide = tmp_path / "digitizer_wide.h5"
+    rdo_wide = tmp_path / "readout_ref.h5"
+    write_digitized(rdo_wide, dig_wide, ds_wide, "MXR608A", 14, 0, tmp_path / "p_wide")
+    edge_het, used_het = edge_from_digitized_files(
+        [dig_paths[0], dig_wide], TriggerCondition("CH1", None, slope=None)
+    )
+    raw_het = used_het["baseline_V"] - 5.0 * used_het["noise_V"]
+    assert edge_het.level_V == pytest.approx(raw_het, rel=0, abs=1e-15)

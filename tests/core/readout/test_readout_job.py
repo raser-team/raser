@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from raser.core.current.currents import EventCurrents, append_currents
+from raser.core.current.currents import CurrentsWriter, EventCurrents, append_currents
 from raser.core.device.build_device import Detector, device_file
 from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import device_grid
@@ -13,7 +13,7 @@ from raser.core.field.device_circuit import planar_circuit, side_by_side
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
-from raser.core.readout.waveforms import read_circuit_values, read_waveforms
+from raser.core.readout.waveforms import read_circuit_values, read_noise_spectra, read_waveforms
 
 pytestmark = pytest.mark.ngspice
 
@@ -241,6 +241,26 @@ def test_noise_of_the_circuit_is_added_to_every_event(tmp_path):
     assert not np.array_equal(first[0], first[1])
     np.testing.assert_array_equal(noise(3), first)
     assert not np.array_equal(noise(4), first)
+
+
+# Deliberate changes, each red: the file created only with the first event;
+# the spectra written only when there are events.
+def test_a_currents_file_without_events_gets_the_outputs_and_noise_spectra_of_its_circuit(tmp_path):
+    currents_path = tmp_path / "currents_0.h5"
+    with CurrentsWriter(currents_path, ["top"], DT_S) as writer:
+        writer.create()
+    waveforms_path = tmp_path / "waveforms_0.h5"
+
+    write_waveforms(
+        currents_path, waveforms_path, CHAIN, planar_circuit("top", 10e-12), 3, None,
+        pulse_edge=["rising"], pre_window_s=0.0, post_window_s=0.0,
+    )
+
+    waveforms = read_waveforms(waveforms_path)
+    assert waveforms.electrodes == ["top"] and waveforms.events == []
+    frequencies, density = read_noise_spectra(waveforms_path)
+    # the 50 Ohm load at 300.15 K, at 1 kHz where the 10 pF is open
+    assert (frequencies[0], density[0, 0]) == pytest.approx((LOWEST_NOISE_HZ, np.sqrt(4 * 1.380649e-23 * 300.15 * 50.0)), rel=0.01)
 
 
 def test_outputs_that_differ_each_have_the_noise_of_their_own_circuit(tmp_path):

@@ -8,10 +8,7 @@ Description:  physics_avalanche.py
 @version    : 2.0
 '''
 
-import devsim
 from .model_create import CreateEdgeModel, CreateEdgeModelDerivatives
-
-from raser.core.model.recombination import TAT_FIELD_ENHANCEMENT
 
 # The field on an edge as the models of core/model take it: in the
 # thresholds as it is, elsewhere kept 1 V/cm above zero so that b/E stays
@@ -25,8 +22,6 @@ def ImpactCoefficients(impact_ionization):
 
 
 def CreateImpactGeneration(device, region, impact_ionization):
-
-    material = devsim.get_material(device=device, region=region)
     #create impact ionization model
     Ion_coeff_n, Ion_coeff_p = ImpactCoefficients(impact_ionization)
 
@@ -43,11 +38,6 @@ def CreateImpactGeneration(device, region, impact_ionization):
 
     Ion_coeff_rate = "(Ion_coeff_n*(abs(ElectronCurrent))+Ion_coeff_p*(abs(HoleCurrent)))/ElectronCharge"
 
-    #Create other field related models 
-    if material=='SiliconCarbide':
-        CreateFESRH(device,region)
-        Ion_coeff_rate +="-R_TAT" #default create trap assisted tunneling in SiC
-    
     ImpactGen_n = "+ElectronCharge*(%s)"%(Ion_coeff_rate)
     ImpactGen_p = "-ElectronCharge*(%s)"%(Ion_coeff_rate)
     
@@ -62,10 +52,3 @@ def CreateImpactGeneration(device, region, impact_ionization):
     CreateEdgeModelDerivatives(device, region, "ImpactGen_p", ImpactGen_p, "Electrons")
     CreateEdgeModelDerivatives(device, region, "ImpactGen_p", ImpactGen_p, "Holes")
     #devsim.edge_model(device=device,region=region,name="ImpactGen_p:Potential",equation="-ImpactGen_n:Potential")
-
-def CreateFESRH(device,region):
-    R_TAT="({0})*(U_const@n1)".format(TAT_FIELD_ENHANCEMENT.devsim(E="abs(ElectricField)", F_sat="F_sat"))
-    CreateEdgeModel(device,region,"R_TAT",R_TAT)
-    CreateEdgeModelDerivatives(device,region,"R_TAT",R_TAT,"Potential")
-    CreateEdgeModelDerivatives(device,region,"R_TAT",R_TAT,"Electrons")
-    CreateEdgeModelDerivatives(device,region,"R_TAT",R_TAT,"Holes")

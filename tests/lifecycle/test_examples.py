@@ -10,7 +10,7 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import written_config
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
 def _configs() -> list[Path]:

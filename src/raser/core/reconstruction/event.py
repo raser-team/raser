@@ -159,12 +159,28 @@ def net_pulse(samples, count):
     part before the pulse (`baseline_points` of the pre-window), and the
     noise their standard deviation about it.
 
+    Complex samples and a sample that is not finite are a ValueError,
+    checked before the baseline is averaged: converting a complex sample
+    would drop its imaginary part, and a NaN in the baseline would turn
+    every net sample into NaN, which reads as no pulse.
+
     Returns (net, baseline, noise); net = samples - baseline.
     """
-    samples = np.asarray(samples, dtype="float64")
+    raw = np.asarray(samples)
+    if np.iscomplexobj(raw) or (
+        raw.dtype == object
+        and any(isinstance(item, (complex, np.complexfloating)) for item in raw.flat)
+    ):
+        raise ValueError(f"samples of type {raw.dtype}, not real voltages")
+    samples = raw.astype("float64", copy=False)
     if len(samples) <= count:
         raise ValueError(
             f"{len(samples)} samples, not more than the {count} of the baseline"
+        )
+    bad = np.flatnonzero(~np.isfinite(samples))
+    if bad.size:
+        raise ValueError(
+            f"sample {bad[0]} of {len(samples)} is {samples[bad[0]]}, not a finite voltage"
         )
     baseline = samples[:count].mean()
     noise = samples[:count].std()

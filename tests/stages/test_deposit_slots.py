@@ -69,7 +69,7 @@ def test_the_field_of_a_device_of_several_is_found_in_its_own_project(
 ) -> None:
     import os
 
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "PiN"))
     seen: list[str] = []
 
@@ -91,7 +91,7 @@ def test_only_the_field_lookup_of_a_device_of_several_leaves_the_project_of_the_
     from raser.stages import current
     from raser.stages import files
 
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "PiN"))
     seen: dict[str, str] = {}
 
@@ -256,19 +256,19 @@ def test_config_reading_keeps_omitted_slot_bounds_inherited_and_explicit_null_cl
     ("example_rel", "component_apps", "slots", "det_name"),
     [
         (
-            "examples/HPK-Si-PiN/timeres/config.json",
+            "src/raser/templates/HPK-Si-PiN/timeres/config.json",
             ("raser_bench/timeres",),
             ("ref", "dut"),
             "HPK-Si-PiN",
         ),
         (
-            "examples/pimg/config.json",
+            "src/raser/templates/pimg/config.json",
             ("raser_app/pimg",),
             ("front1", "front2", "front3", "rear1", "rear2", "rear3", "calorimeter"),
             None,
         ),
         (
-            "examples/telescope/TAICHU3/config.json",
+            "src/raser/templates/telescope/TAICHU3/config.json",
             ("raser_bench/telescope",),
             ("ref1", "ref2", "ref3", "dut1", "dut2", "ref4", "ref5", "ref6"),
             "TAICHU3",

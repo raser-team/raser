@@ -1,13 +1,12 @@
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 
 import numpy as np
 import pytest
 
 from raser.core.device.build_device import Detector, device_file
 from raser.core.field import devsim_draw
+from raser.core.field import gmsh_mesh
 
 
 # The solve switch a mesh build reads; no field is solved here.
@@ -15,20 +14,14 @@ MESH_ONLY = {"weightfield": False}
 
 
 def _column_series_detector(folder: Path) -> Detector:
-    """3d_column_series with the Gmsh mesh made by the script beside its json,
-    written into `folder` rather than into the device library."""
+    """3d_column_series with the Gmsh mesh its generator makes, written into
+    `folder` beside a copy of its json rather than into the device library."""
     folder.mkdir()
-    source = Path(device_file("3d_column_series")).parent
-    for name in ("3d_column_series.json", "3d_column_series.py"):
-        shutil.copy(source / name, folder / name)
-    made = subprocess.run(
-        [sys.executable, str(folder / "3d_column_series.py")],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert "nodes" in made.stdout
-    return Detector(str(folder / "3d_column_series.json"))
+    shutil.copy(device_file("3d_column_series"), folder / "3d_column_series.json")
+    detector = Detector(str(folder / "3d_column_series.json"))
+    summary = gmsh_mesh.generate_mesh("3d_column_series.msh", detector.device_dict, folder / "3d_column_series.msh")
+    assert summary["nodes"] > 0
+    return detector
 
 
 def _real_mesh(detector: Detector):

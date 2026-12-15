@@ -1,0 +1,152 @@
+{
+  "det_name": "CNM-Run9088-S1M-2",
+  "det_model": "lgad",
+  "material": "Si",
+  "comment": "Analytic test lattice, never sample data. Allaire Sec. 2.1 and Table 1 supply the 50/45/1/300 um stack and 500/650 um half-widths. Other lateral coordinates are integer multiples of 25 um for topology and interval tests. Artificial unit indicators label disjoint zones. The extrusion is one cm by definition.",
+  "l_x": 1200,
+  "l_y": 10000,
+  "l_z": 45,
+  "area_factor": 1,
+  "field_dimension": 2,
+  "temperature": 298.15,
+  "read_out_contact": [
+    {
+      "name": "bias_ring"
+    }
+  ],
+  "bias": {
+    "electrode": "back",
+    "voltage": -5
+  },
+  "doping": {
+    "provenance": "Unit marker functions on a test lattice (5 um depth unit). No activated process data.",
+    "profiles_cm3": {
+      "front": "step(5e-4-x)*step(0.050-y)",
+      "jte": "step(15e-4-x)*(step(0.055-y)-step(0.050-y))",
+      "guard_ring": "step(15e-4-x)*(step(0.095-y)-step(0.075-y))",
+      "bulk": "0",
+      "gain": "step(10e-4-x)*step(x-5e-4)*step(0.050-y)",
+      "p_stop": "step(10e-4-x)*(step(0.0675-y)-step(0.0625-y))",
+      "channel_stop": "step(10e-4-x)*(step(0.115-y)-step(0.105-y))",
+      "back": "step(x-40e-4)"
+    }
+  },
+  "outer_edge_section": {
+    "active_thickness_um": 45,
+    "nominal_silicon_thickness_um": 50,
+    "buried_oxide_thickness_um": 1,
+    "support_wafer_thickness_um": 300,
+    "optical_opening_radius_um": 250,
+    "bias_ring_contact_um": [
+      300,
+      500
+    ],
+    "gain_half_width_um": 500,
+    "jte_outer_um": 550,
+    "active_half_width_um": 650,
+    "p_stop_center_um": 650,
+    "p_stop_width_um": 50,
+    "guard_ring_implant_um": [
+      750,
+      950
+    ],
+    "guard_ring_contact_um": [
+      800,
+      900
+    ],
+    "channel_stop_implant_um": [
+      1050,
+      1150
+    ],
+    "channel_stop_contact_um": null,
+    "cut_edge_um": 1200,
+    "mesh_depth_breaks_um": [
+      5,
+      10,
+      15,
+      40
+    ],
+    "mesh_depth_spacing_um": [
+      2.5,
+      2.5,
+      2.5,
+      5,
+      2.5
+    ],
+    "mesh_lateral_spacing_um": {
+      "core_um": 40,
+      "edge_fine_um": 5,
+      "guard_ring_um": 15,
+      "outer_um": 40
+    }
+  },
+  "boundary_conditions": {
+    "measurement_mode": "cv",
+    "polarity_convention": "back_negative_front_ground",
+    "back_contact_model": "planar_effective_active_45um",
+    "cut_edge": {
+      "potential_bc": "neumann",
+      "carrier_flux_bc": "insulating"
+    },
+    "front_passivation": {
+      "model": "insulating_neumann",
+      "fixed_interface_charge_cm2": 0
+    },
+    "ports": {
+      "bias_ring": {
+        "dc": "ground",
+        "signal": "readout",
+        "provenance": "Allaire et al. arXiv:1804.00622v3 Sec. 2.1 CV readout pad"
+      },
+      "guard_ring": {
+        "dc": "ground",
+        "signal": "ground",
+        "provenance": "Allaire et al. arXiv:1804.00622v3 Sec. 2.1 grounded guard ring in CV"
+      },
+      "back": {
+        "dc": "bias",
+        "signal": "ground",
+        "provenance": "Allaire et al. arXiv:1804.00622v3 Sec. 2.1-2.2 backside reverse bias"
+      },
+      "channel_stop": {
+        "dc": "unconnected",
+        "signal": "unconnected",
+        "provenance": "Explicit test input (not reported in Allaire et al.)"
+      }
+    }
+  },
+  "mesh": {
+    "gmsh_mesh": {
+      "file": "CNM-Run9088-S1M-2.msh",
+      "region": [
+        {
+          "gmsh_name": "silicon",
+          "region": "CNM-Run9088-S1M-2",
+          "material": "Silicon"
+        }
+      ],
+      "contact": [
+        {
+          "gmsh_name": "bias_ring",
+          "name": "bias_ring",
+          "region": "CNM-Run9088-S1M-2",
+          "material": "metal"
+        },
+        {
+          "gmsh_name": "guard_ring",
+          "name": "guard_ring",
+          "region": "CNM-Run9088-S1M-2",
+          "material": "metal"
+        },
+        {
+          "gmsh_name": "back",
+          "name": "back",
+          "region": "CNM-Run9088-S1M-2",
+          "material": "metal"
+        }
+      ]
+    }
+  },
+  "enable_gain": false,
+  "mobility_model": "Selberherr"
+}

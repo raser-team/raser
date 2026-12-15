@@ -14,7 +14,7 @@ from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.deposits import write_deposits
 from raser.core.deposit.ionization import ionized_pairs
 from raser.core.deposit.simulate_deposits import simulate_deposits
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 
 
 def _event(slots: list[str], energy: list[float]) -> EventDeposits:
@@ -79,7 +79,7 @@ import json
 from types import SimpleNamespace
 
 from raser.core.deposit.simulate_deposits import simulate_deposits
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 from raser.supports import process
 
 devices = {

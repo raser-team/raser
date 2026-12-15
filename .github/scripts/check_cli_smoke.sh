@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast end-to-end CLI smoke check in an isolated temporary work root.
+# Fast end-to-end CLI smoke check, run in an empty temporary folder.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -12,12 +12,12 @@ trap 'rm -rf "$tmp_dir"' EXIT
 set +u
 source env/setup_cvmfs.sh conda
 set -u
-export RASER_WORK_PATH="$tmp_dir/work"
+cd "$tmp_dir"
 
 raser --version
 raser --help >/dev/null
 
-project="$RASER_WORK_PATH/HPK-Si-PiN"
+project="$tmp_dir/HPK-Si-PiN"
 raser new --from HPK-Si-PiN "$project"
 test -f "$project/field/config.json"
 test -f "$project/signal/config.json"

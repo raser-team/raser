@@ -10,6 +10,7 @@ import numpy as np
 from raser.core.field.device_circuit import planar_circuit
 from raser.supports import figures
 from raser.supports.paths import component_path
+from raser.supports.paths import refuse_in_templates
 
 from . import schematic as schematic_module
 from .circuit import named_chain
@@ -19,7 +20,9 @@ from .spice import solve
 BARE_PF = 0.001
 
 
-def impulse_response(chain_name, capacitance_pf, dt=10e-12, bins=2000, charge=1e-15):
+def impulse_response(
+    chain_name, capacitance_pf, dt=10e-12, bins=2000, charge=1e-15, *, chain=None
+):
     """Output voltage [V] on the load of a chain for a charge put in at its
     input in the first time bin, shape (bins,).
 
@@ -34,34 +37,49 @@ def impulse_response(chain_name, capacitance_pf, dt=10e-12, bins=2000, charge=1e
         base width, linearly rising from 0 at the preceding rest bin centre and
         falling to 0 at the second bin centre; total area = charge).
     """
-    chain = named_chain(chain_name)
+    chain = named_chain(chain_name) if chain is None else chain
     circuit = planar_circuit("top", capacitance_pf * 1e-12)
     currents = np.zeros((1, bins))
     currents[0, 0] = charge / dt
     return solve(chain, ["top"], dt, currents, circuit)[0]
 
 
-def schematic(chain_name, folder):
+def schematic(chain_name, folder, *, chain=None):
     """Draw the schematics of the parts of a chain side by side, into
     folder/schematic.png, and return that path.
 
     chain_name : the chain, as circuit.named_chain names it: the parts joined
         by "+", from the device to the load.
     folder : where the figure is written.
+    chain : optional pre-resolved chain dict returned by read_chain / named_chain
+        (with element overrides applied).
     """
     parts = chain_name.split("+")
+    resolved_stages: list[dict | None] = (
+        [None] * len(parts)
+        if chain is None
+        else [*chain["stages"].values(), chain["load"]]
+    )
+    if len(resolved_stages) != len(parts):
+        raise ValueError(
+            f"chain {chain_name!r} has {len(parts)} parts, got {len(resolved_stages)}"
+        )
     figure, column = figures.new(1, len(parts))
     axes = np.atleast_1d(column)
     with tempfile.TemporaryDirectory() as directory:
-        for axis, part in zip(axes, parts):
+        for axis, part, stage in zip(axes, parts, resolved_stages):
             image = Path(directory) / f"{part}.png"
-            schematic_module.draw(component_path("afe", f"{part}.cir"), image)
+            schematic_module.draw(
+                component_path("afe", f"{part}.cir"), image, stage=stage
+            )
             axis.imshow(plt.imread(image))
             axis.axis("off")
     return figures.save(figure, folder, "schematic")
 
 
-def impulse_responses(chain_name, folder, device=None, capacitance_pf=None):
+def impulse_responses(
+    chain_name, folder, device=None, capacitance_pf=None, *, chain=None
+):
     """Draw the response of a chain to a 1 fC impulse with its input bare and,
     with a device, on that device, and return the paths written.
 
@@ -77,7 +95,7 @@ def impulse_responses(chain_name, folder, device=None, capacitance_pf=None):
         has none, such as a three-dimensional one.
     """
     dt = 10e-12
-    bare = impulse_response(chain_name, BARE_PF, dt)
+    bare = impulse_response(chain_name, BARE_PF, dt, chain=chain)
     bare_label = f"no device ({BARE_PF} pF)"
     paths = [
         _write(
@@ -93,7 +111,7 @@ def impulse_responses(chain_name, folder, device=None, capacitance_pf=None):
             curves.append(
                 (
                     f"{device} ({capacitance_pf:.3g} pF)",
-                    impulse_response(chain_name, capacitance_pf, dt),
+                    impulse_response(chain_name, capacitance_pf, dt, chain=chain),
                 )
             )
         paths.append(
@@ -140,6 +158,8 @@ def _write(curves, chain_name, path, dt):
     axis.set_ylabel(figures.label("Amplitude", "mV"))
     axis.set_title(f"{chain_name}: 1 fC impulse")
     axis.legend()
+    for written in (path.parent, path, path.with_suffix(".pdf")):
+        refuse_in_templates(written)
     path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path, dpi=figures.DPI, bbox_inches="tight")
     figure.savefig(path.with_suffix(".pdf"), bbox_inches="tight")

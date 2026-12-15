@@ -29,3 +29,36 @@ def test_the_solver_text_is_the_same_formula_of_the_solver_variable() -> None:
     for field in (5e4, 3e5):
         assert of_solver_variable.value(ElectricField=-field) == formula.value(E=field)
     assert formula.value(E=3e5) > 0
+
+
+@pytest.mark.parametrize("charge", [-1, +1])
+def test_a_formula_evaluates_as_with_globals_built_for_each_call(charge) -> None:
+    from raser.core.model.formula import _FUNCTIONS
+    from raser.core.model.material import Material
+
+    silicon = Material("Si")
+    carrier = "hole" if charge > 0 else "electron"
+    for field in (0.0, 2e4, 3e5):
+        mobility = silicon.mobility[carrier]
+        variables = {"T": 300.0, "N": 1e12, "E": field}
+        built = eval(mobility._code, {"__builtins__": {}, **_FUNCTIONS}, variables)
+        assert silicon.cal_mobility(300.0, 1e12, charge, field) == built
+        ionization = silicon.impact_ionization[carrier]
+        variables = {"E": field, "T": 300.0}
+        built = eval(ionization._code, {"__builtins__": {}, **_FUNCTIONS}, variables)
+        assert silicon.cal_coefficient(field, charge, 300.0) == built
+    assert silicon.cal_coefficient(3e5, charge, 300.0) > 0.0
+
+
+def test_a_formula_refuses_a_missing_or_an_extra_variable() -> None:
+    formula = Formula("a*E + T", ["E", "T"], a=2)
+
+    assert formula.value(E=1.0, T=3.0) == 5.0
+    with pytest.raises(ValueError, match=r"takes \('E', 'T'\), not \('E',\)"):
+        formula.value(E=1.0)
+    with pytest.raises(ValueError, match=r"not \('E', 'T', 'N'\)"):
+        formula.value(E=1.0, T=3.0, N=1.0)
+    with pytest.raises(ValueError, match=r"not \('E',\)"):
+        formula.devsim(E="ElectricField")
+    with pytest.raises(ValueError, match=r"not \('E', 'T', 'N'\)"):
+        formula.devsim(E="x", T="y", N="z")

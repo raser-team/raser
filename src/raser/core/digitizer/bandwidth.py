@@ -1,6 +1,45 @@
 """Zero-phase analogue response filtering and band-limited interpolation."""
 
+import math
+
 import numpy as np
+
+RINGING_S = 1.0e-9  # pre-ringing of the digitizer's zero-phase brickwall filter [s]
+
+
+def samples_before_pulse(pre_window, sampling_period):
+    """The number of samples in the pre-window, after the digitizer's
+    zero-phase brickwall bandwidth filter (and its band-limited resampling)
+    leaves its non-causal pre-ringing of RINGING_S before the pulse."""
+    for name, value in (
+        ("pre_window", pre_window),
+        ("sampling_period", sampling_period),
+    ):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{name} must be a finite number")
+    pre_window = float(pre_window)
+    sampling_period = float(sampling_period)
+    if sampling_period <= 0:
+        raise ValueError("sampling_period must be positive")
+    if pre_window < 0:
+        raise ValueError("pre_window must not be negative")
+    if pre_window <= RINGING_S:
+        raise ValueError(
+            f"pre_window {pre_window!r} s leaves no sample before the {RINGING_S!r} s "
+            "pre-ringing of the digitizer"
+        )
+    ratio = (pre_window - RINGING_S) / sampling_period
+    nearest = round(ratio)
+    if abs(ratio - nearest) <= 1e-12 * max(1.0, abs(ratio)):
+        ratio = float(nearest)
+    count = int(math.floor(ratio))
+    if count <= 0:
+        raise ValueError("the pre-window holds no sample before the pulse")
+    return count
 
 
 def _validate_voltage(voltage, dt):
@@ -81,6 +120,12 @@ def bandlimited_interpolate(
     weights[0] = 1.0
     if bins % 2 == 0:
         weights[-1] = 1.0
+    if response == "brickwall":
+        # Only the original even-length Nyquist bin has unit weight besides DC.
+        keep = frequencies <= float(bandwidth_hz)
+        frequencies = frequencies[keep]
+        spectrum = spectrum[:, keep]
+        weights = weights[keep]
     result = np.empty((values.shape[0], times.size), dtype=np.float64)
     block = min(int(chunk_size), max(1, 5_000_000 // frequencies.size))
     for start in range(0, times.size, block):

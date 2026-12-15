@@ -6,12 +6,12 @@ This page describes RASER's source layout, experiment class mechanism, projects 
 
 ```text
 src/
-├── raser/        # core library: core, stages, lifecycle, components, cli, supports, and the experiment base class to inherit from
+├── raser/        # core library: core, stages, lifecycle, components, templates, cli, supports, and the experiment base class to inherit from
 ├── raser_bench/  # benchmark classes: signal, timeres, tct, telescope
 └── raser_app/    # application classes: bmos, cflm, hbf, pimg
-examples/         # configured example projects, in the repository only, alongside work/
-work/             # user projects
 ```
+
+`raser/templates/` holds the built-in templates: configured projects, installed with the package (see [Experiments, Scan Points, and Seeds](lifecycle/experiments.md)). The projects of a user are in the folder the commands are run in, for example an empty folder `work/` kept for results.
 
 ```mermaid
 flowchart TD
@@ -41,10 +41,10 @@ flowchart TD
 
 ## Experiments Are Python Classes
 
-- **Inheriting the experiment base class**: Each benchmark or application is a Python class inheriting from the `raser` experiment base class. The class declares which stages it consists of, which devices it has, and what role each device plays (for example, device under test or reference device). The class does not store setting values: values come solely from the experiment folder's `config.json`, and the `config.json` inside an example project is the starting point for each experiment; no default values are kept in code, and if `config.json` is missing a required key, an error is raised identifying which `"section.key"` is missing.
+- **Inheriting the experiment base class**: Each benchmark or application is a Python class inheriting from the `raser` experiment base class. The class declares which stages it consists of, which devices it has, and what role each device plays (for example, device under test or reference device). The class does not store setting values: values come solely from the experiment folder's `config.json`, and the `config.json` inside a built-in template is the starting point for each experiment; no default values are kept in code, and if `config.json` is missing a required key, an error is raised identifying which `"section.key"` is missing.
 - **Device under test as the subject**: The device given on the command line replaces the device under test. For example, `telescope` uses `TAICHU3` as reference layers by default with two devices under test in the middle, and the device given on the command line replaces both of them.
-- **Benchmark class outputs**: Placed under the device's project, i.e., `work/<device>/<bench>/`, keeping all benchmark results for the same device together.
-- **Application class outputs**: Placed under `work/<app>/`; the device can be a scan axis (multiple device axes are supported) to compare the results obtained with different devices installed. An application of reference slots only writes no top-level `device` in `config.json`; each slot reads its own device file.
+- **Benchmark class outputs**: Placed under the device's project, i.e., `./<device>/<bench>/`, keeping all benchmark results for the same device together.
+- **Application class outputs**: Placed under `./<app>/`; the device can be a scan axis (multiple device axes are supported) to compare the results obtained with different devices installed. An application of reference slots only writes no top-level `device` in `config.json`; each slot reads its own device file.
 - **Custom experiment registration**: A user's own benchmark or application is written as such a class and registered by name just like the official `raser_bench` and `raser_app` packages: placed in the user's own package and registered via entry points in the package's `pyproject.toml`, one experiment per line, where the name is the command word:
 
   ```toml
@@ -56,11 +56,11 @@ flowchart TD
 
 ## project
 
-- **project**: A device folder or an application folder under `work/`.
-- **examples**: Each example under `examples/` is a project, such as `examples/HPK-Si-PiN/` (containing `signal/`, `timeres/`, etc., each with a complete `config.json`) and `examples/bmos/`.
+- **project**: A device folder or an application folder. A command given a bare name uses `./<name>/` in the current folder.
+- **Built-in templates**: Each built-in template is a configured project, such as `HPK-Si-PiN` (containing `signal/`, `timeres/`, etc., each with a complete `config.json`) and `bmos`. The templates are installed with the package; a command given a bare name whose project is not in the current folder yet first copies the template of that name to `./<name>/` and then runs, and uses that copy from then on.
 - **Sectioned configuration file**: `config.json` in each experiment folder is the sole source of all settings used for the run, sectioned by stage (one section each for `field`, `deposit`, `current`, `readout`, `digitizer`, `trigger`, `reconstruction`, and `analysis`); regular commands only read `config.json` and never write back to it. In a scannable stage section (`field`, `deposit`, `current`, `readout`), a single value fixes that setting while a list scans over those values (expanded by Cartesian product across scanned keys, and changing the list back to a single value ends the scan); in an analysis/non-scannable section (`digitizer`, `trigger`, `reconstruction`, `analysis`), a list (such as `reconstruction.fractions`) remains a single setting value, not a scan. Every setting used by a run comes from the configuration file, with all eight sections written in full; examples on documentation pages show only the sections relevant to that page.
-- **Creating a new project**: `raser new --from <example> <path>` copies the entire example project to `<path>` with a complete configuration, independent of the example thereafter. For example, `raser new --from HPK-Si-PiN work/my-PiN`.
-- **Referencing a device**: If the project folder contains its own device file, that file is used; when only a name is given, it is looked up in the component library.
+- **Creating a new project**: `raser new --from <template> <path>` copies the entire built-in template to a project of another name, `<path>`, with a complete configuration, independent of the template thereafter. For example, `raser new --from HPK-Si-PiN my-PiN`.
+- **Referencing devices and components**: A device of your own is written as `<project>/components/device/<name>.json` (format in [Device Definition](components/device.md)), and other components also go under `<project>/components/`; when only a name is given, it is looked up there first and then in the built-in component library, the one in the project taking precedence when both have it.
 - **Component slots**: Keys within a section that select a component are slots, such as `deposit.g4setup`, `deposit.laser`, `readout.amplifier`, and `digitizer.device`. A slot is written either as a component name string or as an object with `name`, where the remaining keys in the object override identically named keys from the component file: `"laser": {"name": "PIL037_top_SiC", "fz_rel": 0.5}`. A key inside a component is addressed as `"section.slot.key"`, for example `"fz_rel": [0.1, 0.5]` inside `deposit.laser` to scan focal depths, or `"bits": 12` inside `digitizer.device`; since `readout.amplifier` is a cascade of amplifier stages, its address adds a stage-name level, for example `readout.amplifier.SantaCruz.R1`.
 - **Swapping a component swaps the whole set**: Replacing a slot's value in `config.json` with another component name string (or a list of component name strings to scan components, such as `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]`) switches the entire slot to that component file and drops any previously overridden keys (such as `fx_rel`, `fy_rel`, and `fz_rel` of a laser). To give a replacement component overridden values, write the object form `{"name": "<component_name>", ...}` for it in `config.json` (or place a separate component file in the project).
 
@@ -68,10 +68,10 @@ Details of configuration merging, scan-point expansion, and job scheduling are i
 
 ## Results
 
-The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before; only the geometry image `g4_geometry.png` that `-g4_vis` exports off screen is kept in the run record alone, so move it away first. Examples run in place inside `examples/` and store results in their own project, just like an SWB project; projects under `work/` behave the same way.
+The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before; only the geometry image `g4_geometry.png` that `-g4_vis` exports off screen is kept in the run record alone, so move it away first. Results are stored in the folder of the project itself, just like an SWB project.
 
 ```text
-work/HPK-Si-PiN/                      # device project
+./HPK-Si-PiN/                      # device project
 ├── field/                            # the fields of this device, shared across experiments
 │   ├── points.json                   # parameter table: point name -> bias, irradiation flux, field mode, and node ID
 │   ├── points/                       # views, all symlinks
@@ -119,7 +119,7 @@ One result computed by a stage for a given set of inputs is a node. `deposit` th
 - the node IDs of its upstream nodes; the upstream nodes of `analysis` are the per-job nodes of that scan point, so its fingerprint records which jobs it aggregated;
 - the stage slice seed (for measurement stages such as `deposit` and `current`, as well as `readout`'s NGspice noise and `digitizer`'s clock phase and aperture jitter). A seeded run forms a deterministic parameter tree: each stage slice depends only on the scanned parameters read up to that slice, so upstream slices that do not read a downstream scan share one node automatically, while branched slices derive independent child seeds via `numpy.random.SeedSequence` (mapped to positive 31-bit integers in $[1, 2^{31}-1]$, independent of display short names in `names`); the actual integer seeds used are recorded in plaintext in `run.json` (`job_seeds`) and each node's `node.json` (`inputs.seed` and `job.seed`). See [lifecycle/experiments.md](lifecycle/experiments.md#seeds) for the rules.
 
-A fingerprint is computed from these inputs, and that fingerprint is the node ID. `node.json` inside the node folder records the inputs verbatim; the code version and run status are also recorded there, but do not enter the fingerprint. A device's field is likewise a node, stored under `work/<device>/field/nodes/` and referenced by all experiments on that device; `work/<device>/field/points/` is the human-readable view, its points named by bias, irradiation flux and field mode, as [stages/field.md](stages/field.md) describes.
+A fingerprint is computed from these inputs, and that fingerprint is the node ID. `node.json` inside the node folder records the inputs verbatim; the code version and run status are also recorded there, but do not enter the fingerprint. A device's field is likewise a node, stored under `./<device>/field/nodes/` and referenced by all experiments on that device; `./<device>/field/points/` is the human-readable view, its points named by bias, irradiation flux and field mode, as [stages/field.md](stages/field.md) describes.
 
 ### Parameter Table
 
@@ -195,7 +195,7 @@ The eight stages are `field`, `deposit`, `current`, `readout`, `digitizer`, `tri
 8. `analysis`: summarizes efficiency and time resolution.
 
 - **Ownership of results and plots**: `analysis` is responsible for the results of the whole experiment; each scan point has its own results, and plots summarizing points and trends are written into the cross-point `across` node and viewed through `<experiment>/analysis`. Each stage's own plots are placed in that stage's own output.
-- **Shared field**: A device's field is an asset of that device, stored in `work/<device>/field/` and shared by all experiments on it.
+- **Shared field**: A device's field is an asset of that device, stored in `./<device>/field/` and shared by all experiments on it.
 - **Staleness notices and node fingerprints**: Staleness checking only notifies: when the code version differs from the one recorded in a node, a notice is printed and the existing result is reused as usual. The identity of each stage node is determined by the fingerprint of the inputs it reads (`node.json`), and the node IDs used by each scan point are recorded in `points.json`.
 
 Data files read and written by each stage and slice dependency rules are in [stages/README.md](stages/README.md) and [lifecycle/slices.md](lifecycle/slices.md).
@@ -216,7 +216,7 @@ Some results do not belong to a single experiment, but are referenced repeatedly
 
 | Asset | Computed by | Depends on | Stored at | Used by |
 | --- | --- | --- | --- | --- |
-| Device parameter circuit diagram: junction capacitance, coupling capacitance, and undepleted layer, labeled with values | field | Device and bias voltage | `work/<device>/field/` | readout, connected into the device circuit |
-| Front-end circuit schematic and impulse response | readout | Circuit and its parameters | `work/<circuit_name>/` | readout of each experiment |
-| Response of the network of a device with a resistive layer: the waveforms of the read-out electrodes for an impulse on a point of the device | readout | Device, sheet resistance and amplifier chain | `work/<device>/network/<node>/` | Checking the charge sharing of the resistive layer |
-| Emission distribution of the radioactive source (planned; not yet implemented) | deposit | Source component | `work/<source_name>/emission/<node_id>/emission.h5` | deposit of each experiment, launching particles from the collimator exit (planned; not yet implemented) |
+| Device parameter circuit diagram: junction capacitance, coupling capacitance, and undepleted layer, labeled with values | field | Device and bias voltage | `./<device>/field/` | readout, connected into the device circuit |
+| Front-end circuit schematic and impulse response | readout | Circuit and its parameters | `./<circuit_name>/` | readout of each experiment |
+| Response of the network of a device with a resistive layer: the waveforms of the read-out electrodes for an impulse on a point of the device | readout | Device, sheet resistance and amplifier chain | `./<device>/network/<node>/` | Checking the charge sharing of the resistive layer |
+| Emission distribution of the radioactive source (planned; not yet implemented) | deposit | Source component | `./<source_name>/emission/<node_id>/emission.h5` | deposit of each experiment, launching particles from the collimator exit (planned; not yet implemented) |

@@ -140,7 +140,7 @@ Pass the name of the DUT placed in the middle of the telescope on the command li
 raser telescope <device>
 ```
 
-The example configuration is `examples/telescope/TAICHU3/config.json`, with `TAICHU3` also in both DUT slots and written for the fast run; run `raser telescope TAICHU3` inside `examples/telescope/TAICHU3/` to run the example.
+The example configuration is `TAICHU3/config.json` of the built-in template `telescope`, with `TAICHU3` also in both DUT slots and written for the fast run; copy the template with `raser new --from telescope telescope`, then run `raser telescope TAICHU3` inside `telescope/TAICHU3/` to run the example.
 
 For the fast run, set `"g4setup": {"name": "telescope", "source": "toy/MIP_telescope"}` in `deposit` and `"hits": "deposit"` in `reconstruction` of `config.json`. To change the layer spacing or orientation, write the setup in the `deposit` section of `config.json` as an object with `name` and give the whole `along_beam` column, with all 8 slots and no other; for example, to rotate the second DUT by $90^\circ$:
 
@@ -150,12 +150,12 @@ For the fast run, set `"g4setup": {"name": "telescope", "source": "toy/MIP_teles
 
 The experiment directory `<project>/telescope/config.json` records settings sectioned by stage (see [Architecture Overview](../architecture.md#project) for the format). The telescope device list is defined in the `telescope` experiment class, with 3 `TAICHU3` layers upstream and 3 downstream by default and two DUTs in the middle; the device given on the command line replaces the DUTs. The device list, per-layer orientations, and per-layer settings such as bias voltage are configured individually.
 
-The table below lists the stage configuration keys shared between `telescope` and other benchmark pages; the `deposit` section is shared across all layers, while all other sections are configured per layer in the multi-layer telescope. "Example Value" shows the value written in `examples/telescope/TAICHU3/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
+The table below lists the stage configuration keys shared between `telescope` and other benchmark pages; the `deposit` section is shared across all layers, while all other sections are configured per layer in the multi-layer telescope. "Example Value" shows the value written in `TAICHU3/config.json` of the built-in template `telescope`; if `config.json` is missing a required key, an error is raised naming the missing "section.key":
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
 | `field.<slot>.voltage` | `null` for every slot (uses bias from the corresponding device file) | $\text{V}$ | Bias voltage of that slot's device, such as `field.dut1.voltage` |
-| `field.<slot>.irradiation_flux` | `null` for every slot (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of that slot's device ($1\ \text{MeV}$ neutron-equivalent fluence) |
+| `field.<slot>.irradiation_flux` | `null` for every slot (uses irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Irradiation fluence of that slot's device ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup.source` | `"toy/MIP_telescope"` (when not written, the source the `telescope` setup names, `beam/electron_5GeV_spread`) | None | Incident particle beam component name or path |
 | `deposit.g4setup` | `{"name": "telescope", "source": "toy/MIP_telescope"}` | None | Geant4 beam-telescope setup component name or path |
 | `deposit.events_per_job` | `1000` | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
@@ -178,9 +178,9 @@ The table below lists the stage configuration keys shared between `telescope` an
 
 ## Outputs
 
-Test results are stored under `<project>/telescope/` in the DUT's project directory (such as `work/<dut>/telescope/`); see [Architecture Overview](../architecture.md#results) for the storage layout. Each stage writes by input fingerprint to underlying nodes `<project>/telescope/nodes/<stage>/<node>/` (containing that stage's output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), the upper layer generates per-scan-point symlink views at `<project>/telescope/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) and records the parameter table in `<project>/telescope/points.json`; each scan point's single-point statistical summary and distribution plots are stored in its own `analysis` node (view `<project>/telescope/points/latest/<point>/analysis/`), cross-point summaries and trend plots are written in the cross-point `across` node `<project>/telescope/nodes/across/<node>/`, which `analysis` in the generation of views links to, and those of the last whole run are read through `<project>/telescope/analysis` (via `points/latest/analysis`), while plots produced by each stage are placed in that stage's node outputs.
+Test results are stored under `<project>/telescope/` in the DUT's project directory (such as `./<dut>/telescope/`); see [Architecture Overview](../architecture.md#results) for the storage layout. Each stage writes by input fingerprint to underlying nodes `<project>/telescope/nodes/<stage>/<node>/` (containing that stage's output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), the upper layer generates per-scan-point symlink views at `<project>/telescope/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) and records the parameter table in `<project>/telescope/points.json`; each scan point's single-point statistical summary and distribution plots are stored in its own `analysis` node (view `<project>/telescope/points/latest/<point>/analysis/`), cross-point summaries and trend plots are written in the cross-point `across` node `<project>/telescope/nodes/across/<node>/`, which `analysis` in the generation of views links to, and those of the last whole run are read through `<project>/telescope/analysis` (via `points/latest/analysis`), while plots produced by each stage are placed in that stage's node outputs.
 
-Shared field nodes for each telescope layer's device are stored under `field/nodes/<node>/` in that device's own project directory (such as `work/<dut>/field/nodes/<node>/` and `work/TAICHU3/field/nodes/<node>/`).
+Shared field nodes for each telescope layer's device are stored under `field/nodes/<node>/` in that device's own project directory (such as `./<dut>/field/nodes/<node>/` and `./TAICHU3/field/nodes/<node>/`).
 
 The main outputs written by each stage and by statistical analysis are:
 
@@ -195,8 +195,77 @@ The `plots/` directory of each stage node contains the following plots (see [Plo
 | analysis | `track_job<job>_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`) | At most `analysis.plots` selected events, job after job |
 | analysis | `residual_<slot>` | Left: $r_x$; right: $r_y$. DUT residual distributions (`Residual x [μm]`, `Events`) with Gaussian fit curves and $\sigma_{\text{Tol}}$ labeled | One per DUT |
 
-## Single-layer strip angle entry
+## Single-layer strip angle (`raser telescope joint-strip`)
 
-The [single-layer strip workflow](../apps/single-strip.md) calibrates and applies
-waveform-based slope and entrance-position estimators to explicitly observed
-strip channels.
+`raser telescope joint-strip` runs no chain. It reads the waveforms of one to three adjacent strips of one strip layer and estimates the projected track slope across the strips, $q = \mathrm{d}x/\mathrm{d}z$ (also as the angle $\arctan q$ in degrees); every estimator except `difference-peak` and `difference-waveform` also estimates the transverse entrance position ($\mu\text{m}$). The features and estimators are `strip_angle/` of [statistical analysis](../core/analysis.md); this command handles the dataset manifest, the labels, calibration and scoring.
+
+### Input
+
+The waveform manifest is one JSON file:
+
+~~~json
+{
+  "schema": "raser-joint-strip-dataset-v1",
+  "kind": "strip",
+  "response_id": "<64 lowercase hexadecimal SHA256 characters>",
+  "waveform_kind": "frontend_mV",
+  "channels": ["1", "2", "3"],
+  "positions_um": [[-20, 0], [0, 0], [20, 0]],
+  "entrance_reference_um": 0,
+  "entrance_z_um": 0,
+  "events": [
+    {"event_id": "run1-event1", "particle_id": "particle1", "waveforms": "events/event1.npz"}
+  ]
+}
+~~~
+
+- `channels` lists one to three strips and `positions_um` their $(x, y)$ ($\mu\text{m}$), with strictly increasing $x$ and equal $y$; L, C and R are `1`, `2` and `3`.
+- With `waveform_kind` `frontend_mV`, each NPZ gives `frontend_time_s_<strip>` ($\text{s}$) and `frontend_mV_<strip>` (signed $\text{mV}$) for each strip; with `current_A`, `time_s_<strip>` and `current_A_<strip>`. Only the listed strips are read, and the waveform hash covers only them.
+- `response_id` identifies the device, field, source, transport and front-end settings that produced the waveforms; calibration and prediction require identical `response_id`, `waveform_kind`, `channels`, `positions_um`, `entrance_reference_um` and `entrance_z_um`. The entrance position is relative to `entrance_reference_um`, on the plane $z$ = `entrance_z_um`.
+- `particle_id` defaults to `event_id`. Readout, noise or transport variants of one particle share one `particle_id`. A repeated event ID, waveform hash or `particle_id` between the training, interval-calibration and prediction sets is an error.
+
+The truth is in a separate label file that covers exactly the events of the manifest:
+
+~~~json
+{"events": {"run1-event1": {"slopes": [0.12], "entrance_um": [-1.0], "projected_cell_crossings": ["2"]}}}
+~~~
+
+`slopes` and `entrance_um` hold one finite value each; `projected_cell_crossings` lists the strips the straight track crosses by pitch and is used only to group `evaluate`.
+
+### Subcommands and options
+
+| Subcommand | Required | Optional | Does |
+| --- | --- | --- | --- |
+| `features` | `--dataset`, `--output` | `--estimator`, `--feature-config` | writes the per-event feature table |
+| `calibrate` | `--dataset`, `--labels`, `--output` | `--estimator` (default `template`), `--feature-config`, `--interval-dataset`, `--interval-labels`, `--representation` (`summary` or `waveform`, default `waveform`), `--seed` (default `20261120`), `--epochs` (default `220`) | trains and saves a model `.npz` |
+| `predict` | `--dataset`, `--model`, `--output` | none | gives a candidate for each event of the manifest |
+| `evaluate` | `--dataset`, `--labels`, `--model`, `--output` | none | as `predict`, and scores against the truth |
+
+`--output` must be a file that does not exist. `predict` and `evaluate` choose the estimator from the type stored in the model. `--feature-config` is a JSON file whose keys are fields of `FeatureConfig` (`JointFeatureConfig` for the template); keys left out take their defaults: for the template the noise floor of `frontend_mV` input is `noise_floor`, default `0.001` $\text{mV}$, and that of `current_A` input is `current_noise_floor_A`, default `1e-12` $\text{A}$. A `noise_floor` in the config of `current_A` input is an error that points to `current_noise_floor_A`.
+
+| `--estimator` | Readout | Estimate |
+| --- | --- | --- |
+| `difference-peak` | exactly strips `1`, `2`, `3` | slope from the signed extremum of R−L by a linear calibration |
+| `difference-waveform` | as above | slope from the `shape_samples` points of the R−L waveform by ridge regression |
+| `ridge` | C, L+C, C+R or L+C+R | slope and entrance position; `--representation summary` uses 20 summary values in this order: the negative-lobe area fractions of L, C, R, the positive-lobe area fractions of L, C, R, the peak fractions of L, C, R, `time_C_minus_L_ns`, `time_R_minus_C_ns`, the 20–80 % rise times of L, C, R, the timing-valid flags of L, C, R, then `log_total_peak`, `log_minimum_timing_snr`, `active_channel_count`; `waveform` inserts after the first 17 the 4 combined shape moments (`odd_mean`, `odd_first_moment`, `even_mean`, `even_first_moment`) and `shape_samples` points each of L, C, R, still ending with those 3 values |
+| `mlp` | as `ridge` | the inputs of `ridge`, one layer of 24 tanh units |
+| `template` | L+C, C+R or L+C+R | joint response template giving angle and position candidates, 68 % and 95 % joint regions and a strict decision; `calibrate` also needs an independent `--interval-dataset` and `--interval-labels` |
+
+The regressions accept only `frontend_mV`. Every estimator reads one of the adjacent views listed in the table; when the `channels` of the manifest (for the template's `calibrate`, also of the interval manifest) are another combination (for example L and R only, a differential method one channel short, or the template on one channel), `features` and `calibrate` raise an error listing the views the estimator allows. Another readout view (for example L+C instead of L+C+R) needs its own model.
+
+### Training and acceptance conditions
+
+- Pulses and alignment: the baseline window is $[-10, -1]$ ns and the signal window $[-0.5, 5]$ ns. A channel has a pulse only when two conditions hold: its peak in the signal window reaches 5 times its baseline noise (taken no lower than the noise floor), and before the peak the signal window holds a rising edge through half height, that is, two adjacent samples of which the first is below half the peak and the second is not. A channel whose peak is high enough but whose window holds no such edge (for instance a pulse already past half height at the start of the signal window) has no pulse. An event is usable when at least one channel has a pulse. The channels are aligned on the half-height time of the largest pulse; the regressions take 32 points per channel over $[-0.3, 2.5]$ ns after it, divided by the sum of the channel peaks, and the template 256 points per channel over $[-0.5, 4.5]$ ns, divided by the sum of the largest absolute values of the channels. A channel missing from a regression view fills its L, C or R place with an all-zero waveform.
+- Regression training: inputs and labels are standardized with the mean and standard deviation of the training set (standard deviation no lower than $10^{-6}$), and inputs are clipped to $\pm 8$; `difference-peak` is the exception, with inputs neither standardized nor clipped and an unpenalized least-squares fit. `difference-waveform` and `ridge` use ridge regression with penalty 0.1 and an unpenalized intercept. `mlp` is a network of one hidden layer of 24 tanh units, trained by Adam with learning rate 0.003 and batch size 64, for `--epochs` epochs with the random seed `--seed`.
+- Template training: the labels must be a Cartesian product of slopes and entrance positions with at least 3 values each; points along one coupled slope-position curve are an error. At least 16 training events must be usable. Grid points with fewer than 8 usable repeats are dropped and recorded in the model, and at least 6 non-collinear points must remain. A principal-component analysis of the pulse shapes of the training events alone keeps at most 24 components.
+- Interval calibration: events with unusable features or a truth outside the response domain are left out. The response domain is the area that the Delaunay triangulation of the grid points kept after dropping covers in the slope-position plane, that is, the convex hull of those points; once a corner point is dropped it is smaller than the original grid. The 68 % and 95 % joint regions and the 99 % response-support cut are split-conformal quantiles; the 99 % one needs at least 99 counted events and is an error with fewer.
+- Strict acceptance (status `ok`): the best-fit distance is within the 99 % response-support cut, else `outside_response_support`; the 95 % joint region is one connected piece, else `multiple_joint_solutions`; and the lower and upper ends of its slope intervals do not touch the smallest and largest slope of the kept points, nor those of its position intervals the smallest and largest position of the kept points (a difference below $10^{-8}$ counts as touching), else `support_limited_joint_region`. Only these extremes of the two axes are compared: a diagonal edge that dropping points adds to the response domain is not an edge, and an interval touching it is not judged limited.
+- Integral units: $\text{fC}$ for `current_A` input; $\text{mV}\cdot\text{ns}$ for `frontend_mV` input, a proxy of charge that needs a separate front-end transfer calibration to become one.
+- Error statistics: the angle RMSE is $\sqrt{\overline{(\hat\theta - \theta)^2}}$, averaged over the events with a candidate only, and for the `accepted` part of the template over the strictly accepted events only; the candidate fraction and the joint coverage `joint_coverage_on_inputs` divide by all input events.
+
+### Outputs
+
+- `features`: JSON with the feature values of each event, whether it is usable, and why not.
+- `calibrate`: a model `.npz` with the numerical parameters, the feature settings, the manifest contract above, the identities and hashes of the training (and interval-calibration) events, and the SHA256 of the source files used (the features, the model, `metrics.py` that scores, and the workflow itself). Once a source file changes, `predict` and `evaluate` refuse the model, which must be calibrated again.
+- `predict`: JSON with one row per input event holding its status and candidate (slope, angle, entrance position); `strict_accepted` is `null` for the regressions, and the template adds the joint regions and the strict decision, keeping the candidate and the reason when the decision fails.
+- `evaluate`: the content of `predict` plus `evaluation`. The regressions give the angle RMSE, bias, standard deviation, 90 % quantile of the absolute error and the entrance-position RMSE, also grouped by the number of `projected_cell_crossings`; the template gives the accepted count, the count of each rejection reason among the events not accepted (`rejection_reasons`, without the accepted ones), angle and position errors of all and of accepted candidates, and the joint coverage and region widths at each confidence level; each group by the crossed strips (`truth_only_evaluation_strata`, such as `projected_cells_12`) gives the same quantities. There are three denominators: the candidate fraction and `joint_coverage_on_inputs` divide by all events of the manifest (of the group, within a group); errors are averaged over the events with a candidate only, and the `accepted` part over the strictly accepted events only; region widths are averaged over the events with a joint region only, and `joint_coverage_with_region` divides by the number of those events only.

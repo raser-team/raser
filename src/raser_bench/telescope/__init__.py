@@ -25,6 +25,7 @@ class Telescope(chain.Chain):
     }
     components = ("raser_bench/telescope",)
     own_keys = ("reconstruction.hits", "analysis.plots")
+    tools = {"joint-strip": "raser_bench.telescope.single_strip"}
     analysis = staticmethod(_analyse)
 
 

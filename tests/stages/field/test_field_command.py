@@ -14,6 +14,7 @@ from raser.stages import field
 from raser.cli.raser import build_parser
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
+import raser.core.field as core_field
 from raser.core.field import saved_point
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import Reading
@@ -252,6 +253,15 @@ def test_tcad_trapping_option_without_ext_is_refused(mode: str) -> None:
         field.run(parsed)
 
 
+def test_tcad_trapping_rejects_unsupported_mode_with_ext() -> None:
+    parsed = {**_parsed("-ext", "device.tdr"), "tcad_trapping": "bogus"}
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported --tcad-trapping mode 'bogus': choose 'tdr' or 'lifetime'",
+    ):
+        field.settings(parsed)
+
+
 def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     tmp_path: Path,
 ) -> None:
@@ -463,3 +473,100 @@ def test_threads_belongs_to_job_runtime_command_not_job_command() -> None:
     assert "--threads" not in field.job_command(parsed)
     assert field.job_runtime_command(parsed) == ["--threads", "8"]
     assert field.job_runtime_command(_parsed("-bias", "100")) == []
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_ramp_or_weighting_and_capacitance_empty_devsim_on_exit(
+    fail: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    emptied: list[str] = []
+    monkeypatch.setattr(field, "_empty_devsim", lambda: emptied.append("emptied"))
+    monkeypatch.setitem(sys.modules, "devsim", types.SimpleNamespace())
+
+    fake_solver = types.ModuleType("raser.core.field.solver_section")
+
+    def fake_main(_kwargs: dict[str, Any]) -> None:
+        if fail:
+            raise RuntimeError("boom-main")
+
+    fake_solver.main = fake_main  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "raser.core.field.solver_section", fake_solver)
+    monkeypatch.setattr(core_field, "solver_section", fake_solver, raising=False)
+
+    kwargs = {**_parsed("-bias", "20", "-iv"), "_run_path": str(tmp_path)}
+    if fail:
+        with pytest.raises(RuntimeError, match="boom-main"):
+            field._ramp_or_weighting(kwargs, cv=False, wf=False)
+    else:
+        field._ramp_or_weighting(kwargs, cv=False, wf=False)
+    assert emptied == ["emptied"]
+
+    def fake_cap(*_args: Any, **_kw: Any) -> tuple[float, float]:
+        if fail:
+            raise RuntimeError("boom-cv")
+        return (123.0, 1e4)
+
+    monkeypatch.setattr(saved_point, "capacitance", fake_cap)
+    fake_ms = types.ModuleType("raser.core.field.save_milestone")
+    fake_ms.save_solved = lambda *_args, **_kw: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "raser.core.field.save_milestone", fake_ms)
+    monkeypatch.setattr(core_field, "save_milestone", fake_ms, raising=False)
+
+    cv_kwargs = {**_parsed("-bias", "20", "-cv"), "_run_path": str(tmp_path)}
+    if fail:
+        with pytest.raises(RuntimeError, match="boom-cv"):
+            field._capacitance(cv_kwargs)
+    else:
+        field._capacitance(cv_kwargs)
+    assert emptied == ["emptied", "emptied"]
+
+
+def test_ramp_or_weighting_and_capacitance_skip_empty_devsim_when_devsim_not_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    emptied: list[str] = []
+    monkeypatch.setattr(field, "_empty_devsim", lambda: emptied.append("emptied"))
+    monkeypatch.delitem(sys.modules, "devsim", raising=False)
+
+    fake_solver = types.ModuleType("raser.core.field.solver_section")
+    fake_solver.main = lambda _kwargs: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "raser.core.field.solver_section", fake_solver)
+    monkeypatch.setattr(core_field, "solver_section", fake_solver, raising=False)
+
+    field._ramp_or_weighting(
+        {**_parsed("-bias", "20", "-iv"), "_run_path": str(tmp_path)},
+        cv=False,
+        wf=False,
+    )
+
+    monkeypatch.setattr(saved_point, "capacitance", lambda *_args, **_kw: (123.0, 1e4))
+    fake_ms = types.ModuleType("raser.core.field.save_milestone")
+    fake_ms.save_solved = lambda *_args, **_kw: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "raser.core.field.save_milestone", fake_ms)
+    monkeypatch.setattr(core_field, "save_milestone", fake_ms, raising=False)
+    field._capacitance({**_parsed("-bias", "20", "-cv"), "_run_path": str(tmp_path)})
+
+    assert emptied == []
+
+
+@pytest.mark.devsim
+def test_field_solve_leaves_devsim_empty_for_subsequent_mesh_draw(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import devsim
+
+    from raser.core.field import mesh_draw
+
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    field._empty_devsim()
+    try:
+        field.solve(_parsed("-bias", "20", "-iv", "-wf"))
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
+
+        data = mesh_draw.mesh_of(Detector("HPK-Si-PiN"))
+        assert len(data["points"]) > 0
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
+    finally:
+        field._empty_devsim()

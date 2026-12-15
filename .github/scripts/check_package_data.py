@@ -143,6 +143,13 @@ def main(argv: list[str] | None = None) -> int:
     expected = _expected_data_files(root)
     if not expected:
         raise SystemExit("no package data files discovered under src/")
+    templates = sorted(
+        rel
+        for rel in expected
+        if rel.startswith("raser/templates/") and rel.endswith("/config.json")
+    )
+    if not templates:
+        raise SystemExit("no raser/templates/**/config.json discovered under src/")
 
     with tempfile.TemporaryDirectory(prefix="raser-pkg-check-") as tmp:
         tmp_path = Path(tmp)
@@ -164,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"Package-data check passed ({len(expected)} data files verified in wheel and sdist, "
-        "entry points OK)."
+        f"{len(templates)} of them raser/templates/**/config.json; entry points OK)."
     )
     return 0
 

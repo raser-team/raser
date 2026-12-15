@@ -15,7 +15,7 @@ import sys
 from raser.supports.components import read_g4setup
 from raser.core.deposit.simulate_deposits import layout_of, simulate_deposits
 from raser.core.device.build_device import Detector, device_json
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 from raser.supports import process
 
 mode = sys.argv[1]
@@ -126,7 +126,7 @@ from raser.supports.components import read_g4setup
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.simulate_deposits import PrimaryStart, write_simulated_deposits
 from raser.core.device.build_device import Detector
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 from raser.supports import process
 
 case = json.loads(sys.argv[1])

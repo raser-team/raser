@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ def _solve(my_d) -> None:
     json_of_device["doping"]["Donors"]
     json_of_device["bias"]["electrode"]
     json_of_device["mesh"]["1D_mesh"]["mesh_line"]
-    "irradiation" in json_of_device
+    "defect" in json_of_device
     json_of_device.get("hemt_physics", {}).get("transport_model")
 
 
@@ -38,10 +39,10 @@ def test_a_reading_notes_what_is_read_and_nothing_else() -> None:
 
     assert device.read["attributes"] == {"dimension": 1}
     keys = device.read["keys"]
-    assert sorted(keys) == ["bias", "doping", "hemt_physics", "irradiation", "mesh"]
+    assert sorted(keys) == ["bias", "defect", "doping", "hemt_physics", "mesh"]
     assert keys["bias"] == {"electrode": "top"}
     assert list(keys["doping"]) == ["Donors"]
-    assert keys["irradiation"] == ABSENT
+    assert keys["defect"] == ABSENT
     assert keys["mesh"]["1D_mesh"].startswith("sha256:")
     assert keys["mesh"]["plugin"] == ABSENT
 
@@ -68,9 +69,9 @@ def test_a_field_is_out_of_date_only_for_what_its_solve_read() -> None:
     ]
     assert now(
         lambda content: content.update(
-            irradiation={"irradiation_flux": 1e15, "irradiation_model": "Perugia"}
+            defect={"irradiation_flux": 1e15, "irradiation_model": "Perugia"}
         )
-    ) == ["irradiation"]
+    ) == ["defect"]
     assert now(lambda content: content.update(field_dimension=2)) == ["dimension"]
 
 
@@ -101,6 +102,27 @@ def test_a_file_the_device_names_is_noted_by_its_content(tmp_path: Path) -> None
     assert changed(read, Detector(tmp_path)) == ["strip.msh"]
 
 
+def test_a_mesh_made_ready_elsewhere_is_the_one_read_and_noted(tmp_path: Path) -> None:
+    (tmp_path / "device.json").write_text(json.dumps(_content()), encoding="utf-8")
+    (tmp_path / "strip.msh").write_text("beside the json", encoding="utf-8")
+    ready = tmp_path / "made" / "strip.msh"
+    ready.parent.mkdir()
+    ready.write_text("made ready", encoding="utf-8")
+    files = {
+        "strip.msh": {
+            "path": str(ready),
+            "sha256": hashlib.sha256(ready.read_bytes()).hexdigest(),
+        }
+    }
+    device = Reading(Detector(tmp_path, files=files))
+
+    assert device.file("strip.msh") == ready
+    read = json.loads(json.dumps(device.read))
+    assert changed(read, Detector(tmp_path, files=files)) == []
+    # Read against the file beside the json it is another mesh.
+    assert changed(read, Detector(tmp_path)) == ["strip.msh"]
+
+
 SOLVE = (
     "solver_section",
     "create_mesh",
@@ -123,7 +145,7 @@ def test_the_solve_takes_its_device_only_through_the_reading(module: str) -> Non
         encoding="utf-8"
     )
     source = source.replace(
-        'MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))',
+        'MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device"), kwargs.get("_mesh_files")))',
         "",
     )
 

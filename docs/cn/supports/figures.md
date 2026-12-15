@@ -77,12 +77,12 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | 图 | 位置 |
 | --- | --- |
 | 环节的图 | 本环节节点里的 `plots/`：`<实验>/nodes/<环节>/<节点号>/plots/` |
-| 器件的场的图 | `work/<器件>/field/nodes/<节点号>/plots/` |
+| 器件的场的图 | `./<器件>/field/nodes/<节点号>/plots/` |
 | 单个扫描点的统计图 | 这个点的 `analysis` 节点里的 `plots/` |
 | 跨扫描点的趋势图 | `<实验>/analysis/` |
-| 前端电路的原理图和冲击响应 | `work/afe/<链名>/plots/` |
-| 材料模型的曲线 | `work/model/<材料>/plots/` |
-| `raser <环节> --draw <对象>` 只画对象本身的图 | 该对象的文件夹里的 `plots/`，例如 `work/<器件>/plots/` |
+| 前端电路的原理图和冲击响应 | `./afe/<链名>/plots/` |
+| 材料模型的曲线 | `./model/<材料>/plots/` |
+| `raser <环节> --draw <对象>` 只画对象本身的图 | 该对象的文件夹里的 `plots/`，例如 `./<器件>/plots/` |
 
 按扫描点看图时，从视图 `<实验>/points/latest/<点名>/<环节>/<作业号>/plots/` 进去，它指向的就是上表的节点；field 和 analysis 每个点只有一个节点，视图是 `<实验>/points/latest/<点名>/field/plots/` 和 `<实验>/points/latest/<点名>/analysis/plots/`。
 
@@ -99,14 +99,13 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | field | `weighting_potential_<电极>_<V>V`、`weighting_field_<电极>_<V>V` | 权重势、权重场沿深度的剖面，二维、三维同上 | 每个读出电极、每档算了权重场的偏压一张 |
 | field | `trapping_rate_<V>V` | 电子和空穴的俘获率沿深度的剖面 | 有辐照时每个偏压一张 |
 | field | `device_circuit_<V>V` | 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值（规划设计，现行代码尚未生成） | 每个偏压一张（待实现） |
-| deposit | `geometry` | Geant4 装置几何和前若干个事例的径迹，白底 | 每个节点一张 |
-| deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布 | 每个节点一张 |
+| deposit | `g4_geometry` | Geant4 装置几何和前 `deposit.plots` 个事例的径迹，白底 | 每个节点一张（`deposit.plots > 0` 且使用 Geant4 源时） |
+| deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
 | current | `drift_path_<事例号>` | 上：器件三维边界和电子、空穴的漂移轨迹；下：在 $x$-$z$ 平面的投影 | 单事例 |
 | current | `current_<事例号>` | 读出电极上电子、空穴、雪崩倍增载流子和总的感应电流；多个电极时每个电极一张，后接 `_electrode_<编号>` | 单事例 |
 | current | `charge_per_electrode_<事例号>` | 条形、像素器件各电极收集的电荷 | 单事例 |
-| current | `collected_charge` | 本节点全部事例收集的总电荷分布 | 每个节点一张 |
-| readout | `waveform_<事例号>` | 上：输入的感应电流；下：放大器输出的电压波形（含噪声） | 单事例 |
-| readout | `schematic`、`impulse_response` | 前端放大器链各部件的原理图和对 $1\ \text{fC}$ 冲击的响应，由 `raser readout --draw` 画进 `work/afe/<链名>/plots/` | 每条放大器链一张 |
+| current | `collected_charge` | 本节点全部事例收集的总电荷分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
+| readout | `schematic`、`impulse_response` | 前端放大器链各部件的原理图和对 $1\ \text{fC}$ 冲击的响应，由 `raser readout --draw` 画进 `./afe/<链名>/plots/` | 每条放大器链一张 |
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
@@ -116,6 +115,9 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | analysis | `amplitude` | 记录事例的幅度分布，虚线为幅度阈值 | 每个扫描点一张 |
 | analysis | `time_difference` | 每种定时方法的时刻减真实时刻的分布和截断高斯拟合，一种方法一幅 | 每个扫描点一张 |
 | analysis | `resolution_of_fraction` | 时间分辨随 CFD 分数 | 每个扫描点一张 |
+| analysis | `pixel_residual` | 逐像素读出器件单团簇事例的团簇位置减真值，$x$、$y$ 各一幅，带截断高斯拟合 | 每个扫描点一张 |
+| analysis | `pixel_events`、`pixel_response`、`pixel_sharing` | 按真值所在像素：记录事例数、单团簇事例的平均团簇幅度与平均分享比例，一个像素一格 | 每个扫描点各一张 |
+| analysis | `drift_loss_depth` | 留有逐步漂移记录的点：各组载流子在每个深度箱里的损失数，纵轴写明损失的种类 | 每个扫描点一张，有记录且有损失时画 |
 | analysis | `trend` | 左：电荷收集效率（任一扫描点均值大于 `1 + 10⁻⁶` 时标为每沉积对收集电荷 `Collected charge per pair`）随扫描量；右：各 `CFD*` 通道的时间分辨随扫描量 | 每个实验一张，只扫一个数值量时画 |
 
 ## 用法
@@ -130,20 +132,23 @@ axis.set_ylabel(figures.label("Current", "uA"))    # "Current [μA]"
 figures.save(figure, folder, "current", 17)        # folder/current_17.png、current_17.pdf
 ```
 
-用 ROOT 画时：
+用 ROOT 画时，`ROOT` 取自 `raser.supports.root`。本模块里只有 `canvas`、`root_color` 用到 ROOT，`new`、`save` 等 matplotlib 一侧不加载它：
 
 ```python
+from raser.supports.root import ROOT
+
+graph = ROOT.TGraph(len(depth), depth, charge)
 canvas = figures.canvas()                          # 1200 × 800 像素，gStyle 已设好
 graph.SetLineColor(figures.root_color(figures.HOLE))
 graph.GetXaxis().SetTitle(figures.label("Depth", "um", root=True))   # "Depth [#mum]"
-figures.save_canvas(canvas, folder, "drift_path", 17)   # drift_path_17.png、.pdf、.root
+figures.save_canvas(canvas, folder, "charge_depth", 17)   # charge_depth_17.png、.pdf、.root
 ```
 
 | 名字 | 作用 |
 | --- | --- |
 | `new(rows=1, columns=1)` | 新建 matplotlib 图，每幅 6 × 4 英寸，返回图和轴（多幅时为轴的数组） |
-| `canvas(columns=1, rows=1)` | 新建 ROOT 画布，每幅 1200 × 800 像素，并设好 `gStyle` |
-| `save(figure, folder, name, *suffixes)` | 存 `<名字>.png` 和 `<名字>.pdf`，返回 png 的路径；`folder` 不存在时建好 |
+| `canvas(columns=1, rows=1)` | 把 ROOT 设为批处理模式，新建 ROOT 画布，每幅 1200 × 800 像素，并设好 `gStyle` |
+| `save(figure, folder, name, *suffixes)` | 存 `<名字>.png` 和 `<名字>.pdf`，返回 png 的路径；`folder` 不存在时建好；`folder` 或要写的文件按真实路径落在内置模板里时，建文件夹之前报错退出（`refuse_in_templates`，见[公共基础设施](README.md)） |
 | `save_canvas(canvas, folder, name, *suffixes)` | 存 `.png`、`.pdf`、`.root` 三份，返回 png 的路径 |
 | `file_name(name, *suffixes)` | 按上面的规则拼出文件名（不含扩展名）。后缀可以是数、小写词，或“数和单位”的二元组：`file_name("electric_field", (200.0, "V"))` 为 `electric_field_200V`，`file_name("current", 17, "electrode", 2)` 为 `current_17_electrode_2` |
 | `label(quantity, unit=None, root=False)` | 拼轴标题：`label("Depth", "um")` 为 `Depth [μm]`，不给单位时只有量名 |

@@ -7,28 +7,37 @@
 @Version :   3.0
 '''
 
+import copy
 import itertools
 import pickle
 import os
 import logging
 import math
-import re
 from pathlib import Path
 from typing import NoReturn
 
 import numpy as np
-import ROOT
 from scipy.spatial import Delaunay
 from scipy.spatial import cKDTree
+from ..device.build_device import Detector
 from ..device.geometry import OutsideSection
 from ..device.geometry import Placement
 from ..device.geometry import Repeat
+from ..device.geometry import StripRow
+from ..device.geometry import central_section_depth_um
+from ..device.geometry import central_section_placements
 from ..device.geometry import electrode_names
 from ..device.geometry import first_edge
+from ..device.geometry import inter_row_regions
+from ..device.geometry import layout_rows
+from ..device.geometry import section_solve_device
 from ..model.material import Material
+from .reading import changed
 from .assets import field_pickle_path
 from .gradient import gradient
 from .interpolation import SimplexField
+from .interpolation import SolverTriangles
+from .interpolation import strip_triangles
 from .interpolation import interpolate_1d
 from .interpolation import interpolate_2d
 from .interpolation import interpolate_2d_on_hull
@@ -36,7 +45,6 @@ from .interpolation import interpolate_3d
 from .interpolation import resampled_axes_3d
 from .solved import load_json_record
 from .solved import trapping_record_at
-ROOT.gROOT.SetBatch(True)
 
 verbose = 0
 logger = logging.getLogger(__name__)
@@ -143,12 +151,83 @@ def _breakdown_along(depths, potential, cal_coefficient, temperature):
     return field, log_gain, float(det)
 
 
+def _doping_file_path(
+    path: str, voltage: float, node_record: dict[str, object]
+) -> Path:
+    """Resolve the NetDoping pickle path from explicit node.json provenance.
+
+    Uses only existing provenance fields (CLI `inputs.settings.imported`, or
+    direct solve/import top-level `read` + `solved`) and `field_pickle_path`,
+    never `os.listdir` order. Contradictory or malformed explicit provenance
+    raises ValueError instead of falling back silently. Legacy nodes and
+    synthetic fixtures lacking explicit provenance check exact bias then 0 V
+    via `field_pickle_path` (never another non-zero bias).
+    """
+    cli_imported: bool | None = None
+    if "inputs" in node_record:
+        inputs = node_record["inputs"]
+        if not isinstance(inputs, dict):
+            raise ValueError("node.json 'inputs' must be a mapping")
+        if "settings" in inputs:
+            settings = inputs["settings"]
+            if not isinstance(settings, dict):
+                raise ValueError("node.json 'inputs.settings' must be a mapping")
+            if "imported" in settings:
+                imported = settings["imported"]
+                if imported is None:
+                    cli_imported = False
+                elif isinstance(imported, str) and imported:
+                    cli_imported = True
+                else:
+                    raise ValueError(
+                        "node.json 'inputs.settings.imported' must be None or a non-empty string"
+                    )
+
+    top_imported: bool | None = None
+    has_read = "read" in node_record
+    has_solved = "solved" in node_record
+    if has_read or has_solved:
+        read = node_record.get("read")
+        solved = node_record.get("solved")
+        if has_read and not isinstance(read, dict):
+            raise ValueError("node.json 'read' must be a mapping")
+        if has_solved and not isinstance(solved, dict):
+            raise ValueError("node.json 'solved' must be a mapping")
+        if isinstance(read, dict):
+            if "keys" in read and not isinstance(read["keys"], dict):
+                raise ValueError("node.json 'read.keys' must be a mapping")
+            if isinstance(solved, dict):
+                read_keys = read.get("keys")
+                keys_map = read_keys if isinstance(read_keys, dict) else {}
+                top_imported = "doping" not in keys_map and "field" not in keys_map
+
+    if cli_imported is not None and top_imported is not None:
+        if cli_imported != top_imported:
+            raise ValueError(
+                "node.json records conflicting field provenance between "
+                "'inputs.settings.imported' and top-level 'read'/'solved'"
+            )
+    explicit_imported = cli_imported if cli_imported is not None else top_imported
+    if explicit_imported is not None:
+        doping_bias = voltage if explicit_imported else 0.0
+        return field_pickle_path(path, "NetDoping", doping_bias)
+
+    exact = field_pickle_path(path, "NetDoping", voltage)
+    if os.path.isfile(exact):
+        return exact
+    zero = field_pickle_path(path, "NetDoping", 0.0)
+    if os.path.isfile(zero):
+        return zero
+    return exact
+
+
 class DevsimField:
     placement: Placement
 
     def __init__(self, device_name, voltage, read_out_contact,
                  bounds=None, field_directory=None,
-                 interpolation_bins=None, pitch=None, electrode_counts=None):
+                 interpolation_bins=None, pitch=None, electrode_counts=None,
+                 placement=None, symmetric_triangles=False):
         self.name = device_name
         # the pitch of the read-out electrodes along x and y [um], as {"x": p_x, "y": p_y}
         self.pitch = pitch or {}
@@ -157,6 +236,8 @@ class DevsimField:
         self.voltage = voltage
         self.read_out_contact = read_out_contact
         self.interpolation_bins = interpolation_bins
+        self._explicit_placement = placement
+        self._symmetric_triangles = symmetric_triangles
 
         self.bounds = bounds or {}
 
@@ -186,13 +267,7 @@ class DevsimField:
             self.trapping_info is not None and self.trapping_info["available"] is False
         )
 
-        DopingFile = None
-        doping_file_pattern = re.compile(r'^NetDoping_(-?\d+\.?\d*)V\.pkl$')
-        for filename in os.listdir(path):
-            if doping_file_pattern.match(filename):
-                DopingFile = path + filename
-                # example: DopingFile = path + "NetDoping_0V.pkl"
-                break
+        DopingFile = _doping_file_path(path, self.voltage, node_record)
 
         PotentialFile = field_pickle_path(path, "Potential", self.voltage)
         TrappingRate_pFile = field_pickle_path(path, "TrappingRate_p", self.voltage)
@@ -266,17 +341,34 @@ class DevsimField:
         ranges = list(zip(nodes.min(axis=0).tolist(), nodes.max(axis=0).tolist()))
         return stored, ranges
 
+    def _triangles(self, stored, *, reuse=False):
+        points, metadata = stored["points"], stored["metadata"]
+        if "triangles" in metadata:
+            cells = np.asarray(metadata["triangles"])
+            if cells.dtype.kind not in "iu":
+                raise ValueError("solver triangles require integer node indices")
+        elif getattr(self, "_symmetric_triangles", False):
+            cells = strip_triangles(points, 2 * metadata.get("cells_either_side", 0) + 1)
+        else:
+            cells = None
+        if reuse and self._potential_triangles is not None and np.array_equal(points, self.potential_points):
+            mesh = self._potential_triangles
+            if isinstance(mesh, SolverTriangles):
+                if cells is not None and np.array_equal(cells, mesh.nodes):
+                    return mesh
+            elif cells is None:
+                return mesh
+        return Delaunay(points) if cells is None else SolverTriangles(points, cells)
+
     def _interpolate(self, stored, *, on_hull=False, locator=None):
         dimension = stored["metadata"]["dimension"]
         if dimension == 1:
             return interpolate_1d(stored)
         if dimension == 2:
             interpolate = interpolate_2d_on_hull if on_hull else interpolate_2d
-            if self._potential_triangles is not None and np.array_equal(stored["points"], self.potential_points):
-                return interpolate(
-                    stored, triangles=self._potential_triangles, simplex_hint=self._potential_simplex_hint
-                )
-            return interpolate(stored)
+            triangles = self._triangles(stored, reuse=True)
+            hint = self._potential_simplex_hint if triangles is self._potential_triangles else None
+            return interpolate(stored, triangles=triangles, simplex_hint=hint)
         return interpolate_3d(
             stored, bins=self.interpolation_bins, axes=self.axes, locator=locator
         )
@@ -321,7 +413,9 @@ class DevsimField:
                 )
 
         dimension = stored["metadata"]["dimension"]
-        triangles = Delaunay(stored["points"]) if dimension == 2 else None
+        triangles = None
+        if dimension == 2:
+            triangles = self._triangles(stored)
         simplex_hint = [0]
         if triangles is not None:
             potential = interpolate_2d(stored, triangles=triangles, simplex_hint=simplex_hint)
@@ -335,7 +429,11 @@ class DevsimField:
         self.potential_ranges = ranges
         self.potential_points = stored["points"].reshape(-1, dimension)
         self.potential_values = stored["values"]
-        self.placement = self._placement(folded)
+        self.placement = (
+            self._explicit_placement
+            if getattr(self, "_explicit_placement", None) is not None
+            else self._placement(folded)
+        )
         # Reloading the potential invalidates the derived results.
         self._estimated_max_drift_times = {}
         self._breakdown_cache = {}
@@ -391,6 +489,10 @@ class DevsimField:
         if points.shape[1] == 1:
             self.conductive_order = np.argsort(points[:, 0])
             self.conductive_line = points[self.conductive_order, 0]
+        elif points.shape[1] == 2:
+            if getattr(self, "_symmetric_triangles", False) and not np.array_equal(points, self.potential_points):
+                raise ValueError("symmetric strip conductivity and potential nodes differ")
+            self.conductive_cells = self._triangles(stored, reuse=True)
         else:
             self.conductive_cells = Delaunay(points)
 
@@ -1321,5 +1423,149 @@ class DevsimField:
         cache[key] = (None, float(largest))
         return float(largest)
 
-if __name__ == "__main__":
-    pass
+    def with_placement(self, placement: Placement) -> "DevsimField":
+        """Lightweight shallow view of this loaded field under another `Placement`."""
+        view = copy.copy(self)
+        view.placement = placement
+        view._explicit_placement = placement
+        return view
+
+
+class AssembledField:
+    """Multi-section field assembling placed `DevsimField` views for a device layout."""
+
+    def __init__(self, name: str, sections, *, active_depth_um: float | None = None):
+        items = tuple((str(section_name), section_field) for section_name, section_field in sections)
+        if not items:
+            raise ValueError(f"{name}: AssembledField requires at least one placed section")
+        self.name = name
+        self.sections = items
+        self._end_notes: tuple[tuple[StripRow, str, str], ...] = ()
+        if len(dict(items)) != len(items):
+            raise ValueError(f"{name}: duplicate placed section")
+        base = items[0][1]
+        for label, placed in items:
+            if placed.placement.mirrored:
+                raise ValueError(f"{label}: mirror symmetry is unproven for central strip assembly")
+            if not placed.placement.valid_um or placed.voltage != base.voltage or placed.axes != base.axes:
+                raise ValueError(f"{label}: missing coverage or inconsistent section bias/axes")
+        self._base = base
+        self.active_depth_um = active_depth_um
+        self.axes = base.axes
+        self.voltage = base.voltage
+        self.read_out_contact = base.read_out_contact
+        self.has_trapping = base.has_trapping
+        self.cells_either_side = base.cells_either_side
+        self.bounds = base.bounds
+        self.pitch = base.pitch
+        self.electrode_counts = base.electrode_counts
+        self.placement = base.placement
+        self._estimated_max_drift_times: dict = {}
+
+    @classmethod
+    def from_central_section(cls, my_d, field_directory, voltage: float | None = None, *, irradiation_flux=None) -> "AssembledField":
+        """Assemble a multi-row strip device from one shared central section node."""
+        depth_um = central_section_depth_um(my_d) or float(my_d.l_z)
+        bias = float(my_d.voltage if voltage is None else voltage)
+        flux = my_d.irradiation_flux if irradiation_flux is None else irradiation_flux
+        inputs = load_json_record(Path(field_directory) / "node.json")["inputs"]
+        expected = section_solve_device(my_d.device_dict, voltage=bias, irradiation_flux=flux)
+        differences = changed(inputs["read"], Detector(my_d.definition_path, expected))
+        for key, value in (("voltage", bias), ("irradiation_flux", flux)):
+            if inputs["settings"][key] != value:
+                differences.append(key)
+        if differences:
+            raise ValueError(f"{my_d.det_name}: incompatible central field: {', '.join(differences)}")
+        base = DevsimField(
+            my_d.det_name,
+            bias,
+            my_d.read_out_contact,
+            bounds={"x": (0.0, float(my_d.l_x)), "y": (0.0, float(my_d.l_y)), "z": (0.0, depth_um)},
+            field_directory=field_directory,
+            pitch={"x": float(my_d.p_x)},
+            electrode_counts={"x": int(my_d.x_ele_num)},
+            symmetric_triangles=expected["mesh"]["2D_mesh"].get("symmetric_triangles", False),
+        )
+        if base.axes != ("z", "x"):
+            raise ValueError(f"{my_d.det_name}: expected central axes (z, x), got {base.axes}")
+        placements = central_section_placements(my_d)
+        sections = [(row_name, base.with_placement(placement)) for row_name, placement in placements.items()]
+        assembled = cls(my_d.det_name, sections, active_depth_um=depth_um)
+        rows = layout_rows(my_d)
+        layout = my_d.device_dict["layout"]
+        notes = [""] * (len(rows) + 1)
+        if "outer_near_pad_um" not in layout and layout.get("outer_pad_provenance"):
+            for i in (0, -1):
+                end = layout["rows"][i]["ends"][i]
+                notes[i] = f"{end}: {layout['outer_pad_provenance']}"
+        for i, boundary in enumerate(inter_row_regions(my_d), 1):
+            if boundary.kind in ("unresolved", "nominal_partition"):
+                notes[i] = f"{boundary.name}: {boundary.provenance}"
+        assembled._end_notes = tuple(zip(rows, notes[:-1], notes[1:], strict=True))
+        return assembled
+
+    def _select(self, x: float, y: float, z: float) -> tuple[str, DevsimField]:
+        for section_name, section_field in self.sections:
+            try:
+                if section_field.placement.valid_um:
+                    section_field.placement._check_valid((x, y, z), 1.0)
+                return section_name, section_field
+            except OutsideSection:
+                continue
+        names = ", ".join(section_name for section_name, _ in self.sections)
+        reason = ""
+        for row, lower, upper in self._end_notes:
+            if y == row.y_um[0] or row.y_um[0] < y < row.central_y_um[0]:
+                reason = lower
+                break
+            if y == row.y_um[1] or row.central_y_um[1] < y < row.y_um[1]:
+                reason = upper
+                break
+        raise OutsideSection(
+            f"{self.name}: x, y, z = {x:.17g}, {y:.17g}, {z:.17g} um is outside all assembled "
+            f"sections ({names})" + (f". {reason}" if reason else "")
+        )
+
+    def section_at(self, x: float, y: float, z: float) -> str:
+        """Name of the placed section covering device coordinate `(x, y, z)` [um]."""
+        return self._select(x, y, z)[0]
+
+    def get_potential(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_potential(x, y, z)
+
+    def get_e_field(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_e_field(x, y, z)
+
+    def get_doping(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_doping(x, y, z)
+
+    def get_trap_e(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_trap_e(x, y, z)
+
+    def get_trap_h(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_trap_h(x, y, z)
+
+    def get_conductive(self, x: float, y: float, z: float):
+        return self._select(x, y, z)[1].get_conductive(x, y, z)
+
+    def get_w_p(self, x: float, y: float, z: float, i: int, offset=(0.0, 0.0)):
+        """Weighting potential of global, zero-based channel i."""
+        if any(offset):
+            raise ValueError("a placed strip channel already determines its weighting offset")
+        count = self.electrode_counts["x"]
+        row, strip = divmod(i, count)
+        if not 0 <= row < len(self.sections):
+            raise IndexError(f"channel {i} outside the assembled field")
+        name, section = self._select(x, y, z)
+        if name != self.sections[row][0]:
+            return 0.0  # independent central regions
+        pitch = self.pitch["x"]
+        start = first_edge(self.bounds["x"][1], pitch, count)
+        shift = start + (strip - self.cells_either_side) * pitch
+        return section.get_w_p(x, y, z, 0, (shift, 0.0))
+
+    def field_segments(self, start, end):
+        return self._select(*start[:3])[1].field_segments(start, end)
+
+    def check_breakdown(self, my_d):
+        return max(section_field.check_breakdown(my_d) for _, section_field in self.sections)

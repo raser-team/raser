@@ -15,7 +15,7 @@ from raser.core.deposit.deposits import write_deposits
 from raser.core.deposit.ionization import ionized_pairs
 from raser.lifecycle.slices import Ended
 
-from . import cflm_p1
+from . import geant4
 
 def pad_frame(side, i, j, step, my_d, g4_dic):
     """A step [um, frame of the beam pipe] in the coordinates of the pad i_j of a side.
@@ -36,7 +36,7 @@ def pad_frame(side, i, j, step, my_d, g4_dic):
 
 def bunch_deposits(my_d, g4_dic, seed):
     """The deposits of the bunches of g4_dic in the 24 pads."""
-    steps, energies, _ = cflm_p1.simulate_bunches(g4_dic, seed, my_d)
+    steps, energies, _ = geant4.simulate_bunches(g4_dic, seed, my_d)
     bunches = int(g4_dic["BeamOn"])
     events = []
     for bunch in range(bunches):
@@ -53,7 +53,7 @@ def bunch_deposits(my_d, g4_dic, seed):
                     event.x.append(x)
                     event.y.append(y)
                     event.z.append(z)
-                    event.t.append(0.0)  # the steps of cflm_p1 carry no time
+                    event.t.append(0.0)  # the steps of geant4 carry no time
                     event.e.append(energy)
         if event.e:
             event.pairs, _ = ionized_pairs(event, my_d.material)

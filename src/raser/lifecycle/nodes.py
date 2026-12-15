@@ -30,6 +30,8 @@ from typing import IO
 
 import numpy as np
 
+from raser.supports.paths import refuse_in_templates
+
 DIGITS = 12  # hex digits of the fingerprint that name a node
 STATES = ("running", "done", "ended")
 # The longest name of a point, in bytes. A file system takes 255, and the
@@ -114,7 +116,19 @@ def number_text(value: int | float) -> str:
 
 
 def check_name(name: str) -> str:
-    """`name`, that of a point folder or link; ValueError when it is longer than NAME_BYTES."""
+    """`name`, that of a point folder or link; ValueError when a nonempty name
+    is not a single path component or is longer than NAME_BYTES."""
+    if name and (
+        "/" in name
+        or "\\" in name
+        or "\x00" in name
+        or name in (".", "..")
+        or Path(name).parts != (name,)
+    ):
+        raise ValueError(
+            f"the point name {name!r} is not a single folder name: "
+            "avoid path separators and '.' or '..' in scan names and values"
+        )
     if (size := len(name.encode())) > NAME_BYTES:
         raise ValueError(
             f"the point name {name[:60]}... is {size} bytes long, more than {NAME_BYTES}: "
@@ -145,7 +159,8 @@ def node_of(inputs) -> str:
 def file_digest(path) -> str:
     """The sha256 of a file a component names by its path, such as a mesh, a
     macro or a .cir: its content is an input, its path is not."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def _derive_seed(*parts: int | str) -> int:
@@ -206,9 +221,11 @@ def lock(folder, wait=False) -> IO[str] | None:
     once that process lets it go. A file system that cannot lock gets a
     warning, and the run goes on."""
     folder = Path(folder)
+    refuse_in_templates(folder)
     path = folder.with_name(f".{folder.name}.lock")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(path, "a")
+    resolved = refuse_in_templates(path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(resolved, "a")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

@@ -3,7 +3,7 @@ import json
 import h5py
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.lifecycle.slices import Ended
 from raser.stages.deposit import deposits
 from raser.supports.paths import component_path

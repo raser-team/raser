@@ -8,6 +8,7 @@ from raser.core.digitizer.digital_waveforms import (
     DigitizerFileSettings,
     EventDigitized,
     append_digitized,
+    create_digitized,
     read_digitized,
 )
 from raser.core.digitizer.quantize import quantize, to_volts
@@ -15,7 +16,7 @@ from raser.core.digitizer.sampling import sample
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.job import read_triggered, write_triggered
-from raser.stages.reconstruction import recorded_waveforms
+from raser.core.reconstruction.event_table import recorded_waveforms
 
 
 def settings(response="brickwall"):
@@ -282,7 +283,8 @@ def test_baseline_sparse_digitizer_file_is_read_and_used_downstream(tmp_path):
     triggered = read_triggered(trigger_path)
     assert triggered.event.tolist() == [7]
 
-    waveforms = recorded_waveforms(path, trigger_path)
+    waveforms, reached = recorded_waveforms(path, trigger_path)
+    assert reached
     assert len(waveforms.events) == 1
     assert waveforms.events[0].event == 7
     expected_volts = to_volts(codes, config.bits, config.lsb_V, config.offset_V)
@@ -423,3 +425,104 @@ def test_quantize_clips_extreme_outliers_to_correct_rails_without_overflow():
     assert not caught
     assert codes.tolist() == [[0, 255, 255, 0], [0, 255, 255, 0]]
     assert clipped.tolist() == [2, 3]
+
+
+def test_create_digitized_supports_noise_attributes_over_64_kib_and_keeps_legacy_reads(
+    tmp_path,
+):
+    n_channels = 1282
+    counts = np.array([1524, 1526, 1527, 1528, 1529, 1530, 1532], dtype=np.int64)
+    electrodes = [f"top{i}" for i in range(1, n_channels + 1)]
+    pulse_edge = ["falling"] * n_channels
+    attrs = DigitizerFileSettings(
+        sampling_period=62.5e-12,
+        lsb_V=3.90625e-5,
+        offset_V=-0.01,
+        bits=10,
+        channels=8,
+        pre_window=1.5e-8,
+        device="MXR608A",
+        ideal=False,
+        range_from="config",
+        range_beyond=0,
+    )
+    path = tmp_path / "digitizer.dut.h5"
+    create_digitized(path, electrodes, attrs, pulse_edge)
+    append_digitized(
+        path,
+        electrodes,
+        attrs,
+        EventDigitized(
+            event=1,
+            code=np.zeros((1, 4), dtype=np.int16),
+            clipped=np.zeros(1, dtype=np.int64),
+            t0=np.array([0.0], dtype=np.float64),
+            electrodes=[electrodes[0]],
+            noise_only=np.array([True], dtype=bool),
+        ),
+        pulse_edge,
+    )
+
+    sigma = np.linspace(2.5e-3, 2.7e-3, n_channels, dtype=np.float64)
+    correlation = np.linspace(0.65, 0.70, counts.size * n_channels, dtype=np.float64).reshape(
+        counts.size, n_channels
+    )
+    baseline_rms = np.linspace(2.4e-4, 2.8e-4, counts.size * n_channels, dtype=np.float64).reshape(
+        counts.size, n_channels
+    )
+    assert correlation.nbytes == 71792 > 65536
+    assert baseline_rms.nbytes == 71792 > 65536
+
+    with h5py.File(path, "a") as file:
+        file.attrs["noise_rms_V"] = sigma
+        file.attrs["noise_count"] = counts
+        file.attrs["noise_correlation"] = correlation
+        file.attrs["noise_baseline_rms_V"] = baseline_rms
+
+    reopened = read_digitized(path)
+    assert reopened.electrodes == electrodes
+    assert len(reopened.events) == 1
+    with h5py.File(path, "r") as file:
+        new_gcpl = file["/"].id.get_create_plist()
+        assert (
+            new_gcpl.get_attr_creation_order(),
+            new_gcpl.get_link_creation_order(),
+        ) == (3, 3)
+        np.testing.assert_array_equal(file.attrs["noise_rms_V"][()], sigma)
+        np.testing.assert_array_equal(file.attrs["noise_count"][()], counts)
+        np.testing.assert_array_equal(file.attrs["noise_correlation"][()], correlation)
+        np.testing.assert_array_equal(file.attrs["noise_baseline_rms_V"][()], baseline_rms)
+
+    # Existing files created with track_order=False have root-group flags (0, 0)
+    # and remain readable unchanged.
+    legacy = tmp_path / "legacy-no-track-order.h5"
+    legacy_codes = np.array([[460, 768, 819]], dtype=np.int16)
+    with h5py.File(legacy, "w", track_order=False) as file:
+        file.attrs.create("electrodes", ["a"], dtype=h5py.string_dtype())
+        file.attrs["sampling_period"] = 50e-12
+        file.attrs["lsb_V"] = 1.0 / 1024
+        file.attrs["offset_V"] = 0.0
+        file.attrs["range_from"] = "config"
+        file.attrs["range_beyond"] = 0
+        file.attrs["bits"] = 10
+        file.attrs["channels"] = 2
+        file.attrs.create("pulse_edge", ["rising"], dtype=h5py.string_dtype())
+        file.attrs["device"] = "test"
+        file.attrs["pre_window"] = 100e-12
+        file.attrs["ideal"] = False
+        file.create_dataset("event", data=np.array([1], dtype=np.int64))
+        file.create_dataset("count", data=np.array([3], dtype=np.int64))
+        file.create_dataset("stored", data=np.array([1], dtype=np.int64))
+        file.create_dataset("index", data=np.array([0], dtype=np.int64))
+        file.create_dataset("t0", data=np.array([0.0], dtype=np.float64))
+        file.create_dataset("clipped", data=np.array([0], dtype=np.int64))
+        file.create_dataset("noise_only", data=np.array([False], dtype=bool))
+        file.create_dataset("code", data=legacy_codes.reshape(-1), dtype=np.int16)
+    with h5py.File(legacy, "r") as file:
+        old_gcpl = file["/"].id.get_create_plist()
+        assert (
+            old_gcpl.get_attr_creation_order(),
+            old_gcpl.get_link_creation_order(),
+        ) == (0, 0)
+    legacy_read = read_digitized(legacy)
+    assert legacy_read.events[0].code.tolist() == [[460, 768, 819]]

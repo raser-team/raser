@@ -10,6 +10,7 @@ imports no Geant4.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 
@@ -139,13 +140,14 @@ def slot_hits(
 
     energies is the energy deposited in each slot [MeV], first_times the time
     of its earliest deposit (a slot without a deposit has none). A slot is
-    hit when its energy is above 0 and not below the lower nor above the
+    hit when its energy is finite, above 0 and not below the lower nor above the
     upper bound of its window; a bound that is None is not checked.
     """
     hits = {}
     for slot, (low, high) in windows.items():
         energy = energies.get(slot, 0.0)
-        if energy <= 0:
+        # NaN compares false with every bound: it is no hit
+        if not math.isfinite(energy) or energy <= 0:
             continue
         if low is not None and energy < low:
             continue

@@ -26,8 +26,10 @@ class GeneralSteppingAction(g4b.G4UserSteppingAction):
         volume = point_pre.GetTouchable().GetVolume().GetLogicalVolume()
         self.volume_name = str(volume.GetName())
 
-        # a step belongs to the slot its front point lies in
-        if self.volume_name in self.fEventAction.slots: # important, no if => no signal
+        # a step belongs to the slot its front point lies in; one of exactly
+        # zero energy makes no pairs and is not kept (a NaN still is, and is
+        # refused with its event)
+        if edep != 0 and self.volume_name in self.fEventAction.slots:
             track = step.GetTrack()
             self.fEventAction.RecordDevice(
                 self.volume_name,

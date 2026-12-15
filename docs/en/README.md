@@ -53,7 +53,7 @@ Components are reusable definitions stored under `raser/components/`, organized 
 
 ## Benchmarks (bench)
 
-Official benchmark classes all live in the `raser_bench` package; each benchmark is a Python class inheriting from the `raser` experiment base class, and its output is placed under `work/<device>/<bench>/`:
+Official benchmark classes all live in the `raser_bench` package; each benchmark is a Python class inheriting from the `raser` experiment base class, and its output is placed under `./<device>/<bench>/`:
 
 - [bench/signal.md](bench/signal.md): `raser signal`, single-device full-chain signal benchmark giving charge collection efficiency.
 - [bench/timeres.md](bench/timeres.md): `raser timeres`, Time Resolution benchmark.
@@ -62,7 +62,7 @@ Official benchmark classes all live in the `raser_bench` package; each benchmark
 
 ## Applications (apps)
 
-Official application classes all live in the `raser_app` package; each application is a Python class inheriting from the `raser` experiment base class, and its output is placed under `work/<app>/`:
+Official application classes all live in the `raser_app` package; each application is a Python class inheriting from the `raser` experiment base class, and its output is placed under `./<app>/`:
 
 - [apps/bmos.md](apps/bmos.md): `raser bmos`, Beam Monitor Online System application.
 - [apps/cflm.md](apps/cflm.md): `raser cflm`, CEPC Fast Luminosity Monitor application.

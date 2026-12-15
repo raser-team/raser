@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -17,8 +18,8 @@ from raser.supports.paths import component_path
 DEVICE_LIBRARY = DEFAULT_COMPONENT_ROOT / "device"
 _DOCS = Path(__file__).resolve().parents[3] / "docs"
 COMPONENT_PAGES = (
-    (_DOCS / "cn" / "components" / "device.md", "23 个探测器组件"),
-    (_DOCS / "en" / "components" / "device.md", "23 detector components"),
+    (_DOCS / "cn" / "components" / "device.md", "25 个探测器组件"),
+    (_DOCS / "en" / "components" / "device.md", "25 detector components"),
 )
 
 
@@ -355,30 +356,28 @@ def test_a_missing_file_named_by_the_root_path_is_not_found_not_a_bad_suffix() -
 
 
 def _column_series_in(folder: Path) -> Detector:
-    """3d_column_series.json in `folder`, beside a script of its mesh that
-    leaves a mark when it runs."""
+    """3d_column_series.json in `folder`, beside a script that leaves a mark
+    when it runs."""
     folder.mkdir(parents=True)
     (folder / "3d_column_series.json").write_text((DEVICE_LIBRARY / "3d_column_series.json").read_text())
     (folder / "3d_column_series.py").write_text("open(__file__ + '.ran', 'w').close()\n")
     return Detector(str(folder / "3d_column_series.json"))
 
 
-def test_a_missing_gmsh_mesh_names_the_script_beside_it_quoted_and_does_not_run_it(tmp_path: Path) -> None:
+def test_a_missing_gmsh_mesh_names_the_two_places_it_can_come_from_and_runs_nothing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "project"))
     folder = tmp_path / "a folder"
     detector = _column_series_in(folder)
-    script = (folder / "3d_column_series.py").resolve()
     with pytest.raises(FileNotFoundError) as error:
         detector.file(detector.device_dict["mesh"]["gmsh_mesh"]["file"])
-    assert str(error.value).endswith(f"; it is made by {script}: run `python '{script}'` first")
+    # Nothing more: no command that would run a generator.
+    assert str(error.value) == (
+        f"Cannot find {(folder / '3d_column_series.msh').resolve()}, named by {detector.definition_path}"
+        f"; put 3d_column_series.msh in {(tmp_path / 'project' / 'components' / 'device').resolve()},"
+        " or give its path in mesh.gmsh_mesh.file"
+    )
     assert not (folder / "3d_column_series.py.ran").exists()
     assert not (folder / "3d_column_series.msh").exists()
-
-
-def test_a_missing_library_mesh_without_a_script_keeps_the_plain_message() -> None:
-    pixel = Detector("SCIPP-DJ-LGAD-3x3-pixel")
-    with pytest.raises(FileNotFoundError) as error:
-        pixel.file(pixel.device_dict["mesh"]["gmsh_mesh"]["file"])
-    assert "it is made by" not in str(error.value)
 
 
 def test_the_scipp_pixel_mesh_keys_are_read_from_the_device_file(tmp_path: Path) -> None:
@@ -404,12 +403,11 @@ def test_the_scipp_pixel_mesh_keys_are_read_from_the_device_file(tmp_path: Path)
 
 @pytest.fixture
 def here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A folder to run in, an empty work/, and a project chosen by
-    RASER_PROJECT_PATH whose components hold HPK-Si-PiN at 150 V."""
+    """A folder to run in, and a project chosen by RASER_PROJECT_PATH whose
+    components hold HPK-Si-PiN at 150 V."""
     here = tmp_path / "here"
     here.mkdir()
     monkeypatch.chdir(here)
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
     custom = tmp_path / "custom"
     (custom / "components" / "device").mkdir(parents=True)
@@ -469,9 +467,9 @@ def test_every_library_device_json_passes_unknown_key_validation() -> None:
             {"doping": {"Donors": "0", "Acceptors": "0", "by_region": {"GaN_bufer": {"Donors": "2e15"}}}},
         ),
         (
-            "irradiation",
+            "defect",
             "fluence",
-            {"irradiation": {"irradiation_model": "Schwandt", "irradiation_flux": 1e15, "fluence": 1e15}},
+            {"defect": {"irradiation_model": "Schwandt", "irradiation_flux": 1e15, "fluence": 1e15}},
         ),
         ("field", "solvr", {"field": {"solvr": {}}}),
         ("mesh", "3D_mesh", {"mesh": {"3D_mesh": {}}}),
@@ -776,3 +774,95 @@ def test_strip_layout_keys_preserve_pad_source_and_reject_nested_typos() -> None
         ValueError, match=r"layout\.rows\[0\]\.field_shaping_strips: .*ac_padd"
     ):
         validate_device_keys(data, "ATLAS18LS")
+
+
+CNM_FIXTURE = Path(__file__).resolve().parents[1] / "field" / "cnm_marker_mesh.json"
+
+
+def _load_with(loader: str, path: Path, device: dict) -> None:
+    if loader == "device_json":
+        device_json(path)
+    else:
+        Detector(path, device)
+
+
+@pytest.mark.parametrize("loader", ["device_json", "Detector"])
+@pytest.mark.parametrize(
+    ("name", "section", "key"),
+    [
+        ("HPK-Si-PiN", "doping", "provenance"),
+        ("HPK-Si-PiN", "doping", "profiles_cm3"),
+        ("AlGaN_GaN_HEMT_TRANSPORT_V1", "doping.by_region.GaN_buffer", "provenance"),
+        ("AlGaN_GaN_HEMT_TRANSPORT_V1", "doping.by_region.GaN_buffer", "profiles_cm3"),
+    ],
+)
+def test_outer_edge_doping_keys_fail_outside_outer_edge_devices(
+    tmp_path, loader, name, section, key
+):
+    device = device_json(name)
+    target = device
+    for part in section.split("."):
+        target = target[part]
+    target[key] = {"front": "0"} if key == "profiles_cm3" else "source note"
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps(device))
+
+    with pytest.raises(ValueError) as exc:
+        _load_with(loader, path, device)
+    assert str(exc.value) == f"{path}: {section}: unknown key(s) {key}"
+
+
+def test_an_empty_outer_edge_section_does_not_admit_outer_edge_doping() -> None:
+    device = device_json("HPK-Si-PiN")
+    device["outer_edge_section"] = {"comment": "only a note"}
+    device["doping"]["provenance"] = "source note"
+    with pytest.raises(ValueError, match=r"^HPK: doping: unknown key\(s\) provenance$"):
+        validate_device_keys(device, "HPK")
+
+
+def test_cnm_fixture_loads_with_its_outer_edge_doping(tmp_path) -> None:
+    data = json.loads(CNM_FIXTURE.read_text(encoding="utf-8"))
+    path = tmp_path / "cnm.json"
+    path.write_text(json.dumps(data))
+
+    assert device_json(path)["doping"] == data["doping"]
+    device = Detector(path)
+    assert device.doping["profiles_cm3"] == data["doping"]["profiles_cm3"]
+    assert device.doping["Donors"].count(") + (") == 2
+    assert device.doping["Acceptors"].count(") + (") == 4
+
+
+@pytest.mark.parametrize("loader", ["device_json", "Detector"])
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("outer_edge_section.mesh_lateral_spacing_um", "p_stop_width_um", 50),
+        ("boundary_conditions.ports.bias_ring", "measurement_mode", "cv"),
+        ("boundary_conditions.ports", "pad", {"dc": "ground", "signal": "readout", "provenance": "note"}),
+        ("doping.profiles_cm3", "surface", "0"),
+    ],
+)
+def test_cnm_fixed_sections_reject_extra_keys_at_load(tmp_path, loader, section, key, value):
+    device = json.loads(CNM_FIXTURE.read_text(encoding="utf-8"))
+    target = device
+    for part in section.split("."):
+        target = target[part]
+    target[key] = value
+    path = tmp_path / "cnm.json"
+    path.write_text(json.dumps(device))
+
+    with pytest.raises(ValueError) as exc:
+        _load_with(loader, path, device)
+    assert str(exc.value) == f"{path}: {section}: unknown key(s) {key}"
+
+
+def test_a_file_made_ready_that_changed_since_is_not_handed_out(tmp_path: Path) -> None:
+    mesh = tmp_path / "ready.msh"
+    mesh.write_text("mesh A\n")
+    ready = {"3d_column_series.msh": {"path": str(mesh), "sha256": hashlib.sha256(b"mesh A\n").hexdigest()}}
+    detector = Detector("3d_column_series", files=ready)
+    assert detector.file("3d_column_series.msh") == mesh
+
+    mesh.write_text("mesh B\n")
+    with pytest.raises(RuntimeError, match="is no longer the file it was made ready as"):
+        detector.file("3d_column_series.msh")

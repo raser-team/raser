@@ -13,6 +13,7 @@ from raser.lifecycle import workflow as workflow_module
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.slices import Slice
 from raser.lifecycle.slices import mark
+from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import Workflow
 
 FIELD = Shared(ready=lambda options, files: None, start=lambda kwargs, options, files: None)
@@ -124,6 +125,86 @@ def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_
     assert states["deposit"]["uncertain"] == [2] and (folder / "batch" / "deposit_2.submitted").exists()
 
 
+def test_status_does_not_delete_a_replacement_submission_written_during_scheduler_query(
+    tmp_path: Path, monkeypatch
+) -> None:
+    folder, record = _folder(tmp_path, 1)
+    sub = folder / "batch" / "deposit_0.submitted"
+    sub.write_text(json.dumps({"job": "101"}))
+
+    def alive(job: str) -> bool:
+        if job == "101":
+            sub.write_text(json.dumps({"job": "202"}))
+            return False
+        return job == "202"
+
+    monkeypatch.setattr(status.scheduler, "job_alive", alive)
+
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert states["deposit"]["submitted"] == [0]
+    assert sub.exists() and json.loads(sub.read_text())["job"] == "202"
+
+
+def test_status_leaves_dead_submission_record_when_folder_lock_is_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    folder, record = _folder(tmp_path, 1)
+    sub = folder / "batch" / "deposit_0.submitted"
+    sub.write_text(json.dumps({"job": "101"}))
+    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: False)
+    monkeypatch.setattr(status, "_lock", lambda path, what, wait=False: None)
+
+    states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert states["deposit"]["failed"] == [0]
+    assert sub.exists() and json.loads(sub.read_text())["job"] == "101"
+
+
+def test_status_reports_historical_node_ids_using_recorded_slice_versions() -> None:
+    from dataclasses import replace
+
+    old_chain = replace(
+        CHAIN,
+        slices=tuple(replace(p, version=2) if p.name == "current" else p for p in CHAIN.slices),
+    )
+    new_chain = replace(
+        CHAIN,
+        slices=tuple(replace(p, version=3) if p.name == "current" else p for p in CHAIN.slices),
+    )
+    record = _record(1, "", 1)
+    record["slices"]["current"] = {**record["slices"]["current"], "version": 2}
+
+    old_nodes = workflow_module.job_nodes(old_chain, record, 0)
+    new_nodes = workflow_module.job_nodes(new_chain, record, 0)
+    assert old_nodes["current"][1] != new_nodes["current"][1]
+
+    shown = status._nodes(new_chain, record, ready=None, why=None)
+    assert shown["current"] == [old_nodes["current"][1]]
+    assert shown["deposit"] == [old_nodes["deposit"][1]]
+
+
+def test_status_does_not_count_stale_done_mark_recording_older_node_id(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    chain_v2 = replace(
+        CHAIN,
+        slices=tuple(replace(p, version=2) if p.name == "current" else p for p in CHAIN.slices),
+    )
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    (folder / "batch").mkdir(parents=True)
+    record = _record(1, "", 1)
+    record["slices"]["current"] = {**record["slices"]["current"], "version": 2}
+    (folder / "run.json").write_text(json.dumps(record))
+    mark(folder, 0, "deposit").touch()
+    mark(folder, 0, "field").touch()
+    mark(folder, 0, "current").write_text(json.dumps({"node": "000000000000"}))
+
+    states = status.folder_states(chain_v2, folder, record, ready=lambda piece: True)
+    assert states["deposit"]["done"] == [0]
+    assert states["current"]["done"] == [] and states["current"]["not started"] == [0]
+
+
 def test_a_submitted_record_that_goes_while_status_reads_it_leaves_its_job_in_its_own_state(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -181,7 +262,6 @@ def _experiment(folder: Path, name: str = "toy") -> Path:
 # Deliberate changes: a project folder taken as an experiment itself, only the
 # first experiment of a project listed, the folder inside an experiment listed too.
 def test_a_project_folder_or_a_device_names_every_experiment_of_the_project(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
     monkeypatch.chdir(tmp_path)
     signal = _experiment(tmp_path / "work" / "dev" / "signal")
     laser = _experiment(tmp_path / "work" / "dev" / "tct" / "top", "tct top")
@@ -189,14 +269,16 @@ def test_a_project_folder_or_a_device_names_every_experiment_of_the_project(tmp_
 
     assert status.experiments("work/dev/signal") == [signal]
     assert status.experiments("work/dev") == [signal, laser]
-    assert status.experiments("dev") == [signal, laser]  # a device under the work folder
+    monkeypatch.chdir(tmp_path / "work")
+    assert status.experiments("dev") == [signal, laser]  # ./dev of the folder run in
     monkeypatch.chdir(signal)
     assert status.experiments(".") == [signal]
 
 
 # Deliberate change: the missing config.json opened, a traceback of FileNotFoundError.
 def test_a_path_that_names_no_experiment_is_told_in_one_line(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path / "work")
     (tmp_path / "work" / "empty").mkdir(parents=True)
 
     for target in ("empty", "nowhere", str(tmp_path)):
@@ -348,7 +430,7 @@ def _submitted_once(tmp_path: Path, monkeypatch, workflow: Workflow, config: dic
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     root = tmp_path / workflow.name
     root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": workflow.name, "scan": {}, **config}))
@@ -557,3 +639,236 @@ def test_folder_moved_aside_during_status_reread_does_not_abort(tmp_path: Path, 
     assert seen_reread == 2
     assert aside.is_dir() and not folder.exists()
     assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
+
+
+@pytest.mark.parametrize(
+    ("alive", "expected", "removed"),
+    [(False, "failed", True), (True, "submitted", False), (None, "uncertain", False)],
+)
+def test_shared_submitted_record_reports_all_slices_consistently_in_one_query(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alive: bool | None, expected: str, removed: bool
+) -> None:
+    """When one .submitted record covers multiple slices (first, second) and the
+    job has left the cluster without a log, removing the dead record while checking
+    `first` must not make `second` fall back to `waiting` in the same query."""
+    two = Workflow(name="toy", slices=(Slice("first", print), Slice("second", print)), device=False)
+    root, _again, queued, queried = _submitted_once(tmp_path, monkeypatch, two, {"set": {}})
+    folder = root / "runs" / "default" / "seed_1"
+    record = json.loads((folder / "run.json").read_text())
+    submitted_files = list((folder / "batch").glob("*.submitted"))
+    assert len(submitted_files) == 1
+    assert not (folder / "batch" / "job_0.log").exists()
+
+    asked: list[str] = []
+
+    def fake_alive(job: str) -> bool | None:
+        asked.append(job)
+        return alive
+
+    monkeypatch.setattr(status.scheduler, "job_alive", fake_alive)
+    states = status.folder_states(two, folder, record, ready=lambda piece: True)
+
+    assert states["first"][expected] == [0]
+    assert states["second"][expected] == [0]
+    assert states["second"]["waiting"] == []
+    assert asked == [queued[0]]
+    assert submitted_files[0].exists() is (not removed)
+
+
+def test_submitted_scan_is_linear_in_batch_directory_for_status_and_resubmit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both status.folder_states and workflow._not_submitted must scan batch/
+    at most once (O(N) entries) instead of re-globbing per job or per slice."""
+    import os
+
+    two = Workflow(name="toy", slices=(Slice("first", print), Slice("second", print)), device=False)
+    n_jobs = 40
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    batch = folder / "batch"
+    batch.mkdir(parents=True)
+    generation = ".seed_1.gen0"
+    record = {
+        "point": "default",
+        "seed": 1,
+        "jobs": n_jobs,
+        "generation": generation,
+        "held_in": {"first": "default", "second": "default"},
+        "slices": {"first": {}, "second": {}},
+        "options": {},
+    }
+    (folder / "run.json").write_text(json.dumps(record))
+    for i in range(n_jobs):
+        workflow_module._note_submitted(folder, i, ["first", "second"], str(1000 + i), generation)
+
+    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(workflow_module.scheduler, "job_alive", lambda job: True)
+
+    real_scandir = os.scandir
+    scans: list[int] = []
+
+    class _CountingScandir:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> Any:
+            entries = list(self._inner.__enter__())
+            scans.append(len(entries))
+            return iter(entries)
+
+        def __exit__(self, *exc: Any) -> Any:
+            return self._inner.__exit__(*exc)
+
+    def counting_scandir(path: Any = ".") -> Any:
+        inner = real_scandir(path)
+        if Path(path) == batch:
+            return _CountingScandir(inner)
+        return inner
+
+    monkeypatch.setattr(os, "scandir", counting_scandir)
+
+    states = status.folder_states(two, folder, record, ready=lambda piece: True)
+    assert len(states["first"]["submitted"]) == n_jobs
+    assert len(states["second"]["submitted"]) == n_jobs
+    assert scans == [n_jobs]
+
+    scans.clear()
+    left = workflow_module._not_submitted(folder, list(range(n_jobs)), ["first", "second"], generation)
+    assert left == []
+    assert scans == [n_jobs]
+
+    # When every slice is already done, folder_states does not scan batch/ at all.
+    scans.clear()
+    for i in range(n_jobs):
+        mark(folder, i, "first").touch()
+        mark(folder, i, "second").touch()
+    done_states = status.folder_states(two, folder, record, ready=lambda piece: True)
+    assert len(done_states["first"]["done"]) == n_jobs
+    assert len(done_states["second"]["done"]) == n_jobs
+    assert scans == []
+
+
+# Deliberate change: a run that config.json no longer asks for, or a field it
+# finished reading, looked up with the device config.json names now, which
+# may be another device that has not the files the old one named.
+def test_runs_of_another_device_are_listed_with_the_field_they_recorded_and_no_field_is_looked_up(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    looked: list[dict] = []
+
+    def ready(options, files):
+        looked.append(options)
+        raise FileNotFoundError(
+            "Cannot find other/grids/3d_column_series.msh, named by other/device.json"
+        )
+
+    chain = Workflow(
+        name="toy",
+        keys=("x",),
+        slices=(
+            Slice("deposit", print),
+            Slice("field", print, shared=Shared(ready=ready, start=lambda *a: None)),
+            Slice("current", print),
+        ),
+        device=False,
+    )
+    monkeypatch.setitem(WORKFLOWS, "toy", chain)
+    monkeypatch.chdir(tmp_path)
+    experiments = []
+    for name in ("a", "b"):
+        root = _experiment(tmp_path / "dev" / name)
+        (root / "config.json").write_text(
+            json.dumps({"workflow": "toy", "scan": {"x": [2]}})
+        )
+        record = _record(74, "", 1)
+        record["slices"]["field"] = record["slices"]["current"] = {
+            **record["slices"]["deposit"],
+            "shared": {"field": "A"},
+        }
+        old = _run(root / "runs" / "default" / "seed_74", record)
+        for piece in ("deposit", "field", "current"):
+            mark(old, 0, piece).touch()
+        done = _record(22, "x_2", 1, x=2)
+        done["slices"]["field"] = done["slices"]["current"] = {
+            **done["slices"]["deposit"],
+            "shared": {"field": "B"},
+        }
+        now = _run(root / "runs" / "x_2" / "seed_22", done)
+        for piece in ("deposit", "field", "current"):
+            mark(now, 0, piece).touch()
+        experiments.append((old, now))
+
+    for target in (tmp_path / "dev" / "a", tmp_path / "dev"):
+        capsys.readouterr()
+        assert status.run({"experiment": str(target), "_components_of": {}}) == 0
+        lines = capsys.readouterr().out.splitlines()
+        for old, now in experiments[: 1 if target.name == "a" else 2]:
+            assert f"{old}: not in this config" in lines
+            assert _nodes_in(lines, old)["field"] == "A"
+            assert _nodes_in(lines, now)["field"] == "B"
+            assert lines[lines.index(f"{old}: not in this config") + 2].split()[:2] == [
+                "field",
+                "1/1",
+            ]
+    assert looked == []
+
+
+# Deliberate change: a run that read its field to the end without recording
+# the node of it, as one of an older raser, looked the field up with the
+# device config.json names now, which may be another json of the same
+# content beside another mesh or beside none.
+@pytest.mark.parametrize("legacy", ["no shared", "no axes and no shared"])
+@pytest.mark.parametrize("now", ["another mesh", "no mesh"])
+def test_a_finished_field_a_run_did_not_record_is_not_looked_up_with_the_device_of_now(
+    tmp_path: Path, monkeypatch, capsys, legacy: str, now: str
+) -> None:
+    looked: list[dict] = []
+
+    def ready(options, files):
+        looked.append(options)
+        if options["x"] == 3:
+            return tmp_path / "nodes" / "C3"  # the field of the point not run to the end
+        if now == "no mesh":
+            raise FileNotFoundError("Cannot find other/grids/3d_column_series.msh, named by other/copy.json")
+        return tmp_path / "nodes" / "N2"  # the field of the other mesh
+
+    chain = Workflow(
+        name="toy",
+        keys=("x",),
+        slices=(
+            Slice("deposit", print),
+            Slice("field", print, shared=Shared(ready=ready, start=lambda *a: None)),
+            Slice("current", print),
+        ),
+        device=False,
+    )
+    monkeypatch.setitem(WORKFLOWS, "toy", chain)
+    monkeypatch.chdir(tmp_path)
+    experiments = []
+    for name in ("a", "b"):
+        root = _experiment(tmp_path / "dev" / name)
+        (root / "config.json").write_text(json.dumps({"workflow": "toy", "scan": {"x": [2, 3]}}))
+        record = _record(22, "x_2", 1, x=2)
+        if legacy != "no shared":
+            record["slices"] = dict.fromkeys(record["slices"], {"options": {"x": 2}, "files": {}})
+        done = _run(root / "runs" / "x_2" / "seed_22", record)
+        for piece in ("deposit", "field", "current"):
+            mark(done, 0, piece).touch()
+        going = _run(root / "runs" / "x_3" / "seed_33", _record(33, "x_3", 1, x=3))
+        mark(going, 0, "deposit").touch()
+        experiments.append((done, going))
+
+    for target in (tmp_path / "dev" / "a", tmp_path / "dev"):
+        looked.clear()
+        capsys.readouterr()
+        assert status.run({"experiment": str(target), "_components_of": {}}) == 0
+        lines = capsys.readouterr().out.splitlines()
+        shown = experiments[: 1 if target.name == "a" else 2]
+        assert [line for line in lines if not line.startswith("  ")] == [
+            f"{folder}:" for pair in shown for folder in pair
+        ]
+        for done, going in shown:
+            assert "field" not in _nodes_in(lines, done)
+            assert _nodes_in(lines, going)["field"] == "C3"
+            assert lines[lines.index(f"{done}:") + 2].split()[:2] == ["field", "1/1"]
+        assert looked and all(options["x"] == 3 for options in looked)

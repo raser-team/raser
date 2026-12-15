@@ -540,10 +540,10 @@ def _npn(axis, base, collector, emitter):
     )
 
 
-def draw(path, figure_path):
+def draw(path, figure_path, stage=None):
     """Draw the schematic of the stage in the SPICE file path into figure_path."""
     path = Path(path)
-    stage = read_subcircuit(path)
+    stage = read_subcircuit(path) if stage is None else stage
     nodes, placed = layout(stage, arrange(stage, read_hints(path)))
     figure, axis = plt.subplots()
     segments = []

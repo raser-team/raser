@@ -2,17 +2,15 @@
 
 import json
 import os
-import re
-import stat
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import devsim
 import numpy as np
 
-from raser.supports.process import LOCAL_WORKERS_ENV, positive_env_int
+from raser.supports.process import LOCAL_WORKERS_ENV, available_cpus, positive_env_int
 
-from . import small_signal
+from . import small_signal, terminals
+from .assets import bias_file_name
 from .loop_section import check_balance
 from .physics_drift_diffusion import GetContactBiasName
 from .physics_irradiation import HURKX_FIELD_SQUARED, register_hurkx_assembly
@@ -42,95 +40,11 @@ THREAD_PARAMETERS = ("threads_available", "threads_task_size")
 SKIPPED_GLOBALS = (GLOBAL_PERMITTIVITY, *THREAD_PARAMETERS)
 
 
-_BATCH_CPU_ENV_VARS = (
-    "PYTHON_CPU_COUNT",
-    "SLURM_CPUS_PER_TASK",
-    "PBS_NP",
-    "NSLOTS",
-)
-_CONDOR_CPU_RE = re.compile(
-    r"^\s*(?:CpusProvisioned|RequestCpus)\s*=\s*"
-    r"([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$",
-    re.IGNORECASE,
-)
-_MAX_JOB_AD_BYTES = 64 * 1024
-
-
-def _condor_cpu_cap(text: str, cap: int) -> int | None:
-    try:
-        value = Decimal(text)
-    except InvalidOperation:
-        return None
-    if not value.is_finite() or value <= 0:
-        return None
-    if value >= cap:
-        return cap
-    # A fractional positive CPU share still needs at least one thread; whole
-    # allocations below the cap truncate downward.
-    return max(1, int(value))
-
-
-def _read_regular_file_bounded(path: str, max_bytes: int) -> str | None:
-    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
-            return None
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, max_bytes - total + 1)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-            chunks.append(chunk)
-        return b"".join(chunks).decode("utf-8", errors="ignore")
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-
-
-def _batch_cpu_limit(current_cap: int) -> int:
-    """Limit the available CPU count by any batch environment or HTCondor hint."""
-    caps = [current_cap]
-    for var in _BATCH_CPU_ENV_VARS:
-        cap = positive_env_int(os.environ.get(var), cap=current_cap)
-        if cap is not None:
-            caps.append(cap)
-    known_min = min(caps)
-    job_ad = os.environ.get("_CONDOR_JOB_AD")
-    if job_ad and known_min > 1:
-        content = _read_regular_file_bounded(job_ad, _MAX_JOB_AD_BYTES)
-        if content is not None:
-            for line in content.splitlines():
-                match = _CONDOR_CPU_RE.match(line)
-                if match:
-                    cap = _condor_cpu_cap(match.group(1), known_min)
-                    if cap is not None:
-                        caps.append(cap)
-    return min(caps)
-
-
 def assembly_threads(threads: int | None = None) -> int:
     """Use the explicit count or cap each worker at its share of available CPUs."""
     if threads is not None:
         return threads
-    cpus = 0
-    if hasattr(os, "sched_getaffinity"):
-        try:
-            cpus = len(os.sched_getaffinity(0))
-        except OSError:
-            cpus = 0
-    if cpus < 1:
-        cpus = os.cpu_count() or 1
-    cpus = _batch_cpu_limit(cpus)
+    cpus = available_cpus(fallback=1)
     workers = positive_env_int(os.environ.get(LOCAL_WORKERS_ENV), cap=cpus) or 1
     return max(1, min(ASSEMBLY_THREADS, cpus // workers))
 
@@ -220,7 +134,7 @@ def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
     pF/cm^2 of a one-dimensional mesh, pF/cm of a two-dimensional one, pF of
     a three-dimensional one. The saved state is read back, settled at its
     bias, and given one small-signal solve."""
-    saved = Path(folder) / f"{float(voltage)}V.devsim"
+    saved = Path(folder) / bias_file_name(voltage, ".devsim")
     if not saved.exists():
         have = sorted(point.name for point in Path(folder).glob("*V.devsim"))
         raise FileNotFoundError(f"no field saved at {voltage} V in {folder}: {have}")
@@ -240,6 +154,8 @@ def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
         acreal=excitation.real,
         acimag=excitation.imag,
     )
+    floating = terminals.outer_floating(my_d.device_dict)
+    terminals.add_floating_nodes(floating)
     load_point(my_d.device, saved, threads=threads)
     for contact in devsim.get_contact_list(device=my_d.device):
         devsim.set_parameter(
@@ -253,7 +169,7 @@ def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
         relative_error=float(step["relative_error"]),
         maximum_iterations=int(step["maximum_iterations"]),
     )
-    check_balance(my_d.device, float(voltage))
+    check_balance(my_d.device, float(voltage), floating)
     devsim.circuit_alter(name="V1", value=float(voltage))
     devsim.solve(type="ac", frequency=frequency)
     current = complex(

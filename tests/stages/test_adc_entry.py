@@ -7,6 +7,11 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.core.analysis.pairs import (
+    code_level,
+    crossing_probability,
+    false_hit_probability,
+)
 from raser.core.digitizer.digital_waveforms import (
     DigitizerFileSettings, EventDigitized, append_digitized, create_digitized,
     read_digitized)
@@ -14,7 +19,7 @@ from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.job import read_triggered, write_triggered
-from raser.stages.reconstruction import reconstruct
+from raser.core.reconstruction.event_table import reconstruct
 
 SETTINGS = DigitizerSettings.from_component(
     "test", {"channels": 1, "bits": 12, "max_sampling_rate_GSps": 20,
@@ -136,3 +141,21 @@ def test_a_reconstruction_threshold_that_is_not_finite_is_refused(
     _trigger(path, mode="all", source=None, slope=None)
     with pytest.raises(ValueError, match="must be finite"):
         _reconstruct(path, 10.0, value)
+
+
+# Deliberate change: false_hit_probability or crossing_probability returning 0
+# for an unclipped level beyond the rails, or code_level allowing a real ADC
+# trigger level outside +-0.02 V.
+def test_the_expected_false_hits_of_a_level_beyond_the_rails_stays_nonzero():
+    sigma, rho, level = 0.010, 0.5, 0.050  # rails +-0.02 V
+    count, baseline = 160, 20
+    crossed = float(crossing_probability(level, sigma, rho))
+    assert crossed > 0
+    untriggered = false_hit_probability(([sigma], [rho], [0.0]), count, baseline, level, trigger=None)
+    assert untriggered > 0
+    ideal_u = code_level(level, "rising", 0, None, None)
+    assert ideal_u == pytest.approx(level)
+    assert false_hit_probability(([sigma], [rho], [0.0]), count, baseline, level, ("edge", 0, ideal_u)) > 0
+    real_u = code_level(level, "rising", 12, 0.04 / 4096, 0.0)
+    assert real_u is None
+    assert false_hit_probability(([sigma], [rho], [0.0]), count, baseline, level, ("edge", 0, real_u)) == 0.0

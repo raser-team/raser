@@ -18,7 +18,7 @@ import math
 import numpy as np
 
 from raser.core.model.constants import BOLTZMANN_EV_PER_K, ELEMENTARY_CHARGE_C
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     generator_for_seed,

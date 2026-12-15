@@ -11,7 +11,7 @@ from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from raser.core.model.material import Material
 from raser.core.model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.core.model.material import RELATIVE_PERMITTIVITY
-from raser.core.model.recombination import SRH_LIFETIME, TAT_SATURATION_FIELD
+from raser.core.model.recombination import SIC_SRH_LIFETIME, SRH_LIFETIME
 
 from . import model_create
 from .physics_drift_diffusion import RASER_MATERIAL
@@ -66,8 +66,11 @@ def CreateSiliconCarbideConstant(T, device, region):
 
     devsim.set_parameter(device=device, region=region, name="n1", value=N_i)
     devsim.set_parameter(device=device, region=region, name="p1", value=N_i)
-    devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["SiC"]["tau_n"])
-    devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["SiC"]["tau_p"])
+    for name, carrier in (("taun", "tau_n"), ("taup", "tau_p")):
+        lifetime = SIC_SRH_LIFETIME.devsim(
+            tau0=SRH_LIFETIME["SiC"][carrier], T="T", N_dop="Donors+Acceptors"
+        )
+        model_create.CreateNodeModel(device, region, name, lifetime)
 
 def CreateDiamondConstant(T, device, region):
     # define Diamond parameters
@@ -128,10 +131,6 @@ def CreateSiliconConstant(T, device, region, bandgap_narrowing=None):
     model_create.CreateNodeModel(device, region, "p1", "n_i")
     devsim.edge_from_node_model(device=device, region=region, node_model="BandgapNarrowing")
 
-def CreateTAT(T, device, region):
-    '''saturation field of the trap assisted tunneling in SiC; a device file may set another'''
-    devsim.set_parameter(device=device, region=region, name="F_sat", value=TAT_SATURATION_FIELD)
-
 def delete_init(device, region):
     devsim.delete_node_model(device=device, region=region, name="IntrinsicElectrons")
     devsim.delete_node_model(device=device, region=region, name="IntrinsicHoles")
@@ -187,7 +186,6 @@ def create_parameter(MyDetector, device, region):
     CreateGlobalConstant(T, device, region)
     if material == "SiliconCarbide":
         CreateSiliconCarbideConstant(T, device, region)
-        CreateTAT(T, device, region)
     elif material == "Silicon":
         CreateSiliconConstant(T, device, region, bandgap_narrowing=getattr(MyDetector, "bandgap_narrowing", None))
     elif material == "Diamond":
@@ -204,7 +202,12 @@ def create_parameter(MyDetector, device, region):
 
     if "parameter" in MyDetector.device_dict:
         name = MyDetector.device_dict['parameter']['name']
-        if name not in devsim.get_parameter_list(device=device, region=region):
+        if material == "SiliconCarbide" and name in ("taun", "taup"):
+            # An explicit lifetime in seconds replaces the local doping law.
+            devsim.delete_node_model(device=device, region=region, name=name)
+        elif name == "F_sat":
+            raise ValueError("the device file sets parameter F_sat, the saturation field of the trap-assisted tunneling term, which was removed with that term")
+        elif name not in devsim.get_parameter_list(device=device, region=region):
             raise ValueError(f"the device file sets parameter {name}, which region {region} does not have")
         devsim.set_parameter(device=device, region=region,
                              name=name,

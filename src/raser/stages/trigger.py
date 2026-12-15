@@ -3,8 +3,10 @@ trigger device of its own over several positions."""
 
 import math
 import os
+from typing import Any
 
 from raser.core.trigger.coincidence import CoincidenceSettings
+from raser.core.trigger.conditions import TriggerCondition
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.job import edge_from_digitized_files
 from raser.core.trigger.job import read_triggered
@@ -12,6 +14,7 @@ from raser.core.trigger.job import write_coincidence
 from raser.core.trigger.job import write_triggered
 from raser.stages.files import output
 from raser.stages.files import plots
+from raser.stages.files import trigger_output
 
 
 def _component(kwargs, kind, address):
@@ -23,6 +26,26 @@ def _component(kwargs, kind, address):
 
 
 SETTINGS = ("mode", "source", "slope", "level_V", "channels")  # the keys of the trigger section the oscilloscope reads
+
+
+def _edge_together(
+    kwargs: dict[str, Any], positions, condition: TriggerCondition
+) -> tuple[TriggerCondition, dict[str, Any]]:
+    paths = [
+        output(kwargs, f"digitizer.{other}")
+        for other in positions
+        if os.path.exists(output(kwargs, f"digitizer.{other}"))
+    ]
+    job_cache = kwargs.get("_job_cache")
+    if not isinstance(job_cache, dict):
+        return edge_from_digitized_files(paths, condition)
+    key = ("trigger.edge", tuple(paths), condition)
+    cached = job_cache.get(key)
+    if cached is None:
+        resolved = edge_from_digitized_files(paths, condition)
+        job_cache[key] = (resolved[0], dict(resolved[1]))
+        return resolved[0], dict(resolved[1])
+    return cached[0], dict(cached[1])
 
 
 def _described(conditions, used=None):
@@ -43,7 +66,7 @@ def _described(conditions, used=None):
     )
 
 
-def triggered(kwargs, position=None):
+def triggered(kwargs, position=None, *, together=None):
     """The events the oscilloscope's own trigger records, as the settings
     trigger.mode, .source, .slope, .level_V and .channels (kwargs under
     their bare names) set it: trigger.h5 (event numbers and trigger times
@@ -59,6 +82,10 @@ def triggered(kwargs, position=None):
     digitizer.<position>; a position that left no digitized waveforms leaves
     no file and {"events": 0}.
 
+    `together` are the positions of this job read as one chain, this one
+    among them: an edge whose slope or level_V is null has it set once from
+    the digitized waveforms of all of them.
+
     A trigger that records none of the events says so, with its condition,
     after the path of the digitized waveforms it read."""
     upstream = "digitizer" if position is None else f"digitizer.{position}"
@@ -66,6 +93,17 @@ def triggered(kwargs, position=None):
     conditions = TriggerConditions.from_settings({key: kwargs[key] for key in SETTINGS})
     if position is not None and not os.path.exists(output(kwargs, upstream)):
         return {"events": 0}
+    if (
+        together
+        and kwargs.get("_resolved_edge") is None
+        and conditions.mode == "edge"
+    ):
+        condition = conditions.conditions[0]
+        if condition.slope is None or condition.level_V is None:
+            kwargs = {
+                **kwargs,
+                "_resolved_edge": _edge_together(kwargs, together, condition),
+            }
     used = write_triggered(
         output(kwargs, upstream),
         output(kwargs, name),
@@ -169,7 +207,9 @@ def coincident(kwargs, positions):
     node "trigger". Returns {"events": the number of events recorded}.
 
     A position that left no digitized waveforms has no file to read: its slot
-    is hit in no event. A coincidence that records none of the events says so,
+    is hit in no event. A slot whose slope or level is null in the component
+    has it set from its own waveforms, and one line printed per slot says
+    what it is. A coincidence that records none of the events says so,
     after the path of the digitized waveforms of the first position that left
     them."""
     positions = list(positions)
@@ -180,9 +220,12 @@ def coincident(kwargs, positions):
         path = output(kwargs, f"digitizer.{position}")
         inputs[position] = path if os.path.exists(path) else None
     outputs = {
-        position: output(kwargs, f"trigger.{position}") for position in positions
+        position: trigger_output(kwargs, position) for position in positions
     }
-    write_coincidence(inputs, outputs, settings, plots(kwargs, "trigger"))
+    edges = write_coincidence(inputs, outputs, settings, plots(kwargs, "trigger"))
+    for position, used in edges.items():
+        if used["slope_from"] != "config" or used["level_from"] != "config":
+            print(f"{inputs[position]}: {_said(position, used)}")
     record = read_triggered(outputs[positions[0]])
     if record.event.size == 0:
         sources = [path for path in inputs.values() if path is not None]

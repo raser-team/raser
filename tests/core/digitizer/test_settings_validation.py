@@ -7,6 +7,8 @@ import pytest
 
 from raser.core.digitizer.settings import DigitizerSettings
 
+SOURCE = Path(__file__).resolve().parents[3] / "src" / "raser"
+
 VALUES = {
     "channels": 4,
     "bits": 12,
@@ -141,6 +143,6 @@ def test_a_real_component_may_write_ideal_false():
 
 def test_the_shipped_ideal_component_is_the_ideal_one():
     values = json.loads(
-        Path("src/raser/components/digitizer/ideal.json").read_text(encoding="utf-8")
+        (SOURCE / "components/digitizer/ideal.json").read_text(encoding="utf-8")
     )
     assert _ideal(values).ideal is True

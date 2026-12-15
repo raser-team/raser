@@ -48,9 +48,13 @@ class Experiment:
     devices: Mapping = {ONE: Slot()}
     components: tuple = ()  # the roots of the components of its own
     _workflow: ClassVar[Workflow]
-    # A test writes into the project of its device, work/<device>/<name>/;
-    # an application into work/<name>/.
+    # A test writes into the project of its device, ./<device>/<name>/ of the
+    # current folder; an application into ./<name>/.
     application: bool = False
+    # command word -> module: a command of the experiment outside its
+    # workflow, `raser <name> <word> ...`, parsed by the parser() of the
+    # module and run by its main(kwargs).
+    tools: Mapping[str, str] = {}
 
     @classmethod
     def check(cls) -> None:

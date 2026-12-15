@@ -24,7 +24,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 - $t_k$：该事例在 `deposit` 节点的 `deposit.h5` 中第 $k$ 个能量沉积步的全局时刻，$\text{s}$，$t_{\text{truth}}$ 为该事例最早沉积步的时刻 `truth`，$\text{s}$；
 - $\Delta t$：重建时刻相对真实最早沉积时刻的时间差，$\text{s}$。
 
-式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里有对进入漂移（`sensitive_pairs > 0`）的事例计算，并由 [`stages/analysis/collection.py`](../stages/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`stages/analysis/timing.py`](../stages/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
+式 (1) 由 [`core/analysis/collection.py`](../core/analysis.md) 的 `collection_efficiency(charge, pairs)` 对 `current` 节点里有对进入漂移（`sensitive_pairs > 0`）的事例计算，并由 [`core/analysis/collection.py`](../core/analysis.md) 的 `efficiency_spread` 汇总样本均值 `mean`、均值标准误 `mean_error` 与样本标准差 `spread`（自由度修正 `ddof=1`）。式 (2) 由 [`core/analysis/timing.py`](../core/analysis.md) 的 `event_times` 与 `time_widths` 计算，对 `trigger` 记录下来且在 `reconstruction` 中找到团簇种子的 `selected` 事例调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 做截断高斯最大似然迭代拟合，给出核心宽度 `sigma` 与 `sigma68`（单位 $\text{s}$）。半导体探测器信号形成与电荷收集测量原理见文献 [1]（G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2）。
 
 局限：式 (2) 直接以仿真记录的真实最早沉积时刻 $t_{\text{truth}}$ 为参考，不含参考探测器时间抖动与符合触发，在真实实验中不可直接观测。
 
@@ -82,7 +82,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 | `MILLIVOLT` | `1.0e-3` | $\text{V/mV}$ | `src/raser/stages/reconstruction.py`，将 `threshold` 与 `amplitude_threshold` 从 $\text{mV}$ 换算为 $\text{V}$ 的系数 |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | `src/raser/core/analysis/collection.py`，式 (1) 计算电荷收集效率使用的元电荷 |
 | `MINIMUM_EVENTS`, `ROUNDS` | `20`, `6` | 事例, 轮 | `src/raser/core/analysis/resolution.py`，截断高斯时间分辨拟合所需最少样本数与最大窗口收缩迭代轮数 |
-| `PICOSECOND` | `1.0e-12` | $\text{s/ps}$ | `src/raser/stages/analysis/plots.py`，时间差与时间分辨作图的秒到皮秒换算系数 |
+| `PICOSECOND` | `1.0e-12` | $\text{s/ps}$ | `src/raser/core/analysis/plots.py`，时间差与时间分辨作图的秒到皮秒换算系数 |
 
 ## 用到的环节和组件
 
@@ -107,7 +107,7 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ## 跑法与配置
 
-直接对被测器件运行 `signal`（快速入门示例，链上每一步的结果和图见[快速入门第 4 节](../getting-started.md#4-链上每一步的结果)）；`work/` 下没有 `HPK-Si-PiN` 时就地运行 `examples/HPK-Si-PiN/`，结果存在 `examples/HPK-Si-PiN/` 下：
+直接对被测器件运行 `signal`（快速入门示例，链上每一步的结果和图见[快速入门第 4 节](../getting-started.md#4-链上每一步的结果)）；当前文件夹下没有 `HPK-Si-PiN` 时先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，结果存在 `./HPK-Si-PiN/` 下：
 
 ```bash
 raser signal HPK-Si-PiN
@@ -125,7 +125,7 @@ raser signal HPK-Si-PiN
 raser signal HPK-Si-PiN
 ```
 
-按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `examples/HPK-Si-PiN/signal/config.json` 按环节分段记录配置。下面只摘和本页有关的段；`examples/HPK-Si-PiN/signal/config.json` 里八段都写全。
+按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 按环节分段记录配置。下面只摘和本页有关的段；内置模板 `HPK-Si-PiN` 的 `signal/config.json` 里八段都写全。
 
 ```json
 {
@@ -157,12 +157,12 @@ raser signal HPK-Si-PiN
 }
 ```
 
-使用者在 `signal` 中能设的配置键如下表（`digitizer`、`trigger` 等各段其余设置见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
+使用者在 `signal` 中能设的配置键如下表（`digitizer`、`trigger` 等各段其余设置见 [仿真链与环节入口（`stages`）](../stages/README.md)）。“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
 | `deposit.g4setup.source` | 不写（取 `device_alone` 的 `"decay/Sr90"`） | 无 | 整套换源：放射源或束流组件名称或路径；装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `1`（做统计分析时按 [stages/analysis.md](../stages/analysis.md#运行) 调大，如 `50`） | 事例 | 每作业需记录的有效沉积事例数（与 `deposit.generated_per_job` 互斥） |
@@ -184,7 +184,7 @@ raser signal HPK-Si-PiN
 
 ## 输出
 
-结果存放在被测器件 project 下的 `<project>/signal/`（上例就地运行在 `examples/HPK-Si-PiN/signal/`，自建 project 在 `work/<器件>/signal/`），存放结构见 [架构总纲](../architecture.md#结果)：底层按各环节输入指纹存入 `<project>/signal/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层在 `<project>/signal/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）并在 `<project>/signal/points.json` 记录参数表，跨点统计与趋势图存放在 `<project>/signal/analysis/` 下，器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
+结果存放在被测器件 project 下的 `<project>/signal/`（上例在 `./HPK-Si-PiN/signal/`，一般在 `./<器件>/signal/`），存放结构见 [架构总纲](../architecture.md#结果)：底层按各环节输入指纹存入 `<project>/signal/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层在 `<project>/signal/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）并在 `<project>/signal/points.json` 记录参数表，跨点统计与趋势图存放在 `<project>/signal/analysis/` 下，器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
 
 ### 数据文件
 
@@ -205,9 +205,9 @@ raser signal HPK-Si-PiN
 | 路径 | 写出环节 | 内容 | 坐标与物理量单位 |
 | --- | --- | --- | --- |
 | `nodes/deposit/<节点号>/plots/g4_geometry.png` | [`deposit`](../stages/deposit.md) | `deposit.plots > 0` 且使用 Geant4 源时离屏绘出的装置几何与前 `deposit.plots` 个记录事例径迹图 | 空间尺寸 $\mu\text{m}$ |
-| `nodes/current/<节点号>/plots/drift_path_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例的三维器件边界与载流子漂移轨迹图（上）及 $x$-$z$ 平面投影图（下） | 空间轴 $\mu\text{m}$ |
-| `nodes/current/<节点号>/plots/current_<event>.png`, `.pdf`, `.root`（多个读出电极时为 `current_<event>_electrode_<k>`） | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例中非零电流电极 $k$ 的 `electrons`、`holes`、`total`（及雪崩增益）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
-| `nodes/current/<节点号>/plots/charge_per_electrode_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 条形（`strip`）或像素（`pixel`）器件在前 `current.plots` 个记录事例中各电极收集到的电荷分布 | 电极编号（无量纲），电荷 `Charge [fC]` |
+| `nodes/current/<节点号>/plots/drift_path_<event>.png`, `.pdf` | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例的三维器件边界与载流子漂移轨迹图（上）及 $x$-$z$ 平面投影图（下） | 空间轴 $\mu\text{m}$ |
+| `nodes/current/<节点号>/plots/current_<event>.png`, `.pdf`（多个读出电极时为 `current_<event>_electrode_<k>`） | [`current`](../stages/current.md) | 前 `current.plots` 个记录事例中非零电流电极 $k$ 的 `electrons`、`holes`、`total`（及雪崩增益）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
+| `nodes/current/<节点号>/plots/charge_per_electrode_<event>.png`, `.pdf` | [`current`](../stages/current.md) | 条形（`strip`）或像素（`pixel`）器件在前 `current.plots` 个记录事例中各电极收集到的电荷分布 | 电极编号（无量纲），电荷 `Charge [fC]` |
 | `nodes/analysis/<节点号>/plots/efficiency.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/efficiency.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 扫描点 `current` 节点里有对进入漂移的全部事例（收集效率样本事例数 $\ge 2$）的电荷收集效率 `60` 箱直方图，黑色虚线标出均值；没有对进入漂移、记在 `left_out` 的事例不在图中；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（无量纲），纵轴 `Events` |
 | `nodes/analysis/<节点号>/plots/amplitude.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/amplitude.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | 扫描点全部 `selected` 事例基线以上脉冲幅度的 `60` 箱直方图，黑色虚线标出 `amplitude_threshold`；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `nodes/analysis/<节点号>/plots/time_difference.png`、`.pdf`（视图 `points/latest/<点名>/analysis/plots/time_difference.png`、`.pdf`） | [`analysis`](../stages/analysis.md) | `3 × 4` 子图展示 `ToA`、`CoG` 与各 `CFD*` 通道的 `time - truth` 分布（`mean ± 8 * sigma` 内 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<通道> - truth [ps]`，纵轴 `Events` |

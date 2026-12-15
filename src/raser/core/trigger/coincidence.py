@@ -166,8 +166,8 @@ def parse_require(text, slots):
     """Parse the logic expression ``text`` over the slot names ``slots``.
 
     ``"all"`` joins all slots with AND, ``"any"`` joins them with OR. ``AND``
-    binds tighter than ``OR``. Every slot must occur in the expression and
-    every name in the expression must be a slot.
+    binds tighter than ``OR``. Every name in the expression must be a slot;
+    slots absent from the expression do not take part in the trigger decision.
     """
     slots = list(slots)
     if not slots:
@@ -195,9 +195,6 @@ def parse_require(text, slots):
         raise ValueError(
             f"require {text!r} uses {unknown[0]!r}, which is not one of the slots {slots}"
         )
-    unused = [name for name in slots if name not in names]
-    if unused:
-        raise ValueError(f"require {text!r} does not use the slot {unused[0]!r}")
     return expression
 
 
@@ -237,17 +234,25 @@ def coincidence_time(expression, hit_times, window_s):
 
 
 _SETTING_KEYS = {"level_V", "slope", "require", "coincidence_window_ns"}
+# a tuple, so that a value that cannot be hashed, as a list, is compared and refused
+_SLOPES = ("falling", "rising")
 
 
 @dataclass(frozen=True)
 class CoincidenceSettings:
-    """Settings of a coincidence trigger device over the slots ``slots``."""
+    """Settings of a coincidence trigger device over the slots ``slots``.
+
+    ``level_V`` and ``slope`` map every slot to its level [V] and its slope;
+    None is set from the waveforms of the slot: the slope from the
+    pulse_edge of its electrodes, the level 5 noise widths from the baseline
+    of its samples before the pulse (core/trigger/job)."""
 
     slots: tuple[str, ...]
-    level_V: dict[str, float]
-    slope: str
-    require: object
+    level_V: dict[str, float | None]
+    slope: dict[str, str | None]
+    require: Slot | And | Or | AtLeast
     coincidence_window_s: float | None
+    require_text: str = ""
 
     @classmethod
     def from_component(cls, values: dict, slots):
@@ -263,19 +268,45 @@ class CoincidenceSettings:
         require = parse_require(values["require"], slots)
 
         level = values["level_V"]
-        if isinstance(level, dict):
+        levels: dict[str, float | None]
+        if level is None:
+            levels = {name: None for name in slots}
+        elif isinstance(level, dict):
             if set(level) != set(slots):
                 raise ValueError(
                     f"key 'level_V' must have exactly the slots {list(slots)} as keys"
                 )
-            levels = {name: number(level[name], f"level_V.{name}") for name in slots}
+            levels = {
+                name: None
+                if level[name] is None
+                else number(level[name], f"level_V.{name}")
+                for name in slots
+            }
         else:
             shared = number(level, "level_V")
             levels = {name: shared for name in slots}
 
         slope = values["slope"]
-        if slope not in {"falling", "rising"}:
-            raise ValueError("key 'slope' must be 'falling' or 'rising'")
+        slopes: dict[str, str | None]
+        if slope is None:
+            slopes = {name: None for name in slots}
+        elif isinstance(slope, dict):
+            if set(slope) != set(slots):
+                raise ValueError(
+                    f"key 'slope' must have exactly the slots {list(slots)} as keys"
+                )
+            for name in slots:
+                if slope[name] is not None and slope[name] not in _SLOPES:
+                    raise ValueError(
+                        f"key 'slope.{name}' must be null, 'falling' or 'rising'"
+                    )
+            slopes = {name: slope[name] for name in slots}
+        elif isinstance(slope, str) and slope in _SLOPES:
+            slopes = {name: slope for name in slots}
+        else:
+            raise ValueError(
+                "key 'slope' must be null, 'falling', 'rising' or a mapping of the slots"
+            )
 
         window = values["coincidence_window_ns"]
         if window is None:
@@ -284,4 +315,4 @@ class CoincidenceSettings:
             window_s = number(window, "coincidence_window_ns") * 1e-9
             if window_s < 0:
                 raise ValueError("key 'coincidence_window_ns' must not be negative")
-        return cls(slots, levels, slope, require, window_s)
+        return cls(slots, levels, slopes, require, window_s, values["require"])

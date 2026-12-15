@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import pickle
 from pathlib import Path
 
@@ -175,6 +176,7 @@ def test_an_import_records_what_read_of_reads(
     monkeypatch.setattr(tcad, "_store", lambda *arguments: None)
     monkeypatch.setattr(tcad, "set_up_weighting", lambda *arguments: {})
     monkeypatch.setattr(tcad, "solve_weighting", lambda *arguments: None)
+    monkeypatch.setattr(tcad, "_write_undepleted", lambda *arguments: None)
     folder = tmp_path / "field"
     folder.mkdir()
 
@@ -228,7 +230,7 @@ def test_a_tungsten_region_of_a_tcad_file_conducts_everywhere(
 
     _layer("wire", material)
     try:
-        assert list(conductive_nodes("wire", "layer")) == [float(conducts)] * 5
+        assert list(conductive_nodes("wire", "layer", {})) == [float(conducts)] * 5
     finally:
         devsim.delete_device(device="wire")
         devsim.delete_mesh(mesh="wire")
@@ -900,15 +902,12 @@ def test_import_field_for_resistive_layer_writes_layer_contact_and_matches_analy
     # read_of records only resistive_layer.contact, not sheet_resistance.
     assert tcad.read_of(my_d)["read"]["keys"]["resistive_layer"] == {"contact": "top"}
 
-    # field_circuit consumes the imported Capacitance_200V.json as a whole-device scalar.
-    from raser.core.field.save_milestone import save_solved
-
-    (folder / "200.0V.undepleted.json").write_text(
-        json.dumps({"undepleted_width_um": 0.0}), encoding="utf-8"
-    )
-    save_solved(str(folder), "undepleted", 200.0)
-    row, solved_f, _ = field_circuit(folder, my_d)
+    # field_circuit consumes the imported Capacitance_200V.json as a whole-device
+    # scalar, and the undepleted bulk the import wrote: none, the light p bulk
+    # is depleted and the p+ back is below 10 Ohm cm.
+    row, solved_f, undepleted = field_circuit(folder, my_d)
     assert row is None
+    assert undepleted is None
     assert isinstance(solved_f, float)
     assert solved_f == pytest.approx(expected_per_area * 0.0169, rel=1e-6, abs=0)
 
@@ -949,8 +948,14 @@ def _write_2d_tcad_tdr(
     voltage: float = -100.0,
     bulk_material: str = "Silicon",
     data_on_every_bulk: bool = False,
+    hole_density: float | np.ndarray = 1.0e5,
+    mobilities: tuple[float | np.ndarray, float | np.ndarray] = (1400.0, 450.0),
+    mobility_unit: str = "cm^2*V^-1*s^-1",
+    left_out: tuple[str, ...] = (),
 ) -> Path:
-    """Write a minimal valid 2D Sentaurus TDR file without SpaceCharge."""
+    """Write a minimal valid 2D Sentaurus TDR file without SpaceCharge. The
+    silicon holds `mobilities` (electrons, holes) in `mobility_unit` and
+    every carrier dataset but those `left_out`."""
     with h5py.File(path, "w") as target:
         geometry = target.create_group("collection").create_group("geometry_0")
         geometry.attrs["dimension"] = 2
@@ -1042,46 +1047,22 @@ def _write_2d_tcad_tdr(
                 unit="V",
             )
             if material == "Silicon" or data_on_every_bulk:
-                ds_index = _add_nodal_dataset(
-                    state,
-                    ds_index,
-                    name="DopingConcentration",
-                    region=index,
-                    values=np.full(count, -4.2e12),
-                    unit="cm^-3",
-                )
-                ds_index = _add_nodal_dataset(
-                    state,
-                    ds_index,
-                    name="eDensity",
-                    region=index,
-                    values=np.full(count, 1.0e5),
-                    unit="cm^-3",
-                )
-                ds_index = _add_nodal_dataset(
-                    state,
-                    ds_index,
-                    name="hDensity",
-                    region=index,
-                    values=np.full(count, 1.0e5),
-                    unit="cm^-3",
-                )
-                ds_index = _add_nodal_dataset(
-                    state,
-                    ds_index,
-                    name="eMobility",
-                    region=index,
-                    values=np.full(count, 1400.0),
-                    unit="cm^2*V^-1*s^-1",
-                )
-                ds_index = _add_nodal_dataset(
-                    state,
-                    ds_index,
-                    name="hMobility",
-                    region=index,
-                    values=np.full(count, 450.0),
-                    unit="cm^2*V^-1*s^-1",
-                )
+                for name, values, unit in (
+                    ("DopingConcentration", np.full(count, -4.2e12), "cm^-3"),
+                    ("eDensity", np.full(count, 1.0e5), "cm^-3"),
+                    ("hDensity", np.full(count, hole_density), "cm^-3"),
+                    ("eMobility", np.full(count, mobilities[0]), mobility_unit),
+                    ("hMobility", np.full(count, mobilities[1]), mobility_unit),
+                ):
+                    if name not in left_out:
+                        ds_index = _add_nodal_dataset(
+                            state,
+                            ds_index,
+                            name=name,
+                            region=index,
+                            values=values,
+                            unit=unit,
+                        )
 
         for spec in extra_datasets or []:
             ds_index = _add_nodal_dataset(state, ds_index, **spec)
@@ -1098,8 +1079,34 @@ def _write_2d_tcad_tdr(
     return path
 
 
-def _write_3d_tcad_tdr(path: Path, *, extra_datasets: list[dict] | None = None) -> Path:
-    """Write a minimal valid 3D Sentaurus TDR cube (8 vertices, 5 tetrahedra)."""
+# The 10 um cube cut around its diagonal 0-6, and the five tetrahedra of a
+# cube that are not of a Delaunay mesh: their node volumes add up to 5/3 of it.
+# Each comes with the triangles of its face z = 10 um, the contact bot.
+SIX_TETRAHEDRA = (
+    (0, 1, 2, 6),
+    (0, 2, 3, 6),
+    (0, 3, 7, 6),
+    (0, 7, 4, 6),
+    (0, 4, 5, 6),
+    (0, 5, 1, 6),
+)
+SIX_BOTTOM = ((4, 5, 6), (4, 6, 7))
+FIVE_TETRAHEDRA = ((0, 1, 2, 5), (0, 2, 3, 7), (0, 4, 5, 7), (2, 5, 6, 7), (0, 2, 5, 7))
+FIVE_BOTTOM = ((4, 5, 7), (5, 6, 7))
+
+
+def _write_3d_tcad_tdr(
+    path: Path,
+    *,
+    extra_datasets: list[dict] | None = None,
+    hole_density: float | np.ndarray = 1.0e5,
+    tetrahedra: tuple[tuple[int, int, int, int], ...] = SIX_TETRAHEDRA,
+    bottom: tuple[tuple[int, int, int], ...] = SIX_BOTTOM,
+) -> Path:
+    """Write a minimal valid 3D Sentaurus TDR cube of 8 vertices, cut into
+    `tetrahedra`, with the contact bot on the triangles `bottom`: by default
+    the six around the diagonal 0-6, whose node volumes are each an eighth
+    of the cube."""
     vertices = np.array(
         [
             (0.0, 0.0, 0.0),  # 0
@@ -1113,14 +1120,7 @@ def _write_3d_tcad_tdr(path: Path, *, extra_datasets: list[dict] | None = None) 
         ],
         dtype=[("x", "f8"), ("y", "f8"), ("z", "f8")],
     )
-    tetrahedra = [
-        [5, 0, 1, 2, 5],
-        [5, 0, 2, 3, 7],
-        [5, 0, 4, 5, 7],
-        [5, 2, 5, 6, 7],
-        [5, 0, 2, 5, 7],
-    ]
-    elements = [item for tet in tetrahedra for item in tet]
+    elements = [item for tet in tetrahedra for item in (5, *tet)]
     with h5py.File(path, "w") as target:
         geometry = target.create_group("collection").create_group("geometry_0")
         geometry.attrs["dimension"] = 3
@@ -1146,7 +1146,10 @@ def _write_3d_tcad_tdr(path: Path, *, extra_datasets: list[dict] | None = None) 
         bot.attrs["type"] = 1
         bot.attrs["bulk 0"] = 0
         bot.attrs["number of parts"] = 1
-        bot.create_dataset("elements_0", data=np.array([2, 4, 5, 7, 2, 5, 6, 7]))
+        bot.create_dataset(
+            "elements_0",
+            data=np.array([item for face in bottom for item in (2, *face)]),
+        )
 
         state = geometry.create_group("state_0")
         ds_index = 0
@@ -1155,7 +1158,7 @@ def _write_3d_tcad_tdr(path: Path, *, extra_datasets: list[dict] | None = None) 
             ("ElectrostaticPotential", -10.0 * zs, "V"),
             ("DopingConcentration", np.full(8, -4.2e12), "cm^-3"),
             ("eDensity", np.full(8, 1.0e5), "cm^-3"),
-            ("hDensity", np.full(8, 1.0e5), "cm^-3"),
+            ("hDensity", np.full(8, hole_density), "cm^-3"),
             ("eMobility", np.full(8, 1400.0), "cm^2*V^-1*s^-1"),
             ("hMobility", np.full(8, 450.0), "cm^2*V^-1*s^-1"),
         ):
@@ -1175,6 +1178,297 @@ def _write_3d_tcad_tdr(path: Path, *, extra_datasets: list[dict] | None = None) 
             dataset.create_dataset("values", data=np.array([voltage]))
             ds_index += 1
     return path
+
+
+@pytest.mark.devsim
+def test_a_tcad_import_with_a_depth_axis_gives_the_readout_its_undepleted_bulk(
+    tmp_path: Path,
+) -> None:
+    """Import -> field_circuit with no file written by hand. In the 10 um cube
+    of p-type silicon, 4.2e12 cm^-3 acceptors, a face of nodes with as many
+    holes is undepleted, of resistivity rho = 1 / (q (450 cm^2/(V s) 4.2e12
+    cm^-3 + 1400 cm^2/(V s) 1e5 cm^-3)), and the rest, with 1e5 cm^-3 holes,
+    depleted: r = rho W and c = epsilon / W; with no face undepleted the
+    device is fully depleted. A paired layer of the device file is taken in place of
+    the field."""
+    import json
+
+    from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_CM
+    from raser.core.field.circuit_parameters import device_circuit
+    from raser.core.field.circuit_parameters import field_circuit
+    from raser.core.field.tcad import PERMITTIVITY
+    from raser.core.field.tcad import import_field
+    from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+    my_d = _synthetic_tcad_detector(tmp_path, 3)
+    rho = 1.0 / (ELEMENTARY_CHARGE_C * (450.0 * 4.2e12 + 1400.0 * 1.0e5))
+    assert rho > 10.0
+    epsilon = PERMITTIVITY["Silicon"] * VACUUM_PERMITTIVITY_F_CM
+    area_cm2 = 10e-4 * 10e-4
+    widths_um = []
+    for name, face in (("front", np.arange(8) < 4), ("back", np.arange(8) >= 4)):
+        folder = tmp_path / name
+        folder.mkdir()
+        holes = np.where(face, 4.2e12, 1.0e5)
+        import_field(
+            _write_3d_tcad_tdr(tmp_path / f"{name}.tdr", hole_density=holes),
+            my_d,
+            folder,
+        )
+        assert json.loads((folder / "node.json").read_text())["solved"][
+            "undepleted"
+        ] == [-100.0]
+        layer = json.loads((folder / "-100.0V.undepleted.json").read_text())
+        # each face holds four of the eight node volumes of 125 um^3: half of
+        # the cube over its 100 um^2, and the two faces add up to its 10 um
+        assert layer["undepleted_width_um"] == pytest.approx(5.0, rel=1e-9)
+        widths_um.append(layer["undepleted_width_um"])
+        width_cm = 5.0e-4
+        assert layer["specific_resistance_ohm_cm2"] == pytest.approx(
+            rho * width_cm, rel=1e-9
+        )
+        assert layer["specific_capacitance_pF"] == pytest.approx(
+            1e12 * epsilon / width_cm, rel=1e-9
+        )
+        assert field_circuit(folder, my_d)[2] == (
+            pytest.approx(rho * width_cm / area_cm2, rel=1e-9),
+            pytest.approx(epsilon / width_cm * area_cm2, rel=1e-9),
+        )
+        assert field_circuit(folder, my_d)[2] == (
+            pytest.approx(1.65119e6, rel=1e-5),
+            pytest.approx(2.10730e-15, rel=1e-5),
+        )
+    assert sum(widths_um) == pytest.approx(10.0, rel=1e-9)
+
+    depleted = tmp_path / "depleted"
+    depleted.mkdir()
+    import_field(_write_3d_tcad_tdr(tmp_path / "depleted.tdr"), my_d, depleted)
+    assert field_circuit(depleted, my_d)[2] is None
+
+    back = tmp_path / "back"
+    my_d.device_dict["undepleted_resistance_ohm"] = 1.0e3
+    my_d.device_dict["undepleted_capacitance_pF"] = 2.0
+    (back / "-100.0V.undepleted.json").unlink()
+    assert field_circuit(back, my_d)[2] is None
+    _, values = device_circuit(my_d, ["top"], None)
+    assert values["undepleted_layer"] == {
+        "ohm": 1.0e3,
+        "farad": 2.0e-12,
+        "from": "device file",
+    }
+
+
+@pytest.mark.devsim
+def test_a_3d_import_whose_node_volumes_do_not_fill_its_tetrahedra_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The five tetrahedra of the cube give node volumes that add up to 1666.67
+    um^3, the cube is 1000 um^3: its undepleted bulk would be 5/3 too wide, and
+    the import is refused naming the region and both volumes, publishing nothing."""
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 3)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    holes = np.where(np.arange(8) < 4, 4.2e12, 1.0e5)
+    tdr = _write_3d_tcad_tdr(
+        tmp_path / "five.tdr",
+        hole_density=holes,
+        tetrahedra=FIVE_TETRAHEDRA,
+        bottom=FIVE_BOTTOM,
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"the node volumes of the region silicon add up to 1666\.67 um\^3, its tetrahedra to 1000 um\^3",
+    ):
+        import_field(tdr, my_d, folder)
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.devsim
+def test_the_undepleted_faces_of_an_imported_2d_field_add_up_to_its_thickness(
+    tmp_path: Path,
+) -> None:
+    """The 20 um x 10 um rectangle of two right triangles, whose node volumes
+    are exact: the undepleted front face (depth 0) and back face (depth
+    20 um) each hold half of it, 10 um of width over the 10 um span, and the
+    two add up to the 20 um of the device."""
+    import json
+
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    widths_um = []
+    for name, depth_um in (("front", 0.0), ("back", 20.0)):
+        folder = tmp_path / name
+        folder.mkdir()
+        holes = np.where(np.array([0.0, 20.0, 0.0, 20.0]) == depth_um, 4.2e12, 1.0e5)
+        tdr = _write_2d_tcad_tdr(
+            tmp_path / f"{name}.tdr", with_oxide=False, hole_density=holes
+        )
+        import_field(tdr, my_d, folder)
+        layer = json.loads((folder / "-100.0V.undepleted.json").read_text())
+        widths_um.append(layer["undepleted_width_um"])
+    assert widths_um == [pytest.approx(10.0, rel=1e-9), pytest.approx(10.0, rel=1e-9)]
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize(
+    ("data", "refusal"),
+    [
+        (
+            {"mobilities": (1400.0, np.nan)},
+            r"dataset hMobility in region silicon of .* contains non-finite values",
+        ),
+        (
+            {"mobilities": (0.0, 0.0)},
+            r"2 nodes of the undepleted bulk have a conductivity that is not finite and positive \(first: 0\.0",
+        ),
+        (
+            {"mobilities": (0.14, 0.045), "mobility_unit": "m^2*V^-1*s^-1"},
+            r"dataset eMobility in region silicon of .* has unit 'm\^2\*V\^-1\*s\^-1': expected 'cm\^2\*V\^-1\*s\^-1'",
+        ),
+    ],
+    ids=["nan-hole-mobility", "zero-mobilities", "mobility-in-m2"],
+)
+def test_an_import_whose_carriers_give_no_resistance_publishes_no_node(
+    tmp_path: Path, data: dict, refusal: str
+) -> None:
+    """The 2D rectangle of the test above with its front face undepleted
+    (W = 10 um, R = 3.302e6 Ohm in the readout with 1400 and 450 cm^2/(V s)),
+    and mobilities that give no resistance: NaN, zero, or in m^2/(V s). The
+    import is refused and the folder holds no node.json, no undepleted bulk
+    and no left-over staging."""
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    holes = np.where(np.array([0.0, 20.0, 0.0, 20.0]) == 0.0, 4.2e12, 1.0e5)
+    tdr = _write_2d_tcad_tdr(
+        tmp_path / "bad.tdr", with_oxide=False, hole_density=holes, **data
+    )
+    with pytest.raises(ValueError, match=refusal):
+        import_field(tdr, my_d, folder)
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("left_out", ["eDensity", "DopingConcentration", "hMobility"])
+def test_an_import_whose_silicon_lacks_a_carrier_dataset_names_it(
+    tmp_path: Path, left_out: str
+) -> None:
+    """Whichever of the five carrier datasets the silicon lacks is named with
+    its region before anything is saved, and the error says that the paired
+    undepleted R and C of a device do not stand in for it."""
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    tdr = _write_2d_tcad_tdr(
+        tmp_path / "lacking.tdr", with_oxide=False, left_out=(left_out,)
+    )
+    with pytest.raises(
+        ValueError,
+        match=rf"the region silicon of .* holds no {left_out}: .*replaces only the undepleted bulk of its readout",
+    ):
+        import_field(tdr, my_d, folder)
+    assert list(folder.iterdir()) == []
+
+
+def _second_bulk_tdr(path: Path, material: str, left_out: tuple[str, ...]) -> Path:
+    """Two bulk regions side by side, the right one of `material` lacking
+    the carrier datasets `left_out`."""
+    import h5py
+
+    tdr = _write_2d_tcad_tdr(path, with_oxide=False, with_second_bulk=True)
+    with h5py.File(tdr, "r+") as source:
+        geometry = source["collection/geometry_0"]
+        geometry["region_1"].attrs["material"] = np.bytes_(material)
+        state = geometry["state_0"]
+        for key in list(state):
+            dataset = state[key]
+            if (
+                dataset.attrs["region"] == 1
+                and dataset.attrs["name"].decode() in left_out
+            ):
+                del state[key]
+    return tdr
+
+
+@pytest.mark.devsim
+def test_a_silicon_region_without_any_carrier_dataset_is_named_not_dropped(
+    tmp_path: Path,
+) -> None:
+    """A silicon region lacking all five carrier datasets is refused by name,
+    with all five, beside a complete one: it is not left out of the saved
+    field and the undepleted bulk. An existing node stays as it was."""
+    import hashlib
+
+    from raser.core.field.tcad import CARRIERS
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    import_field(_second_bulk_tdr(tmp_path / "whole.tdr", "Silicon", ()), my_d, folder)
+
+    def files() -> dict[str, str]:
+        return {
+            path.relative_to(folder).as_posix(): hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+            for path in sorted(folder.rglob("*"))
+            if path.is_file()
+        }
+
+    before = files()
+    assert "Potential_-100V.pkl" in before
+    with pytest.raises(
+        ValueError,
+        match=r"the region bulk_right of .* holds no eDensity, hDensity, DopingConcentration, eMobility, hMobility: ",
+    ):
+        import_field(
+            _second_bulk_tdr(tmp_path / "bare.tdr", "Silicon", CARRIERS), my_d, folder
+        )
+    assert files() == before
+
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    with pytest.raises(
+        ValueError, match=r"the region silicon of .* holds no eDensity, hDensity, "
+    ):
+        import_field(
+            _write_2d_tcad_tdr(
+                tmp_path / "lone.tdr", with_oxide=False, left_out=CARRIERS
+            ),
+            my_d,
+            fresh,
+        )
+    assert list(fresh.iterdir()) == []
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("material", ["Oxide", "Air", "air"])
+def test_a_region_that_is_no_semiconductor_needs_no_carrier_dataset(
+    tmp_path: Path, material: str
+) -> None:
+    """A region of oxide or air without carrier datasets beside a complete
+    silicon is imported: only the silicon is saved."""
+    import pickle
+
+    from raser.core.field.tcad import CARRIERS
+    from raser.core.field.tcad import import_field
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    import_field(
+        _second_bulk_tdr(tmp_path / "side.tdr", material, CARRIERS), my_d, folder
+    )
+    points = pickle.loads((folder / "Potential_-100V.pkl").read_bytes())["points"]
+    assert np.ptp(points, axis=0) * 1e4 == pytest.approx([10.0, 10.0])
 
 
 def _synthetic_tcad_detector(tmp_path: Path, dimension: int):
@@ -1913,7 +2207,7 @@ def test_1d_tcad_milestone_skips_oxide_region_for_electric_field_and_handles_opt
             "values"
         ] == pytest.approx(np.full_like(si_x, 3.4e8))
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
 
 @pytest.mark.devsim
@@ -2607,7 +2901,7 @@ def test_a_one_dimensional_field_of_two_silicon_regions_is_saved_along_x(
         trap_n = pickle.loads((folder / "TrappingRate_n_-100V.pkl").read_bytes())
         assert np.all(np.diff(trap_n["values"]) >= 0)
     finally:
-        devsim.reset_devsim()
+        _empty_devsim()
 
 
 @pytest.mark.devsim
@@ -2706,3 +3000,194 @@ def test_tcad_import_and_complete_weighting_apply_assembly_threads(
         path.unlink()
     tcad.complete_weighting(tdr, my_d, folder, threads=5)
     assert seen == [7, 5]
+
+
+def _without_weighting(folder: Path) -> None:
+    """Remove the weighting files of an imported node, so that
+    complete_weighting solves them again."""
+    for path in (folder / "weightingfield").rglob("*.pkl"):
+        path.unlink()
+
+
+@pytest.mark.devsim
+def test_two_completions_in_one_process_leave_the_solver_the_caller_held(
+    tmp_path: Path,
+) -> None:
+    import devsim
+
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    tdr = _write_2d_tcad_tdr(tmp_path / "twice.tdr", with_oxide=False)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    try:
+        tcad.import_field(tdr, my_d, folder)
+        held = tcad._solver_parameters()
+        assert held["direct_solver"] not in (None, "unknown")
+        (potential,) = folder.glob("weightingfield/top/Potential_*.pkl")
+        first = pickle.loads(potential.read_bytes())["values"]
+
+        for _ in range(2):
+            _without_weighting(folder)
+            tcad.complete_weighting(tdr, my_d, folder)
+            # direct_solver and, on a build with UMFPACK, its solver_callback
+            assert tcad._solver_parameters() == held
+            assert devsim.get_device_list() == ()
+            assert pickle.loads(potential.read_bytes())["values"] == pytest.approx(
+                first, rel=1e-12, abs=0
+            )
+    finally:
+        _empty_devsim()
+
+
+@pytest.mark.devsim
+def test_a_completion_that_fails_leaves_the_solver_the_caller_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import devsim
+
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    tdr = _write_2d_tcad_tdr(tmp_path / "fails.tdr", with_oxide=False)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    try:
+        tcad.import_field(tdr, my_d, folder)
+        held = tcad._solver_parameters()
+        _without_weighting(folder)
+
+        def fails(*args, **kwargs):
+            raise RuntimeError("the weighting field failed")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(tcad, "_write_weighting", fails)
+            with pytest.raises(RuntimeError, match="the weighting field failed"):
+                tcad.complete_weighting(tdr, my_d, folder)
+        assert tcad._solver_parameters() == held
+        assert devsim.get_device_list() == ()
+        assert not list(folder.glob("weightingfield/top/Potential_*.pkl"))
+
+        # the same process solves the weighting field after the failure
+        tcad.complete_weighting(tdr, my_d, folder)
+        assert tcad._solver_parameters() == held
+        assert len(list(folder.glob("weightingfield/top/Potential_*.pkl"))) == 1
+    finally:
+        _empty_devsim()
+
+
+@pytest.mark.devsim
+def test_a_completion_without_a_usable_solver_raises_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.core.field import tcad
+
+    my_d = _synthetic_tcad_detector(tmp_path, 2)
+    tdr = _write_2d_tcad_tdr(tmp_path / "plain.tdr", with_oxide=False)
+    folder = tmp_path / "field"
+    folder.mkdir()
+    try:
+        tcad.import_field(tdr, my_d, folder)
+        _without_weighting(folder)
+        before = sorted(path for path in folder.rglob("*") if path.is_file())
+        record = (folder / "node.json").read_bytes()
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                tcad, "_solver_parameters", lambda: {"direct_solver": "unknown"}
+            )
+            patched.setattr(
+                tcad, "_INITIAL_SOLVER_PARAMETERS", {"direct_solver": "unknown"}
+            )
+            with pytest.raises(RuntimeError, match="no usable linear solver"):
+                tcad.complete_weighting(tdr, my_d, folder)
+        assert sorted(path for path in folder.rglob("*") if path.is_file()) == before
+        assert (folder / "node.json").read_bytes() == record
+    finally:
+        _empty_devsim()
+
+
+def test_three_tcad_biases_with_distinct_internal_nodes_read_own_net_doping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Analytic import test (not a measured device): three biases (-100, -200, 0 V)
+    share N(z) = -4.2e12 * (1 + (z / 20 um)^2) on 1D meshes with interior nodes at
+    10, 5, and 15 um respectively. Loading -200 V at z = 5 um must return -4.4625e12
+    regardless of os.listdir order, and removing NetDoping_-200V.pkl must raise
+    FileNotFoundError rather than falling back to 0 V (-4.9875e12, +11.76%) or
+    -100 V (-4.725e12, +5.88%)."""
+    from raser.core.field import devsim_field as loader
+    from raser.core.field import tcad as tcad_mod
+    from raser.core.field.assets import field_pickle_name, field_pickle_path
+
+    detector = _synthetic_1d_tcad_detector(tmp_path)
+    out = tmp_path / "three_biases"
+    out.mkdir()
+    for voltage, pivot_um in ((-100.0, 10.0), (-200.0, 5.0), (0.0, 15.0)):
+        tdr = _write_1d_tcad_tdr(
+            tmp_path / f"analytic_{int(voltage)}V.tdr", voltage=voltage
+        )
+        with h5py.File(tdr, "r+") as handle:
+            geo = handle["collection/geometry_0"]
+            vertex = geo["vertex"][:]
+            vertex[1] = (pivot_um,)
+            geo["vertex"][...] = vertex
+            xs = vertex["x"]
+            for dataset in geo["state_0"].values():
+                name = dataset.attrs["name"].decode()
+                if name == "DopingConcentration":
+                    dataset["values"][...] = -4.2e12 * (1.0 + (xs / 20.0) ** 2)
+                elif name == "ElectrostaticPotential":
+                    dataset["values"][...] = voltage * xs / 20.0
+                elif name == "ElectricField_0":
+                    dataset["values"][...] = -voltage / 20e-4
+        assert tcad_mod.import_field(tdr, detector, out) == voltage
+
+    real_listdir = os.listdir
+    for first_bias in (0.0, -100.0, -200.0):
+        first_name = field_pickle_name("NetDoping", first_bias)
+
+        def ordered_listdir(
+            path: os.PathLike[str] | str, _first: str = first_name
+        ) -> list[str]:
+            names = real_listdir(path)
+            if Path(path) == out:
+                names.sort(key=lambda item: item != _first)
+            return names
+
+        monkeypatch.setattr(loader.os, "listdir", ordered_listdir)
+        loaded = loader.DevsimField(
+            detector.det_name, -200.0, detector.read_out_contact, field_directory=out
+        )
+        assert Path(loaded._doping_file).name == "NetDoping_-200V.pkl"
+        assert loaded.get_potential(0.0, 0.0, 5.0) == pytest.approx(-50.0)
+        assert loaded.get_doping(0.0, 0.0, 5.0) == pytest.approx(-4.4625e12)
+    monkeypatch.undo()
+
+    # Importing into a folder carrying a stale CLI DEVSIM inputs.settings.imported=None
+    # leaves conflicting provenance and must be refused rather than silently reading 0 V.
+    mixed = tmp_path / "mixed_provenance"
+    mixed.mkdir()
+    (mixed / "node.json").write_text(
+        json.dumps({"inputs": {"settings": {"umf": False, "imported": None}}}),
+        encoding="utf-8",
+    )
+    for voltage in (0.0, -200.0):
+        assert (
+            tcad_mod.import_field(
+                tmp_path / f"analytic_{int(voltage)}V.tdr", detector, mixed
+            )
+            == voltage
+        )
+    with pytest.raises(ValueError, match="conflicting field provenance"):
+        loader.DevsimField(
+            detector.det_name, -200.0, detector.read_out_contact, field_directory=mixed
+        )
+
+    Path(field_pickle_path(out, "NetDoping", -200.0)).unlink()
+    assert Path(field_pickle_path(out, "NetDoping", 0.0)).is_file()
+    assert Path(field_pickle_path(out, "NetDoping", -100.0)).is_file()
+    with pytest.raises(FileNotFoundError, match=r"NetDoping_-200V\.pkl"):
+        loader.DevsimField(
+            detector.det_name, -200.0, detector.read_out_contact, field_directory=out
+        )

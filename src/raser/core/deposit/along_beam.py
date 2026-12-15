@@ -153,7 +153,7 @@ class PlacedSlot:
     def _local_centre_z(self) -> float:
         return (self.l_z + self._back_thickness - self._front_thickness) / 2
 
-    @property
+    @cached_property
     def matrix(self):
         return pose(self.rotation_x, self.rotation_y, self.rotation_z, self.facing)
 
@@ -165,7 +165,7 @@ class PlacedSlot:
     def _sizes(self) -> tuple[float, float, float]:
         return (self.l_x, self.l_y, self.l_z + self._front_thickness + self._back_thickness)
 
-    @property
+    @cached_property
     def _centre(self) -> tuple[float, float, float]:
         return (self.offset[0], self.offset[1], self.z + self.thickness / 2)
 
