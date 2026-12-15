@@ -668,7 +668,13 @@ def test_corrupt_draw_caches_rejected_across_all_three_entries_and_legacy_gmsh_b
         (["field", "--draw", "HPK-Si-PiN"], "HPK-Si-PiN/field/mesh_check/*/plots"),
     ):
         assert main(argv) == 0
-        plots_dir = next(tmp_path.glob(glob_pat))
+        (plots_dir,) = [
+            p
+            for p in sorted(tmp_path.glob(glob_pat))
+            if p.is_dir()
+            and not p.parent.name.startswith(".")
+            and not p.parent.name.endswith(".part")
+        ]
         victim = next(plots_dir.glob("*.pdf"))
         victim.unlink()
         with pytest.raises(RuntimeError, match="missing expected plot"):
@@ -678,8 +684,21 @@ def test_corrupt_draw_caches_rejected_across_all_three_entries_and_legacy_gmsh_b
     legacy_root = tmp_path / "legacy"
     legacy_root.mkdir()
     monkeypatch.chdir(legacy_root)
+    mesh_root = legacy_root / "3d_column_series" / "field" / "mesh"
+    mesh_root.mkdir(parents=True, exist_ok=True)
+    # Leading-sorted hidden lock file and stale .part dir reproduce Linux ext4
+    # iterdir ordering on macOS too and must never be mistaken for a node dir.
+    (mesh_root / ".000000000000.lock").touch()
+    (mesh_root / "000000000000.part").mkdir()
     assert main(["field", "--draw", "3d_column_series"]) == 0
-    mesh_dir = next((legacy_root / "3d_column_series" / "field" / "mesh").iterdir())
+    (mesh_dir,) = [
+        p
+        for p in sorted(mesh_root.iterdir())
+        if p.is_dir()
+        and not p.name.startswith(".")
+        and not p.name.endswith(".part")
+        and (p / "node.json").is_file()
+    ]
     shutil.rmtree(mesh_dir / "plots")
     rec = json.loads((mesh_dir / "node.json").read_text(encoding="utf-8"))
     rec["notes"].pop("plot", None)
