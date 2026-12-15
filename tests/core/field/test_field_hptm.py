@@ -302,14 +302,17 @@ def _device_loop(name: str, voltage: float, folder: Path):
     return solve, runner
 
 
-@pytest.fixture
-def hptm_at_twenty_volts_reverse_bias(no_devices, tmp_path: Path):
-    solve, runner = _device_loop("ITk-md8", -30, tmp_path)
+@pytest.fixture(scope="module")
+def hptm_at_twenty_volts_reverse_bias(tmp_path_factory):
+    solver_section._forget_devices()
+    folder = tmp_path_factory.mktemp("hptm_twenty_volts")
+    solve, runner = _device_loop("ITk-md8", -30, folder)
     for voltage in (0, -0.1, -0.3, -0.7, -1.5, -3, -5, -10, -20):
         runner.loop_solver(
             solve.bias_contact, voltage, solve.paras["area_factor"], on_curve=False
         )
-    return solve, runner
+    yield solve, runner
+    solver_section._forget_devices()
 
 
 @pytest.mark.devsim
