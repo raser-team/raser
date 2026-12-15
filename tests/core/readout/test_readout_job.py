@@ -416,6 +416,10 @@ def test_row_holds_in_each_event_only_the_strips_the_charge_reaches(tmp_path):
     # each strip of it as in the whole row
     peak = np.abs(whole.voltage).max()
     assert np.abs(hit.voltage - whole.voltage).max() < 1e-3 * peak
+    linear, empty = read(tmp_path / "linear.h5", part_of=part_of, small_signal=True)
+    assert linear.electrodes == hit.electrodes
+    assert np.abs(linear.voltage - hit.voltage).max() < 1e-3 * peak
+    assert empty.electrodes == [] and empty.voltage.shape == (0, 600)
     # the event without current has no waveforms, not even noise
     assert quiet.electrodes == [] and quiet.voltage.shape == (0, 600)
     noisy, quiet = read(tmp_path / "noisy.h5", seed=3, part_of=part_of)
