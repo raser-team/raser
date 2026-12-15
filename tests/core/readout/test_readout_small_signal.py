@@ -1,4 +1,4 @@
-"""Event currents on a circuit probed once per active source."""
+"""Event currents convolved with cached source responses."""
 
 from threading import current_thread
 from unittest.mock import patch
@@ -58,6 +58,52 @@ def test_empty_file_and_zero_current_need_no_probe(tmp_path, monkeypatch):
     (event,) = _read(tmp_path, circuit, small_signal=True)
     assert event.voltage.shape == (0, 55)
     assert event.t0 == -8 * DT
+
+
+def test_active_electrode_without_a_source_is_rejected(tmp_path):
+    currents = np.array([[0.0], [1e-6]])
+    _currents(tmp_path / "current.h5", ["top", "guard"], currents)
+    with pytest.raises(ValueError, match="No readout current source.*guard"):
+        _read(tmp_path, planar_circuit("top", 10e-12), small_signal=True)
+
+
+def test_only_local_circuits_evict_the_least_recently_used_source(
+    tmp_path, monkeypatch
+):
+    # Each pair of strips shares a local circuit. The independent 50 ohm
+    # loads give an exact response without starting ngspice for every strip.
+    def circuit(names):
+        return DeviceCircuit(
+            lines=(),
+            sources={name: ("0", name) for name in names},
+            outputs={name: name for name in names},
+        )
+
+    names = [f"strip{i}" for i in range(66)]
+    pairs = [circuit(names[i : i + 2]) for i in range(0, len(names), 2)]
+
+    def part_of(hit, margin):
+        return pairs[names.index(hit[0]) // 2]
+
+    probes = []
+
+    def solve(chain, electrodes, dt, currents, *args, **kwargs):
+        probes.append(electrodes[np.nonzero(currents)[0].item()])
+        return 50 * currents
+
+    monkeypatch.setattr(job, "solve", solve)
+    # Fill 64 entries, refresh strip0 and add strip64 in the next batch.
+    # Only strip1 should need a new probe in the final batch.
+    order = [*range(64), 0, *([64] * 31), 0, 1]
+    pulses = np.eye(len(names))[:, :, None] * 1e-6
+    _currents(tmp_path / "current.h5", names, *pulses[order])
+    for local in (part_of, None):
+        probes.clear()
+        events = _read(tmp_path, circuit(names), small_signal=True, part_of=local)
+        assert probes == names[:65] + (["strip1"] if local else [])
+        for event, index in zip(events, order, strict=True):
+            assert event.electrodes == [names[index]]
+            assert event.voltage[0, 8] == pytest.approx(50e-6)
 
 
 @pytest.mark.ngspice

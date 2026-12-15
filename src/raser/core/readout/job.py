@@ -3,7 +3,7 @@
 import dataclasses
 import math
 import os
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 
 import h5py
@@ -32,6 +32,9 @@ LOWEST_NOISE_HZ = 1e3
 # event is not stored; and a part of the circuit is wide enough when
 # widening it moves no stored output by as much as this of that largest
 PART_EDGE = 1e-3
+
+# Maximum number of (local strip circuit, active source) responses per write.
+PART_RESPONSES = 64
 
 
 def _in_order(events, calculate):
@@ -114,8 +117,8 @@ def _hit(electrodes, event):
 
 
 def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
-    """Yield batches of (event, voltages) in input order. Probe each active
-    source once per distinct circuit, out to the job's longest window."""
+    """Yield batches of (event, voltages) in input order. Cache probes for
+    the full circuit or the most recently used local circuit and source pairs."""
     dt = currents.dt
     longest = max((event.current.shape[1] for event in currents.events), default=0)
     bins = longest + tail
@@ -123,17 +126,19 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
     nfft = 1 << (longest + bins - 1).bit_length()
     probe_a = PROBE_CHARGE_C / dt
     row_of = {name: k for k, name in enumerate(currents.electrodes)}
-    responses: dict[tuple, dict] = {}
+    responses: OrderedDict[tuple, tuple] = OrderedDict()
 
-    def convolve(part, events, cache):
+    def convolve(part, events, key):
         # Sum the sources in frequency space, then restore the DC level once.
         spectrum = np.zeros((len(events), len(part.outputs), nfft // 2 + 1), dtype=complex)
-        rest = None
         for k, name in enumerate(part.sources):
             traces = [event.current[row_of[name]] for event in events]
             if not any(trace.any() for trace in traces):
                 continue
-            if name not in cache:
+            source = (key, name) if part_of is not None else (name,)
+            if source not in responses:
+                if part_of is not None and len(responses) == PART_RESPONSES:
+                    responses.popitem(last=False)
                 probe = np.zeros((len(part.sources), bins + 1))
                 probe[k, 1] = probe_a
                 voltage = solve(
@@ -141,14 +146,14 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
                 )
                 rest = voltage[:, :1]
                 response = (voltage[:, 1:] - rest) / probe_a
-                cache[name] = rest.copy(), np.fft.rfft(response, nfft)
-            rest, transfer = cache[name]
+                responses[source] = rest.copy(), np.fft.rfft(response, nfft)
+            elif part_of is not None:
+                responses.move_to_end(source)
+            rest, transfer = responses[source]
             inputs = np.zeros((len(events), longest))
             for row, trace in zip(inputs, traces, strict=True):
                 row[: len(trace)] = trace
             spectrum += np.fft.rfft(inputs, nfft)[:, None, :] * transfer
-        if rest is None:
-            raise ValueError("No current reaches the sources of the readout circuit")
         # A zero-current pre-window is at rest. No need to transform it.
         voltage = np.empty((len(events), len(part.outputs), before + bins))
         voltage[:, :, :before] = rest
@@ -180,7 +185,7 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
             wider = {}
             for key, (part, indices) in groups.items():
                 events = [batch[i] for i in indices]
-                voltages = convolve(part, events, responses.setdefault(key, {}))
+                voltages = convolve(part, events, key)
                 for i, voltage in zip(indices, voltages, strict=True):
                     count = before + batch[i].current.shape[1] + tail
                     result = dict(zip(part.outputs, voltage[:, :count], strict=True))
