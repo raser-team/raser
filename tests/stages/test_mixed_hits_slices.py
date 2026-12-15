@@ -193,7 +193,7 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
         "current": 3,
         "readout": 5,
         "digitizer": 6,
-        "trigger": 1,
+        "trigger": 2,
         "reconstruction": 2,
     }
     for prior in (0, 1):
@@ -404,7 +404,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     # Raising only an upstream slice version must rerun downstream slices too.
     ran.clear()
     prev = {name: node for name, (_, node) in planned.items()}
-    bumped = at(1, trigger=2)
+    bumped = at(1, trigger=_of(real.slices)["trigger"].version + 1)
     lifecycle.execute(bumped, dict(kwargs))
     assert ran == ["trigger", "reconstruction"]
     record2 = json.loads((folder / "runs" / "default" / "seed_1" / "run.json").read_text())

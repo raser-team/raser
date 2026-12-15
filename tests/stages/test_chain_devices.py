@@ -1545,7 +1545,7 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert versions["current.ref"] == versions["current.dut"] == 3
     assert versions["readout.ref"] == versions["readout.dut"] == 5
     assert versions["digitizer.ref"] == versions["digitizer.dut"] == 6
-    assert versions["trigger"] == 1
+    assert versions["trigger"] == 2
     needs = {piece.name: piece.needs for piece in flow.slices}
     # Either slot may need the other one's readout window for every event.
     assert needs["digitizer.ref"] == needs["digitizer.dut"] == ("readout.ref", "readout.dut")
@@ -1646,6 +1646,7 @@ def test_readout_v5_invalidates_v4_node_preserves_upstream_and_cascades_downstre
     rdo_v4_in, rdo_v4_id = jn_v4["readout"]
     rdo_v5_in, rdo_v5_id = jn_v5["readout"]
     assert rdo_v5_in["version"] == 5
+    assert jn_v5["trigger"][0]["version"] == 2
     assert rdo_v5_id != rdo_v4_id
     assert nodes.found(nodes.node_dir(tmp_path, "readout", rdo_v5_id), rdo_v5_in) is None
     assert workflow.measured_thing(SIGNAL, rdo_v5_in) != workflow.measured_thing(SIGNAL, rdo_v4_in)

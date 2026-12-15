@@ -223,7 +223,7 @@ GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
 - `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。解析资源环境变量时，`positive_env_int` 读取正整数并按调用方上限截断；`available_cpus` 综合进程 CPU 亲和性、`os.cpu_count()`（缺省回退至调用方给定值）及批作业核数提示（`PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS` 与 `_CONDOR_JOB_AD` 指向的不超过 64 KiB 常规文件中的数值字面量 `CpusProvisioned`/`RequestCpus`，超限文件忽略）给出当前进程可用核数，供本地作业池与 DEVSIM 装配线程共用。
 - `src/raser/supports/memory_decorator.py`：提供函数装饰器 `memory_decorator`，通过 `psutil.Process().memory_info()` 在函数执行前后采样并打印进程的 `RSS` 与 `VMS`。
-- `src/raser/supports/steps.py` 的 `ceil_step` 将正有限数向上取到最近的十进制工程档位，供[读出](../core/readout.md)和[数字化](../core/digitizer.md)使用。
+- `src/raser/supports/steps.py` 的 `ceil_step` 将正有限数向上取到最近的十进制工程档位，供[读出](../core/readout.md)和[数字化](../core/digitizer.md)使用。`round_away_sigfigs` 将[自动触发电平](../core/trigger.md)向远离基线的方向取到指定位数的有效数字。
 - `src/raser/supports/seeding.py`：作业随机数的统一播种、事例与子过程种子派生及命名随机流，供 `core/deposit`、`core/current` 与 `lifecycle` 共用；名字与用途见[播种](seeding.md)。
 
 ### 核心数据结构

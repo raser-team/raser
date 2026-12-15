@@ -737,7 +737,8 @@ def expand(
                             if joined
                             else (digitizer,),
                             # 1: the attributes mode and source.
-                            version=1,
+                            # 2: automatic levels rounded away from baseline to three significant figures.
+                            version=2,
                         )
                     )
                     last = (trigger, digitizer)
@@ -792,7 +793,8 @@ def expand(
             new_events=False,
             needs=tuple(coinc_digitizers),
             # 1: the attributes mode, require, slope, level_V, coincidence_window_s, slots, and stage datasets.
-            version=1,
+            # 2: automatic levels rounded as for single-channel edges.
+            version=2,
         )
         return (*pieces, *digitizers, trigger_slice, *others)
     if together:
