@@ -4,6 +4,7 @@ import copy
 import csv
 import json
 import math
+from typing import cast
 
 import pytest
 
@@ -12,7 +13,7 @@ from raser.core.device.build_device import Detector, device_json
 from raser.core.field.create_mesh import DevsimMesh
 from raser.core.field import solver_section
 from raser.core.field import hemt_solver_2d_transport_v1
-from raser.core.field.reading import changed
+from raser.core.field.reading import Reading, changed
 from raser.core.field.hemt_plots import interface_sheet_density
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.lifecycle.nodes import node_of
@@ -351,6 +352,7 @@ def test_the_hemt_solve_turns_its_contact_currents_into_the_transfer_curve(
     assert list(record["axes"]) == ["z", "x"]
     assert record["solved"] == {"potential": [0.0]}
     assert "frequency" not in record["read"]["keys"]
+    assert "outer_edge_section" not in record["read"]["keys"]
     assert record["read"]["keys"]["parameter"] == ["absent"]
 
     assert (tmp_path / "HEMT_TRANSPORT_2DEG_sheet_density.csv").is_file()
@@ -378,3 +380,22 @@ def test_sheet_density_groups_nearby_mesh_coordinates_and_omits_shallow_columns(
     ]
 
     assert interface_sheet_density(shallow, interface_nm=20) == []
+
+
+@pytest.mark.parametrize("use_by_region", [True, False])
+def test_hemt_mesh_define_does_not_read_outer_edge_section(
+    use_by_region: bool, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    device = copy.deepcopy(device_json(DEVICE))
+    if not use_by_region:
+        device["doping"] = {"Donors": "1e15", "Acceptors": "1e14"}
+    tracked = Reading(Detector(DEVICE, device))
+    solver_section._empty_devsim()
+    try:
+        DevsimMesh(cast(Detector, tracked), {"weightfield": False}).mesh_define(
+            write=False
+        )
+    finally:
+        solver_section._forget_devices()
+    assert "outer_edge_section" not in tracked.read["keys"]

@@ -506,7 +506,7 @@ class DevsimMesh:
             raise ValueError(self.dimension)
 
         self.setDoping()
-        if "outer_edge_section" in self.device_dict and not self.solve_paras["weightfield"]:
+        if self._is_outer_edge() and not self.solve_paras["weightfield"]:
             self._outer_surfaces()
         if not write:
             return
@@ -521,6 +521,17 @@ class DevsimMesh:
             self.drawDoping(path)
 
         devsim.write_devices(file=os.path.join(path, self.det_name+".dat"),type="tecplot")
+
+    def _is_outer_edge(self) -> bool:
+        """Outer-edge sections are validated as single-cell 2D Gmsh meshes; check
+        `mesh.gmsh_mesh` before probing `outer_edge_section` so `2D_mesh` solves
+        such as HEMT do not record an extraneous `keys.outer_edge_section` read."""
+        return bool(
+            not self.cells_either_side
+            and self.dimension == 2
+            and self.device_dict["mesh"].get("gmsh_mesh")
+            and "outer_edge_section" in self.device_dict
+        )
 
     def _outer_surfaces(self):
         """Lump exposed line segments onto their two silicon control volumes."""
@@ -871,7 +882,7 @@ class DevsimMesh:
         if self.solve_paras["weightfield"]:
             # The weighting field is solved without the doping of the device.
             doping = {**doping, "Acceptors": "0", "Donors": "1"}
-        elif "outer_edge_section" in self.device_dict:
+        elif self._is_outer_edge():
             for term, expression in doping["profiles_cm3"].items():
                 name = f"Activated_{term}"
                 model_create.CreateNodeModel(self.device, self.region, name, expression)
