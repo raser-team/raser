@@ -47,10 +47,10 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 其中：
 
-- $V_{\text{FS}}$：满量程，$\text{V}$，取槽位覆盖值或共用的 `digitizer.full_scale_V`，生效值为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
+- $V_{\text{FS}}$：满量程，$\text{V}$，取该位置所属槽位生效的 `digitizer.<槽位>.full_scale_V`，槽位没写时取共用的 `digitizer.full_scale_V`；它与量程中心同为 `null` 时由波形定（见[量程由波形定](#量程由波形定)）；
 - $N$：ADC 位数，取组件的 `bits`，范围为 1 至 15 位；
 - $V$：采样时刻的电压，$\text{V}$；
-- $V_{\text{off}}$：量程中心，$\text{V}$，取 `digitizer.offset_V`，同样可为 `null`；
+- $V_{\text{off}}$：量程中心，$\text{V}$，取该位置所属槽位生效的 `digitizer.<槽位>.offset_V`，槽位没写时取共用的 `digitizer.offset_V`，与满量程同为数或同为 `null`；
 - $c$：码，取值 $0, 1, \dots, 2^N - 1$；
 - $\hat V$：由码换回的电压，$\text{V}$，取该档的中点。
 
@@ -58,17 +58,19 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 理想示波器
 
-组件写 `"ideal": true` 时，式 (1)–(5) 换成一步透传：不限带宽、无抖动、无时钟相位、不裁剪、不量化。`digitizer.sampling_rate_GSps` 为 `null` 时，`readout` 的时间箱原样复制成 `float64` 电压，全动态范围都不经过量程和码；给正数采样率时，在 $t_k = t_0 + (k + \tfrac12)T_s$ 处做带限插值，不限带宽、无抖动、无随机相位；$T_s$ 等于 `readout` 步长时这些时刻正是时间箱中心，插值不引入振铃。每个电极的第一个采样点在 $t_0 + \tfrac12 T_s$，下游减去半个周期就精确还原 `t0`。理想文件没有有限量程、位数和通道数：`lsb_V`、`offset_V` 写 NaN，`bits`、`channels` 写 0，`range_from` 写 `"ideal"`，文件存 `voltage`（`float64`）而不建 `code`。理想数字化器要求 `digitizer.full_scale_V` 和 `digitizer.offset_V` 都留空。调用自动量程接口或使用 5σ 自动触发时报错。可以使用 `trigger.mode = "all"`，或为边沿触发明确设置 `trigger.level_V`。
+组件写 `"ideal": true` 时，式 (1)–(5) 换成一步透传：不限带宽、无抖动、无时钟相位、不裁剪、不量化。`digitizer.sampling_rate_GSps` 为 `null` 时，`readout` 的时间箱原样复制成 `float64` 电压，全动态范围都不经过量程和码；给正数采样率时，在 $t_k = t_0 + (k + \tfrac12)T_s$ 处做带限插值，不限带宽、无抖动、无随机相位；$T_s$ 等于 `readout` 步长时这些时刻正是时间箱中心，插值不引入振铃。每个电极的第一个采样点在 $t_0 + \tfrac12 T_s$，下游减去半个周期就精确还原 `t0`。理想文件没有有限量程、位数和通道数：`lsb_V`、`offset_V` 写 NaN，`bits`、`channels` 写 0，`range_from` 写 `"ideal"`，文件存 `voltage`（`float64`）而不建 `code`。理想数字化器要求每个槽位最终生效的满量程和量程中心都为空（槽位键逐键覆盖共用的 `digitizer.full_scale_V`、`digitizer.offset_V`），否则报错并写出给了数的键。调用自动量程接口或使用 5σ 自动触发时报错。可以使用 `trigger.mode = "all"`，或为边沿触发明确设置 `trigger.level_V`。
 
 ### 量程由波形定
 
-`digitizer.full_scale_V` 和 `digitizer.offset_V` 都为 `null` 时，`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个带电极事例按式 (2) 采样一遍（种子与主循环一致），取每个事例各电极上的最大值 $M_i$ 和最小值 $m_i$。命令行逐作业入口 `write_digitized` 传入本作业的单个读出文件，各作业独立定量程；点级调用由 `stages/digitizer.py` 的 `digitized_point` / `resolve_point_range` 先把同一扫描点全部作业的文件传给 `range_from_readout_files` 定一次量程，再以 `resolved_range` 传给各作业的 `write_digitized`，把唯一的 `(full_scale_V, offset_V)` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。$M$、$m$ 为各事例 $M_i$、$m_i$ 的集合，$Q_1$、$Q_3$ 为用 `np.percentile(..., [25, 75])` 取的四分位数，$\mathrm{IQR} = Q_3 - Q_1$，远栅栏取
+槽位生效的满量程和量程中心都为 `null` 时（两个键各自按槽位键优先、缺省取共用键的规则取值，显式写 `null` 的槽位键也算写了），`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个事例的全部电极（含已存波形按式 (2) 采样以及未存电极与 `others_per_file` 逐文件对应补窗的纯噪声道按式 (6) 抽取，种子与主循环一致）采样一遍，取每个事例全部电极上的最大值 $M_i$ 和最小值 $m_i$；若传入作业本地的自动解链临时文件映射 `spool`，同时流式写入供写出阶段单次复用。同一作业的多个位置共用量程时（`same_job=True`），先按事例号合并各位置的极值，每个事例只计一次。其他情况下，命令行逐作业入口 `write_digitized` 传入本作业的单个读出文件及 `others` 并使用本地临时文件，各作业独立定量程；点级调用由 `stages/digitizer.py` 的 `digitized_point` 自动为每个作业收集各自的其他位置供窗，传给低层函数 `resolve_point_range(..., others_per_file=...)`（低层函数本身只计算量程，按调用方显式传入的逐文件 `others_per_file` 调用 `range_from_readout_files`，不从单个 `kwargs` 推断其他作业的供窗，也不复用临时文件而在写出阶段按同种子重采），再把唯一的 `resolved_range` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。量程直接取全部采样极值：
 
-$$\text{upper} = \max\{M_i : M_i \le Q_3(M) + 3\,\mathrm{IQR}(M)\},\qquad \text{lower} = \min\{m_i : m_i \ge Q_1(m) - 3\,\mathrm{IQR}(m)\}$$
+$$\text{upper} = \max_i M_i,\qquad \text{lower} = \min_i m_i$$
 
 $$V_{\text{FS}} = (\text{upper} - \text{lower})\,\frac{2^N}{2^N - 1},\qquad V_{\text{off}} = \frac{\text{upper} + \text{lower}}{2}$$
 
-乘 $2^N/(2^N - 1)$ 让 `upper` 落在最高码内、`lower` 落在码 0 内，多留的一档使两者都不算被截。$M_i > \text{upper}$ 或 $m_i < \text{lower}$ 的事例记为超出量程。波形全平（`upper` 等于 `lower`）、跨度窄到浮点数无法把 `upper`、`lower` 分别放进最高码和码 0、`maxima` 或 `minima` 含非有限值、某个最小值大于其最大值、位数不合法、以及事例的采样点少于 2 个，都报错。所传入的读出文件都没有带电极的事例时量程留空，`lsb_V` 和 `offset_V` 写 NaN、`range_from` 写 `"none"`，文件照常写出。
+乘 $2^N/(2^N - 1)$ 让 `upper` 落在最高码内、`lower` 落在码 0 内，多留的一档使全部实采样本均不被截（`range_beyond` 为 `0`）。波形全平（`upper` 等于 `lower`）、跨度窄到浮点数无法把 `upper`、`lower` 分别放进最高码和码 0、`maxima` 或 `minima` 含非有限值、某个最小值大于其最大值、位数不合法、以及事例的采样点少于 2 个，都报错。所传入的读出文件没有任何可采样事例时量程留空，`lsb_V` 和 `offset_V` 写 NaN、`range_from` 写 `"none"`，文件照常写出；临时文件在对应位置消费完、切换共量程键、当前作业定量程/打印/写出过程异常退出或进程正常退出时关闭释放（若上组共量程仅部分位置执行、残留未消费临时文件，随后调用在进入定量程前因参数或文件校验失败提前抛错，不会主动清空上一组残留缓存）。
+
+某电极的采样电压超出量程轨（该电极的 `clipped` 大于 0）时，其码中出现码 0 记为下轨削顶，出现最高码记为上轨削顶；脉冲方向有削顶（下降沿看下轨，上升沿看上轨）即为“该方向有样点削顶”。统计范围是本作业该槽位数字波形文件里的全部事例：若有样点削顶，无法判断波形是否达到轨外的电平或阈值，触发与重建照常报错（见[触发](trigger.md#算法)、[事件重建环节](../stages/reconstruction.md)）；没有任何样点削顶时，波形没有到达轨外的电平或阈值，记 0 触发或 0 选中。样点只落在端码而没有超出量程（`clipped` 为 0）不算削顶，因为自动量程把 `lower`、`upper` 放在码 0 与最高码之内。
 
 ### 纯噪声道
 
@@ -82,7 +84,17 @@ $$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f +
 - $Q(f)$：将噪声谱资产的幅度谱密度平方后分段线性插值所得的功率谱密度，$\text{V}^2/\text{Hz}$，资产频段之外取零；
 - $S_d(f)$：采样后序列的单边幅度谱密度，$\text{V}/\sqrt{\text{Hz}}$。
 
-纯噪声道只积分正频率通带。每个基带 FFT 频格映射到各混叠分支，与噪声谱资产的频段和滤波器通带求交后分别积分。映射到同一格的分支直接相加功率。所得格功率用于 [电子学读出](readout.md#给定谱的频域热噪声与时域合成)的式 (11)–(13)，以 $T_s$ 为步长抽出 $K$ 个采样电压，再按式 (4) 量化。孔径抖动不改变平稳噪声的统计，这里不加。一条道走不走纯噪声道，对不在触发条件里且沉积能量低于能量 cut 的道由上游在 `current` 之前决定，判断函数见“接口”；多位置实验里某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道（无论该槽位在不在触发条件里），由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
+纯噪声道只积分正频率通带。每个基带 FFT 频格映射到各混叠分支，与噪声谱资产的频段和滤波器通带求交后分别积分。映射到同一格的分支直接相加功率。所得格功率用于 [电子学读出](readout.md#给定谱的频域热噪声与时域合成)的式 (11)–(13)，以 $T_s$ 为步长抽出 $K$ 个采样电压，再按式 (4) 量化。孔径抖动不改变平稳噪声的统计，这里不加。一个事例里 `readout` 没存波形的电极（最大摆幅不到该事例最大摆幅的 `PART_EDGE`，见[电子学读出](readout.md)）都走纯噪声道，无论在不在触发条件里；`readout` 存道的规则就是能量 cut，这里不另设。多位置实验里某位置在某事例未命中、而别的位置的 `readout` 有这个事例时，该位置的全部电极都走纯噪声道：`stages/digitizer` 把别的位置的读出文件以 `others` 交给 `write_digitized`，由它补窗。谱取本位置 `readout` 文件存下的噪声谱；没有事例的位置的 `readout` 文件也存谱。
+
+### 如何核对基线均值的标准差
+
+比较同一通道的实测与仿真波形时，先核对读出电路、模拟带宽、采样间隔 $T_s$ 和基线点数 $n=N_{\text{base}}$。对每条未扣基线的波形，计算脉冲前 $n$ 点的均值 $b_e$，再对各事例的 $b_e$ 求样本标准差。以 $16\ \text{GS/s}$ 为例，$26$ 点和 $240$ 点分别平均了 $1.625\ \text{ns}$ 和 $15\ \text{ns}$ 的噪声。即使采样率相同，这两种平均也会保留不同比例的低频噪声。
+
+式 (6) 给出量化前的谱。设 $C_{ij}$ 为基线采样 $X_i$ 和 $X_j$ 跨事例的协方差。对平稳噪声，从时域和频域计算基线均值的方差，结果相同。
+
+$$\sigma_b^2=\frac{1}{n^2}\sum_{i,j=0}^{n-1}C_{ij}=\int_0^{f_s/2} S_d^2(f)\left|\frac{\sin(\pi n f T_s)}{n\sin(\pi f T_s)}\right|^2\,df.$$
+
+直流处的权重为 1。用 ADC 码还原的波形核对时，还要检查量化和截顶。逐点扣除基线后，样点的方差含有 $-2\operatorname{Cov}(X_i,b_e)$ 项，不能用基线段内外的中位绝对偏差（MAD）代替方差来反推 $\sigma_b$。
 
 ### 纯噪声道与完整路径的对照
 
@@ -111,7 +123,7 @@ $$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f +
 
    其中 $f_j = j/(n_{\text{bin}}\Delta t)$，$t_c = t_0 + \Delta t/2$，$w_0 = 1$、内部频点 $w_j = 2$、$n_{\text{bin}}$ 为偶数时奈奎斯特频点 $w = 1$。式 (7) 是带限插值：`readout` 的波形只含其奈奎斯特频率以下的成分，带限插值对它是精确的。
 4. **量化**：按式 (3)、(4) 得码，逐电极记录原始电压超出 $[V_-,V_+)$ 的点数。
-5. **纯噪声道**：按式 (6) 在各分支上求频格功率，再抽取并量化 $K$ 个电压。$K$、$\varphi$ 与同一事例的其他道相同。
+5. **纯噪声道**：按式 (6) 在各分支上求频格功率，再抽取并量化 $K$ 个电压。$K$、$\varphi$ 与同一事例的其他道相同。本位置未命中时，数字化器采用 `others` 中首个记录该事例的位置的 $t_0$、箱数和箱宽，按式 (2) 和本位置的采样周期直接计算 $K$。理想示波器未指定采样率时，采样周期为本位置的 `readout.dt`。
 6. **写出**：码、被截点数和各电极第一个采样点的时刻 $t_0 + \varphi$ 交给数字化环节写进数字波形文件。
 
 $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这个种子由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），进 `digitizer` 节点的指纹，和 `readout` 的种子各自独立。每台设备的 $\varphi$ 由种子、事例号和设备号决定；每个电极的 $\delta_k$ 和纯噪声由种子、事例号和该电极在 `electrodes` 里的下标决定。多位置实验里每个位置各用一个种子，由作业的种子、环节名和位置名派生，各位置的 $\varphi$、$\delta_k$ 和纯噪声互不相同。一个事例的采样点数 $K < 2$ 时报错。
@@ -123,12 +135,12 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `__init__.py`：包文档字符串。
 - `settings.py`：`DigitizerSettings`，由组件字典和 `digitizer` 段的采样率与量程建成，缺键、多键或取值越界时报错。
 - `range_from_waveforms.py`：量程留空时由各事例的采样最大值、最小值定出量程和中心。
-- `bandwidth.py`：式 (1) 的响应与式 (7) 的带限插值。
+- `bandwidth.py`：式 (1) 的响应与式 (7) 的带限插值。 `samples_before_pulse` 计算触发所用的脉冲前样点数。
 - `sampling.py`：分组、相位与式 (2)。
 - `quantize.py`：式 (3)–(5)。
-- `noise_only.py`：式 (6) 与纯噪声道的码。
-- `digital_waveforms.py`：数字波形文件的写与读。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、以及有码却写着 `range_from = "none"`，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$：`require_representable` 用它在触发入口拒绝区间外的电平；`require_reachable_amplitude` 先在重建入口拒绝非有限阈值，再按边沿和基线定可达幅度：基线取重建实际使用的每条已存迹线的脉冲前均值（直接复用 `core/reconstruction` 的 `net_pulse`，纯噪声迹线也计入，不另筛迹线；链条静止电平是多少就取多少，不由常量假定），每条基线只与它自己电极在 `chosen_edges` 里的边沿配对、再对这些配对取最大（不把一条基线配到别的电极的边沿上）；一条迹线都没有时上限取 $(2^N-1)\cdot\texttt{lsb\_V}$（码中心跨度，任意两个码中心之差都不超过它），样点只落在码中心，上升沿最多到（最高码中心 − 基线）、下降沿最多到（基线 − 最低码中心），阈值超出这些迹线与所用边沿给出的最大可达幅度就报错。
-- `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件。
+- `noise_only.py`：式 (6)、纯噪声道的码，以及 `noise_statistics`：按式 (6) 的格功率 $P_k$ 给出每条谱采样后的 $\sigma$（$\sigma^2 = \sum_k P_k$）与相邻两采样的相关系数 $\rho = \sum_k P_k \cos(2\pi k / N) / \sigma^2$（Wiener–Khinchin），$N$ 是 $K$ 个采样的窗所取自的记录长度 `RECORD` $\cdot K$（式 (6)），$k$ 是格号（直流为 0，最后一格为奈奎斯特频率）；$\rho$ 按窗长 $K$ 各算一个，$\sigma$ 与窗长无关；没有噪声功率时 $\sigma = 0$、$\rho = 1$。`baseline_rms` 给前 $N_{\text{base}}$ 个采样的均值（基线）的标准差 $\sigma_b$，$\sigma_b^2 = \sum_k P_k \bigl[\sin(N_{\text{base}}\omega_k/2) / (N_{\text{base}} \sin(\omega_k/2))\bigr]^2$，$\omega_k = 2\pi k/N$（Fejér 核），按窗长 $K$ 各算一个；没有噪声功率时 $\sigma_b = 0$。
+- `digital_waveforms.py`：数字波形文件的写与读。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、`range_from` 不是单个 UTF-8 文本或不是该文件可有的来源（真实 ADC 为 `"config"`、`"waveforms"`、`"none"`，理想文件为 `"ideal"`）、有码却写着 `range_from = "none"`、写着 `"none"` 而 `lsb_V`、`offset_V` 不都是 NaN、`bits`、`channels`、`range_beyond` 不是单个非布尔整数、`pre_window`、`sampling_period`、`lsb_V`、`offset_V` 不是单个非布尔实数（按文件存的原值核对，复数、文本和数组不转换）、`pre_window` 不是非负有限值、`sampling_period` 不是正有限值、真实 ADC 的 `bits` 不在 1 至 15 或 `channels` 小于 1，以及真实 ADC 已定量程（`range_from` 不是 `"none"`）而 `lsb_V` 不是正有限值、`offset_V` 不是有限值或由二者与 `bits` 算出的 `rails_V` 两端不都有限、不分居 `offset_V` 两侧，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$。`require_representable` 在触发入口检查电平，规则见[触发](trigger.md#算法)；`require_reachable_amplitude` 在重建入口检查阈值，规则见[事件重建环节](../stages/reconstruction.md)。
+- `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件，每个事例里没存波形的电极补成纯噪声道；给了 `others`（别的位置的读出文件）时，它们有、本文件没有的事例按事例号并入，补成纯噪声窗（别的位置的文件只经 `read_windows` 读：交给数字化的是箱宽 `dt` 和各事例的事例号、`t0` 与窗长；为校验这些值另读 `stored` 列以及 `index`、`voltage` 两个数据集的形状；不读电压样点），写完后记下 `noise_statistics` 给的 `noise_rms_V`、文件里各窗长 `noise_count` 与每个窗长一行的 `noise_correlation`，以及 `baseline_rms` 给的每个窗长一行的 `noise_baseline_rms_V`（$N_{\text{base}} = \lfloor T_{\text{pre}}/T_{\text{s}}\,(1+10^{-12})\rfloor$，$T_{\text{pre}}$ 为 `readout` 的 `pre_window`）；噪声谱只在要抽噪声时读（`others` 里有本文件没有的事例，或有事例没存全部电极）。
 - `draw.py`：本环节的图。
 - `regincr.py`：保留的 legacy 示例，用 `pymtl3` 实现 8 位寄存器自增，供纯数字逻辑开发参考。
 
@@ -145,11 +157,11 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 纯噪声道另需：
 
 - **噪声谱资产**：一种器件、偏压和放大器链唯一确定各输出的噪声谱 $S_V(f)$，由 `readout` 算出，实验通用；本模块只读。每个输出一条谱（频率、幅度谱密度），频段从 $10^3\ \text{Hz}$ 到 `readout` 时间步的奈奎斯特频率 $1/(2\Delta t)$，和走 `readout` 的道所含的噪声成分相同。
-- **纯噪声道列表**：每个事例列为纯噪声的电极下标，由上游或 `stages/digitizer` 给出。某槽位在某事例未命中时，该槽位的全部电极列为纯噪声道，由 `stages/digitizer` 按 `deposit.h5` 的 `detector`、`e` 两列和能量下限判断。
+- **别的位置的读出文件**（多位置实验）：它们有、本文件没有的事例，本位置的全部电极走纯噪声道。
 
 ### 输出：`digitizer.h5`
 
-数字化环节把本模块的结果写进 `nodes/digitizer/<节点号>/digitizer.h5`（多位置实验为同节点下的 `digitizer.<位置>.h5`），沿用 `readout` 波形文件的稀疏存法：存 `readout` 文件里存了波形的电极和纯噪声道。
+数字化环节把本模块的结果写进 `nodes/digitizer/<节点号>/digitizer.h5`（多位置实验为同节点下的 `digitizer.<位置>.h5`），沿用 `readout` 波形文件的稀疏存法：每个事例存全部电极：`readout` 文件里存了波形的电极，其余为纯噪声道。
 
 **文件属性（Attributes）**
 
@@ -186,7 +198,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 
 码按式 (5) 换回电压；电极第 $k$ 点的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`。理想文件直接存电压，不建 `code` 数据集。
 
-读写时核对文件格式：写了 `ideal` 就必须是布尔标量，没写视为 `False`；为 `False` 的文件只能有 `code`（有符号 16 位整数），为 `True` 的只能有 `voltage`（64 位浮点），两种字节序都可读，读入后为本机字节序；`ideal` 为真的文件属性必须是[理想示波器](#理想示波器)一节写的取值，`voltage` 必须有限，`clipped` 必须全为 0。`range_from` 是变长或定长字符串都按内容比较。`clipped` 在写入前逐项核对，须为 0 到 $2^{63}-1$ 的整数值，布尔值和日期、时长数组不算。理想设置在建文件前就核对，首次追加被拒时不留下文件。不符合的都报错。
+读写时核对文件格式：写了 `ideal` 就必须是布尔标量，没写视为 `False`；为 `False` 的文件只能有 `code`（有符号 16 位整数），为 `True` 的只能有 `voltage`（64 位浮点），两种字节序都可读，读入后为本机字节序；`ideal` 为真的文件属性必须是[理想示波器](#理想示波器)一节写的取值，`voltage` 必须有限，`clipped` 必须全为 0。`range_from` 是变长或定长字符串都按内容比较。`clipped` 在写入前逐项核对，须为 0 到 $2^{63}-1$ 的整数值，布尔值和日期、时长数组不算；读取时有负的 `clipped` 也报错。写入时在建文件前按读取的同一规则核对给定设置，首次追加被拒时不留下文件；向已有文件追加前也按此规则核对文件属性，被拒时不扩展任何数据集。不符合的都报错。新建文件以 HDF5 `track_order=True` 启用密集属性存储，使多电极、多窗长下的 `noise_correlation`、`noise_baseline_rms_V` 等属性不受 64 KiB 对象头消息上限限制；读取未开启该选项的既有旧文件保持不变。
 
 每个事例的 `count` 和 `stored` 都是非负整数。`index`、`t0`、`clipped` 和 `noise_only` 各有 `sum(stored)` 行，真实数字化器的量化码 `code` 和理想数字化器保存的电压 `voltage` 都有 `sum(stored * count)` 个采样值。每个事例的 `index` 是互异的整数，范围为 `[0, len(electrodes))`，布尔值和浮点数视为非法下标。每条存储波形恰有一个有限实数 `t0`。读取时拒绝坏计数、缺行、多行及非法数据，并在 `ValueError` 中报告路径和可确定的事例号。追加事例前，先检查波形行对应的电极名称和 `t0`。
 

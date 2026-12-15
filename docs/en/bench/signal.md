@@ -24,7 +24,7 @@ where:
 - $t_k$: global time of the $k$-th energy deposition step for that event in `deposit.h5` of the `deposit` node, $\text{s}$; $t_{\text{truth}}$ is the time `truth` of the earliest deposition step in that event, $\text{s}$;
 - $\Delta t$: time difference of the reconstructed timestamp relative to the true earliest deposition time, $\text{s}$.
 
-Eq. (1) is computed by `collection_efficiency(charge, pairs)` in [`core/analysis/collection.py`](../core/analysis.md) over the events in the `current` node that put pairs into the drift (`sensitive_pairs > 0`) and summarized by `efficiency_spread` in [`stages/analysis/collection.py`](../stages/analysis.md) into sample mean `mean`, standard error of the mean `mean_error`, and sample standard deviation `spread` (degrees-of-freedom correction `ddof=1`). Eq. (2) is computed by `event_times` and `time_widths` in [`stages/analysis/timing.py`](../stages/analysis.md), which invokes `core_width` in [`core/analysis/resolution.py`](../core/analysis.md) on `selected` events recorded by `trigger` that have a cluster seed found in `reconstruction` to perform iterative truncated-Gaussian maximum-likelihood fitting and report the core width `sigma` and `sigma68` (in $\text{s}$). Signal formation and charge collection measurement principles in semiconductor detectors are described in Ref. [1] (G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2).
+Eq. (1) is computed by `collection_efficiency(charge, pairs)` in [`core/analysis/collection.py`](../core/analysis.md) over the events in the `current` node that put pairs into the drift (`sensitive_pairs > 0`) and summarized by `efficiency_spread` in [`core/analysis/collection.py`](../core/analysis.md) into sample mean `mean`, standard error of the mean `mean_error`, and sample standard deviation `spread` (degrees-of-freedom correction `ddof=1`). Eq. (2) is computed by `event_times` and `time_widths` in [`core/analysis/timing.py`](../core/analysis.md), which invokes `core_width` in [`core/analysis/resolution.py`](../core/analysis.md) on `selected` events recorded by `trigger` that have a cluster seed found in `reconstruction` to perform iterative truncated-Gaussian maximum-likelihood fitting and report the core width `sigma` and `sigma68` (in $\text{s}$). Signal formation and charge collection measurement principles in semiconductor detectors are described in Ref. [1] (G. Lutz, *Semiconductor Radiation Detectors: Device Physics*, Springer (2007), doi:10.1007/978-3-540-71679-2).
 
 Limitations: Eq. (2) directly uses the simulated true earliest deposition time $t_{\text{truth}}$ as reference, excluding reference-detector timing jitter and coincidence triggering, and is not directly observable in real experiments.
 
@@ -82,7 +82,7 @@ The built-in constants across the full chain are listed below:
 | `MILLIVOLT` | `1.0e-3` | $\text{V/mV}$ | `src/raser/stages/reconstruction.py`, conversion factor from $\text{mV}$ to $\text{V}$ for `threshold` and `amplitude_threshold` |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | `src/raser/core/analysis/collection.py`, elementary charge used in Eq. (1) to compute charge collection efficiency |
 | `MINIMUM_EVENTS`, `ROUNDS` | `20`, `6` | events, rounds | `src/raser/core/analysis/resolution.py`, minimum sample count and maximum window-shrinking iteration rounds for truncated-Gaussian time-resolution fitting |
-| `PICOSECOND` | `1.0e-12` | $\text{s/ps}$ | `src/raser/stages/analysis/plots.py`, seconds-to-picoseconds conversion factor for time-difference and time-resolution plots |
+| `PICOSECOND` | `1.0e-12` | $\text{s/ps}$ | `src/raser/core/analysis/plots.py`, seconds-to-picoseconds conversion factor for time-difference and time-resolution plots |
 
 ## Stages and Components Used
 
@@ -107,13 +107,13 @@ The built-in constants across the full chain are listed below:
 
 ## Usage and Configuration
 
-Run `signal` directly on the device under test (quick-start example; see [Getting Started Section 4](../getting-started.md#4-results-of-each-step-in-the-chain) for outputs and plots at each step of the chain); when `HPK-Si-PiN` is not present under `work/`, it runs `examples/HPK-Si-PiN/` in place and stores results under `examples/HPK-Si-PiN/`:
+Run `signal` directly on the device under test (quick-start example; see [Getting Started Section 4](../getting-started.md#4-results-of-each-step-in-the-chain) for outputs and plots at each step of the chain); when `HPK-Si-PiN` is not present in the current folder, the built-in template `HPK-Si-PiN` is first copied into `./HPK-Si-PiN/`, and results are stored under `./HPK-Si-PiN/`:
 
 ```bash
 raser signal HPK-Si-PiN
 ```
 
-To switch the signal source (for example, to the $\alpha$ source `decay/Am241` while keeping the setup's `at` and `towards`), edit the `deposit` section of `config.json` (copy the example first with `raser new --from HPK-Si-PiN work/my-PiN` to keep the example untouched):
+To switch the signal source (for example, to the $\alpha$ source `decay/Am241` while keeping the setup's `at` and `towards`), edit the `deposit` section of `config.json` (copy the example first with `raser new --from HPK-Si-PiN ./my-PiN` to keep the example untouched):
 
 ```json
 "g4setup": {"name": "device_alone", "source": "decay/Am241"}
@@ -121,7 +121,7 @@ To switch the signal source (for example, to the $\alpha$ source `decay/Am241` w
 
 Scanning bias voltage (e.g. `"voltage": [100, 200]` in the `field` section of `config.json`), source energy, or laser pulse energy and wavelength is all performed in `signal`; when the scan axis is the laser position relative to the device, use [`tct`](tct.md) instead.
 
-Following the sectioned format in [Architecture Overview](../architecture.md#project), the experiment directory `examples/HPK-Si-PiN/signal/config.json` records settings sectioned by stage. Only the sections relevant to this page are excerpted below; `examples/HPK-Si-PiN/signal/config.json` writes out all eight sections in full.
+Following the sectioned format in [Architecture Overview](../architecture.md#project), the experiment directory `signal/config.json` of the built-in template `HPK-Si-PiN` records settings sectioned by stage. Only the sections relevant to this page are excerpted below; `signal/config.json` of the built-in template `HPK-Si-PiN` writes out all eight sections in full.
 
 ```json
 {
@@ -153,12 +153,12 @@ Following the sectioned format in [Architecture Overview](../architecture.md#pro
 }
 ```
 
-The configuration keys users can set in `signal` are listed below (see [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md) for the remaining settings in `digitizer`, `trigger`, and other sections). "Example Value" shows the value written in `examples/HPK-Si-PiN/signal/config.json`; if `config.json` is missing a required key, an error is raised naming the missing "section.key".
+The configuration keys users can set in `signal` are listed below (see [Simulation Chain and Stage Entry Points (`stages`)](../stages/README.md) for the remaining settings in `digitizer`, `trigger`, and other sections). "Example Value" shows the value written in `signal/config.json` of the built-in template `HPK-Si-PiN`; if `config.json` is missing a required key, an error is raised naming the missing "section.key".
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0` (uses bias from the device file if set to `null`) | $\text{V}$ | Reverse bias voltage of the device under test |
-| `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no irradiation block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
+| `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"device_alone"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |
 | `deposit.g4setup.source` | not written (`"decay/Sr90"` from `device_alone`) | None | Replaces the whole source: radioactive source or beam component name or path; the setup's `at` and `towards` is kept |
 | `deposit.events_per_job` | `1` (raise it for statistics as in [stages/analysis.md](../stages/analysis.md#running), e.g. `50`) | events | Number of valid deposited events to record per job (mutually exclusive with `deposit.generated_per_job`) |
@@ -184,7 +184,7 @@ initial truncated-Gaussian fit window `median ± 8 * MAD`, minimum sample count 
 
 ## Outputs
 
-Results are stored under `<project>/signal/` inside the device project (the example above runs in place at `examples/HPK-Si-PiN/signal/`, and user-created projects at `work/<device>/signal/`); see [Architecture Overview](../architecture.md#results) for the storage layout: the lower layer stores stage outputs by input fingerprint under `<project>/signal/nodes/<stage>/<node>/` (containing the stage output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), the upper layer generates symlink views at `<project>/signal/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) and records the parameter table in `<project>/signal/points.json`, cross-point statistics and trend plots are stored under `<project>/signal/analysis/`, and device shared field nodes are stored under `<project>/field/nodes/<node>/`.
+Results are stored under `<project>/signal/` inside the device project (the example above at `./HPK-Si-PiN/signal/`, in general at `./<device>/signal/`); see [Architecture Overview](../architecture.md#results) for the storage layout: the lower layer stores stage outputs by input fingerprint under `<project>/signal/nodes/<stage>/<node>/` (containing the stage output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), the upper layer generates symlink views at `<project>/signal/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) and records the parameter table in `<project>/signal/points.json`, cross-point statistics and trend plots are stored under `<project>/signal/analysis/`, and device shared field nodes are stored under `<project>/field/nodes/<node>/`.
 
 ### Data Files
 
@@ -205,9 +205,9 @@ Results are stored under `<project>/signal/` inside the device project (the exam
 | Path | Writer Stage | Content | Coordinate and Physical Quantity Units |
 | --- | --- | --- | --- |
 | `nodes/deposit/<node>/plots/g4_geometry.png` | [`deposit`](../stages/deposit.md) | Offscreen-rendered setup geometry and tracks for the first `deposit.plots` recorded events when `deposit.plots > 0` and a Geant4 source is used | Spatial dimensions $\mu\text{m}$ |
-| `nodes/current/<node>/plots/drift_path_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | 3D device boundaries and carrier drift trajectories (top) and $x$-$z$ plane projection (bottom) for the first `current.plots` recorded events | Spatial axes $\mu\text{m}$ |
-| `nodes/current/<node>/plots/current_<event>.png`, `.pdf`, `.root` (`current_<event>_electrode_<k>` with several readout electrodes) | [`current`](../stages/current.md) | `electrons`, `holes`, and `total` (plus avalanche gain) induced-current waveforms on each nonzero-current electrode $k$ for the first `current.plots` recorded events | Horizontal axis `Time [ns]`, vertical axis `Current [μA]` |
-| `nodes/current/<node>/plots/charge_per_electrode_<event>.png`, `.pdf`, `.root` | [`current`](../stages/current.md) | Distribution of charge collected per electrode for `strip` or `pixel` devices over the first `current.plots` recorded events | Electrode index (dimensionless), charge `Charge [fC]` |
+| `nodes/current/<node>/plots/drift_path_<event>.png`, `.pdf` | [`current`](../stages/current.md) | 3D device boundaries and carrier drift trajectories (top) and $x$-$z$ plane projection (bottom) for the first `current.plots` recorded events | Spatial axes $\mu\text{m}$ |
+| `nodes/current/<node>/plots/current_<event>.png`, `.pdf` (`current_<event>_electrode_<k>` with several readout electrodes) | [`current`](../stages/current.md) | `electrons`, `holes`, and `total` (plus avalanche gain) induced-current waveforms on each nonzero-current electrode $k$ for the first `current.plots` recorded events | Horizontal axis `Time [ns]`, vertical axis `Current [μA]` |
+| `nodes/current/<node>/plots/charge_per_electrode_<event>.png`, `.pdf` | [`current`](../stages/current.md) | Distribution of charge collected per electrode for `strip` or `pixel` devices over the first `current.plots` recorded events | Electrode index (dimensionless), charge `Charge [fC]` |
 | `nodes/analysis/<node>/plots/efficiency.png`, `.pdf` (view `points/latest/<point>/analysis/plots/efficiency.png`, `.pdf`) | [`analysis`](../stages/analysis.md) | `60`-bin histogram of charge collection efficiency for all events in the scan point's `current` nodes that put a pair into the drift (efficiency sample count $\ge 2$), with a black dashed line marking the mean; events that put no pair into the drift, counted in `left_out`, are not in the figure; the legend reports the event count `<N> events` and the mean `mean <mean>` | Horizontal axis `Charge collection efficiency` (dimensionless), vertical axis `Events` |
 | `nodes/analysis/<node>/plots/amplitude.png`, `.pdf` (view `points/latest/<point>/analysis/plots/amplitude.png`, `.pdf`) | [`analysis`](../stages/analysis.md) | `60`-bin histogram of pulse amplitude above baseline for all `selected` events in the scan point, with a black dashed line marking `amplitude_threshold`; the legend reports `<n> of <N> events` and `threshold <threshold> mV` | Horizontal axis `Amplitude [mV]`, vertical axis `Events` |
 | `nodes/analysis/<node>/plots/time_difference.png`, `.pdf` (view `points/latest/<point>/analysis/plots/time_difference.png`, `.pdf`) | [`analysis`](../stages/analysis.md) | `3 × 4` subplots showing `time - truth` distributions (`64` bins within `mean ± 8 * sigma`), final-round fit window shading, and black truncated-Gaussian fit curves for `ToA`, `CoG`, and all `CFD*` channels; each subplot title is the channel name and its upper left corner shows `sigma68`, `sigma` and the in-window count | Horizontal axis `<channel> - truth [ps]`, vertical axis `Events` |

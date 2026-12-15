@@ -34,7 +34,7 @@ SiC AC-LGAD 器件中的雪崩倍增由 [`core/current`](../core/current.md) 的
 
 ### 环节
 
-- [`field`](../stages/field.md)：复用 SiC AC-LGAD 像素器件在工作偏压下的电场、增益层分布与权重场节点；找不到场时在作业开始前补算，存进 `work/<器件>/field/nodes/<节点号>/`。
+- [`field`](../stages/field.md)：复用 SiC AC-LGAD 像素器件在工作偏压下的电场、增益层分布与权重场节点；找不到场时在作业开始前补算，存进 `./<器件>/field/nodes/<节点号>/`。
 - [`deposit`](../stages/deposit.md)：用 Geant4 模拟氢硼聚变源发出的 $\alpha$ 粒子在靶室几何与 SiC AC-LGAD 像素器件表层的能量沉积与电离对生成。
 - [`current`](../stages/current.md)：模拟电子和空穴在 SiC 倍增场中的漂移与 `"Hatakeyama"` 雪崩倍增，计算各 RC 格点的感应电流。
 - [`readout`](../stages/readout.md)：将感应电流送入 AC-LGAD 的二维阻性层与交流耦合电容网格（`device_grid`）及前端放大器链，求解各像素通道的输出电压波形。
@@ -53,11 +53,11 @@ SiC AC-LGAD 器件中的雪崩倍增由 [`core/current`](../core/current.md) 的
 从源码仓库复制 `hbf` 示例后运行应用。器件由 `config.json` 的 `device` 指定。要扫描器件偏压或阻性层方阻，在对应环节填写列表，例如 `field` 中的 `"voltage": [400, 500]`。命令行用法见[命令行接口](../cli.md#命令)。
 
 ```bash
-raser new --from hbf work/hbf
+raser new --from hbf ./hbf
 raser hbf
 ```
 
-实验配置写在 `work/hbf/config.json` 中，按环节分段。这个情景需要三类组件：SiC AC-LGAD 像素器件（器件组件），氢硼聚变产生的 α 粒子源 `fusion/pB11_alpha` 和靶室到器件的飞行距离装置 `target_chamber`（都是能量沉积组件），示例在 `deposit.g4setup` 用 `name` 选择靶室，用字符串 `source` 选择粒子源。下面只摘和本页有关的段；`examples/hbf/config.json` 里八段都写全。
+实验配置写在 `./hbf/config.json` 中，按环节分段。这个情景需要三类组件：SiC AC-LGAD 像素器件（器件组件），氢硼聚变产生的 α 粒子源 `fusion/pB11_alpha` 和靶室到器件的飞行距离装置 `target_chamber`（都是能量沉积组件），示例在 `deposit.g4setup` 用 `name` 选择靶室，用字符串 `source` 选择粒子源。下面只摘和本页有关的段；内置模板 `hbf` 的 `config.json` 里八段都写全。
 
 ```json
 {
@@ -101,12 +101,12 @@ raser hbf
 }
 ```
 
-使用者能设的配置键如下表。“示例里的值”是 `examples/hbf/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+使用者能设的配置键如下表。“示例里的值”是 内置模板 `hbf` 的 `config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `null`（取器件文件里的偏压） | $\text{V}$ | SiC AC-LGAD 像素器件反向偏置电压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `field.mode` | `"full"` | 无 | 场的解法，见 [`field`](../stages/field.md) |
 | `deposit.g4setup` | `{"name": "target_chamber", "source": "fusion/pB11_alpha"}` | 无 | Geant4 装置与它的源 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
@@ -115,7 +115,7 @@ raser hbf
 | `digitizer.full_scale_V`, `digitizer.offset_V` | `null`, `null` | $\text{V}$ | 量程由每个作业的波形各定一次（见[数字化环节](../stages/digitizer.md)）；$\alpha$ 脉冲高到伏量级，事先不知道大小 |
 | `digitizer.sampling_rate_GSps` | `16` | $\text{GS/s}$ | 采样率 |
 | `trigger.mode`, `trigger.source`, `trigger.slope` | `"edge"`, `"CH1"`, `"rising"` | 无 | 在 `CH1` 上升沿触发 |
-| `trigger.level_V` | `null` | $\text{V}$ | 电平由每个作业的波形各定一次，取基线加 5 倍噪声（见[触发环节](../stages/trigger.md#由波形定电平)）；噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
+| `trigger.level_V` | `null` | $\text{V}$ | 电平由每个作业的波形各定一次，取基线加 5 倍噪声并按该作业量程的 `lsb_V` 网格向上对齐（见[触发环节](../stages/trigger.md#由波形定电平)）；噪声均方根 $2.2$ 至 $2.7\ \text{mV}$，电平约 $11$ 至 $14\ \text{mV}$ |
 | `reconstruction.threshold`, `reconstruction.amplitude_threshold` | `10.0`, `10.0` | $\text{mV}$ | 像素波形过阈定时阈值与团簇种子通道幅度阈值（在被 `trigger` 记录的事例里找到种子的记为 `selected`） |
 | `analysis.time_bin_ns` | `1.0` | $\text{ns}$ | 式 (1) 流强的时间箱宽 $\Delta t$，须为正有限实数（非布尔、换算为秒后大于零，且所涉时间箱数乘焊盘数不超过 $10^7$），否则在写结果前报错 |
 
@@ -123,7 +123,7 @@ raser hbf
 
 ## 输出
 
-结果存放在 `work/hbf/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `work/hbf/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `work/hbf/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/hbf/points.json`，器件场节点存放在 `work/<器件>/field/nodes/<节点号>/`，跨点统计与趋势图存放在 `work/hbf/analysis/` 下。
+结果存放在 `./hbf/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `./hbf/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `./hbf/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `./hbf/points.json`，器件场节点存放在 `./<器件>/field/nodes/<节点号>/`，跨点统计与趋势图存放在 `./hbf/analysis/` 下。
 
 输出的数据文件与图像如下表：
 

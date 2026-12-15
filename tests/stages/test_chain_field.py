@@ -10,6 +10,7 @@ import pytest
 
 from raser.core.device.build_device import device_json
 from raser.core.field.assets import field_pickle_path
+from raser.core.field.reading import noted
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -19,7 +20,7 @@ from raser.stages import chain
 from raser.stages import field
 from raser_bench.signal import WORKFLOW
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
 @pytest.fixture
@@ -30,7 +31,7 @@ def experiment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config) -
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     # the job of each point runs here, not in a process of its own
     monkeypatch.setattr(
         workflow,
@@ -150,10 +151,10 @@ def test_another_digitizer_runs_the_digitizer_and_what_follows_it_alone(
     assert files["digitizer"]["bits"] == 14 and "trigger" not in files
 
 
-# Deliberate change: the check dropped, so that the oscilloscope's own trigger is taken silently.
-def test_a_trigger_device_of_its_own_is_told_not_to_run_yet() -> None:
+# Deliberate change: the check dropped, so that a single-position chain runs coincidence silently.
+def test_a_trigger_device_of_its_own_needs_at_least_two_signal_positions() -> None:
     unset = dict.fromkeys(("mode", "source", "slope", "level_V", "channels"))
-    with pytest.raises(ValueError, match="trigger.device coincidence: a trigger device of its own is not run"):
+    with pytest.raises(ValueError, match="trigger.device coincidence: a coincidence trigger device needs at least two"):
         chain._triggered({"device": "coincidence", **unset, "_files": {}})
 
 
@@ -264,7 +265,11 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     in the nodes of the field of the project."""
     read = {
         "attributes": {"mobility_model": "Selberherr", "bandgap_narrowing": None},
-        "keys": {"doping": {"Acceptors": device["doping"]["Acceptors"]}, "field": ["absent"]},
+        "keys": {
+            "doping": {"Acceptors": device["doping"]["Acceptors"]},
+            "field": ["absent"],
+            **({"defect": noted(device["defect"])} if "defect" in device else {}),
+        },
         "files": {},
     }
     inputs = {"settings": field._settings({"mode": "full"}, device), "read": read}
@@ -301,8 +306,14 @@ def test_the_field_is_ready_only_as_raser_field_would_leave_it(
     lower = json.loads(json.dumps(device))
     lower["bias"]["voltage"] = 100.0
     assert field.ready(options, {"device": lower}) is None  # not solved at this bias
-    irradiated = {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
-    assert field.ready(options, {"device": irradiated}) == folder
+    irradiated = {
+        **device,
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+    }
+    # A previous solve did not record the defect block, even at zero fluence.
+    assert field.ready(options, {"device": irradiated}) is None
+    matching = _solved_field(tmp_path, irradiated)
+    assert field.ready(options, {"device": irradiated}) == matching
     assert field.ready({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None  # another flux
 
 
@@ -358,7 +369,10 @@ def test_the_stamp_of_a_field_is_its_node_which_one_more_bias_leaves_and_another
     other = _solved_field(tmp_path, doped)
     assert field.stamp(options, {"device": doped}) not in (first, None)
     assert field.stamp(options, {"device": doped}) == other.name
-    irradiated = {**device, "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0}}
+    irradiated = {
+        **device,
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+    }
     assert field.stamp({**options, "irradiation_flux": 1e14}, {"device": irradiated}) is None
 
 
@@ -434,7 +448,7 @@ def test_the_field_is_solved_for_the_device_as_the_point_changed_it(
     asked.clear()
     irradiated = {
         **device,
-        "irradiation": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
     }
     field.start(
         {"batch": True, "mem": 2},
@@ -684,7 +698,7 @@ def test_jobs_drifted_in_another_solve_of_the_field_are_not_among_the_jobs_of_th
 def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], host: bool
 ) -> None:
-    # examples/hemt with two drain biases: two fields, neither solved yet,
+    # The template hemt with two drain biases: two fields, neither solved yet,
     # at the same bias and flux of its device.
     from raser.cli.raser import main
 
@@ -694,7 +708,8 @@ def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
     config["field"]["drain_bias"] = [0.05, 0.10]
     (app / "config.json").write_text(json.dumps(config))
     monkeypatch.chdir(app)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.setattr(workflow, "_commit", lambda: "abc")
     if host:

@@ -2,6 +2,8 @@
 how the read-outs share it, their waveforms, the circuit of the device, and the
 physical layout of the layer."""
 
+import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -11,8 +13,10 @@ import numpy as np
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_M
 from raser.core.field.circuit_parameters import sheet_resistance
 from raser.supports import figures
+from raser.supports.paths import refuse_in_templates
 
 from . import schematic as schematic_module
+from .network import NETWORK_DT_S
 
 # The largest network whose schematic can be drawn in a few seconds. Measured
 # on lxlogin: 1D 40 nodes draws in 0.63 s and 2D 4x4 (16 nodes) in 0.36 s,
@@ -498,9 +502,123 @@ def schematic(circuit, folder):
     lines += [_hint(line) for line in circuit.lines]
     lines.append(".ends")
     path = Path(folder) / "network_schematic.png"
+    for written in (path.parent, path):
+        refuse_in_templates(written)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         cir_path = Path(directory) / "network.cir"
         cir_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         schematic_module.draw(cir_path, path)
     return path
+
+
+def draw_network_figures(folder, my_d, circuit, points_um, voltage, mode, sheet_ohm):
+    """The layout, the sharing and the waveforms of a network run, and its
+    schematic when the circuit is small enough. Returns the paths written."""
+    folder = Path(folder)
+    electrodes = list(circuit.outputs)
+    written = [
+        layout(
+            my_d,
+            folder,
+            point_um=points_um[0] if mode == "point" else None,
+            sheet_ohm=sheet_ohm,
+            scan_y_um=float(my_d.l_y) / 2.0 if mode == "scan" else None,
+        )
+    ]
+    if mode == "scan":
+        written.append(
+            sharing(points_um, voltage, electrodes, NETWORK_DT_S, folder)
+        )
+        written.append(
+            waveforms(
+                voltage[len(points_um) // 2], electrodes, NETWORK_DT_S, folder
+            )
+        )
+    else:
+        written.append(
+            waveforms(voltage[0], electrodes, NETWORK_DT_S, folder)
+        )
+    drawn_schematic = schematic(circuit, folder)
+    if drawn_schematic is not None:
+        written.append(drawn_schematic)
+    return written
+
+
+def network_figures(mode, circuit):
+    """The files under plots/ of a node of `mode` for `circuit`: the .png and
+    .pdf of the layout, the waveforms and, in a scan, the sharing; and the
+    schematic when the circuit is small enough to draw."""
+    stems = ["network_layout", "network_waveforms"]
+    if mode == "scan":
+        stems.append("network_sharing")
+    names = [f"{stem}{suffix}" for stem in stems for suffix in (".png", ".pdf")]
+    if schematic_drawn(circuit):
+        names.append("network_schematic.png")
+    return names
+
+
+def missing_figures(plots, mode, circuit):
+    """The figures of `network_figures` that the folder `plots` lacks."""
+    plots = Path(plots)
+    return [
+        name
+        for name in network_figures(mode, circuit)
+        if not (plots / name).is_file()
+    ]
+
+
+def network_complete(folder, mode, circuit):
+    """Whether the node holds its file and every figure its mode draws."""
+    folder = Path(folder)
+    return (folder / "network.h5").is_file() and not missing_figures(
+        folder / "plots", mode, circuit
+    )
+
+
+def recover_plots(plots_dir):
+    """Undo what an interrupted `replace_plots` left next to `plots_dir`:
+    a `plots.old` is put back when `plots_dir` is gone and removed
+    otherwise, and a `plots.part` is removed."""
+    plots_dir = Path(plots_dir)
+    staging = plots_dir.with_name(plots_dir.name + ".part")
+    retired = plots_dir.with_name(plots_dir.name + ".old")
+    if retired.exists():
+        if plots_dir.exists():
+            shutil.rmtree(retired)
+        else:
+            os.replace(retired, plots_dir)
+    if staging.exists():
+        shutil.rmtree(staging)
+
+
+def replace_plots(plots_dir, my_d, circuit, points_um, voltage, mode, sheet_ohm):
+    """Draw all figures into the staging folder `plots.part`, check that it
+    holds every figure of `network_figures`, and only then swap it in for
+    `plots_dir`. The old `plots_dir` is moved aside to `plots.old` and put
+    back when the swap fails; a failed drawing or check leaves it as it was.
+    What an interrupted swap left is recovered first (`recover_plots`)."""
+    plots_dir = Path(plots_dir)
+    staging = plots_dir.with_name(plots_dir.name + ".part")
+    retired = plots_dir.with_name(plots_dir.name + ".old")
+    recover_plots(plots_dir)
+    written = draw_network_figures(
+        staging, my_d, circuit, points_um, voltage, mode, sheet_ohm
+    )
+    missing = missing_figures(staging, mode, circuit)
+    if missing:
+        raise RuntimeError(
+            f"{staging}: {', '.join(missing)} not written; {plots_dir} is kept"
+        )
+    moved = plots_dir.exists()
+    if moved:
+        os.replace(plots_dir, retired)
+    try:
+        os.replace(staging, plots_dir)
+    except BaseException:
+        if moved:
+            os.replace(retired, plots_dir)
+        raise
+    if moved:
+        shutil.rmtree(retired)
+    return [plots_dir / path.name for path in written]

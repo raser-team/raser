@@ -26,7 +26,7 @@ $$v_i = s_{\text{edge}}\,(V_i - B) \tag{3}$$
 - $s_{\text{edge}}$：触发边沿极性系数（无量纲），由 `EDGE_SIGN` 给出，上升沿 `"rising"` 取 $+1.0$，下降沿 `"falling"` 取 $-1.0$；
 - $v_i$：扣除基线并翻转为正向后的净电压采样值（`net`），$\text{V}$。
 
-基线扣除与噪声计算对应 `event.py` 中的 `net_pulse(samples, count)`，`count` 必填，由 `baseline_points(pre_window, dt)` 按上式算出，`event_table` 与重建入口共用这一个函数。采样时刻计算与极性翻转在 `event_table.py` 的 `event_table` 中执行；各电极边沿方向由 `chosen_edges` 确定，`reconstruction.edge` 为 `null` 时沿用输入波形文件为各电极记下的 `pulse_edge`（读出链按器件与电子学派生）。所选边沿与某电极脉冲的实际方向相反时，该电极的脉冲留在基线以下：`amplitude` 是基线以上最大的采样，只有噪声或过冲的量级，通常低于 `threshold`，于是 `above = False`，定时与面积列为 `NaN`；过冲达到 `threshold` 时，定时量按过冲算出。`InputWaveform` 则假定输入 `voltage` 已为扣除基线后的正向脉冲。半导体探测器脉冲基线恢复与噪声表征见文献 [1]。
+基线扣除与噪声计算对应 `event.py` 中的 `net_pulse(samples, count)`，`count` 必填，由 `baseline_points(pre_window, dt)` 按上式算出，`event_table` 与重建入口共用这一个函数；`samples` 为复数或含非有限值时报错，不让基线变成 NaN 后把脉冲当作未过阈。采样时刻计算与极性翻转在 `event_table.py` 的 `event_table` 中执行；各电极边沿方向由 `chosen_edges` 确定，`reconstruction.edge` 为 `null` 时沿用输入波形文件为各电极记下的 `pulse_edge`（读出链按器件与电子学派生）。所选边沿与某电极脉冲的实际方向相反时，该电极的脉冲留在基线以下：`amplitude` 是基线以上最大的采样，只有噪声或过冲的量级，通常低于 `threshold`，于是 `above = False`，定时与面积列为 `NaN`；过冲达到 `threshold` 时，定时量按过冲算出。`InputWaveform` 则假定输入 `voltage` 已为扣除基线后的正向脉冲。半导体探测器脉冲基线恢复与噪声表征见文献 [1]。
 
 局限：数字化器取 `"brickwall"` 响应时，在整条记录上做频域截断，这是非因果的，脉冲前沿的振铃会漏进前段末尾，正负交替；它对基线均值影响小，会抬高基线噪声的估计。
 
@@ -139,6 +139,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 | 常数或硬编码名 | 取值（按情形分列） | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
+| `MILLIVOLT` | `1.0e-3` | $\text{V/mV}$（代码注释标为 `V`） | `event_table.py`：`tabulate` 将 `threshold` 与 `amplitude_threshold` 从 $\text{mV}$ 换算为 $\text{V}$ 的乘子 |
 | `EDGE_SIGN` | `"rising"`: `1.0`；`"falling"`: `-1.0` | 无量纲 | `event_table.py`：将扣除基线后的净波形 `net` 翻转为正向脉冲的极性乘子 |
 | `CFD` | `0.5` | 无量纲 | `event.py`：`InputWaveform` 构造函数的默认恒比定时分数 |
 | `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | 无 | `event.py`：恒比定时结果的键名，比例先转成 Python `float`（`np.float32` 的比例与它存进表里的 `float64` 值同键），百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
@@ -153,8 +154,8 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 1. **确定每个电极一个边沿（`chosen_edges(given, derived, electrodes)`）**：
    - 若 `given is None`，直接沿用读出文件为各电极记录的派生边沿列表 `list(derived)`，返回提示列表 `notes = []`。
-   - 若 `given` 不为 `None` 且 `given not in EDGE_SIGN`（即既不是 `"rising"` 也不是 `"falling"`），抛出 `ValueError("edge <given!r>: the thresholds are set on a rising (positive pulses) or a falling (negative pulses) edge")`。
-   - 若 `given` 为 `"rising"` 或 `"falling"`，将全部电极的边沿统一设为 `[given] * len(electrodes)`；同时按 `zip(electrodes, derived)` 逐个检查，对所有满足 `edge != given` 的电极生成提示字符串 `"edge <given> given for <name>, whose pulse is <edge>: its pulses are not seen as the readout makes them"` 并收入 `notes` 返回（环节函数 `reconstruct` 会逐条打印该提示，不终止运行）。
+   - 若 `given` 不为 `None` 且不是 `EDGE_SIGN` 的键（即不是字符串 `"rising"` 或 `"falling"`，列表、字典等不可哈希的值也如此），抛出 `ValueError("edge <given!r>: the thresholds are set on a rising (positive pulses) or a falling (negative pulses) edge")`。
+   - 若 `given` 为 `"rising"` 或 `"falling"`，将全部电极的边沿统一设为 `[given] * len(electrodes)`；同时按 `zip(electrodes, derived)` 逐个检查，对所有满足 `edge != given` 的电极生成提示字符串 `"edge <given> given for <name>, whose pulse is <edge>: its pulses are not seen as the readout makes them"` 并收入 `notes` 返回（`tabulate` 会逐条打印该提示，不终止运行）。
 2. **校验电极边沿列表（`event_table`）**：检查传入的 `edges` 是否满足 `len(edges) == len(waveforms.electrodes)` 且每个元素均属于 `EDGE_SIGN`。若不满足，抛出 `ValueError("edges <edges>: one of rising or falling for each of <waveforms.electrodes>")`。校验通过后，生成各电极极性符号列表 `polarity = [EDGE_SIGN[edge] for edge in edges]` 与电极名索引字典 `place = {name: k for k, name in enumerate(waveforms.electrodes)}`。
 3. **校验恒比比例（`constant_fractions`）**。接受 `numbers.Real` 类型的有限值，包括 `np.float32` 和 `np.float64`，要求转换为 `float` 后严格位于 `(0, 1)`，并拒绝 `bool` 和 `np.bool_`。非法值触发 `ValueError("fractions <wrong>: a constant fraction lies between 0 and 1")`。`cfd_labels` 按百分数的六位有效数字生成 `CFD<percent>` 键名，键名重复时触发 `ValueError("fractions <fractions>: two of them have the same key among <labels>")`。
 4. **校验非空事例列表（`event_table`）**：若 `not waveforms.events`（输入的 `Waveforms` 对象中没有任何事例），抛出 `ValueError("the readout holds no event")`。
@@ -168,8 +169,9 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 1. **计算采样时刻并预填未追踪电极**：对每个已保存电极（真实设备已由 `code` 换回电压，理想设备直接读取 `voltage`）按式 (1) 计算长度 $N$ 的采样时刻数组 `times = t0 + np.arange(N) * waveforms.dt`，`t0` 取该电极在 `digitizer.h5` 里的 `t0`，`waveforms.dt` 为 `sampling_period`。为全部 $W$ 个电极初始化未追踪缺省字典 `untraced`：`traced = False`、`above = False`，其余数值列（`baseline`、`noise`、`amplitude`、`ToA`、`ToT`、`CoG`、`area`）以及 `len(fractions)` 个 `CFD` 值均填 `NaN`。不在 `record.electrodes` 中的电极（读出环节未保存波形的通道）保持该缺省状态。
 2. **扣除前段内 $N_{\text{base}}$ 点基线并算噪声（`net_pulse(samples, baseline_points)`，`baseline_points` 取 $N_{\text{base}}$）**：对 `zip(record.electrodes, record.voltage)` 中的每个已保存电极 `name`（对应全局列下标 $k = \text{place}[\text{name}]$）及其采样数组 `samples`：
-   - 将 `samples` 转换为 `float64` 数组；
+   - `samples` 为复数时抛出 `ValueError("samples of type <dtype>, not real voltages")`，否则转换为 `float64` 数组；
    - 若 $\text{len}(\text{samples}) \le \text{baseline\_points}$（即 $N \le N_{\text{base}}$），抛出 `ValueError("<len(samples)> samples, not more than the <baseline_points> of the baseline")`；
+   - 求均值之前检查全部样点，含非有限值时按首个坏点抛出 `ValueError("sample <i> of <len(samples)> is <value>, not a finite voltage")`；
    - 取前 $N_{\text{base}}$ 个点计算均值 `baseline = samples[:baseline_points].mean()` 与总体标准差 `noise = samples[:baseline_points].std()`（`ddof=0`），得到 `net = samples - baseline`。
 3. **翻转脉冲极性并定位峰值（`get_amplitude`）**：将净波形乘以该电极的边沿符号 $\text{net}^{+} = \text{polarity}[k] \cdot \text{net}$ 传入 `electrode_row`。调用 `get_amplitude` 求 `peak = int(np.argmax(net+))` 与 `amplitude = net+[peak]`。
 4. **过阈判定与未过阈拒绝（`electrode_row`）**：
@@ -210,7 +212,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 3. **计算团簇量**。有成员时，按式 (13) 计算幅度加权下标重心，取成员中幅度最大的电极下标为 `cluster_seed`，并列时取最小下标。无成员时，返回 `(0, NaN, -1)`，事例的 `selected` 为 `False`。两个阈值都为 `0` 时，常数零波形既不能当种子，也不能成为团簇成员。
 4. **组装数组**：全部事例循环结束后，将各列按 `KINDS.get(name, "float64")` 转为 NumPy 数组，其中 `CFD` 重塑为三维形状 `(len(waveforms.events), W, len(fractions))`，封装为 `EventTable` 返回。
 
-`cluster` 在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有种子候选电极及其过阈紧邻合并为一个团簇。
+`cluster` 在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有种子候选电极及其过阈紧邻合并为一个团簇。阈值超出量程可达幅度时的报错与记 0 规则见[事件重建环节](../stages/reconstruction.md#单作业重建reconstructionrun-与-reconstruct)第 5 步。
 
 ### 单事例独立重建类 `InputWaveform`
 
@@ -248,7 +250,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
 - `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
-- `event_table.py`：实现作业级多事例特征提取、跨电极成簇与 `reconstruction.h5` 文件读写。`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster_members` 与 `cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取。
+- `event_table.py`：实现触发筛选解码、作业级多事例特征提取、跨电极成簇、条/焊盘/像素团簇坐标写入与 `reconstruction.h5` 文件读写。`recorded_waveforms` 按 `trigger.h5` 记录的事例号从 `digitizer.h5` 解码电压波形并校验完整性，返回 `Waveforms`；`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster_members` 与 `cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`empty_signal_event_table` 构造零行信号表；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取；`tabulate` 将毫伏阈值乘以 `MILLIVOLT` 换算为 $\text{V}$、调用 `event_table` 或 `empty_signal_event_table`、为独立条/焊盘或启用 `pixels=True` 的独立像素器件写入位置或二维团簇列并写盘，同时打印反向边沿与缺 `ToT` 提示；`reconstruct` 串联 `recorded_waveforms` 与 `tabulate` 完成单作业信号波形事件重建（零触发时打印空表提示）。 `recorded_waveforms` 同时返回波形和所有阈值是否可达的判断结果。
 - `draw.py`（规划设计，现行代码尚未实现）：规划提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 
 ### 核心数据结构
@@ -281,7 +283,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 重建配置键与函数参数
 
-[../stages/reconstruction.md](../stages/reconstruction.md) 中的 `reconstruct` 接收以 $\text{mV}$ 为单位的 `reconstruction.threshold` 与 `reconstruction.amplitude_threshold`，乘以 `MILLIVOLT = 1.0e-3` 换算为 $\text{V}$ 后传入 `event_table`：
+`event_table.py` 中的 `tabulate` 与 `reconstruct` 接收以 $\text{mV}$ 为单位的 `reconstruction.threshold` 与 `reconstruction.amplitude_threshold`，乘以 `MILLIVOLT = 1.0e-3` 换算为 $\text{V}$ 后传入 `event_table`（或零触发时的 `empty_signal_event_table`）：
 
 | 段.键 / 参数名 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -292,7 +294,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 输入文件属性与数据集
 
-`event_table` 接收 `trigger` 记录事例的数字波形：读 `trigger` 节点 `trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`，被记录事例的事例号），再从 `digitizer` 节点的 `digitizer.h5`（多位置实验为 `digitizer.<位置>.h5`，格式见[数字化器](digitizer.md#输出digitizerh5)）取出这些事例，按式 (1) 的时刻和码换回的电压还原为 `Waveforms(electrodes, dt, events, pulse_edge, pre_window)` 对象，`dt` 取 `sampling_period`，`pre_window` 取同名属性；事件表每一行对应其中一个事例。`digitizer.h5` 的属性与数据集如下：
+`recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot="digitizer", edge=None)` 解码 `trigger` 记录事例的数字波形并交给 `event_table`；`amplitudes` 的每项 `(名称, 阈值)`（$\text{V}$）须有限且不超过槽位 `slot` 的 ADC 在 `edge`（取法同 `chosen_edges`）所选边沿上相对基线能给出的幅度，否则经 `require_reachable_amplitude` 抛出 `ValueError`，`reconstruct` 以此核对 `reconstruction.threshold` 与 `reconstruction.amplitude_threshold`：读 `trigger` 节点 `trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`，被记录事例的事例号），再从 `digitizer` 节点的 `digitizer.h5`（多位置实验为 `digitizer.<位置>.h5`，格式见[数字化器](digitizer.md#输出digitizerh5)）取出这些事例，校验文件非空且每个被触发事例均存有非空波形，按式 (1) 的时刻和码换回的电压还原为 `Waveforms(electrodes, dt, events, pulse_edge, pre_window)` 对象，`dt` 取 `sampling_period`，`pre_window` 取同名属性；事件表每一行对应其中一个事例。`digitizer.h5` 的属性与数据集如下：
 
 **输入文件属性（Attributes）**
 
@@ -384,7 +386,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | `hitmap.png`, `.pdf`（多位置实验为 `hitmap_<位置>.png`, `.pdf`；`<位置>` 不符合 `[a-z0-9]+(?:_[a-z0-9]+)*` 时转为小写下划线并附原始名 UTF-8 SHA-256 前 6 位十六进制） | 独立像素器件中 `clusters == 1` 事例的 $(\bar{x}_c, \bar{y}_c)$ 二维像素击中计数分布（线性坐标轴、线性色标） | `x [μm]`, `y [μm]`, `Clusters` |
 | `features_<事例号>.png`, `.pdf`（或带 `_electrode_<编号>`；规划设计，待实现） | 数字波形的上升沿一段（原极性），标出基线、幅度、阈值线上的 `ToA` 方块和 `reconstruction.fractions` 各比例的 `CFD` 点（`NaN` 不画）；多个存波形电极时每个电极一张，`<编号>` 从 `1` 起 | `Time [ns]`, `Amplitude [mV]` |
 
-仿真链内的波形统计图由 [统计分析](analysis.md) 直接读取 `EventTable`（`reconstruction.h5`）并联立 `current.h5`、`deposit.h5` 绘制；链外 Python 脚本把 `InputWaveform.data` 喂给 `WaveformStatistics.fill_data` 后，仍可调用 `WaveformStatistics.draw` 画出时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
+仿真链内的波形统计图由 [统计分析](analysis.md) 直接读取 `EventTable`（`reconstruction.h5`）并联立 `current.h5`、`deposit.h5` 绘制。链外 Python 脚本将 `InputWaveform.data` 传给 `WaveformStatistics.fill_data`，设置实例的 `output_path` 后，直接调用 `WaveformStatistics` 的各拟合与填充方法，绘制时间分辨高斯拟合图、幅度与电荷朗道拟合图、团簇大小分布图、空间重心误差图及 $\eta$ 校准图。
 
 ## 参考文献
 

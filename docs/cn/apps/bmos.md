@@ -39,7 +39,7 @@ $$N_{\text{bunch}} = \sum_{m=1}^{M}\sum_{k \in \mathcal{S}_m} N_{\text{pairs}, k
 
 ### 代码执行步骤与内置常数
 
-`bmos` 在 `src/raser_app/bmos/` 中定义，直接复用八环节链的执行流程，`examples/bmos/config.json` 里 `deposit.g4setup` 写 `{"name": "device_alone", "source": "bunch"}`（装置仍是 `device_alone`，源换成 `bunch`，装置里的 `at` 与 `towards` 沿用）、`deposit.plots` 与 `current.plots` 写 `0`，并挂载 `src/raser_app/bmos/components/` 组件路径：
+`bmos` 在 `src/raser_app/bmos/` 中定义，直接复用八环节链的执行流程，内置模板 `bmos` 的 `config.json` 里 `deposit.g4setup` 写 `{"name": "device_alone", "source": "bunch"}`（装置仍是 `device_alone`，源换成 `bunch`，装置里的 `at` 与 `towards` 沿用）、`deposit.plots` 与 `current.plots` 写 `0`，并挂载 `src/raser_app/bmos/components/` 组件路径：
 
 1. **共享场检查与求解（`field`）**：复用监测器件在目标偏压 `field.voltage`（$\text{V}$）与辐照注量 `field.irradiation_flux`（$\text{cm}^{-2}$，$1\ \text{MeV}$ 中子等效注量）下的场节点；找不到场时，所需的场在作业开始前补算，存进器件 project 的 `field/`。
 2. **单束团多粒子 Geant4 沉积（`deposit`）**：`GeneralPrimaryGeneratorAction` 在每个 Geant4 事例中循环遍历 `bunch.json` 的 `particles` 列表，对每个粒子调用 `beam.GeneratePrimaryVertex(event)`（`beam` 取自 `shot["guns"]`），同时发射 `3` 个 `80 MeV` 质子；汇总整个束团在 `"Device"` 内的全部沉积步，当束团总沉积能量满足能量窗时记为 `1` 个有效束团事例，直至录满 `deposit.events_per_job`（示例里为 `1`）个束团并写入 `deposit` 节点的 `deposit.h5`。
@@ -65,7 +65,7 @@ $$N_{\text{bunch}} = \sum_{m=1}^{M}\sum_{k \in \mathcal{S}_m} N_{\text{pairs}, k
 raser bmos
 ```
 
-按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `work/bmos/config.json` 的配置结构如下。下面只摘和本页有关的段；`examples/bmos/config.json` 里八段都写全。
+按 [架构总纲](../architecture.md#project) 的分段格式，实验文件夹 `./bmos/config.json` 的配置结构如下。下面只摘和本页有关的段；内置模板 `bmos` 的 `config.json` 里八段都写全。
 
 ```json
 {
@@ -97,12 +97,12 @@ raser bmos
 }
 ```
 
-使用者在 `bmos` 中能设的配置键如下表（各环节设置的详细说明见[仿真链与环节入口（`stages`）](../stages/README.md#设置)）。“示例里的值”是 `examples/bmos/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
+使用者在 `bmos` 中能设的配置键如下表（各环节设置的详细说明见[仿真链与环节入口（`stages`）](../stages/README.md#设置)）。“示例里的值”是 内置模板 `bmos` 的 `config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”：
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.voltage` | `-500.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 监测器件反向偏置电压 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 监测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 监测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径 |
 | `deposit.g4setup.source` | `"bunch"` | 无 | 信号源组件名称或路径；整套换掉 `device_alone` 里写的 `decay/Sr90`，装置里的 `at` 与 `towards` 沿用 |
 | `deposit.events_per_job` | `1` | 事例（束团） | 每作业需记录的有效沉积束团数（与 `deposit.generated_per_job` 互斥） |
@@ -124,6 +124,6 @@ raser bmos
 
 ## 输出
 
-结果存放在 `work/bmos/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `work/bmos/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `work/bmos/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `work/bmos/points.json`，跨点统计与趋势图在 `work/bmos/analysis/`，监测器件的场节点存放在 `work/<器件>/field/nodes/<节点号>/`。
+结果存放在 `./bmos/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `./bmos/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `./bmos/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `./bmos/points.json`，跨点统计与趋势图在 `./bmos/analysis/`，监测器件的场节点存放在 `./<器件>/field/nodes/<节点号>/`。
 
-每个作业各环节节点内写出的数据文件为 `deposit.h5`、`current.h5`、`readout.h5`、`digitizer.h5`（量化码，格式见[`stages/digitizer`](../stages/digitizer.md)）、`trigger.h5`（被记录事例的事例号数据集 `event`，`int64`，见[`stages/trigger`](../stages/trigger.md)）和 `reconstruction.h5`；各环节自己的图放在这一环节的节点里（如 `deposit.plots > 0` 时的 `nodes/deposit/<节点号>/plots/g4_geometry.png`，`current.plots > 0` 时 `nodes/current/<节点号>/plots/` 下的 `drift_path_<事例号>`、`current_<事例号>`，各有 `.png`、`.pdf`、`.root`）。每个扫描点的 [`analysis`](../stages/analysis.md) 节点（经 `points/latest/<点名>/analysis/` 查看）内写出单点统计结果（`result.json`、`events.h5`）与单点图（`efficiency`、`amplitude`、`time_difference`、`resolution_of_fraction`，各有 `.png`、`.pdf`），跨点统计表 `points.json` 与趋势图 `trend.png`、`trend.pdf` 写在 `work/bmos/analysis/`。各文件的字段与单位同 [`signal`](../bench/signal.md#输出)，其中每个记录事例对应一个束团。
+每个作业各环节节点内写出的数据文件为 `deposit.h5`、`current.h5`、`readout.h5`、`digitizer.h5`（量化码，格式见[`stages/digitizer`](../stages/digitizer.md)）、`trigger.h5`（被记录事例的事例号数据集 `event`，`int64`，见[`stages/trigger`](../stages/trigger.md)）和 `reconstruction.h5`；各环节自己的图放在这一环节的节点里（如 `deposit.plots > 0` 时的 `nodes/deposit/<节点号>/plots/g4_geometry.png`，`current.plots > 0` 时 `nodes/current/<节点号>/plots/` 下的 `drift_path_<事例号>`、`current_<事例号>`，各有 `.png`、`.pdf`）。每个扫描点的 [`analysis`](../stages/analysis.md) 节点（经 `points/latest/<点名>/analysis/` 查看）内写出单点统计结果（`result.json`、`events.h5`）与单点图（`efficiency`、`amplitude`、`time_difference`、`resolution_of_fraction`，各有 `.png`、`.pdf`），跨点统计表 `points.json` 与趋势图 `trend.png`、`trend.pdf` 写在 `./bmos/analysis/`。各文件的字段与单位同 [`signal`](../bench/signal.md#输出)，其中每个记录事例对应一个束团。

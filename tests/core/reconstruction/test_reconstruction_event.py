@@ -1,3 +1,4 @@
+import re
 import warnings
 
 import numpy as np
@@ -15,6 +16,7 @@ from raser.core.reconstruction.event import net_pulse
 from raser.core.reconstruction import event_table as event_table_module
 from raser.core.reconstruction.event_table import ELECTRODE_COLUMNS
 from raser.core.reconstruction.event_table import EVENT_COLUMNS
+from raser.core.reconstruction.event_table import chosen_edges
 from raser.core.reconstruction.event_table import cluster
 from raser.core.reconstruction.event_table import cluster_members
 from raser.core.reconstruction.event_table import constant_fractions
@@ -200,6 +202,91 @@ def test_waveform_without_samples_after_the_baseline_is_an_error() -> None:
         net_pulse(np.zeros(200), 200)
 
 
+@pytest.mark.parametrize("bad, at", [(np.nan, 10), (np.inf, 10), (-np.inf, 205)])
+def test_a_trace_with_a_sample_that_is_not_finite_is_an_error(bad, at) -> None:
+    # a NaN in the baseline would make every net sample NaN, read as no pulse
+    samples = np.concatenate([np.zeros(200), 1000.0 * TRIANGLE])
+    samples[at] = bad
+
+    with pytest.raises(ValueError, match=f"sample {at} of 213 is {bad}"):
+        net_pulse(samples, 200)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_a_last_sample_that_is_not_finite_is_an_error(bad) -> None:
+    samples = np.concatenate([np.zeros(200), 1000.0 * TRIANGLE])
+    samples[-1] = bad
+
+    with pytest.raises(ValueError, match=f"sample 212 of 213 is {bad}"):
+        net_pulse(samples, 200)
+
+
+def test_samples_are_checked_before_the_baseline_is_averaged() -> None:
+    # +inf and -inf in the baseline: their mean is an invalid operation,
+    # which raises here unless the samples are refused first
+    samples = np.concatenate([np.zeros(200), 1000.0 * TRIANGLE])
+    samples[[3, 4]] = [np.inf, -np.inf]
+
+    with np.errstate(invalid="raise"):
+        with pytest.raises(ValueError, match="sample 3 of 213 is inf"):
+            net_pulse(samples, 200)
+
+
+def test_a_complex_trace_is_an_error_before_its_imaginary_part_is_dropped() -> None:
+    samples = np.array(
+        [complex(0.25, np.nan), 0.25, 0.25, 0.260, 0.25], dtype=np.complex128
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="complex128, not real voltages"):
+            net_pulse(samples, 2)
+
+
+def _direct_table(samples):
+    waveforms = Waveforms(
+        ["top"], 1e-9, [EventWaveforms(0, 0.0, samples[None, :], ["top"])],
+        ["rising"], 2e-9,
+    )
+    return event_table(waveforms, 0.005, 0.005, (0.5,), ["rising"])
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        np.complex128(complex(0.25, np.nan)),
+        np.complex64(complex(0.25, np.nan)),
+        complex(0.25, np.nan),
+        complex(0.25, 0.0),
+    ],
+)
+def test_a_complex_item_of_an_object_trace_is_an_error(first) -> None:
+    # the 10 mV pulse is selected once the imaginary part of the first
+    # sample is dropped; the item has to be refused before that
+    samples = np.array([first, 0.25, 0.25, 0.260, 0.25], dtype=object)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="object, not real voltages"):
+            net_pulse(samples, 2)
+        with pytest.raises(ValueError, match="object, not real voltages"):
+            _direct_table(samples)
+
+
+@pytest.mark.parametrize("peak, hit", [(0.254, False), (0.260, True)])
+def test_a_real_object_trace_is_read_as_its_voltages(peak, hit) -> None:
+    samples = np.array([0.25, 0.25, 0.25, peak, 0.25], dtype=object)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = _direct_table(samples)
+
+    assert table.columns["above"][0, 0] == hit
+    assert table.columns["selected"][0] == hit
+    assert np.isnan(table.columns["ToA"][0, 0]) != hit
+    assert np.isnan(table.columns["CFD"][0, 0, 0]) != hit
+
+
 def _table(samples, dt, pre_window):
     waveforms = Waveforms(
         ["a"],
@@ -219,6 +306,25 @@ def test_baseline_is_taken_from_the_part_before_the_pulse_only() -> None:
 
     assert table.columns["baseline"][0, 0] == 0.25
     assert table.columns["noise"][0, 0] == 0.0
+
+
+def test_a_direct_trace_with_a_nan_in_its_baseline_is_not_a_missed_event() -> None:
+    samples = np.concatenate([np.full(50, 0.25), 1000.0 * TRIANGLE])
+    assert _table(samples, 1.0e-9, 50.0e-9).columns["above"][0, 0]
+    samples[3] = np.nan
+
+    with pytest.raises(ValueError, match="sample 3 of"):
+        _table(samples, 1.0e-9, 50.0e-9)
+
+
+def test_the_times_of_a_finite_pulse_below_threshold_stay_nan() -> None:
+    samples = np.concatenate([np.full(50, 0.25), 0.04 * TRIANGLE])
+
+    table = _table(samples, 1.0e-9, 50.0e-9)
+
+    assert not table.columns["above"][0, 0]
+    assert np.isnan(table.columns["ToA"][0, 0])
+    assert np.isnan(table.columns["CFD"][0, 0, 0])
 
 
 @pytest.mark.parametrize(
@@ -395,3 +501,15 @@ def test_cluster_members_matches_cluster_membership_and_seed(
         assert center == pytest.approx(float(np.dot(members, weights) / weights.sum()))
     else:
         assert np.isnan(center)
+
+
+@pytest.mark.parametrize("given", [["rising"], {"rising": 1}, ("rising",)])
+def test_chosen_edges_refuses_a_non_string_edge_with_the_value(given) -> None:
+    with pytest.raises(ValueError, match=re.escape(repr(given))):
+        chosen_edges(given, ["rising"], ["top"])
+
+
+def test_chosen_edges_takes_the_given_string_for_every_electrode() -> None:
+    edges, notes = chosen_edges("rising", ["rising", "falling"], ["a", "b"])
+    assert edges == ["rising", "rising"]
+    assert len(notes) == 1 and "b" in notes[0]

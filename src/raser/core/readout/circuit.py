@@ -6,6 +6,7 @@ chain assembly and netlist generation.
 """
 
 import hashlib
+import math
 import re
 from pathlib import Path
 
@@ -84,16 +85,17 @@ def read_subcircuit(path):
                 "ohm": spice_number(words[3]),
                 "noiseless": True,
             }
-        elif letter == "R" and len(words) == 5 and words[4].lower().startswith("dtemp="):
+        elif (
+            letter == "R" and len(words) == 5 and words[4].lower().startswith("dtemp=")
+        ):
             elements[words[0]] = {
                 "between": words[1:3],
                 "ohm": spice_number(words[3]),
                 "dtemp": spice_number(words[4].split("=", 1)[1]),
             }
-        elif letter in QUANTITIES and len(words) >= 4 and (letter != "R" or len(words) == 4):
-            # a voltage source may say "dc" before its value; a resistor with
-            # more words than the forms above is refused: its last word, such
-            # as a temperature, is not its resistance
+        elif (letter in QUANTITIES and len(words) == 4) or (
+            letter == "V" and len(words) == 5 and words[3].lower() == "dc"
+        ):
             elements[words[0]] = {
                 "between": words[1:3],
                 QUANTITIES[letter]: spice_number(words[-1]),
@@ -177,6 +179,70 @@ def read_afe(name):
     }
 
 
+_ELEMENT_QUANTITIES = ("ohm", "farad", "henry", "volt", "gain")
+
+
+def _finite_value(value, address):
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{address}: {value!r} is not a finite number")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{address}: {value!r} is not a finite number") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{address}: {value!r} is not a finite number")
+    return number
+
+
+def _locate_afe_element(afe, steps, address, amplifier_name=None):
+    """Locate ``(element_dict, quantity_key)`` inside an amplifier chain or
+    ``read_afe`` snapshot for ``steps == (stage_name, element_name)``."""
+    label = address or ".".join(("readout.amplifier", *steps))
+    if len(steps) != 2:
+        raise ValueError(
+            f"{label}: give a value inside an amplifier as "
+            "readout.amplifier.<stage>.<element>=<value>"
+        )
+    stage_name, element_name = steps
+    chain_name = afe.get("name", "") if amplifier_name is None else amplifier_name
+    load_stem = str(chain_name).split("+")[-1]
+    if stage_name in ("load", load_stem) and stage_name not in afe["stages"]:
+        elements = afe["load"]["elements"]
+        place = f"the load {load_stem}" if load_stem else "the load"
+    elif stage_name in afe["stages"]:
+        elements = afe["stages"][stage_name]["elements"]
+        place = f"the stage {stage_name}"
+    else:
+        stages = ", ".join([*afe["stages"], *([load_stem] if load_stem else [])])
+        raise ValueError(
+            f"{label}: the chain has the stages {stages}, not {stage_name}"
+        )
+    if element_name not in elements:
+        raise ValueError(f"{label}: {place} has no element {element_name}")
+    element = elements[element_name]
+    quantities = [q for q in _ELEMENT_QUANTITIES if q in element]
+    if len(quantities) != 1:
+        raise ValueError(
+            f"{label}: the element {element_name} of {place} carries no single value to change"
+        )
+    return element, quantities[0]
+
+
+def afe_element_value(afe, steps, address="", *, amplifier_name=None):
+    """Read the unique SI numeric value of ``<stage>.<element>`` from an
+    amplifier chain or ``read_afe`` snapshot."""
+    element, quantity = _locate_afe_element(afe, steps, address, amplifier_name)
+    return element[quantity]
+
+
+def set_afe_element_value(afe, steps, value, address="", *, amplifier_name=None):
+    """Update the unique SI numeric value of ``<stage>.<element>`` in an
+    amplifier chain or ``read_afe`` snapshot."""
+    label = address or ".".join(("readout.amplifier", *steps))
+    element, quantity = _locate_afe_element(afe, steps, label, amplifier_name)
+    element[quantity] = _finite_value(value, label)
+
+
 def subcircuit(name, stage):
     """SPICE text of ``.subckt <name> <ports>``.
 
@@ -245,3 +311,36 @@ def subcircuit(name, stage):
         )
     lines.append(f".ends {name}")
     return "\n".join(lines) + "\n"
+
+
+def finite(value, address, positive=False):
+    """The number `value` of the setting `address`; finite, and above zero
+    when `positive`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{address} must be a finite number, not {value!r}")
+    if not math.isfinite(value) or (positive and value <= 0):
+        raise ValueError(
+            f"{address} must be a finite{' positive' if positive else ''} number, not {value!r}"
+        )
+    return float(value)
+
+
+def amplifier_overrides(chain, amplifier_name, overrides):
+    """Change the element values of the chain addressed as
+    readout.amplifier.<stage>.<element>=<SI value>.
+
+    The final load stage may be addressed either by its .cir stem name (matching
+    `docs/cn/core/readout.md`) or by `"load"`. A ``None`` value keeps the file
+    default after validating the stage and element address.
+    """
+    prefix = "readout.amplifier."
+    for address, value in overrides.items():
+        if not address.startswith(prefix):
+            continue
+        steps = address[len(prefix):].split(".")
+        if value is None:
+            afe_element_value(chain, steps, address, amplifier_name=amplifier_name)
+            continue
+        set_afe_element_value(
+            chain, steps, value, address, amplifier_name=amplifier_name
+        )

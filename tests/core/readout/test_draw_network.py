@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,6 +12,7 @@ from raser.core.field.circuit_parameters import device_grid
 from raser.core.field.circuit_parameters import device_row
 from raser.core.field.device_circuit import DeviceCircuit
 from raser.core.field.resistive_layer import shares
+from raser.core.readout import draw_network
 from raser.core.readout.draw_network import layout
 from raser.core.readout.draw_network import layout_geometry
 from raser.core.readout.draw_network import schematic
@@ -322,3 +324,97 @@ def test_schematic_of_a_circuit_without_readouts_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="no read-out"):
         schematic(circuit, tmp_path)
+
+
+def _standin_circuit(rc_nodes):
+    """A stand-in circuit of `rc_nodes` RC nodes in a row, two read-outs."""
+    return SimpleNamespace(
+        lines=[f"Rxlayer_{k} n{k} n{k + 1} 1k" for k in range(rc_nodes - 1)],
+        sources={f"cell{k}": (f"n{k}", "0") for k in range(rc_nodes)},
+        outputs={"left": "n0", "right": f"n{rc_nodes - 1}"},
+    )
+
+
+SMALL = _standin_circuit(3)
+LARGE = _standin_circuit(draw_network.MAX_SCHEMATIC_1D_NODES + 1)
+SCAN_FIGURES = [
+    f"{stem}{suffix}"
+    for stem in ("network_layout", "network_waveforms", "network_sharing")
+    for suffix in (".png", ".pdf")
+]
+
+
+def _node(folder, names):
+    (folder / "plots").mkdir(parents=True)
+    (folder / "network.h5").write_bytes(b"h5")
+    for name in names:
+        (folder / "plots" / name).write_text("old")
+    return folder
+
+
+def test_a_node_is_complete_only_with_every_figure_of_its_mode(tmp_path):
+    assert draw_network.schematic_drawn(SMALL)
+    assert not draw_network.schematic_drawn(LARGE)
+    every = [*SCAN_FIGURES, "network_schematic.png"]
+
+    assert draw_network.network_complete(_node(tmp_path / "all", every), "scan", SMALL)
+    no_pdf = [name for name in every if name != "network_sharing.pdf"]
+    assert not draw_network.network_complete(
+        _node(tmp_path / "pdf", no_pdf), "scan", SMALL
+    )
+    no_schematic = _node(tmp_path / "schematic", SCAN_FIGURES)
+    assert not draw_network.network_complete(no_schematic, "scan", SMALL)
+    # a circuit too large for a schematic is complete without it
+    assert draw_network.network_complete(no_schematic, "scan", LARGE)
+
+
+def _draw_all(folder, my_d, circuit, points_um, voltage, mode, sheet_ohm, *, skip=()):
+    folder.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name in [*SCAN_FIGURES, "network_schematic.png"]:
+        if name not in skip:
+            (folder / name).write_text("new")
+            written.append(folder / name)
+    return written
+
+
+def _replace(plots):
+    return draw_network.replace_plots(plots, None, SMALL, None, None, "scan", 1000.0)
+
+
+def test_replacing_the_figures_never_loses_the_old_ones(tmp_path, monkeypatch):
+    every = [*SCAN_FIGURES, "network_schematic.png"]
+    plots = _node(tmp_path / "node", every[:2]) / "plots"
+    monkeypatch.setattr(draw_network, "draw_network_figures", _draw_all)
+
+    # the rename of the new figures into place fails: the old ones come back
+    real_replace = draw_network.os.replace
+
+    def failing(source, target):
+        if str(source).endswith("plots.part"):
+            raise OSError("rename refused")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(draw_network.os, "replace", failing)
+    with pytest.raises(OSError, match="rename refused"):
+        _replace(plots)
+    assert sorted(path.name for path in plots.iterdir()) == sorted(every[:2])
+    assert all(path.read_text() == "old" for path in plots.iterdir())
+    assert not (plots.parent / "plots.old").exists()
+    monkeypatch.setattr(draw_network.os, "replace", real_replace)
+
+    # a figure that is not drawn stops the swap before the old ones are touched
+    def drawn_without_a_pdf(*arguments):
+        return _draw_all(*arguments, skip=("network_layout.pdf",))
+
+    monkeypatch.setattr(draw_network, "draw_network_figures", drawn_without_a_pdf)
+    with pytest.raises(RuntimeError, match="network_layout.pdf"):
+        _replace(plots)
+    assert all(path.read_text() == "old" for path in plots.iterdir())
+
+    monkeypatch.setattr(draw_network, "draw_network_figures", _draw_all)
+    _replace(plots)
+    assert sorted(path.name for path in plots.iterdir()) == sorted(every)
+    assert all(path.read_text() == "new" for path in plots.iterdir())
+    assert not (plots.parent / "plots.part").exists()
+    assert not (plots.parent / "plots.old").exists()

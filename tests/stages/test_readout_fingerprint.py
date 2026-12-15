@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from raser.core.readout.cable import SPEED_OF_LIGHT
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Shared
 from raser.lifecycle.workflow import execute
 from raser.stages import chain
+from raser.supports.paths import project_root_context
+from raser_app.cflm import Cflm
 from raser_app.cflm import WORKFLOW as CFLM
 from raser_bench.signal import WORKFLOW as SIGNAL
 from raser_bench.tct import WORKFLOW as TCT
@@ -80,7 +82,7 @@ def _setup_signal_workflow(
         "device_json",
         lambda name: {"det_name": name, "bias": {"electrode": "top", "voltage": 200.0}},
     )
-    monkeypatch.setattr("raser.core.seeding.seed_generators", lambda seed: None)
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
     monkeypatch.setattr(
         workflow,
         "_own_process",
@@ -112,7 +114,9 @@ def _setup_signal_workflow(
     )
     flow = replace(SIGNAL, slices=pieces, analysis=None)
     exp_root = project / "signal"
-    signal_config(exp_root, "dev", **{"readout.amplifier": amplifier, **(settings or {})})
+    signal_config(
+        exp_root, "dev", **{"readout.amplifier": amplifier, **(settings or {})}
+    )
     return flow, exp_root, ran
 
 
@@ -185,7 +189,9 @@ def test_single_stage_cir_content_change_invalidates_and_revert_reuses(
     assert nj_edited["inputs"]["components"]["afe"]["sha256"] == {
         "load": _sha256(files["load"])
     }
-    assert nj_edited["inputs"]["components"]["afe"]["load"]["elements"]["R1"]["ohm"] == 75
+    assert (
+        nj_edited["inputs"]["components"]["afe"]["load"]["elements"]["R1"]["ohm"] == 75
+    )
 
     # Editing comment/whitespace alone also changes sha256 and produces a new node.
     ran.clear()
@@ -322,14 +328,19 @@ def test_waveforms_uses_recorded_afe_snapshot_when_present(
         "name": "load",
         "sha256": {"load": "0" * 64},
         "stages": {},
-        "load": {"ports": {"in": "in"}, "elements": {"R1": {"between": ["in", "0"], "ohm": 50.0}}},
+        "load": {
+            "ports": {"in": "in"},
+            "elements": {"R1": {"between": ["in", "0"], "ohm": 50.0}},
+        },
     }
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: tmp_path)
     monkeypatch.setattr(readout, "field_circuit", lambda *_: (None, None, None))
     monkeypatch.setattr(
         readout,
         "named_chain",
-        lambda name: (_ for _ in ()).throw(AssertionError("should not read disk when _files['afe'] is present")),
+        lambda name: (_ for _ in ()).throw(
+            AssertionError("should not read disk when _files['afe'] is present")
+        ),
     )
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(readout, "post_window", lambda chain_arg, *_: 1e-8)
@@ -364,9 +375,7 @@ def test_cable_json_content_change_invalidates_and_revert_reuses(
         monkeypatch,
         signal_config,
         "load",
-        settings={
-            "readout.cable": {"name": "BeldenX", "length_m": {"top": 1.5}}
-        },
+        settings={"readout.cable": {"name": "BeldenX", "length_m": {"top": 1.5}}},
     )
 
     _run_signal(flow)
@@ -443,35 +452,228 @@ def test_run_without_cable_has_no_cable_snapshot(
     assert "cable" not in node_json["inputs"]["components"]
 
 
-def test_cable_of_uses_recorded_snapshot_when_present(
-    monkeypatch: pytest.MonkeyPatch,
+def test_signal_tct_and_cflm_override_and_scan_amplifier_elements(
+    tmp_path: Path,
 ) -> None:
-    from raser.stages import readout
+    from raser.lifecycle import workflow
+    from raser_bench.signal import WORKFLOW as SIGNAL
 
-    monkeypatch.setattr(
-        readout,
-        "read_cable",
-        lambda name: (_ for _ in ()).throw(
-            AssertionError("should not read disk when _files['cable'] is present")
+    repo_root = Path(__file__).resolve().parents[2]
+    cases = [
+        (SIGNAL, repo_root / "src/raser/templates/HPK-Si-PiN/signal/config.json", "HPK-Si-PiN", ()),
+        (TCT, repo_root / "src/raser/templates/NJU-PiN/tct/config.json", "NJU-PiN", ()),
+        (CFLM, repo_root / "src/raser/templates/cflm/config.json", "NJU-PiN", Cflm.components),
+    ]
+    for wf, cfg_path, det_name, extra_components in cases:
+        assert wf.slots["readout.amplifier"] == "afe"
+        assert "afe" in wf.accessors
+        base = json.loads(cfg_path.read_text(encoding="utf-8"))
+        exp = tmp_path / wf.name
+        exp.mkdir()
+        context = (
+            project_root_context(exp, extra_components)
+            if extra_components
+            else nullcontext()
+        )
+        with context:
+            # 1. Object override on stage + load (by load stem and by "load")
+            cfg = json.loads(json.dumps(base))
+            cfg["readout"]["amplifier"] = {
+                "name": "ChargeSensitiveCremat+Termination50",
+                "ChargeSensitiveCremat": {"Cf": 2e-12},
+                "Termination50": {"R1": 75.0},
+            }
+            (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+            loaded = workflow.read_config(wf, exp)
+            _, points, asked = workflow._points(wf, {"det_name": det_name}, loaded, {})
+            afe = points[asked[0]][1]["afe"]
+            assert afe["stages"]["ChargeSensitiveCremat"]["elements"]["Cf"][
+                "farad"
+            ] == pytest.approx(2e-12)
+            assert afe["load"]["elements"]["R1"]["ohm"] == pytest.approx(75.0)
+            roundtrip = workflow.written_config(wf, loaded)
+            assert roundtrip["readout"]["amplifier"] == cfg["readout"]["amplifier"]
+
+            # 2. Object scan over an element inside a stage
+            cfg_scan = json.loads(json.dumps(base))
+            cfg_scan["readout"]["amplifier"] = {
+                "name": "ChargeSensitiveCremat+Termination50",
+                "ChargeSensitiveCremat": {"Cf": [1.4e-12, 2e-12]},
+            }
+            (exp / "config.json").write_text(json.dumps(cfg_scan), encoding="utf-8")
+            loaded_scan = workflow.read_config(wf, exp)
+            _, pts_scan, asked_scan = workflow._points(
+                wf, {"det_name": det_name}, loaded_scan, {}
+            )
+            assert asked_scan == [
+                "ChargeSensitiveCremat.Cf_1.4e-12",
+                "ChargeSensitiveCremat.Cf_2e-12",
+            ]
+            assert [
+                pts_scan[name][1]["afe"]["stages"]["ChargeSensitiveCremat"]["elements"][
+                    "Cf"
+                ]["farad"]
+                for name in asked_scan
+            ] == [pytest.approx(1.4e-12), pytest.approx(2e-12)]
+
+            # 3. Repeated stage suffix Gali52_2 + load alias "load" + null keeps file default
+            cfg_rep = json.loads(json.dumps(base))
+            cfg_rep["readout"]["amplifier"] = {
+                "name": "SantaCruz+Gali52+Gali52+Termination50",
+                "Gali52_2": {"E1": -12.0},
+                "load": {"R1": None},
+            }
+            (exp / "config.json").write_text(json.dumps(cfg_rep), encoding="utf-8")
+            loaded_rep = workflow.read_config(wf, exp)
+            _, pts_rep, asked_rep = workflow._points(
+                wf, {"det_name": det_name}, loaded_rep, {}
+            )
+            opts_rep, files_rep = pts_rep[asked_rep[0]][:2]
+            assert files_rep["afe"]["stages"]["Gali52"]["elements"]["E1"][
+                "gain"
+            ] == pytest.approx(-27.17)
+            assert files_rep["afe"]["stages"]["Gali52_2"]["elements"]["E1"][
+                "gain"
+            ] == pytest.approx(-12.0)
+            assert files_rep["afe"]["load"]["elements"]["R1"]["ohm"] == pytest.approx(50.0)
+            assert opts_rep["readout.amplifier.load.R1"] == pytest.approx(50.0)
+
+            # 4. Replacing readout.amplifier via given drops old config element overrides
+            cfg_old = json.loads(json.dumps(base))
+            cfg_old["readout"]["amplifier"] = {
+                "name": "ChargeSensitiveCremat+Termination50",
+                "ChargeSensitiveCremat": {"Cf": 2e-12},
+            }
+            (exp / "config.json").write_text(json.dumps(cfg_old), encoding="utf-8")
+            loaded_old = workflow.read_config(wf, exp)
+            _, pts_sw, asked_sw = workflow._points(
+                wf,
+                {"det_name": det_name},
+                loaded_old,
+                {"readout.amplifier": "BroadBandCividec+Termination50"},
+            )
+            assert pts_sw[asked_sw[0]][1]["afe"]["name"] == "BroadBandCividec+Termination50"
+
+
+def test_amplifier_element_override_invalidates_readout_and_reuses_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    _write_afe(tmp_path / "dev")
+    flow, exp_root, ran = _setup_signal_workflow(
+        tmp_path, monkeypatch, signal_config, "amp1+load"
+    )
+
+    _run_signal(flow)
+    assert ran == [
+        "deposit",
+        "field",
+        "current",
+        "readout",
+        "digitizer",
+        "trigger",
+        "reconstruction",
+    ]
+    node_orig, nj_orig = _readout_node(flow, exp_root)
+    assert nj_orig["inputs"]["components"]["afe"]["stages"]["amp1"]["elements"]["R1"][
+        "ohm"
+    ] == pytest.approx(100.0)
+
+    # Override amp1.R1 via config.json object: only readout and downstream recompute.
+    ran.clear()
+    cfg = json.loads((exp_root / "config.json").read_text(encoding="utf-8"))
+    cfg["readout"]["amplifier"] = {"name": "amp1+load", "amp1": {"R1": 250.0}}
+    (exp_root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    _run_signal(flow)
+    assert ran == ["readout", "digitizer", "trigger", "reconstruction"]
+    node_overridden, nj_overridden = _readout_node(flow, exp_root)
+    assert node_overridden != node_orig
+    assert nj_overridden["inputs"]["components"]["afe"]["stages"]["amp1"]["elements"][
+        "R1"
+    ]["ohm"] == pytest.approx(250.0)
+
+    # Reverting to the plain amplifier chain reuses the original readout node.
+    ran.clear()
+    cfg["readout"]["amplifier"] = "amp1+load"
+    (exp_root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    _run_signal(flow)
+    assert ran == []
+    node_reverted, _ = _readout_node(flow, exp_root)
+    assert node_reverted == node_orig
+
+    # Re-applying the same element override reuses the overridden readout node.
+    ran.clear()
+    cfg["readout"]["amplifier"] = {"name": "amp1+load", "amp1": {"R1": 250.0}}
+    (exp_root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    _run_signal(flow)
+    assert ran == []
+    node_reused_override, _ = _readout_node(flow, exp_root)
+    assert node_reused_override == node_overridden
+
+
+def test_amplifier_element_override_rejects_invalid_inputs(tmp_path: Path) -> None:
+    from raser.core.readout.circuit import set_afe_element_value
+    from raser.lifecycle import workflow
+    from raser_bench.signal import WORKFLOW as SIGNAL
+
+    repo_root = Path(__file__).resolve().parents[2]
+    base = json.loads(
+        (repo_root / "src/raser/templates/HPK-Si-PiN/signal/config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    exp = tmp_path / "invalid"
+    exp.mkdir()
+
+    # Scanning chain names while also overriding elements inside the same object is refused.
+    cfg_both = json.loads(json.dumps(base))
+    cfg_both["readout"]["amplifier"] = {
+        "name": [
+            "ChargeSensitiveCremat+Termination50",
+            "BroadBandCividec+Termination50",
+        ],
+        "ChargeSensitiveCremat": {"Cf": 2e-12},
+    }
+    (exp / "config.json").write_text(json.dumps(cfg_both), encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot scan component names"):
+        workflow.read_config(SIGNAL, exp)
+
+    # Bad stage, bad element, bad depth, and non-finite / bool values are refused.
+    bad_cases: list[tuple[dict[str, Any], str]] = [
+        ({"NoStage": {"Cf": 2e-12}}, "the chain has the stages"),
+        ({"ChargeSensitiveCremat": {"NoElem": 2e-12}}, "has no element NoElem"),
+        (
+            {"ChargeSensitiveCremat": {"Cf": {"extra": 2e-12}}},
+            "readout.amplifier.<stage>.<element>",
         ),
-    )
-    cable = readout.cable_of(
-        {
-            "cable": {"name": "BeldenX", "length_m": {"top": 1.5}},
-            "_files": {
-                "cable": {
-                    "name": "BeldenX",
-                    "sha256": "0" * 64,
-                    "impedance_ohm": 50,
-                    "velocity_factor": 0.5,
-                    "attenuation_db_per_m": {"100": 0.177, "1000": 0.748},
-                    "source": "test data sheet",
-                }
-            },
-        },
-        "dev",
-        ["top"],
-    )
+        ({"ChargeSensitiveCremat": {"Cf": True}}, "not a finite number"),
+        ({"ChargeSensitiveCremat": {"Cf": "2p"}}, "not a finite number"),
+    ]
+    for override, pattern in bad_cases:
+        cfg_bad = json.loads(json.dumps(base))
+        cfg_bad["readout"]["amplifier"] = {
+            "name": "ChargeSensitiveCremat+Termination50",
+            **override,
+        }
+        (exp / "config.json").write_text(json.dumps(cfg_bad), encoding="utf-8")
+        loaded = workflow.read_config(SIGNAL, exp)
+        with pytest.raises(ValueError, match=pattern):
+            workflow._points(SIGNAL, {"det_name": "HPK-Si-PiN"}, loaded, {})
 
-    assert cable.component.impedance_ohm == 50.0
-    assert cable.delay_s("top") == pytest.approx(1.5 / (SPEED_OF_LIGHT * 0.5))
+    # Subcircuit model instance without a single numeric quantity is refused.
+    afe_with_model = {
+        "name": "amp+load",
+        "stages": {
+            "amp": {
+                "ports": {"in": "in", "out": "out"},
+                "elements": {"X1": {"model": "SUB", "nodes": ["in", "out"]}},
+            }
+        },
+        "load": {
+            "ports": {"in": "in"},
+            "elements": {"R1": {"between": ["in", "0"], "ohm": 50.0}},
+        },
+    }
+    with pytest.raises(ValueError, match="carries no single value to change"):
+        set_afe_element_value(
+            afe_with_model, ["amp", "X1"], 1.0, "readout.amplifier.amp.X1"
+        )

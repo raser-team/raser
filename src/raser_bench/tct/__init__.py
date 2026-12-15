@@ -26,6 +26,7 @@ COMPONENTS = {
 SLOTS = {
     "field.device": "device",
     "deposit.laser": "laser",
+    "readout.amplifier": "afe",
     "digitizer.device": "digitizer",
     "trigger.device": "trigger",
 }
@@ -86,6 +87,7 @@ class Tct(chain.Chain):
             slots=SLOTS,
             components=COMPONENTS,
             readers={"afe": chain.READERS["afe"], "cable": chain.READERS["cable"]},
+            accessors={"afe": chain.ACCESSORS["afe"]},
             nullable=NULLABLE,
             in_file=IN_FILE,
             slices=SLICES,

@@ -4,43 +4,9 @@ import math
 
 import numpy as np
 
+from ..digitizer.quantize import to_volts
+
 K_NOISE = 5  # the level lies this many noise widths from the baseline
-RINGING_S = 1.0e-9  # pre-ringing of the digitizer's zero-phase brickwall filter [s]
-
-
-def samples_before_pulse(pre_window, sampling_period):
-    """The number of samples in the pre-window, after the digitizer's
-    zero-phase brickwall bandwidth filter (and its band-limited resampling)
-    leaves its non-causal pre-ringing of RINGING_S before the pulse."""
-    for name, value in (
-        ("pre_window", pre_window),
-        ("sampling_period", sampling_period),
-    ):
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int | float)
-            or not math.isfinite(value)
-        ):
-            raise ValueError(f"{name} must be a finite number")
-    pre_window = float(pre_window)
-    sampling_period = float(sampling_period)
-    if sampling_period <= 0:
-        raise ValueError("sampling_period must be positive")
-    if pre_window < 0:
-        raise ValueError("pre_window must not be negative")
-    if pre_window <= RINGING_S:
-        raise ValueError(
-            f"pre_window {pre_window!r} s leaves no sample before the {RINGING_S!r} s "
-            "pre-ringing of the digitizer"
-        )
-    ratio = (pre_window - RINGING_S) / sampling_period
-    nearest = round(ratio)
-    if abs(ratio - nearest) <= 1e-12 * max(1.0, abs(ratio)):
-        ratio = float(nearest)
-    count = int(math.floor(ratio))
-    if count <= 0:
-        raise ValueError("the pre-window holds no sample before the pulse")
-    return count
 
 
 def level_from_waveforms(volts, slope):
@@ -83,3 +49,79 @@ def level_from_waveforms(volts, slope):
             "is not finite"
         )
     return level, baseline, noise
+
+
+
+def align_level_to_code(
+    level: float,
+    slope: str,
+    bits: int,
+    lsb_V: float,
+    offset_V: float,
+) -> float:
+    """Align an automatic 5-sigma level [V] away from baseline onto the nearest
+    reachable ADC code-centre voltage of ``(bits, lsb_V, offset_V)`` via exact
+    binary search over ``to_volts(code, bits, lsb_V, offset_V)``.
+
+    Inside ``[v_min, v_max]``, ``"falling"`` returns the greatest code centre
+    ``<= level`` and ``"rising"`` returns the least code centre ``>= level``,
+    so exact code centres stay bit-identical and the 5-sigma rejection is never
+    relaxed. In the outer half-code (``[lower_rail, v_min)`` for ``"falling"``
+    or ``(v_max, upper_rail]`` for ``"rising"``), clamping to the extreme code
+    centre ``v_min`` / ``v_max`` keeps the level on a reachable code centre
+    within ``rails_V`` (relaxing the threshold by at most 0.5 LSB). Levels
+    strictly outside ``rails_V`` are returned unchanged for downstream
+    ``require_representable`` checks."""
+    if slope not in {"falling", "rising"}:
+        raise ValueError(f"slope {slope!r} is not 'falling' or 'rising'")
+    bits_i = int(bits)
+    if bits_i < 1:
+        raise ValueError(f"bits must be at least 1, got {bits!r}")
+    lsb = float(lsb_V)
+    offset = float(offset_V)
+    value = float(level)
+    if not (
+        math.isfinite(value)
+        and math.isfinite(lsb)
+        and lsb > 0.0
+        and math.isfinite(offset)
+    ):
+        raise ValueError(
+            f"level {level!r}, lsb_V {lsb_V!r}, and offset_V {offset_V!r} "
+            "must be finite with lsb_V > 0"
+        )
+    half_codes = 1 << (bits_i - 1)
+    max_code = (1 << bits_i) - 1
+    lower_rail = offset - half_codes * lsb
+    upper_rail = offset + half_codes * lsb
+    if value < lower_rail or value > upper_rail:
+        return value
+
+    def _code_voltage(code: int) -> float:
+        return float(to_volts(code, bits_i, lsb, offset))
+
+    v_min = _code_voltage(0)
+    v_max = _code_voltage(max_code)
+
+    if slope == "falling":
+        if value < v_min:
+            return v_min
+        lo, hi = 0, max_code
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _code_voltage(mid) <= value:
+                lo = mid
+            else:
+                hi = mid - 1
+        return _code_voltage(lo)
+
+    if value > v_max:
+        return v_max
+    lo, hi = 0, max_code
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if _code_voltage(mid) >= value:
+            hi = mid
+        else:
+            lo = mid + 1
+    return _code_voltage(lo)

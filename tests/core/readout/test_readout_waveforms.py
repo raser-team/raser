@@ -79,6 +79,36 @@ def test_each_event_keeps_the_electrodes_it_has_a_signal_on(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    ("column", "values", "reason"),
+    [
+        ("index", [-1, 0], "distinct indices"),
+        ("index", [2, 0], "distinct indices"),
+        ("index", [0, 0], "distinct indices"),
+        ("index", [1], "event 7 needs 2 distinct indices"),
+        ("index", [1, 0, 1], "trailing"),
+        ("voltage", [1.0, 2.0, 3.0], "event 7 has truncated voltage"),
+        ("voltage", [1.0, 2.0, 3.0, 4.0, 5.0], "trailing"),
+        ("stored", [-1], "invalid stored=-1"),
+        ("stored", [3], "invalid stored=3"),
+        ("count", [-1], "invalid stored=2 or count=-1"),
+        ("stored", [], None),
+    ],
+)
+def test_read_waveforms_refuses_corrupt_or_unfinished_events(
+    tmp_path, column, values, reason
+):
+    path = tmp_path / "readout.h5"
+    record = EventWaveforms(7, 0.0, np.array([[1.0, 2.0], [3.0, 4.0]]), ["b", "a"])
+    append_waveforms(path, ["a", "b"], 5e-12, 0.0, record, pulse_edge=["rising"] * 2)
+    with h5py.File(path, "r+") as file:
+        file[column].resize(len(values), axis=0)
+        file[column][:] = values
+
+    with pytest.raises(ValueError, match=reason):
+        read_waveforms(path)
+
+
 def test_file_of_an_older_layout_is_refused_and_left_as_it_is(tmp_path):
     # the layout before the stored electrodes: a column of voltage for each
     path = tmp_path / "readout_0.h5"

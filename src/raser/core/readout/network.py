@@ -1,19 +1,65 @@
 """Response of the network of a resistive layer to an impulse on a point of
 the device, and admittance between its read-outs."""
 
+import json
+import math
 import subprocess
 import tempfile
 from pathlib import Path
 
+import h5py
 import numpy as np
 
 from raser.core.field.resistive_layer import shares
 
 from .spice import _ngspice, solve
 
+# The network of a resistive layer on a point: 1 fC in one bin of 10 ps.
+NETWORK_DT_S = 10e-12
+NETWORK_BINS = 2000
+NETWORK_CHARGE_C = 1e-15
+
+
+def impulse_point(my_d, spec):
+    """The point x, y [um] of --at, one or two finite numbers; a single x
+    lies on the middle line y = l_y / 2. None when --at is not given."""
+    if spec is None:
+        return None
+    try:
+        numbers = [float(part) for part in str(spec).split(",")]
+    except ValueError:
+        numbers = []
+    if len(numbers) not in (1, 2) or not all(math.isfinite(n) for n in numbers):
+        raise ValueError(
+            f"--at {spec!r}: give x or x,y in um, one or two finite numbers"
+        )
+    x_um = numbers[0]
+    y_um = numbers[1] if len(numbers) == 2 else float(my_d.l_y) / 2.0
+    point = np.array([x_um, y_um], dtype=np.float64)
+    shares(my_d, point)  # a point off the RC cells raises here
+    return point
+
+
+def scan_points(my_d):
+    """The middle of every RC cell along x, on the middle line y = l_y / 2."""
+    count = int(my_d.x_ele_num)
+    pitch = float(my_d.p_x)
+    first = (float(my_d.l_x) - count * pitch) / 2.0
+    y_um = float(my_d.l_y) / 2.0
+    return np.array(
+        [[first + (number + 0.5) * pitch, y_um] for number in range(count)],
+        dtype=np.float64,
+    )
+
 
 def impulse_response(
-    my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15
+    my_d,
+    circuit,
+    chain,
+    points_um,
+    dt=NETWORK_DT_S,
+    bins=NETWORK_BINS,
+    charge=NETWORK_CHARGE_C,
 ):
     """Output voltages [V] of the read-outs of a device with a resistive
     layer for a charge injected at each of several points, shape
@@ -55,7 +101,7 @@ def _port_netlist(circuit, driven, frequencies_hz, raws):
     for k, node in enumerate(circuit.outputs.values()):
         lines.append(f"Vport{k} {node} 0 dc 0 ac {1 if k == driven else 0}")
         vectors.append(f"i(Vport{k})")
-    lines.append(".control")
+    lines.extend([".control", "unset wr_singlescale wr_vecnames"])
     for frequency, raw in zip(frequencies_hz, raws):
         lines.append(f"ac lin 1 {frequency:.17g} {frequency:.17g}")
         lines.append(f"wrdata {raw} {' '.join(vectors)}")
@@ -77,8 +123,10 @@ def admittance(circuit, frequencies_hz):
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
     if frequencies.ndim != 1 or frequencies.size == 0:
         raise ValueError("The admittance needs a non-empty list of frequencies")
-    if np.any(frequencies <= 0):
-        raise ValueError("The frequencies of the admittance must be positive")
+    if not np.isfinite(frequencies).all() or np.any(frequencies <= 0):
+        raise ValueError(
+            "The frequencies of the admittance must be finite and positive"
+        )
     if np.any(np.diff(frequencies) <= 0):
         raise ValueError("The frequencies of the admittance must increase")
     count = len(circuit.outputs)
@@ -101,9 +149,43 @@ def admittance(circuit, frequencies_hz):
             for n, raw in enumerate(raws):
                 # wrdata writes the frequency, the real and the imaginary part
                 # of each vector
-                data = np.loadtxt(raw, dtype=np.float64, ndmin=2)[0]
-                currents = data[1::3] + 1j * data[2::3]
+                data = np.loadtxt(raw, dtype=np.float64, ndmin=2)
+                # Half a unit in the last of wrdata's nine significant digits,
+                # plus rounding when ngspice parses .17g and we read wrdata.
+                frequency = frequencies[n]
+                tolerance = 5e-9 * 10 ** np.floor(np.log10(frequency))
+                tolerance += 4 * np.spacing(frequency)
+                if (
+                    data.shape != (1, 3 * count)
+                    or not np.isfinite(data).all()
+                    or (data[0, ::3] != data[0, 0]).any()
+                    or abs(data[0, 0] - frequency) > tolerance
+                ):
+                    raise RuntimeError(
+                        f"Invalid ngspice AC table {raw}: expected one row of "
+                        f"{count} frequency/real/imaginary triples at {frequency} Hz"
+                    )
+                currents = data[0, 1::3] + 1j * data[0, 2::3]
                 # the current of a voltage source flows through it from the
                 # positive node; what flows into the device is the opposite
                 result[n, :, driven] = -currents
     return result
+
+
+def write_network_file(path, points_um, voltage, electrodes, values):
+    """network.h5 of the points and the voltages, as the docs give it."""
+    with h5py.File(str(path), "w") as file:
+        file.attrs["dt"] = float(NETWORK_DT_S)
+        file.attrs["charge"] = float(NETWORK_CHARGE_C)
+        file.attrs.create(
+            "electrodes",
+            np.asarray(list(electrodes), dtype=h5py.string_dtype()),
+            dtype=h5py.string_dtype(),
+        )
+        file.attrs["device_circuit"] = json.dumps(values, sort_keys=True)
+        file.create_dataset(
+            "point", data=np.asarray(points_um, dtype=np.float64), dtype="float64"
+        )
+        file.create_dataset(
+            "voltage", data=np.asarray(voltage, dtype=np.float64), dtype="float64"
+        )

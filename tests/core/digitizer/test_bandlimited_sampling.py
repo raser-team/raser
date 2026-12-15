@@ -78,3 +78,37 @@ def test_bandlimited_interpolation_matches_filtered_bin_centres():
     filtered = filter_waveform(voltage, 1e-12, "brickwall", 6e9)
     interpolated = bandlimited_interpolate(voltage, 1e-12, "brickwall", 6e9, centres)
     np.testing.assert_allclose(interpolated, filtered, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("bins", "k", "margin"),
+    [(31, 15, 0.25), (32, 5, 0.25), (32, 5, 0.0)],
+    ids=["odd-last", "even-truncated", "exact-interior"],
+)
+def test_brickwall_last_interior_tone_keeps_both_frequency_components(bins, k, margin):
+    dt = 2.0**-38
+    frequency = k / (bins * dt)
+    cutoff = (k + margin) / (bins * dt)
+    assert np.fft.rfftfreq(bins, dt)[k] <= cutoff < 0.5 / dt
+    centres = (np.arange(bins) + 0.5) * dt
+    voltage = np.cos(2 * np.pi * frequency * centres)[None, :]
+    times = centres[:-1] + 0.37 * dt
+    actual = bandlimited_interpolate(
+        voltage, dt, "brickwall", cutoff, times, chunk_size=7
+    )[0]
+    expected = np.cos(2 * np.pi * frequency * times)
+    # Halving the last retained weight halves the AC tone, leaving its
+    # subtracted endpoint value as the other half of the result.
+    half_weight = (expected + voltage[0, 0]) / 2
+    assert np.max(np.abs(actual - half_weight)) > 0.4
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("response", ["brickwall", "none"])
+def test_nyquist_component_is_present_exactly_once(response):
+    dt = 2.0**-38
+    centres = (np.arange(32) + 0.5) * dt
+    voltage = (-1.0) ** np.arange(32)[None, :]
+    cutoff = 0.5 / dt if response == "brickwall" else None
+    actual = bandlimited_interpolate(voltage, dt, response, cutoff, centres)
+    np.testing.assert_allclose(actual, voltage, rtol=0, atol=1e-12)

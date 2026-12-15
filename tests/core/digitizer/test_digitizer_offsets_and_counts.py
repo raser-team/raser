@@ -10,7 +10,7 @@ from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.quantize import quantize, to_volts
 from raser.core.digitizer.sampling import sample
 from raser.core.digitizer.settings import DigitizerSettings
-from raser.core.readout.waveforms import EventWaveforms, append_waveforms
+from raser.core.readout.waveforms import EventWaveforms, append_waveforms, write_noise_spectra
 
 
 def _settings(offset_V=0.0, channels=2):
@@ -140,6 +140,7 @@ def test_an_electrode_gives_the_same_codes_whatever_else_the_event_stores(tmp_pa
             ),
             pulse_edge=["falling"] * 3,
         )
+        write_noise_spectra(readout, [1e3, 1e10], [[1e-15, 1e-15]] * 3)
         out = tmp_path / f"digitizer_{len(stored)}.h5"
         write_digitized(
             readout,
@@ -149,7 +150,6 @@ def test_an_electrode_gives_the_same_codes_whatever_else_the_event_stores(tmp_pa
             11,
             0,
             tmp_path / "plots",
-            lambda event: [],
         )
         assert read_digitized(out).pre_window == 500e-12  # the readout file's
         event = read_digitized(out).events[0]
@@ -175,6 +175,7 @@ def _write_readout(tmp_path):
             ),
             pulse_edge=["falling"] * 2,
         )
+    write_noise_spectra(readout, [1e3, 1e10], [[1e-15, 1e-15]] * 2)
     return readout
 
 
@@ -190,7 +191,6 @@ def test_write_digitized_draws_the_first_stored_events_and_the_codes(tmp_path):
         0,
         2,
         plots,
-        lambda event: [],
     )
     assert sorted(path.name for path in plots.glob("*.png")) == [
         "codes.png",
@@ -210,6 +210,5 @@ def test_write_digitized_without_plots_creates_no_folder(tmp_path):
         0,
         0,
         plots,
-        lambda event: [],
     )
     assert not plots.exists()

@@ -19,13 +19,14 @@ from raser.core.readout.waveforms import (
     EventWaveforms,
     append_waveforms,
     read_waveforms,
+    write_noise_spectra,
 )
 
 DT = 50e-12
 BINS = 100
 SEED = 0
-# 26 mV lies between the fences 1.5 IQR and 3 IQR above Q3 of the maxima
-# (Q3 17.5 mV, IQR 5 mV): the far fence keeps it, the inner fence would not.
+# Ten small pulses from +10 mV to +26 mV plus one +1 V extreme pulse so
+# full-sampled extrema must span the whole range without clipping any event.
 PEAKS = [0.010, 0.011, 0.012, 0.013, 0.014, 0.015, 0.016, 0.017, 0.018, 0.026, 1.0]
 
 
@@ -83,7 +84,6 @@ def _digitize(readout, output, settings):
         SEED,
         0,
         None,
-        lambda event: [],
     )
 
 
@@ -106,9 +106,9 @@ def _sampled(readout, settings):
     return result
 
 
-# Deliberate change: the beyond count replaced by the number of events, the
-# fence moved to 1.5 IQR, or the margin of the full scale dropped.
-def test_the_range_comes_from_the_waveforms_and_names_the_outlier(tmp_path, capsys):
+# Deliberate change: dropping the largest pulse from the range or dropping the
+# half-code margin at the ends so the extreme sample clips.
+def test_the_range_comes_from_all_sampled_extrema_without_clipping(tmp_path, capsys):
     settings = _settings()
     readout_path = _readout(tmp_path / "readout.h5")
     output = tmp_path / "digitizer.h5"
@@ -119,9 +119,7 @@ def test_the_range_comes_from_the_waveforms_and_names_the_outlier(tmp_path, caps
     maxima = [float(values.max()) for values in sampled]
     minima = [float(values.min()) for values in sampled]
     assert len(maxima) == 11
-    # event 11 carries the 1 V pulse
-    outlier = max(range(len(maxima)), key=maxima.__getitem__)
-    upper = max(value for index, value in enumerate(maxima) if index != outlier)
+    upper = max(maxima)
     lower = min(minima)
     codes = 1 << settings.bits
     expected_lsb = (upper - lower) / (codes - 1)
@@ -129,14 +127,13 @@ def test_the_range_comes_from_the_waveforms_and_names_the_outlier(tmp_path, caps
 
     result = read_digitized(output)
     assert result.range_from == "waveforms"
-    assert result.range_beyond == 1
+    assert result.range_beyond == 0
     assert result.lsb_V == pytest.approx(expected_lsb, rel=1e-12, abs=0)
     assert result.offset_V == pytest.approx(expected_offset, rel=1e-12, abs=0)
 
     clipped = [int(event.clipped[0]) for event in result.events]
-    assert clipped[outlier] > 0
-    assert all(count == 0 for index, count in enumerate(clipped) if index != outlier)
-    assert "1 of 11 events go beyond it" in capsys.readouterr().out
+    assert all(count == 0 for count in clipped)
+    assert "0 of 11 events go beyond it" in capsys.readouterr().out
 
 
 # Deliberate change: the range from config.json ignored in favour of the
@@ -229,7 +226,6 @@ def test_a_scan_point_writes_one_range_into_every_job(tmp_path):
             seed,
             0,
             None,
-            lambda event: [],
             resolved_range=resolved,
         )
 
@@ -266,7 +262,6 @@ def test_a_scan_point_refuses_bad_inputs(tmp_path):
             0,
             0,
             None,
-            lambda event: [],
             resolved_range=resolved,
         )
     write_digitized(
@@ -277,7 +272,6 @@ def test_a_scan_point_refuses_bad_inputs(tmp_path):
         0,
         0,
         None,
-        lambda event: [],
     )
     assert read_digitized(tmp_path / "ideal_pt.h5").ideal is True
 
@@ -298,24 +292,35 @@ def test_a_waveform_of_one_sampling_point_is_refused_when_setting_the_range(
         _digitize(readout_path, tmp_path / "digitizer.h5", _settings())
 
 
-# Deliberate change: the range taken from an empty set of waveforms, or the
-# unset range written as numbers rather than NaN.
-def test_a_node_with_no_waveform_leaves_the_range_unset(tmp_path):
+# Deliberate change: excluding pure-noise windows from the automatic range, or
+# accepting an explicit "none" resolved range when noise-only channels exist.
+def test_pure_noise_node_sets_auto_range_and_explicit_none_range_is_refused(tmp_path):
+    from raser.core.digitizer.job import DigitizerRange
+
     readout_path = tmp_path / "readout.h5"
     for number in range(1, 4):
         _append(readout_path, number, np.empty((0, BINS)), electrodes=[])
-    output = tmp_path / "digitizer.h5"
-    _digitize(readout_path, output, _settings())
+    write_noise_spectra(readout_path, [1e3, 1e10], [[1e-15, 1e-15]])
 
-    result = read_digitized(output)
-    assert result.range_from == "none"
+    auto_out = tmp_path / "digitizer_auto.h5"
+    _digitize(readout_path, auto_out, _settings())
+    result = read_digitized(auto_out)
+    assert result.range_from == "waveforms"
     assert result.range_beyond == 0
-    assert np.isnan(result.lsb_V)
-    assert np.isnan(result.offset_V)
-    assert len(result.events) == 3
-    for event in result.events:
-        assert event.electrodes == []
-        assert event.code.shape[0] == 0
+    assert all(int(ev.clipped[0]) == 0 and bool(ev.noise_only[0]) for ev in result.events)
+
+    none_range = DigitizerRange(float("nan"), float("nan"), float("nan"), float("nan"), 0, 0, "none")
+    with pytest.raises(ValueError, match="noise-only electrodes need a range"):
+        write_digitized(
+            readout_path,
+            tmp_path / "digitizer_none.h5",
+            _settings(),
+            "test",
+            SEED,
+            0,
+            None,
+            resolved_range=none_range,
+        )
 
 
 # Deliberate change: the check that lower and upper land in code 0 and the top
@@ -337,9 +342,10 @@ def test_an_event_of_one_sampling_point_is_refused_for_its_count(tmp_path):
         _digitize(readout_path, tmp_path / "digitizer.h5", _settings())
 
 
-# Deliberate change: casting float codes to int64 before clipping, which wraps
-# positive outliers on a very narrow auto-range down to code 0.
-def test_narrow_auto_range_clips_large_positive_and_negative_outliers_to_rails(
+# Deliberate change: casting float codes to int64 before clipping (wrapping
+# large pulses on a narrow fixed range), or clipping extreme pulses under
+# full-extrema auto-range.
+def test_narrow_fixed_range_clips_large_outliers_and_auto_range_holds_all_extrema(
     tmp_path,
 ):
     limit = 1.0e-24
@@ -363,18 +369,27 @@ def test_narrow_auto_range_clips_large_positive_and_negative_outliers_to_rails(
         EventWaveforms(10, 0.0, np.array([[-0.02] * 4, [0.02] * 4], dtype=float)),
         pulse_edge=["falling", "rising"],
     )
-    output = tmp_path / "narrow-digitizer.h5"
+    auto_out = tmp_path / "auto-digitizer.h5"
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        _digitize(readout_path, output, _settings())
+        _digitize(readout_path, auto_out, _settings())
 
     assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
-    result = read_digitized(output)
+    result = read_digitized(auto_out)
     assert result.range_from == "waveforms"
-    assert result.range_beyond == 1
-    assert result.events[0].code.tolist() == [[0] * 3, [255] * 3]
+    assert result.range_beyond == 0
+    assert all(int(ev.clipped.sum()) == 0 for ev in result.events)
     assert result.events[-1].code.tolist() == [[0] * 3, [255] * 3]
-    assert result.events[-1].clipped.tolist() == [3, 3]
+
+    fixed_out = tmp_path / "fixed-digitizer.h5"
+    with warnings.catch_warnings(record=True) as caught_fixed:
+        warnings.simplefilter("always")
+        _digitize(readout_path, fixed_out, _settings(2 * limit * 256 / 255, 0.0))
+    assert not [w for w in caught_fixed if issubclass(w.category, RuntimeWarning)]
+    fixed = read_digitized(fixed_out)
+    assert fixed.range_from == "config"
+    assert fixed.events[-1].code.tolist() == [[0] * 3, [255] * 3]
+    assert fixed.events[-1].clipped.tolist() == [3, 3]
 
 
 # Deliberate change: single-job automatic range errors drop the readout file
@@ -416,3 +431,33 @@ def test_range_from_waveforms_refuses_endpoints_that_clip_at_rails(
 ) -> None:
     with pytest.raises(ValueError, match="too narrow"):
         range_from_waveforms([upper], [lower], 10)
+
+
+# Deliberate change: the spectra read whenever other positions are given.
+def test_a_position_that_holds_every_event_of_the_others_needs_no_spectra(tmp_path):
+    here, there = _readout(tmp_path / "readout.C1.h5", PEAKS[:3]), _readout(tmp_path / "readout.C2.h5", PEAKS[:3])
+    write_digitized(here, tmp_path / "digitizer.h5", _settings(), "test", SEED, 0, None, others=[there])
+    digitized = read_digitized(tmp_path / "digitizer.h5")
+    assert [event.event for event in digitized.events] == [1, 2, 3]
+    assert not any(np.any(event.noise_only) for event in digitized.events)
+
+
+@pytest.mark.parametrize(
+    ("maxima", "minima"),
+    [([0.0], [0.0]), ([np.nextafter(1.0, np.inf)], [1.0])],
+    ids=("flat", "too-narrow"),
+)
+def test_a_failed_range_names_the_keys_it_is_given_or_the_common_ones(maxima, minima):
+    slot = {
+        "full_scale_key": "digitizer.Device.full_scale_V",
+        "offset_key": "digitizer.Device.offset_V",
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"digitizer\.Device\.full_scale_V and digitizer\.Device\.offset_V",
+    ):
+        range_from_waveforms(maxima, minima, 8, **slot)
+    with pytest.raises(
+        ValueError, match=r"digitizer\.full_scale_V and digitizer\.offset_V"
+    ):
+        range_from_waveforms(maxima, minima, 8)

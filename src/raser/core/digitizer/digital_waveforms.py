@@ -146,8 +146,13 @@ class DigitizedWaveforms:
             math.isfinite(self.lsb_V) and math.isfinite(self.offset_V)
         ):
             raise ValueError("the range of the digitizer is not set yet")
-        half_range = float(self.lsb_V) * (1 << int(self.bits)) / 2
-        return self.offset_V - half_range, self.offset_V + half_range
+        return _rails(self.lsb_V, self.offset_V, self.bits)
+
+
+def _rails(lsb_V, offset_V, bits):
+    """offset_V less and plus half of full_scale_V = lsb_V * 2**bits [V]."""
+    half_range = float(lsb_V) * (1 << int(bits)) / 2
+    return offset_V - half_range, offset_V + half_range
 
 
 def _ideal_flag(file, path) -> bool:
@@ -163,15 +168,8 @@ def _ideal_flag(file, path) -> bool:
     return bool(raw)
 
 
-def _real_number(raw):
-    if isinstance(raw, (bool, np.bool_)) or not isinstance(raw, numbers.Real):
-        return None
-    return float(raw)
-
-
 def _check_layout(file, path, event=None) -> bool:
-    """Check the datasets (and, of an ideal file, the settings) of a digitizer
-    file and return its ideal flag."""
+    """Check the datasets of a digitizer file and return its ideal flag."""
     ideal = _ideal_flag(file, path)
     trace, other = ("voltage", "code") if ideal else ("code", "voltage")
     names = tuple(name for name in _DATASETS if name != "code") + (trace,)
@@ -199,42 +197,20 @@ def _check_layout(file, path, event=None) -> bool:
         raise ValueError(f"{path} has {trace} of type {dtype}, not {expected}")
     if "channels" not in file.attrs:
         raise ValueError(f"{path} is missing digitizer attribute 'channels'")
-    if ideal:
-        _check_ideal_settings(file.attrs, path)
     return ideal
 
 
 def _text(raw):
     """A string attribute as str (fixed-length HDF5 strings come as bytes),
-    None unless it is valid UTF-8."""
+    None unless it is one text (and, as bytes, valid UTF-8)."""
+    if isinstance(raw, np.ndarray) and raw.ndim == 0:
+        raw = raw[()]
     if isinstance(raw, bytes):
         try:
             return raw.decode()
         except UnicodeDecodeError:
             return None
     return raw if isinstance(raw, str) else None
-
-
-def _check_ideal_settings(attrs, path):
-    """Refuse the settings `attrs` (a mapping) of an ideal digitizer file
-    unless they are those of an ideal digitizer."""
-    lsb = _real_number(attrs.get("lsb_V"))
-    offset = _real_number(attrs.get("offset_V"))
-    if not (
-        _text(attrs.get("range_from")) == "ideal"
-        and _real_number(attrs.get("range_beyond")) == 0
-        and _real_number(attrs.get("bits")) == 0
-        and _real_number(attrs.get("channels")) == 0
-        and lsb is not None
-        and math.isnan(lsb)
-        and offset is not None
-        and math.isnan(offset)
-    ):
-        raise ValueError(
-            f"{path} is an ideal digitizer file whose settings are not those of "
-            "an ideal digitizer (range_from 'ideal', range_beyond, bits and "
-            "channels 0, lsb_V and offset_V NaN)"
-        )
 
 
 def finite_starts(values, context):
@@ -272,7 +248,7 @@ def _at(path, slot):
     return f"{path}: slot {slot}" if slot is not None else str(path)
 
 
-def _texts(raw, name, path, slot):
+def _texts(raw, name, path, slot, electrodes):
     """The texts of one attribute, one per electrode.
 
     The attribute has to be a one-dimensional sequence of text: a scalar
@@ -301,7 +277,8 @@ def _texts(raw, name, path, slot):
                 ) from error
         if not isinstance(item, str):
             raise ValueError(
-                f"{at} has attribute {name} item {item!r}, not text"
+                f"{at} has attribute {name} item {item!r}, not text: one "
+                f"text for each of the electrodes {list(electrodes)}"
             )
         texts.append(item)
     return texts
@@ -325,9 +302,10 @@ def _check_pulse_edge(pulse_edge, electrodes, context=""):
             )
 
 
-def _legacy_attr_error(path, attr_name: str) -> ValueError:
+def _legacy_attr_error(path, attr_name: str, detail="") -> ValueError:
     return ValueError(
-        f"{path} is missing digitizer attribute 'range_from' and has invalid {attr_name}"
+        f"{path} is missing digitizer attribute 'range_from' and has invalid "
+        f"{attr_name}{detail}"
     )
 
 
@@ -339,7 +317,9 @@ def _unwrap_scalar(raw, attr_name: str, path):
     return raw
 
 
-def _decode_legacy_text_sequence(raw, attr_name: str, path) -> list[str]:
+def _decode_legacy_text_sequence(
+    raw, attr_name: str, path, electrodes=None
+) -> list[str]:
     arr = np.asarray(raw)
     if arr.ndim != 1:
         raise _legacy_attr_error(path, attr_name)
@@ -351,36 +331,14 @@ def _decode_legacy_text_sequence(raw, attr_name: str, path) -> list[str]:
             except UnicodeDecodeError as error:
                 raise _legacy_attr_error(path, attr_name) from error
         if not isinstance(item, str):
-            raise _legacy_attr_error(path, attr_name)
+            owners = "each electrode" if electrodes is None else (
+                f"each of the electrodes {electrodes}"
+            )
+            raise _legacy_attr_error(
+                path, attr_name, f" item {item!r}, not text: one text for {owners}"
+            )
         items.append(_strict_text(item, attr_name, path))
     return items
-
-
-def _legacy_finite_float(raw, attr_name: str, path) -> float:
-    raw = _unwrap_scalar(raw, attr_name, path)
-    if isinstance(raw, (bool, np.bool_, np.timedelta64)) or not isinstance(
-        raw, numbers.Real
-    ):
-        raise _legacy_attr_error(path, attr_name)
-    try:
-        value = float(raw)
-    except (TypeError, ValueError, OverflowError) as error:
-        raise _legacy_attr_error(path, attr_name) from error
-    if not math.isfinite(value):
-        raise _legacy_attr_error(path, attr_name)
-    return value
-
-
-def _legacy_positive_int(raw, attr_name: str, path) -> int:
-    raw = _unwrap_scalar(raw, attr_name, path)
-    if isinstance(raw, (bool, np.bool_, np.timedelta64)) or not isinstance(
-        raw, numbers.Integral
-    ):
-        raise _legacy_attr_error(path, attr_name)
-    value = int(raw)
-    if value <= 0:
-        raise _legacy_attr_error(path, attr_name)
-    return value
 
 
 def _legacy_device_name(raw, path) -> str:
@@ -438,9 +396,10 @@ def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_
     electrodes = list(electrodes)
     pulse_edge = list(pulse_edge)
     _check_pulse_edge(pulse_edge, electrodes, str(path))
-    if attributes.ideal:
-        _check_ideal_settings(asdict(attributes), path)
-    with h5py.File(str(path), "w") as file:
+    _read_scale(
+        asdict(attributes), path, electrodes, 0, ideal=attributes.ideal, legacy=False
+    )
+    with h5py.File(str(path), "w", track_order=True) as file:
         file.attrs.create("electrodes", electrodes, dtype=h5py.string_dtype())
         file.attrs["sampling_period"] = attributes.sampling_period
         file.attrs["lsb_V"] = attributes.lsb_V
@@ -479,7 +438,10 @@ def append_digitized(
     record: EventDigitized,
     pulse_edge,
 ):
-    """Append one sparse event; the file is created with the first event."""
+    """Append one sparse event; the file is created with the first event.
+
+    The settings given, and those of the file appended to, are checked as
+    read_digitized checks them before any dataset is created or extended."""
     if not isinstance(attributes, DigitizerFileSettings):
         raise TypeError("attributes must be DigitizerFileSettings")
     context = f"{path}: event {record.event}"
@@ -524,6 +486,14 @@ def append_digitized(
         )
     pulse_edge = list(pulse_edge)
     _check_pulse_edge(pulse_edge, electrodes, str(path))
+    _read_scale(
+        asdict(attributes),
+        path,
+        electrodes,
+        0 if attributes.ideal else trace.size,
+        ideal=attributes.ideal,
+        legacy=False,
+    )
     if not os.path.exists(path):
         create_digitized(path, electrodes, attributes, pulse_edge)
     with h5py.File(str(path), "a") as file:
@@ -534,20 +504,47 @@ def append_digitized(
             raise ValueError(
                 f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
             )
+        attrs = file.attrs
+        settings = (
+            "range_from",
+            "range_beyond",
+            "sampling_period",
+            "lsb_V",
+            "offset_V",
+            "bits",
+            "device",
+            "pre_window",
+            "pulse_edge",
+        )
+        missing = [name for name in settings if name not in attrs]
+        if missing:
+            raise ValueError(f"{path} is missing digitizer attribute {missing[0]!r}")
+        stored = _read_scale(
+            attrs,
+            path,
+            electrodes,
+            0 if ideal else file["code"].size,
+            ideal=ideal,
+            legacy=False,
+        )
+        given = (
+            attributes.pre_window,
+            attributes.sampling_period,
+            attributes.lsb_V,
+            attributes.offset_V,
+            attributes.bits,
+            attributes.channels,
+            attributes.range_from,
+            attributes.range_beyond,
+        )
         if (
             ideal != attributes.ideal
-            or float(file.attrs["sampling_period"]) != attributes.sampling_period
-            or not _same_number(float(file.attrs["lsb_V"]), attributes.lsb_V)
-            or not _same_number(float(file.attrs["offset_V"]), attributes.offset_V)
-            or _text(file.attrs.get("range_from")) != attributes.range_from
-            or "range_beyond" not in file.attrs
-            or int(file.attrs["range_beyond"]) != attributes.range_beyond
-            or int(file.attrs["bits"]) != attributes.bits
-            or int(file.attrs["channels"]) != attributes.channels
-            or str(file.attrs["device"]) != attributes.device
-            or "pre_window" not in file.attrs
-            or float(file.attrs["pre_window"]) != attributes.pre_window
-            or file.attrs["pulse_edge"].tolist() != pulse_edge
+            or not all(
+                _same_number(old, new) if isinstance(old, float) else old == new
+                for old, new in zip(stored, given, strict=True)
+            )
+            or str(attrs["device"]) != attributes.device
+            or attrs["pulse_edge"].tolist() != pulse_edge
         ):
             raise ValueError(
                 f"{path} has digitizer settings different from the requested settings"
@@ -569,6 +566,127 @@ def append_digitized(
             first = dataset.shape[0]
             dataset.resize(first + len(values), axis=0)
             dataset[first:] = values
+
+
+def _read_scale(attrs, at, electrodes, codes, *, ideal, legacy):
+    """The time and voltage scale of a digitizer file, each attribute checked
+    as stored, before any conversion: bits, channels and range_beyond whole
+    numbers, pre_window, sampling_period, lsb_V and offset_V real numbers,
+    none of them a boolean, an array of more or fewer than one value, a
+    complex number or text. Then a pre_window that is not finite and
+    non-negative, a sampling_period that is not finite and positive, and, of
+    a real ADC, bits outside 1 to 15, channels below 1 and, once its range is
+    set, an lsb_V that is not finite and positive, an offset_V that is not
+    finite, and rails (``rails_V``) that are not finite or do not lie on
+    either side of offset_V, as DigitizerSettings requires, are refused. range_from is one text, "ideal" of an ideal file and
+    "config", "waveforms" or "none" of a real one; an ideal file and a range
+    not set ("none") hold NaN lsb_V and offset_V, and the latter no code
+    (``codes`` is the number of code samples the file holds). A file
+    without range_from (legacy) has the range of its config, unless it is
+    ideal. The writer checks the settings it is given and those of the file
+    it appends to with this function too.
+
+    Returns (pre_window, sampling_period, lsb_V, offset_V, bits, channels,
+    range_from, range_beyond)."""
+
+    def refuse(name, value, allowed):
+        if isinstance(value, np.generic):
+            value = value.item()
+        if ideal:
+            head = (
+                f"{at} is an ideal digitizer file whose settings are not those "
+                "of an ideal digitizer: digitizer attribute"
+            )
+        elif legacy:
+            head = f"{at} is missing digitizer attribute 'range_from' and has invalid"
+        else:
+            head = f"{at}: digitizer attribute"
+        return ValueError(
+            f"{head} {name} {value!r}, not {allowed}, for electrodes "
+            f"{list(electrodes)}: run the digitizer again"
+        )
+
+    def number(name, allowed, ok, *, whole=False):
+        raw = attrs[name]
+        if isinstance(raw, np.ndarray) and raw.ndim == 0:
+            raw = raw[()]
+        value: int | float | None = None
+        if isinstance(raw, (bool, np.bool_, np.timedelta64)):
+            pass
+        elif whole and isinstance(raw, numbers.Integral):
+            value = int(raw)
+        elif not whole and isinstance(raw, numbers.Real):
+            value = float(raw)
+        if value is not None and ok(value):
+            return value
+        raise refuse(name, raw, allowed)
+
+    if legacy and not ideal:
+        range_from, range_beyond = "config", 0
+    else:
+        sources = ("ideal",) if ideal else ("config", "waveforms", "none")
+        raw_from = attrs.get("range_from")
+        range_from = _text(raw_from)
+        if range_from not in sources:
+            raise refuse("range_from", raw_from, f"one of {sources}")
+        range_beyond = number(
+            "range_beyond",
+            "the integer 0" if ideal else "an integer from 0",
+            lambda v: v == 0 if ideal else v >= 0,
+            whole=True,
+        )
+    real = not ideal
+    bits = number(
+        "bits",
+        "an integer from 1 to 15" if real else "the integer 0",
+        lambda v: 1 <= v <= 15 if real else v == 0,
+        whole=True,
+    )
+    channels = number(
+        "channels",
+        "an integer from 1" if real else "the integer 0",
+        lambda v: v >= 1 if real else v == 0,
+        whole=True,
+    )
+    pre_window = number(
+        "pre_window",
+        "a finite number of seconds from 0",
+        lambda v: math.isfinite(v) and v >= 0.0,
+    )
+    period = number(
+        "sampling_period",
+        "a finite positive number of seconds",
+        lambda v: math.isfinite(v) and v > 0.0,
+    )
+    if real and range_from != "none":
+        lsb = number(
+            "lsb_V",
+            "a finite positive voltage",
+            lambda v: math.isfinite(v) and v > 0.0,
+        )
+        offset = number("offset_V", "a finite voltage", math.isfinite)
+        lower, upper = _rails(lsb, offset, bits)
+        if not (
+            math.isfinite(lower) and math.isfinite(upper) and lower < offset < upper
+        ):
+            raise refuse(
+                "lsb_V and offset_V",
+                (lsb, offset),
+                f"a scale whose rails {(lower, upper)} of {bits} bits are "
+                "finite and lie on either side of offset_V",
+            )
+    else:
+        if codes:
+            raise refuse(
+                "range_from",
+                range_from,
+                f"'config' or 'waveforms' of a file that holds {codes} code "
+                "samples: its range is not set, and 'none' holds no code",
+            )
+        unset = f"NaN, as range_from {range_from!r} sets no range"
+        lsb = number("lsb_V", unset, math.isnan)
+        offset = number("offset_V", unset, math.isnan)
+    return pre_window, period, lsb, offset, bits, channels, range_from, range_beyond
 
 
 def read_digitized(path, slot=None):
@@ -605,63 +723,47 @@ def read_digitized(path, slot=None):
         if has_range_from != has_range_beyond:
             missing_attr = "range_beyond" if has_range_from else "range_from"
             raise ValueError(f"{path} is missing digitizer attribute {missing_attr!r}")
+        at = _at(path, slot)
         if has_range_from:
             electrodes = file.attrs["electrodes"].tolist()
-            pulse_edge = _texts(file.attrs["pulse_edge"], "pulse_edge", path, slot)
-            pre_window = float(file.attrs["pre_window"])
-            period = float(file.attrs["sampling_period"])
-            lsb = float(file.attrs["lsb_V"])
-            offset = float(file.attrs["offset_V"])
-            range_from = file.attrs["range_from"]
-            if isinstance(range_from, bytes):
-                range_from = range_from.decode()
-            range_beyond = int(file.attrs["range_beyond"])
-            bits = int(file.attrs["bits"])
+            pulse_edge = _texts(
+                file.attrs["pulse_edge"], "pulse_edge", path, slot, electrodes
+            )
             device = file.attrs["device"]
             if isinstance(device, bytes):
                 device = device.decode()
-            channels = int(file.attrs["channels"])
         else:
             electrodes = _decode_legacy_text_sequence(
-                file.attrs["electrodes"], "electrodes", path
+                file.attrs["electrodes"], "electrodes", at
             )
             pulse_edge = _decode_legacy_text_sequence(
-                file.attrs["pulse_edge"], "pulse_edge", path
+                file.attrs["pulse_edge"], "pulse_edge", at, electrodes
             )
-            pre_window = _legacy_finite_float(
-                file.attrs["pre_window"], "pre_window", path
-            )
-            if pre_window < 0.0:
-                raise _legacy_attr_error(path, "pre_window")
-            period = _legacy_finite_float(
-                file.attrs["sampling_period"], "sampling_period", path
-            )
-            if period <= 0.0:
-                raise _legacy_attr_error(path, "sampling_period")
-            lsb = _legacy_finite_float(file.attrs["lsb_V"], "lsb_V", path)
-            if lsb <= 0.0:
-                raise _legacy_attr_error(path, "lsb_V")
-            offset = _legacy_finite_float(file.attrs["offset_V"], "offset_V", path)
-            bits = _legacy_positive_int(file.attrs["bits"], "bits", path)
-            if bits > 15:
-                raise _legacy_attr_error(path, "bits")
-            channels = _legacy_positive_int(file.attrs["channels"], "channels", path)
-            device = _legacy_device_name(file.attrs["device"], path)
-            range_from = "config"
-            range_beyond = 0
-        _check_pulse_edge(pulse_edge, electrodes, _at(path, slot))
+            device = _legacy_device_name(file.attrs["device"], at)
+        (
+            pre_window,
+            period,
+            lsb,
+            offset,
+            bits,
+            channels,
+            range_from,
+            range_beyond,
+        ) = _read_scale(
+            file.attrs,
+            at,
+            electrodes,
+            0 if ideal else file["code"].size,
+            ideal=ideal,
+            legacy=not has_range_from,
+        )
+        _check_pulse_edge(pulse_edge, electrodes, at)
         trace_name = "voltage" if ideal else "code"
         names = tuple(name for name in _DATASETS if name != "code") + (trace_name,)
         rows = {name: np.asarray(file[name][()]) for name in names}
-    at = _at(path, slot)
     numbers, counts, stored = (rows[name] for name in ("event", "count", "stored"))
     first = numbers.flat[0] if numbers.size else "ID unavailable"
     context = f"{at}: event {first}"
-    if not ideal and range_from == "none" and rows[trace_name].size:
-        raise ValueError(
-            f"{at} holds {rows[trace_name].size} code samples but its range is not "
-            "set (range_from 'none'): run the digitizer again"
-        )
     if ideal and not (np.all(np.isfinite(rows[trace_name])) and np.all(rows["clipped"] == 0)):
         raise ValueError(
             f"{context}: an ideal digitizer file with a voltage that is not finite "
@@ -671,6 +773,10 @@ def read_digitized(path, slot=None):
         dtype = rows[name].dtype
         if dtype.kind not in "iu":
             raise ValueError(f"{context}: {name} must contain integers, got {dtype}")
+    if np.any(rows["clipped"] < 0):
+        raise ValueError(
+            f"{at}: a clipped count is negative: run the digitizer again"
+        )
     if not len(numbers) == len(counts) == len(stored):
         row = min(len(numbers), len(counts), len(stored))
         number = numbers[row] if row < len(numbers) else f"ID unavailable at row {row}"
@@ -756,8 +862,31 @@ def trace_volts(digitized, event, row=None):
     return to_volts(code, digitized.bits, digitized.lsb_V, digitized.offset_V)
 
 
+_RAIL_OF = {"rising": "high", "falling": "low"}
+
+
+def clipped_toward(digitized):
+    """The rails samples of a real digitizer's file are clipped at: "low"
+    when a trace with a clipped sample holds code 0, "high" when one holds
+    the top code. A trace that holds both ends counts for both, so a rail is
+    never left out when a sample might be clipped at it."""
+    toward: set[str] = set()
+    if digitized.ideal:
+        return toward
+    top = (1 << int(digitized.bits)) - 1
+    for event in digitized.events:
+        for row, count in enumerate(event.clipped):
+            if count > 0:
+                if np.any(event.code[row] == 0):
+                    toward.add("low")
+                if np.any(event.code[row] == top):
+                    toward.add("high")
+    return toward
+
+
 def require_reachable_amplitude(digitized, threshold_V, path, what, slot, capacities, edges):
-    """Refuse a threshold [V] above the amplitude the slot's ADC can give.
+    """Refuse a threshold [V] above the amplitude the slot's ADC can give;
+    return whether an amplitude can reach it.
 
     The amplitude of an event is measured above the baseline of its own
     trace, after a falling pulse is turned positive (see core/reconstruction),
@@ -772,7 +901,12 @@ def require_reachable_amplitude(digitized, threshold_V, path, what, slot, capaci
     (2**bits - 1) * lsb_V, the largest amplitude any pair of code centres
     gives, and a threshold above that span is refused. A threshold inside
     the interval is not an error when an event stays below it; that event is
-    not selected, which is the result. ``what`` names the setting, ``slot``
+    not selected, which is the result. Neither is a threshold above the
+    reach when the waveforms set the range (range_from "waveforms") and no
+    sample is clipped at the rail the edges go to (see clipped_toward): the
+    range holds all the waveforms reach, so no amplitude reaches it, False
+    is returned, and the caller selects no event. A negative threshold is
+    refused all the same; True is returned otherwise. ``what`` names the setting, ``slot``
     the slot of the digitized file, ``edges`` the edges of its electrodes,
     named in the error when no trace is stored.
 
@@ -785,7 +919,7 @@ def require_reachable_amplitude(digitized, threshold_V, path, what, slot, capaci
             f"{path}: slot {slot}: {what} = {threshold!r} V must be finite"
         )
     if digitized.ideal or digitized.range_from == "none" or not edges:
-        return
+        return True
     half_span = float(digitized.lsb_V) * ((1 << int(digitized.bits)) - 1) / 2
     highest = float(digitized.offset_V) + half_span  # centre of the highest code
     lowest = float(digitized.offset_V) - half_span  # centre of code 0
@@ -800,33 +934,59 @@ def require_reachable_amplitude(digitized, threshold_V, path, what, slot, capaci
         reachable = 2 * half_span
         going = " and ".join(sorted(set(edges)))
         above = "any baseline"
+    if threshold > reachable and digitized.range_from == "waveforms":
+        # The range holds every sample the waveforms reach toward the rails
+        # of these edges: an event below the threshold is not selected.
+        toward = clipped_toward(digitized)
+        used = {edge for edge, _ in capacities} if capacities else set(edges)
+        if not any(_RAIL_OF[edge] in toward for edge in used):
+            return False
     if not 0.0 <= threshold <= reachable:
         raise ValueError(
             f"{path}: slot {slot}: {what} = {threshold:g} V is outside the "
             f"0 V to {reachable:g} V of amplitude above {above} the {going} "
             "pulses of this slot can reach"
         )
+    return True
 
 
-def require_representable(digitized, level_V, path, what, slot):
-    """Refuse a level [V] whose slot's ADC cannot represent it.
+def require_representable(digitized, level_V, path, what, slot, direction):
+    """Refuse a level [V] whose slot's ADC cannot represent it; return
+    whether a sample can reach it.
 
     The interval is ``digitized.rails_V``; a level beyond it can never be
     crossed by any sample the file holds, so a trigger or a threshold set
     there would silently record or select nothing while the noise crosses
-    the level at a rate the Rice formula gives as nonzero. ``what`` names
-    the setting the level comes from, ``slot`` the slot of the digitized
-    file. An ideal digitizer has no finite range, and a file whose range is
-    not set holds no waveform whose level could be set: neither has an
-    interval to compare the level with."""
+    the level at a rate the Rice formula gives as nonzero. A level beyond a
+    rail of a range the waveforms set (range_from "waveforms") is no error
+    when no sample is clipped at the rail the pulses of ``direction`` go to
+    ("falling" the lower, "rising" the upper; see clipped_toward), whichever
+    rail the level is beyond: the range then holds every sample the pulses
+    reach, noise included, and the caller records nothing; False is
+    returned. ``direction`` is the slope of an edge, or the edge of the
+    state of a pattern channel ("low" falling, "high" rising). ``what``
+    names the setting the level comes from, ``slot`` the slot of the
+    digitized file. An ideal digitizer has no finite range, and a file
+    whose range is not set holds no waveform whose level could be set:
+    neither has an interval to compare the level with, and True is
+    returned, as for a level that is not finite or lies inside the rails."""
+    if direction not in _RAIL_OF:
+        raise ValueError(f"direction {direction!r} is not 'falling' or 'rising'")
     if digitized.ideal or digitized.range_from == "none":
-        return
+        return True
     level = float(level_V)
     if not math.isfinite(level):
-        return
+        return True
     lower, upper = digitized.rails_V
-    if not lower <= level <= upper:
-        raise ValueError(
-            f"{path}: slot {slot}: {what} = {level:g} V is outside the "
-            f"{lower:g} V to {upper:g} V the ADC of the slot represents"
-        )
+    if lower <= level <= upper:
+        return True
+    if (
+        digitized.range_from == "waveforms"
+        and _RAIL_OF[direction] not in clipped_toward(digitized)
+    ):
+        # The range holds every sample the pulses reach: none crosses the level.
+        return False
+    raise ValueError(
+        f"{path}: slot {slot}: {what} = {level:g} V is outside the "
+        f"{lower:g} V to {upper:g} V the ADC of the slot represents"
+    )

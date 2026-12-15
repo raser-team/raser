@@ -2,7 +2,6 @@
 
 import dataclasses
 import math
-import os
 
 import numpy as np
 
@@ -14,6 +13,8 @@ from .spice import output_noise_spectrum
 from .spice import solve
 from .waveforms import EventWaveforms
 from .waveforms import append_waveforms
+from .waveforms import create_waveforms
+from .waveforms import write_noise_spectra
 
 # the noise of the circuit is taken from here up to half the sampling
 # frequency of the waveforms; what is slower is not in them
@@ -39,6 +40,7 @@ def _solve(chain, currents, event, circuit, cable=None):
         event.current[[row_of[name] for name in electrodes]],
         circuit,
         cable,
+        compress_zeros=True,
     )
     return dict(zip(circuit.outputs, solved, strict=True))
 
@@ -111,7 +113,10 @@ def write_waveforms(
     chain and circuit are those of spice.solve; the electrodes of the
     currents, the bin width and the time bins of each event are those of the
     currents file, the waveforms are those of the outputs of the circuit. A
-    waveforms file an earlier start of the job left is replaced.
+    waveforms file an earlier start of the job left is replaced. The file is
+    written, with its outputs and, with noise, its spectra, also when the
+    currents file holds no event: the digitizer draws the noise of the events
+    this position missed from them.
 
     noise_seed : None for waveforms without noise. Otherwise the seed of the
         noise of the circuit, which ngspice calculates once for the chain
@@ -119,7 +124,8 @@ def write_waveforms(
         gets its own noise, drawn from the seed, the number of the event and
         the place of the output among all outputs alone, whatever else is
         stored. The noise of two outputs has nothing in common. Spectra are
-        as noise_spectra gives them.
+        as noise_spectra gives them; the file keeps them, cable included, as
+        write_noise_spectra says.
     cable : None for a read-out without cable. Otherwise the cable.Cable
         behind the outputs, with a length for each output of the circuit. The
         window of each event is lengthened by the greatest delay of the
@@ -127,7 +133,7 @@ def write_waveforms(
         longest cable delays is whole in it; the file counts those bins. Each output stored has the losses of its cable applied
         (cable.through_cable) and its noise spectrum is that of the circuit
         times the modulus of the transfer factor of its cable.
-    pre_window_s, post_window_s : the lengths [s] of the stretches added
+    pre_window_s, post_window_s : finite nonnegative lengths [s] added
         before and after the window of the currents of each event, their
         currents zero: n_pre = ceil(pre_window_s / dt) bins in front, which
         t0 of the file moves back by, and n_post = ceil(post_window_s / dt)
@@ -150,9 +156,13 @@ def write_waveforms(
     those the event hit, its charge or the crosstalk of it. An event without
     current stores none, and no noise.
     """
+    for name, duration in (
+        ("pre_window_s", pre_window_s),
+        ("post_window_s", post_window_s),
+    ):
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
     currents = read_currents(currents_path)
-    if os.path.exists(waveforms_path):
-        os.remove(waveforms_path)
     if noise_seed is not None:
         frequencies, densities = noise_spectra(
             chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
@@ -173,6 +183,17 @@ def write_waveforms(
         delay = max((cable.delay_s(name) for name in names), default=0.0)
         return math.ceil(round(delay / currents.dt, 9))
 
+    if noise_seed is not None:
+        # the spectrum of every output as its noise is drawn, cable included:
+        # the digitizer draws the windows of the events this place missed from it
+        spectra = np.array(
+            [
+                densities[place[name]]
+                * (1.0 if cable is None else np.abs(cable.transfer(name, frequencies)))
+                for name in outputs
+            ]
+        )
+    create_waveforms(waveforms_path, outputs, currents.dt, before * currents.dt, circuit_values, pulse_edge)
     for event in currents.events:
         bins = event.current.shape[1]
         hit = [
@@ -180,20 +201,20 @@ def write_waveforms(
             for name, current in zip(currents.electrodes, event.current, strict=True)
             if np.any(current)
         ]
-        # the window is solved as long as the greatest delay of any output
-        # asks, and cut to that of the outputs stored
-        longer = dataclasses.replace(
-            event,
-            current=np.pad(
-                event.current, ((0, 0), (before, after + extra_bins(outputs)))
-            ),
-        )
         if not hit:
             solved = {}
-        elif part_of is None:
-            solved = _solve(chain, currents, longer, circuit, cable)
         else:
-            solved = _solve_part(chain, currents, longer, part_of, hit, cable)
+            # Solve for the longest delay, then trim to the outputs stored.
+            longer = dataclasses.replace(
+                event,
+                current=np.pad(
+                    event.current, ((0, 0), (before, after + extra_bins(outputs)))
+                ),
+            )
+            if part_of is None:
+                solved = _solve(chain, currents, longer, circuit, cable)
+            else:
+                solved = _solve_part(chain, currents, longer, part_of, hit, cable)
         swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}
         largest = max(swing.values(), default=0.0)
         names = [
@@ -219,12 +240,7 @@ def write_waveforms(
                 [
                     noise_from_spectrum(
                         frequencies,
-                        densities[place[name]]
-                        * (
-                            1.0
-                            if cable is None
-                            else np.abs(cable.transfer(name, frequencies))
-                        ),
+                        spectra[place[name]],
                         count,
                         currents.dt,
                         np.random.default_rng([noise_seed, event.event, place[name]]),
@@ -243,3 +259,5 @@ def write_waveforms(
             circuit_values,
             pulse_edge,
         )
+    if noise_seed is not None:
+        write_noise_spectra(waveforms_path, frequencies, spectra)

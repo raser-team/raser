@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from readout_pwl import pwl_sources
 
 from raser.core.readout.draw_chain import impulse_response
 from raser.core.readout.draw_chain import impulse_responses
@@ -37,31 +38,18 @@ def test_a_device_of_no_capacitance_keeps_the_bare_curve_alone(tmp_path):
     assert all(path.with_suffix(".pdf").is_file() for path in paths)
 
 
-def test_impulse_response_netlist_pwl_is_symmetric_triangle_of_1_fc(monkeypatch):
-    from raser.core.readout import draw_chain
-    from raser.core.readout import spice
+def test_impulse_response_netlist_pwl_is_symmetric_triangle_of_1_fc():
+    with pwl_sources() as sources:
+        impulse_response("Termination50", 0.001, dt=10e-12, bins=6, charge=1e-15)
 
-    captured: list[str] = []
-
-    def fake_solve(chain, electrodes, dt, currents, circuit, cable=None):
-        netlist = spice.write_netlist(
-            chain, electrodes, dt, currents, circuit, "out.raw", cable
-        )
-        captured.append(netlist)
-        return np.zeros((len(circuit.outputs), currents.shape[1]))
-
-    monkeypatch.setattr(draw_chain, "solve", fake_solve)
-
-    draw_chain.impulse_response("Termination50", 0.001, dt=10e-12, bins=6, charge=1e-15)
-
-    source_lines = [
-        line for line in captured[0].splitlines() if line.startswith("I1 ")
-    ]
-    assert len(source_lines) == 1
-    assert source_lines[0].startswith(
-        "I1 0 top_pad PWL(5e-12 0 1.5e-11 0.0001 2.5e-11 0 3.5e-11 0"
+    ((_, _, line),) = sources
+    assert line == (
+        "I1 0 top_pad PWL(5e-12 0 1.5e-11 0.0001 2.5e-11 0 "
+        "3.5e-11 0 4.5e-11 0 5.5e-11 0 6.5e-11 0)"
     )
-    pwl_body = source_lines[0].split("PWL(", 1)[1].rstrip(")")
+    pwl_body = line.split("PWL(", 1)[1].rstrip(")")
     numbers = np.fromstring(pwl_body, sep=" ").reshape(-1, 2)
-    area = float(np.sum(0.5 * (numbers[:-1, 1] + numbers[1:, 1]) * np.diff(numbers[:, 0])))
-    assert area == pytest.approx(1e-15, rel=1e-12)
+    area = float(
+        np.sum(0.5 * (numbers[:-1, 1] + numbers[1:, 1]) * np.diff(numbers[:, 0]))
+    )
+    assert area == pytest.approx(1e-15, rel=1e-12, abs=0)

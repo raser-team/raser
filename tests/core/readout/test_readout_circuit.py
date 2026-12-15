@@ -135,13 +135,35 @@ def test_temperature_of_a_resistor_stays_with_its_stage(tmp_path):
     assert "R_R1 in 0 50 dtemp=-46.149999999999999\n" in subcircuit("stage", stage)
 
 
-@pytest.mark.parametrize("written", ["dtemp = -46.15", "dtemp 73"], ids=["spaces", "no equals sign"])
-def test_temperature_written_apart_from_its_name_is_not_taken_for_the_resistance(tmp_path, written):
+@pytest.mark.parametrize(
+    "written", ["dtemp = -46.15", "dtemp 73"], ids=["spaces", "no equals sign"]
+)
+def test_temperature_written_apart_from_its_name_is_not_taken_for_the_resistance(
+    tmp_path, written
+):
     path = tmp_path / "stage.cir"
     path.write_text(f".subckt stage in\nR1 in 0 50 {written}\n.ends stage\n")
 
     with pytest.raises(ValueError, match="Cannot read the element 'R1 in 0 50 dtemp"):
         read_subcircuit(path)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["V1 rail 0 DC 5 AC 1", "V1 rail 0 AC 1", "C1 rail 0 1p 2", "L1 rail 0 1n 2"],
+)
+def test_extra_words_cannot_replace_the_component_value(tmp_path, line):
+    path = tmp_path / "stage.cir"
+    path.write_text(f".subckt stage rail\n{line}\n.ends stage\n")
+    with pytest.raises(ValueError, match=f"Cannot read the element '{line}'"):
+        read_subcircuit(path)
+
+
+@pytest.mark.parametrize("value", ["5", "DC 5", "Dc 5"])
+def test_dc_supply_keeps_its_voltage(tmp_path, value):
+    path = tmp_path / "stage.cir"
+    path.write_text(f".subckt stage rail\nV1 rail 0 {value}\n.ends stage\n")
+    assert read_subcircuit(path)["elements"]["V1"]["volt"] == 5.0
 
 
 def test_element_the_description_cannot_hold_is_refused(tmp_path):
@@ -156,6 +178,7 @@ def test_santa_cruz_inverts_with_a_transimpedance_below_its_feedback_resistor():
     # a transimpedance stage turns the charge Q into an output of area -Z Q;
     # with a finite gain Z stays below the 475 Ohm feedback resistor
     stage = read_subcircuit(component_path("afe", "SantaCruz.cir"))
+    assert stage["elements"]["VCC"] == {"between": ["8", "0"], "volt": 2.25}
     load = {
         "ports": {"in": "a"},
         "elements": {"R": {"between": ["a", "0"], "ohm": 50.0}},

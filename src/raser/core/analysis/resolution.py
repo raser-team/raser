@@ -53,9 +53,12 @@ def truncated_gaussian(values, low, high):
         )
         return float(0.5 * np.dot(z, z) + n * (parameters[1] + math.log(inside)))
 
-    # the mean stays inside the window, or the fit runs off to a tail
+    # the mean stays inside the window, or the fit runs off to a tail. The
+    # likelihood per value is minimised: with many values in a wide window the
+    # start is already the minimum, and the round-off of the whole sum there
+    # leaves L-BFGS-B no step down, which it reports as a failure
     fit = minimize(
-        negative_log_likelihood,
+        lambda parameters: negative_log_likelihood(parameters) / n,
         [float(x.mean()), 0.0],
         method="L-BFGS-B",
         bounds=[(a, b), (None, None)],

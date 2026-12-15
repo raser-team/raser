@@ -2,11 +2,14 @@ import math
 
 import numpy as np
 import pytest
+from readout_pwl import pwl_sources
 
 from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.field.device_circuit import planar_circuit
+from raser.core.readout.circuit import named_chain
 from raser.core.readout.job import write_waveforms
-from raser.core.readout.window import post_window
+from raser.core.readout.spice import solve
+from raser.core.readout.window import PROBE_CHARGE_C, SETTLED, post_window
 from raser.core.readout.waveforms import read_waveforms
 
 pytestmark = pytest.mark.ngspice
@@ -29,12 +32,34 @@ POLE = {
 
 
 def test_chain_settles_in_the_time_its_pole_takes_to_fall_to_a_thousandth():
-    settle = post_window(POLE, 10e-12, DT_S, 1e-6)
+    with pwl_sources(dense=True):
+        settle = post_window(POLE, 10e-12, DT_S, 1e-6)
 
     # the output of one pole falls as exp(-t / tau) from its peak, to 1e-3 of
     # it at tau ln(1000); the bins place the peak and the last bin beyond the
     # edge within two bins of that
     assert settle == pytest.approx(TAU_S * math.log(1000), abs=2 * DT_S)
+
+
+def test_post_window_matches_the_last_bin_above_threshold_with_dense_input():
+    chain = named_chain("SantaCruz+Gali52+Termination50")
+    capacitance = 10e-12
+    with pwl_sources() as sources:
+        settle = post_window(chain, capacitance, DT_S, 1e-6)
+
+    # Repeat the final probe with every bin present. Removing zero points
+    # shifts the threshold crossing by five bins on ngspice 46.
+    bins, _, _ = sources[-1]
+    current = np.zeros(bins)
+    current[1] = PROBE_CHARGE_C / DT_S
+    circuit = planar_circuit("probe", capacitance)
+    with pwl_sources(dense=True):
+        voltage = solve(chain, ["probe"], DT_S, current, circuit)[0]
+    swing = np.abs(voltage[1:] - voltage[0])
+    last = np.flatnonzero(swing > SETTLED * swing.max())[-1]
+    assert last < len(swing) - 1
+
+    assert math.ceil(settle / DT_S) == last + 1
 
 
 def test_post_window_cut_by_its_limit_says_so(capsys):
@@ -112,6 +137,15 @@ def _exact(current):
         voltage = end + (voltage - start) * math.exp(-span / TAU_S)
         exact.append(voltage)
     return np.array(exact)
+
+
+def test_only_the_event_pulse_and_its_ramps_remain_between_quiet_windows(tmp_path):
+    with pwl_sources() as sources:
+        current, _ = _write(tmp_path, TAU_S, TAU_S)
+    ((_, _, line),) = sources
+    values = np.fromstring(line.split("PWL(")[1].rstrip(")"), sep=" ")[1::2]
+    # Leading zero, the rising ramp, the pulse and the return to zero.
+    np.testing.assert_array_equal(values, np.r_[0.0, 0.0, current[current != 0], 0.0])
 
 
 def test_window_is_lengthened_before_and_after_the_currents(tmp_path):

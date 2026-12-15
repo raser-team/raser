@@ -2,19 +2,21 @@
 
 `src/raser/stages/readout.py` 是八环节仿真链的第 4 个环节 `readout`，由 `raser readout`（短命令 `raser rdo`）或测试、应用的实验命令调度。它承接[载流子输运与感应电流环节（`stages/current`）](current.md)节点里的电极感应电流，以及[场求解环节（`stages/field`）](field.md)在 `<器件 project>/field/nodes/<节点号>/` 下的场节点给出的器件电路参数。本环节调用[场求解与加载（`core/field`）](../core/field.md)组装器件等效电路，调用[电子学读出（`core/readout`）](../core/readout.md)加载前端放大器链、判定各输出通道的脉冲方向、求解每个事例的瞬态输出电压波形并叠加电路热噪声，把波形写进自己的节点 `nodes/readout/<节点号>/`。写出的波形交给下游[数字化环节（`stages/digitizer`）](digitizer.md)按示波器或数字化板的采样和量化变成数字波形。
 
+普通器件沿用 `electrode_names`，多排器件用 `channel_names` 读取与电流文件一致的排和条编号。同排条间电容按名义条长换算，排尾和下一排排首分别属于两个电路。
+
 ## 行为
 
 ### 器件等效电路与前端波形
 
 本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，在确定性参数树上由主种子、作业号、走到本环节为止实际读过的扫描参数和环节名经 `numpy.random.SeedSequence` 派生（明文记入 `run.json` 的 `job_seeds` 与 `node.json` 的 `inputs.seed`、`job.seed`，见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），管 NGspice 的噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。
 
-例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`），运行：
+例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（改的是 `./HPK-Si-PiN/signal/config.json`），运行：
 
 ```bash
-raser signal work/my-PiN/signal -s 2 --seed 1
+raser signal ./my-PiN/signal -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行，实验文件夹是 `examples/HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，在 `200 V` 下使用权重场给出的结电容（本例约 `3.60790 pF`）。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
+当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，实验文件夹是 `./HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，在 `200 V` 下使用权重场给出的结电容（本例约 `3.60790 pF`）。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
 
 - `dt = 5e-12`（单位 `s`）
 - `pre_window = 1.5e-08`（单位 `s`）
@@ -47,7 +49,7 @@ raser rdo [路径]
 放大器链只有 `readout` 读。在上面实验的 `config.json` 中再把 `readout.amplifier` 改为列表 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]` 扫描两条放大器链并运行：
 
 ```bash
-raser rdo work/my-PiN/signal -s 2 --seed 1
+raser rdo ./my-PiN/signal -s 2 --seed 1
 ```
 
 扫描只影响下游的设置时，上游节点在参数树上自动共用。`deposit` 不读偏压和放大器链，共 $2$ 个节点；`current` 只读偏压而不读放大器链，仍是两档偏压各 $2$ 个作业、共 $4$ 个节点，指纹没变，直接复用；`readout` 是两档偏压乘两条链、每点 $2$ 个作业，共 $8$ 个节点，其中 `SantaCruz+Gali52+Termination50` 的 $4$ 个已经算过，只为 `BroadBandCividec+Termination50` 新算 $4$ 个，并为其派生独立的噪声种子。下游的 `digitizer`、`trigger`、`reconstruction` 读 `readout` 的节点号，同样各有 $8$ 个节点；`analysis` 每个扫描点一个节点，共 $4$ 个。节点只增不减，把链改回去时视图指回原来的节点。代码版本和节点记录的不一致时只给一条提示，结果照常复用。每个节点单独加锁，写到一半的节点带 `.part` 后缀。节点与复用规则见[片与重跑](../lifecycle/slices.md)。
@@ -58,11 +60,11 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 
 ### 画原理图和冲击响应
 
-`raser readout --draw schematic [<实验文件夹>]` 画放大器链上各部件的原理图，`raser readout --draw impulse_response [<实验文件夹>]` 画放大器链对 $1\ \text{fC}$ 冲击的输出电压：在第一个时间箱置入非零电流，经 `spice.solve` 的箱中心 PWL 电流源在链输入端注入底宽 $20\ \text{ps}$、峰值 $100\ \mu\text{A}$、面积为 $1\ \text{fC}$ 的对称三角电流脉冲，时间箱宽 $10\ \text{ps}$、共 $2000$ 箱，不加噪声。放大器链取实验文件夹 `config.json` 里的 `readout.amplifier`，没写时报错退出；省略实验文件夹时的规则同其他环节命令（见 [命令行接口](../cli.md)）。图存进 `work/afe/<链名>/plots/`：只取决于放大器链的 `schematic.png` 和输入端只接 $0.001\ \text{pF}$（不接器件）的 `impulse_response.png`，以及 `impulse_response_<器件>.png`，在不接器件的那条旁边再画输入端接上该器件结电容（`Detector.capacitance`，优先取器件文件的 `capacitance_pF`，否则按平行板估算，见 [core/device.md](../core/device.md)）的一条；当 `det_model` 含 `3d`（不区分大小写）且器件文件未给出 `capacitance_pF` 时，`Detector.capacitance` 为 `None`，只画不接器件的那条。
+`raser readout --draw schematic [<实验文件夹>]` 画放大器链上各部件的原理图，`raser readout --draw impulse_response [<实验文件夹>]` 画放大器链对 $1\ \text{fC}$ 冲击的输出电压：在第一个时间箱置入非零电流，经 `spice.solve` 的箱中心 PWL 电流源在链输入端注入底宽 $20\ \text{ps}$、峰值 $100\ \mu\text{A}$、面积为 $1\ \text{fC}$ 的对称三角电流脉冲，时间箱宽 $10\ \text{ps}$、共 $2000$ 箱，不加噪声。放大器链取实验文件夹 `config.json` 里的 `readout.amplifier`（支持单一链名字符串或单值元件覆写对象，对象内取 `null` 的元件校验地址合法后保留组件文件默认值；多链列表或元件多值扫描报错退出、不取第一项），没写时报错退出；省略实验文件夹时的规则同其他环节命令（见 [命令行接口](../cli.md)）。图仍按链名存进 `./afe/<链名>/plots/`（同链名带覆写时覆盖该目录同名图件；配置校验失败时不改动已有图件）：只取决于放大器链的 `schematic.png` 和输入端只接 $0.001\ \text{pF}$（不接器件）的 `impulse_response.png`，以及 `impulse_response_<器件>.png`，在不接器件的那条旁边再画输入端接上该器件结电容（`Detector.capacitance`，优先取器件文件的 `capacitance_pF`，否则按平行板估算，见 [core/device.md](../core/device.md)）的一条；当 `det_model` 含 `3d`（不区分大小写）且器件文件未给出 `capacitance_pF` 时，`Detector.capacitance` 为 `None`，只画不接器件的那条。
 
 阻性层器件（器件文件有 `resistive_layer`）另有一个对象 `network`：`raser readout --draw network [路径]` 只解器件电路与 `readout.amplifier` 的放大器链，不读 `deposit` 和 `current` 的结果。冲击的位置是器件上的一个点，用几何坐标 $(x, y)$ 给出，单位 $\mu\text{m}$，坐标系与 `current` 相同（$0 \le x \le l_x$，$0 \le y \le l_y$）；条形器件只用 $x$。$1\ \text{fC}$ 的电荷在第一个时间箱里以矩形电流脉冲注入这一点，按它到相邻 RC 格点中心的距离线性分给这些 RC 格点的节点；时间箱宽 $10\ \text{ps}$、共 $2000$ 箱；方阻取 `readout.sheet_resistance`，没有时取器件文件。给出 `--at <x>,<y>` 时冲击这一点，`network_waveforms.png` 画每个读出电极（条或焊盘）的输出波形；不给时沿 $x$ 以 RC 格点宽度为步长扫过器件中线（$y = l_y/2$），`network_waveforms.png` 画扫描中点那一个冲击点的波形，另画 `network_sharing.png`：各读出电极的波形幅度和波形积分随冲击点 $x$ 的曲线。两种情形都画 `network_layout.png`：按真实物理坐标（$\mu\text{m}$）画器件外框、RC 格点网格、读出条或焊盘、接地接触，并在图右侧图例下方以 10 pt 注记方阻、耦合介质与网格规格（图上不写总标题，符合 [出图](../supports/figures.md)）；单点模式在图上标出冲击点，扫描模式画出中线扫描路径。两种情形也都画 `network_schematic.png`：器件网络的电路图，标上各元件的数值；RC 格点数或元件数超过阈值时打印一行 `INFO` 并跳过这张图，只保留 `network_layout.png`。
 
-`--draw` 接受 `schematic`、`impulse_response`、`network`；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`-mem`、`-g4_vis`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、含 `device.json` 的器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链；项目目录没有 `device.json` 而有 `signal/config.json` 时（如 `raser new --from Virtual-HEPHY-SiC-AC-LGAD` 复制出的项目），按其 `signal` 实验文件夹解析，与直接给 `signal` 子目录得到同一器件、放大器链与 project。实验文件夹 `config.json` 的 `workflow`（缺省 `"signal"`）不是已注册的工作流时报错，与 `raser readout <实验文件夹>` 一致；按 `signal` 解析项目目录时，由 `workflow` 得到的 project 不是该项目目录本身也报错，节点不会写到项目目录之外。实验文件夹按与主链相同的规则解析自身 project（测试实验取工作流路径之上的目录，应用与独立实验取实验目录本身）并在其中写出 `<project>/network/<节点号>/`，找场时沿用主链的共享场 project 规则（应用实验从已解析器件 `det_name` 对应的器件 project 读取共享场，实验不在 `examples/` 下时不用 `examples/` 里的场）；同参数的再次运行在节点有 `network.h5` 且 `plots/` 下有该模式应有的全部图（`network_layout`、`network_waveforms` 与扫描时 `network_sharing` 的 `.png` 和 `.pdf`，电路未超原理图上限时的 `network_schematic.png`）时复用该节点；缺任一张时从 `network.h5` 把全部图画进 `plots.part/`，核对齐全后先把旧 `plots/` 移到 `plots.old/`、再把 `plots.part/` 换成 `plots/`，最后删去 `plots.old/`。画图或核对失败时旧 `plots/` 原样保留；换入失败时把 `plots.old/` 换回 `plots/`；中断后遗留的 `plots.old/` 在下次运行时、判断能否复用节点之前，于 `plots/` 不在时换回、在时删去，遗留的 `plots.part/` 同时删去；恢复后图已齐全的节点直接复用，不再重画。
+`--draw` 接受 `schematic`、`impulse_response`、`network`；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`-mem`、`-g4_vis`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、含 `device.json` 的器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链；项目目录没有 `device.json` 而有 `signal/config.json` 时（如 `raser new --from Virtual-HEPHY-SiC-AC-LGAD` 复制出的项目），按其 `signal` 实验文件夹解析，与直接给 `signal` 子目录得到同一器件、放大器链与 project。实验文件夹 `config.json` 的 `workflow`（缺省 `"signal"`）不是已注册的工作流时报错，与 `raser readout <实验文件夹>` 一致；按 `signal` 解析项目目录时，由 `workflow` 得到的 project 不是该项目目录本身也报错，节点不会写到项目目录之外。实验文件夹按与主链相同的规则解析自身 project（测试实验取工作流路径之上的目录，应用与独立实验取实验目录本身）并在其中写出 `<project>/network/<节点号>/`，找场时沿用主链的共享场 project 规则（应用实验从已解析器件 `det_name` 对应的器件 project 读取共享场）；同参数的再次运行在节点有 `network.h5` 且 `plots/` 下有该模式应有的全部图（`network_layout`、`network_waveforms` 与扫描时 `network_sharing` 的 `.png` 和 `.pdf`，电路未超原理图上限时的 `network_schematic.png`）时复用该节点；缺任一张时从 `network.h5` 把全部图画进 `plots.part/`，核对齐全后先把旧 `plots/` 移到 `plots.old/`、再把 `plots.part/` 换成 `plots/`，最后删去 `plots.old/`。画图或核对失败时旧 `plots/` 原样保留；换入失败时把 `plots.old/` 换回 `plots/`；中断后遗留的 `plots.old/` 在下次运行时、判断能否复用节点之前，于 `plots/` 不在时换回、在时删去，遗留的 `plots.part/` 同时删去；恢复后图已齐全的节点直接复用，不再重画；已记录节点缺少 `network.h5` 时报错并保留原目录与既有图件，不删除节点。
 
 ## 规则
 
@@ -72,10 +74,11 @@ raser rdo work/my-PiN/signal -s 2 --seed 1
 | --- | --- | --- | --- |
 | `STAGES["readout"]` | `("rdo", "the waveforms of the electronics, after all before them", ...)` | 无 | `src/raser/stages/stage_commands.py`：`raser readout` 的短命令、帮助说明与参数挂载函数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`：`write_waveforms` 保存输出通道、以及条形行局部电路扩展收敛判定用的相对最大电压摆幅阈值 |
-| `NETWORK_DT_S`, `NETWORK_BINS`, `NETWORK_CHARGE_C` | `10e-12`, `2000`, `1e-15` | $\text{s}$, 箱, $\text{C}$ | `src/raser/stages/readout.py`：`--draw network` 的时间箱宽度、箱数与注入电荷量 |
 | `MAX_SCHEMATIC_1D_NODES`, `MAX_SCHEMATIC_2D_NODES`, `MAX_SCHEMATIC_ELEMENTS` | `40`, `16`, `80` | 个 | `src/raser/core/readout/draw_network.py`：绘制 `network_schematic.png` 的 RC 格点数（一维条阵、二维网格）与元件数上限，超过时打印 `INFO` 并跳过 |
 
 ### 环节命令的解析与启动（`stage_commands.run`）
+
+`stage_commands.py` 为 `field --draw` 和 `readout --draw network` 分别列出禁用的运行选项，两者共用重复选项的判定规则。
 
 1. **挂载参数（`register`）**：注册 `readout`（别名 `rdo`），挂上共用运行参数及本环节命令选项（上游各环节的设置写在各自的段里，见[场求解环节（`stages/field`）](field.md)、[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)），执行入口设为 `partial(run, "readout")`。
 2. **解析实验**：读实验文件夹的 `config.json`，找到它的实验类。
@@ -99,7 +102,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 1. **校验器件并检查位置**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。给了位置且该位置本作业没有电流文件时，返回 `{"events": 0}`。
 2. **构造电极名**：
-   - `electrodes = electrode_names(my_d.read_out_contact, my_d.read_ele_num)`，命名规则见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
+   - `electrodes = channel_names(my_d)`，命名规则见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
    - `part_of = None`，`sheet_ohm = kwargs.get("sheet_resistance")`。
 3. **组装器件等效电路**：
    - **器件文件有 `resistive_layer`（阻性层器件）**：
@@ -138,11 +141,13 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
           这个文件随 DEVSIM 解的权重场写出；运行 `raser field <det_name> -bias <voltage> --mode <mode> -wf` 由 DEVSIM 解权重场。文件里没有 `neighbours_coupled`（TCAD 导入的场不拼行，不存条间互容）时抛出 `ValueError`。
         - `row is None` 时：`solved_f = weighting_capacitance(folder, my_d)`，每个读出电极取 `weightingfield/<electrode>/Capacitance_<bias>V.json` 的 `total * area_factor`（$\text{F}$），DEVSIM 求解的场与 TCAD 导入的场都有这个文件；有 `resistive_layer` 的器件只取 `resistive_layer.contact` 的那一个值。器件文件写了 `capacitance_pF` 时 `solved_f = None`；缺文件时，该偏压记在节点的 `solved.weighting` 里则抛出 `ValueError`，不在则 `solved_f = None`；文件的 `unit` 与网格维数不符时抛出 `ValueError`。
-        - `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` 读 `<float(voltage)>V.undepleted.json`。该偏压没存未耗尽层时抛出
+        - 坐标轴含 `z` 的器件取未耗尽层：`undepleted_layer_of(my_d)` 先检查器件文件的成对键 `undepleted_resistance_ohm` 与 `undepleted_capacitance_pF`，只给一个抛出 `ValueError`；成对给出时 `undepleted = None`，组装电路时取器件文件这一对，不读场的未耗尽体区，场缺它也不报错。否则 `solved_undepleted(Path(folder), my_d.voltage, undepleted_area_cm2(my_d))` 读 `bias_file_name(voltage, ".undepleted.json")`：浮点格式，如 `-100.0V.undepleted.json`，零偏含 $-0.0$ 一律为 `0.0V.undepleted.json`。该偏压没登记在节点的 `solved.undepleted` 里时抛出
 
           ```text
-          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): solve it with `raser field <det_name> -bias <voltage>`
+          FileNotFoundError: the field in <folder> has no undepleted bulk at <voltage> V (solved at: <solved>): give <det_name> both undepleted_resistance_ohm and undepleted_capacitance_pF, or make the field again in a fresh node: while this node holds the potential at this bias, the original command does not make its undepleted bulk again (it prints already solved once every requested subtask is done; a TCAD node takes its original import arguments), so first move this folder out of field/nodes/ to keep it (renamed in place, it can still be matched as the old node), then run `raser field <det_name> -bias <voltage>` for a DEVSIM field, or import the original TDR file again for a TCAD field (...)
           ```
+
+          已登记但文件缺失时抛出 `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`，补救相同。原节点已登记该偏压的电势时，执行原命令不会重新生成未耗尽层；若全部请求的子任务都已完成，程序会提示 `already solved`（TCAD 节点须沿用原导入参数）。需先把旧节点目录移到 `field/nodes/` 之外保留（仅在原处改名仍可能匹配旧节点），再重新求解或从原 TDR 导入。
 
      4. **组装电路（`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`）**：
         - 读器件文件的 `bias_resistance_ohm`（$\Omega$）与 `coupling_capacitance_pF * 1e-12`（$\text{F}$）。给了耦合电容没给偏置电阻时抛出
@@ -168,10 +173,10 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           在器件文件里补 `capacitance_pF`，或运行 `raser field <det_name> -bias <voltage> -cv <voltage>` 解电容。
         - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
-   - 生命周期在准备节点输入时经 `READERS["afe"]`（`read_afe`）按 `"+"` 拆开 `amplifier`，从组件目录（优先 project 的 `components/afe/`，再 `RASER_COMPONENT_PATH` 与内置 `afe/`）依次解析 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)），算出各 `.cir` 文件字节流的 SHA-256 摘要 `"sha256"` 与解析后的 `"stages"`、`"load"`，一并写入 `files["afe"]`（不含磁盘路径）；`waveforms` 优先取 `kwargs["_files"]["afe"]` 里记下的 `"stages"` 与 `"load"`，未传入时回退调用 `named_chain(str(kwargs["amplifier"]))`。找不到 `.cir` 时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
+   - 生命周期在准备节点输入时经 `READERS["afe"]`（`read_afe`）按 `"+"` 拆开 `amplifier`，从组件目录（优先 project 的 `components/afe/`，再 `RASER_COMPONENT_PATH` 与内置 `afe/`）依次解析 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)），算出各 `.cir` 文件字节流的 SHA-256 摘要 `"sha256"` 与解析后的 `"stages"`、`"load"`，一并写入 `files["afe"]`（不含磁盘路径）；若 `config.json` 或覆盖项经槽位 `readout.amplifier` 给出 `readout.amplifier.<级名>.<元件名>`，生命周期再经 `ACCESSORS["afe"]`（`afe_element_value` / `set_afe_element_value`）读写该快照里对应级（末级负载支持 `.cir` 词干或 `"load"`）唯一物理量键的有限国际单位制数值，改后的 `"stages"` / `"load"` 直接进入 `readout` 节点指纹（在对象里把 `"name"` 写成列表扫描链名时同时写内部元件覆盖会报错）；`waveforms` 优先取 `kwargs["_files"]["afe"]` 里记下的 `"stages"` 与 `"load"`，未传入时回退调用 `named_chain(str(kwargs["amplifier"]))`。找不到 `.cir` 时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
    - `pulse_edges(my_d, chain, list(circuit.outputs))` 给出与 `circuit.outputs` 一一对应的脉冲方向。
 5. **读出线缆、校验线长与换算损耗**：
-   - 生命周期在准备节点输入时经 `READERS["cable"]`（`_read_cable`，转调 `read_cable_snapshot`）读取 `readout.cable` 命名的 `afe/<线缆名>.json`，算出该文件字节流的 SHA-256 摘要 `"sha256"`，并连同校验过的数据表键 `"impedance_ohm"`、`"velocity_factor"`、`"attenuation_db_per_m"`、`"source"` 一起写入 `files["cable"]`（不含磁盘路径）；`waveforms` 的 `cable_of` 优先取 `kwargs["_files"]["cable"]` 里记下的这个快照并按同一公式换算特性阻抗与损耗，未传入时回退调用 `read_cable(<线缆名>)`。`readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `afe/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
+   - 生命周期在准备节点输入时经 `READERS["cable"]`（`_read_cable`，转调 `read_cable_snapshot`）读取 `readout.cable` 命名的 `afe/<线缆名>.json`，算出该文件字节流的 SHA-256 摘要 `"sha256"`，并连同校验过的数据表键 `"impedance_ohm"`、`"velocity_factor"`、`"attenuation_db_per_m"`、`"source"` 一起写入 `files["cable"]`（不含磁盘路径）；`waveforms` 调用 `core/readout/cable.py` 的 `cable_of`，优先取 `kwargs["_files"]["cable"]` 里记下的这个快照并按同一公式换算特性阻抗与损耗，未传入时回退调用 `read_cable(<线缆名>)`。`readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `afe/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
    - 校验 `readout.cable.length_m`（“通道名 $\to$ 线长（$\text{m}$）”映射）：
      - `circuit.outputs` 的每个输出通道都必须给值；缺某个通道时抛出：
 
@@ -214,14 +219,14 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-window is <T_post> ns (readout.max_post_window_ns)
      ```
 
-7. **求解并写出（`write_waveforms`）**：先删掉同路径的旧波形文件，再逐事例求瞬态电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 为总箱数；接了线缆时在网表末级负载前插无损 `T` 元件、按 $\tau_{\max}$ 在最后再加长 $n_{\text{extra}}$ 个时间箱、在频域乘 $H_r(f)$ 并把噪声谱密度乘 $|H_r(f)|$）、按种子叠加时域热噪声、筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道后写出。
+7. **求解并写出（`write_waveforms`）**：检查设置后写入文件头和空数据集，再逐事例求瞬态电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 为总箱数；接了线缆时在网表末级负载前插无损 `T` 元件、按 $\tau_{\max}$ 在最后再加长 $n_{\text{extra}}$ 个时间箱、在频域乘 $H_r(f)$ 并把噪声谱密度乘 $|H_r(f)|$）、先按未加噪、尚未做线缆损耗的电压筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道（`largest > 0` 才保留任何通道），对留下的通道应用线缆损耗，再按种子叠加时域热噪声，然后写出。电流文件不含事例时也写出文件头，带种子时也写出噪声谱，`digitizer` 从它给这个位置补纯噪声窗。
 
 ## 软件实现
 
 ### 源文件分工
 
-- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检，构造 `Detector` 与电极名，按有无 `resistive_layer` 组装器件等效电路，加载前端子电路链，判定脉冲方向并调用 `write_waveforms`；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，组装阻性层电路与放大器链，解析冲击点或扫描线，解 `impulse_response` 并写出 `network.h5`、`node.json` 与各图。
-- `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`，在 `COMPONENTS["afe"]` 与 `READERS["afe"]` 注册 `readout.amplifier` → `read_afe`、在 `COMPONENTS["cable"]` 与 `READERS["cable"]` 注册 `readout.cable` → `_read_cable`（转调 `read_cable_snapshot`），并在 `readout` 切片设置 `kinds=("readout.amplifier", "readout.cable")`（`tct` 与 `cflm` 同样接入 `"afe"`、`"cable"` 读取器）。
+- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检、构造 `Detector` 与电极名、定位场节点后委托 `core/field/circuit_parameters.py:device_circuit_of` 与 `core/readout/cable.py:cable_of` 组装器件等效电路与读出线缆，加载前端子电路链、判定脉冲方向并调用 `write_waveforms`；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，委托 `core/readout/circuit.py:amplifier_overrides`、`core/readout/network.py` 与 `core/readout/draw_network.py` 求解冲激响应并绘制网络图，本模块只留切片读写、`--draw` 目标与选项解析以及 `network` 节点锁与复用。
+- `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`，在 `COMPONENTS["afe"]`、`SLOTS["readout.amplifier"]`、`READERS["afe"]` 与 `ACCESSORS["afe"]` 注册 `readout.amplifier` → `"afe"`、`read_afe` 与 `(afe_element_value, set_afe_element_value)`，在 `COMPONENTS["cable"]` 与 `READERS["cable"]` 注册 `readout.cable` → `_read_cable`（转调 `read_cable_snapshot`），并在 `readout` 切片设置 `kinds=("readout.amplifier", "readout.cable")`（`tct` 与 `cflm` 同样接入 `"readout.amplifier"` 槽位与 `"afe"`、`"cable"` 读取器/访问器）。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径。
 
@@ -255,22 +260,22 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 选项与配置键
 
-本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段固定。设置在 `config.json` 的 `readout` 段中给出（单值是固定取值，列表是扫描取值），普通命令只读 `config.json`、不写回它。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
+本环节能设的只有下表这些；保存通道的相对摆幅阈值 `PART_EDGE = 1e-3`、频域噪声分析的频段固定。设置在 `config.json` 的 `readout` 段中给出（单值是固定取值，列表是扫描取值），普通命令只读 `config.json`、不写回它。共用运行参数（`-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)和[实验、扫描点与种子](../lifecycle/experiments.md)；上游各环节的设置写在各自的段里，见[能量沉积环节（`stages/deposit`）](deposit.md)和[载流子输运与感应电流环节（`stages/current`）](current.md)。配置键的“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值；`config.json` 缺了要用的键时报错，指出缺的“段.键”。器件文件键一行写的是器件文件里的写法。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
-| `[路径]` | 当前文件夹 | 无 | 实验文件夹、器件项目目录，或一个器件名或器件文件。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
+| `[路径]` | 当前文件夹 | 无 | 实验文件夹、器件项目目录，或一个器件名或器件文件。器件名先按[命令行接口（`raser`）](../cli.md)的规则定下 `./<器件>/`：没有而名字是内置模板时先复制模板，读它的 `signal/config.json`；不是模板的组件库器件用 `./<器件>/`。省略路径时，`--draw network` 使用当前目录，其余模式要求当前目录有 `config.json` |
 | `--draw network` | 无（不画） | 无 | 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
 | `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载 |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载；也可写成带 `"name"` 的对象以 `readout.amplifier.<级名>.<元件名>` 覆盖或扫描主子电路内元件的国际单位制数值（扫描链名列表时不可同时在对象内写元件覆盖） |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
 | `readout.cable.length_m` | 接 `readout.cable` 时必选（如 `{"top": 1.5}`，条形器件 `{"strip1": 2.0, "strip2": 2.0, ...}`） | $\text{m}$ | “通道名 $\to$ 线长”对象；`readout.cable` 不为 `null` 时必须覆盖电路全部输出通道，不能含电路里没有的通道名，值须为非负有限数 |
 | `readout.pre_window_ns` | `15` | $\text{ns}$ | 前段（基线段）的长度，非负有限数，必填，没有默认值；在 `current` 的窗前补这么长的零电流段，下游用它估基线，噪声在这一段同样合成；示例取 `15`：SantaCruz+Gali52 链的噪声积分相关时间约 0.13 ns，15 ns 的前段约含 115 个独立噪声样本，基线均值的误差约为噪声的 1/11；前段长度随 `readout.h5` 的属性 `pre_window` 传给重建，重建只用前段里的采样估基线 |
 | `readout.max_post_window_ns` | `1000` | $\text{ns}$ | 后段长度的上限，正的有限数，必填，没有默认值；后段取放大器链回落时间与它中较小的一个，电荷灵敏放大器的衰减在百微秒量级，所以需要这个上限 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 属于 `field` 段：偏压，用来找场并判定收集电荷的极性 |
-| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有辐照块时为 `0`） | $\text{cm}^{-2}$ | 属于 `field` 段：找场时用的辐照注量 |
+| `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 属于 `field` 段：找场时用的辐照注量 |
 | 器件文件键 `read_out_contact`、`read_ele_num`、`electrodes`、`l_y`、`p_x`、`p_y`、`x_ele_num`、`y_ele_num` | 见 `components/device` 页 | $\mu\text{m}$ / 个 | 决定读出电极名称、布局（`"pad"`、`"strip"`、`"pixel"`）、条长与 RC 格点尺寸 |
 | 器件文件键 `temperature` | 见器件文件 | $\text{K}$ | 噪声分析中器件电阻的工作温度；组装器件电路时就写进各电阻行，不加噪声的运行也要有这个键 |
 | 器件文件键 `capacitance_pF` | 无（可选） | $\text{pF}$ | 直接给出的单电极耗尽层结电容（或阻性层 RC 格点电容），优先于场电容与平板估算 |
@@ -298,7 +303,9 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `stored` | `(events,)`，`int64` | 个 | 该事例存储波形的通道数（无电流事例为 `0`） |
   | 数据集（`datasets`） | `index` | `(sum(stored),)`，`int64` | 无 | 被存储通道在 `electrodes` 中从 `0` 起的下标，按 `stored` 切分到各事例 |
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
-  `readout` 采用节点版本 `2`。此前的节点按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
+  | 数据集（`datasets`） | `noise_frequency` | `(frequencies,)`，`float64` | $\text{Hz}$ | 噪声谱的频率点 |
+  | 数据集（`datasets`） | `noise_density` | `(outputs, frequencies)`，`float64` | $\text{V}/\sqrt{\text{Hz}}$ | 各输出的噪声幅度谱密度，含电缆，即给存了的波形加噪声所用的谱；`digitizer` 从它抽未命中事例的纯噪声窗 |
+  `readout` 采用节点版本 `4`（事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长）。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 - **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。其中 `inputs.components.afe` 由 `read_afe` 写入放大器链名 `"name"`、链上每个不重复 `.cir` 组件文件字节流的 SHA-256 摘要映射 `"sha256"` 与解析后的 `"stages"`、`"load"`（不含磁盘路径）；`inputs.components.cable` 由 `read_cable_snapshot` 写入线缆组件名 `"name"`、其 JSON 文件字节流的 SHA-256 摘要 `"sha256"` 与数据表键 `"impedance_ohm"`、`"velocity_factor"`、`"attenuation_db_per_m"`、`"source"`（不含磁盘路径；`readout.cable` 为 `null` 时没有这一项）。改动链中任意 `.cir` 文件或线缆 JSON 的内容、或用同名本地/`RASER_COMPONENT_PATH` 文件覆写时，`readout` 与下游节点都会算出新节点号并重算（内容未变时确定性复用原节点），上游 `deposit` 与 `current` 不读 `afe` 与 `cable`、照常复用。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

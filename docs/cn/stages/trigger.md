@@ -17,7 +17,7 @@ raser trig [路径]
 
 ### 按幅度阈值触发
 
-`HPK-Si-PiN` 示例照组里用 `MXR608A` 实测时面板上的设置，在 `CH1` 上边沿触发：下降沿、电平 $-2\ \text{mV}$。`config.json` 里写成：
+`HPK-Si-PiN` 示例默认在 `CH1` 上自动边沿触发（`slope` 与 `level_V` 均为 `null`，见下方[由波形定电平](#由波形定电平)）。若要手动固定面板触发条件（例如下降沿、电平 $-2\ \text{mV}$），在 `config.json` 里写成：
 
 ```json
 "trigger": {"device": null, "mode": "edge", "source": "CH1", "slope": "falling", "level_V": -0.002}
@@ -37,7 +37,7 @@ raser trig [路径]
 <trigger 文件>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
 ```
 
-`level_V` 写 `null` 时，电平由波形定（式子见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）：命令行流水线按作业调用 `triggered`，基线取本节点（一个作业、一个位置）全部事例中信源通道脉冲前样点的平均值，噪声取它们的样本标准差，电平取基线减（下降沿）或加（上升沿）5 倍噪声，同一扫描点的每个作业各定自己的电平（`hbf` 示例这样定电平）。若直接调用本模块的点级入口 `triggered_point`（或 `resolve_point_edge`），则汇合同一扫描点全部作业的脉冲前样点定一个共享电平，各作业都用这同一个电平触发（点级入口尚未接入命令行单作业调度）。只用脉冲前窗口，并减去数字化器零相位砖墙带宽滤波在脉冲前的 1 ns 预振铃。
+`level_V` 写 `null` 时，电平由波形定（式子见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）：命令行流水线按作业调用 `triggered`，基线取本节点（一个作业、一个位置）全部事例中信源通道脉冲前样点的平均值，噪声取它们的样本标准差，电平取基线减（下降沿）或加（上升沿）5 倍噪声并在当前量程的 `lsb_V` 码点中心网格上向远离基线方向对齐，同一扫描点的每个作业各定自己的电平（`hbf` 等示例这样定电平）。若直接调用本模块的点级入口 `triggered_point`（或 `resolve_point_edge`），则汇合同一扫描点全部作业的脉冲前样点定一个共享电平（各作业共量程时按共享 `lsb_V` 网格对齐，异量程时保留合并后的连续 5σ 电平），各作业都用这同一个电平触发（点级入口尚未接入命令行单作业调度）。只用脉冲前窗口，并减去数字化器零相位砖墙带宽滤波在脉冲前的 1 ns 预振铃。
 
 有留空的键时打印一行，例如：
 
@@ -49,13 +49,13 @@ raser trig [路径]
 
 自动电平只用于带已验证噪声的真实数字化器。理想数字化器上边沿触发的 `level_V` 留 `null` 时报错，要求写出 `trigger.level_V` 或改用 `mode = "all"`。
 
-电平（写明的或由波形定出的）超出该槽位数字波形文件能表示的电压区间（`offset_V` ± `full_scale_V`/2）时报错，写明槽位、给定值和区间，例如 `ValueError: <digitizer.h5 路径>: slot digitizer.<位置>: trigger.level_V of CH1 = -5 V is outside the -1 V to 1 V the ADC of the slot represents`。这个区间外的电平数字化后没有样点能到达，触发只会静默地一个事例也不记。码型触发各通道的电平、独立触发设备各槽位的 `level_V` 同样检查。
+量程来自配置（`range_from = "config"`）或该极性方向有样点削顶在轨上（见[数字化器](../core/digitizer.md#量程由波形定)）时，电平（写明的或由波形定出的）超出该槽位数字波形文件能表示的电压区间（`offset_V` ± `full_scale_V`/2）报错，写明槽位、给定值和区间，例如 `ValueError: <digitizer.h5 路径>: slot digitizer.<位置>: trigger.level_V of CH1 = -5 V is outside the -1 V to 1 V the ADC of the slot represents`；量程来自波形（`range_from = "waveforms"`）且该极性方向没有样点削顶在轨上时，波形本身没有达到设定的触发电平，这一分片记 0 触发，不报错。码型触发各通道的电平、独立触发设备各槽位的 `level_V` 同样按此规则检查，方向取边沿的 `slope`、槽位解析后的 `slope`，码型通道 `"low"` 按下降沿、`"high"` 按上升沿；码型触发只要有一个通道的电平这样越界，整个分片记 0 触发，不再求各通道状态的交集；独立触发设备里这样越界的槽位在所有事例里都不命中，记不记录由逻辑式决定。
 
 ### 几块器件之间的符合
 
 当前的 `timeres` 使用 `ref`、`dut` 两个槽位。以下提到的三块器件使用相同的符合设备，属于尚未实现的设计。见[三块器件](../bench/timeres.md#三块器件设计当前未实现)。
 
-`timeres` 的两块、三块器件用独立触发设备 `coincidence`：各槽位分别设阈值，按逻辑式和符合时间窗判断整个事例记不记录，各位置记录同一批事例。写法见[触发组件](../components/trigger.md#符合条件)。
+`timeres` 用独立触发设备 `coincidence`：显式设置 `"level_V": null, "slope": null`，各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平，也可写成按槽位名的字典以支持负脉冲 `ref` 与正脉冲 `dut` 混合极性，按逻辑式和符合时间窗判断整个事例记不记录，各位置记录同一批事例。`slope` 或 `level_V` 留空的槽位各打印一行，写法与上面边沿触发的那一行相同，通道处写槽位名。写法见[触发组件](../components/trigger.md#符合条件)。
 
 ## 规则
 
@@ -70,7 +70,7 @@ raser trig [路径]
 
 ## 软件实现
 
-- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。
+- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None, *, together=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`，`together` 为与本位置共定电平的全部位置（`chain.expand` 以 `together=True` 展开时给出，否则为 `None`）；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。
 - `src/raser/core/trigger/`：越过电平、边沿、码型、槽位之间的符合与写出，见[触发（`core/trigger`）](../core/trigger.md)。
 
 ## 接口
@@ -84,8 +84,8 @@ raser trig [路径]
 | `device` | 无 | 槽位：`null` 为示波器自己的触发，条件由下面几个键给；否则是独立触发设备的组件名或带 `name` 的对象 | `null` |
 | `mode` | 无 | `"edge"`（边沿触发）、`"pattern"`（码型触发）或 `"all"`（记录全部有效事例） | `"edge"` |
 | `source` | 无 | 边沿触发的信源通道 | `"CH1"` |
-| `slope` | 无 | 边沿触发越过电平的方向，`"falling"` 或 `"rising"`；`null` 取信源电极的 `pulse_edge` | `"falling"` |
-| `level_V` | $\text{V}$ | 边沿触发的电平；`null` 由波形定 | `-0.002` |
+| `slope` | 无 | 边沿触发越过电平的方向，`"falling"` 或 `"rising"`；`null` 取信源电极的 `pulse_edge` | `null` |
+| `level_V` | $\text{V}$ | 边沿触发的电平；`null` 由波形定 | `null` |
 | `channels` | 无 | 码型触发各通道的条件 | 不写 |
 
 - **边沿触发**：信源通道 `source` 按 `slope` 越过电平 `level_V` 时触发。`mode`、`source` 必写，`channels` 不写。
@@ -103,13 +103,13 @@ raser trig [路径]
   }
   ```
 
-通道写成 `CH1`、`CH2`……，第 $n$ 通道是 `readout.h5` 属性 `electrodes` 里下标为 $n-1$ 的电极；电极多于一台设备的 `channels` 时，编号接着排到下一台。缺了必写的键时报错，指出缺的 `trigger.<键>`；写了这种触发不用的键也报错。`device` 不为 `null` 时 `mode`、`source`、`slope`、`level_V`、`channels` 都不写，写了就报错：两种触发只能选一种。数字化器组件文件里仍写 `trigger` 时 `digitizer` 环节报错（见[数字化器组件](../components/digitizer.md#键的含义)）。
+通道写成 `CH1`、`CH2`……，第 $n$ 通道是 `readout.h5` 属性 `electrodes` 里下标为 $n-1$ 的电极；电极多于一台设备的 `channels` 时，编号接着排到下一台。缺了必写的键时报错，指出缺的 `trigger.<键>`；这种触发不用的键写 `null` 与不写等价，写了值就报错。`device` 不为 `null` 时 `mode`、`source`、`slope`、`level_V`、`channels` 都不写，写了就报错：两种触发只能选一种。数字化器组件文件里仍写 `trigger` 时 `digitizer` 环节报错（见[数字化器组件](../components/digitizer.md#键的含义)）。
 
 本环节自身的设置写在 `config.json` 的 `trigger` 段里。它们是分析参数，修改配置后重新运行时，已测到的事例可以复用，只重做 `trigger` 及之后的环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，组件内的参数写在该槽位对象中。换设备时，将槽位改成新组件的名字或带新 `name` 的对象，并一并移除原来的覆盖键。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 
 - **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（真实数字化器为量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等，理想数字化器为电压 `voltage` 与 `sampling_period`，属性 `ideal` 区分两者），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
-- **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验为同节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
-- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
+- **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验独立触发设备为同一 `trigger` 节点下的 `trigger.<位置>.h5`，示波器各自触发为各位置节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；示波器触发写属性 `mode`（`"edge"`、`"pattern"` 或 `"all"`）与 `source`（边沿触发的信源通道，其余模式为空字符串）；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；独立触发设备另有数据集 `seen_event`、`slot_event`、`coincidence_event`（`int64`）与属性 `mode = "coincidence"`、`require`、`slope`、`level_V`、`coincidence_window_s`、`slots`；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
+- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。`trigger` 采用节点版本 `1`，版本 `0` 的文件没有 `mode`、`source`，重算。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/trigger/<作业号>`**：参数表记各点 `trigger` 用的节点号；视图软链接指向 `../../../../nodes/trigger/<节点号>`。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

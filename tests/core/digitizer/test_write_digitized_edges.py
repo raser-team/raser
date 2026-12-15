@@ -54,7 +54,6 @@ def _digitize(readout, output, plots=0, plot_path=None, seed=0):
         seed,
         plots,
         plot_path,
-        lambda event: [],
     )
 
 

@@ -82,4 +82,4 @@ def noise_from_bin_power(in_band, bins, generator):
     spectrum[0] = generator.normal(0.0, record * np.sqrt(in_band[0]))
     if record % 2 == 0:
         spectrum[-1] = generator.normal(0.0, record * np.sqrt(in_band[-1]))
-    return np.fft.irfft(spectrum, n=record)[:bins]
+    return np.fft.irfft(spectrum, n=record)[:bins].copy()

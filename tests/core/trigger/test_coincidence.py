@@ -18,7 +18,7 @@ from raser.core.trigger.coincidence import (
     parse_require,
 )
 from raser.core.trigger import job
-from raser.core.trigger.job import read_triggered, write_coincidence
+from raser.core.trigger.job import read_trigger_stages, read_triggered, write_coincidence
 
 NS = 1e-9
 
@@ -69,7 +69,6 @@ def test_at_least_mixes_with_and():
     "text, match",
     [
         ("a AND d", "'d'"),
-        ("a AND b", "'c'"),
         ("(a AND b OR c", "ends|expected"),
         ("a AND b) OR c", "unexpected"),
         ("a AND OR b OR c", "unexpected"),
@@ -140,9 +139,11 @@ def test_coincidence_settings_resolve_levels_and_window():
         ({"level_V": {"dut": -0.002}}, "level_V"),
         ({"level_V": {"dut": 0, "ref": 0, "x": 0}}, "level_V"),
         ({"slope": "up"}, "slope"),
+        ({"slope": {"dut": "falling"}}, "slope"),
+        ({"slope": {"dut": "up", "ref": "rising"}}, r"slope\.dut"),
         ({"coincidence_window_ns": -1}, "coincidence_window_ns"),
         ({"coincidence_window_ns": "5"}, "coincidence_window_ns"),
-        ({"require": "dut"}, "'ref'"),
+        ({"require": "unknown"}, "'unknown'"),
         ({"extra": 1}, "unknown"),
     ],
 )
@@ -283,8 +284,26 @@ def test_the_trigger_files_of_all_slots_are_identical(tmp_path):
         h5py.File(outputs["dut"], "r") as first,
         h5py.File(outputs["ref"], "r") as second,
     ):
-        assert set(first) == set(second) == {"event", "trigger_time"}
+        expected_keys = {"event", "trigger_time", "seen_event", "slot_event", "coincidence_event"}
+        assert set(first) == set(second) == expected_keys
         assert first.attrs["events_seen"] == second.attrs["events_seen"]
+
+
+# Deliberate changes: require="ref" rejected or filtered by dut; slot_event or
+# coincidence_event replaced by recorded event.
+def test_single_slot_require_opens_window_and_saves_three_trigger_stages(tmp_path):
+    result, outputs = _run(tmp_path, _two_slot_files(tmp_path), require="ref", coincidence_window_ns=2.0)
+    np.testing.assert_array_equal(result["dut"].event, [1, 4])
+    np.testing.assert_array_equal(result["ref"].event, [1, 4])
+    ref_s, dut_s = read_trigger_stages(outputs["ref"]), read_trigger_stages(outputs["dut"])
+    for stages in (ref_s, dut_s):
+        assert stages.seen_event is not None and stages.coincidence_event is not None
+        np.testing.assert_array_equal(stages.seen_event, [1, 2, 3, 4])
+        np.testing.assert_array_equal(stages.coincidence_event, [1])
+    assert ref_s.slot_event is not None and dut_s.slot_event is not None
+    np.testing.assert_array_equal(ref_s.slot_event, [1, 4])
+    np.testing.assert_array_equal(dut_s.slot_event, [1, 2, 3])
+    assert ref_s.require == "ref" and ref_s.coincidence_window_s == pytest.approx(2.0 * NS)
 
 
 def test_a_stricter_level_in_one_slot_removes_the_event(tmp_path):
@@ -474,7 +493,7 @@ def test_the_coincidence_window_rejects_negative_and_non_numeric_values(window):
 
 
 # Deliberate change: number() accepting a bool or a string for level_V.
-@pytest.mark.parametrize("wrong", ["0.1", True, False, None])
+@pytest.mark.parametrize("wrong", ["0.1", True, False])
 @pytest.mark.parametrize("shape", ["shared", "per slot"])
 def test_coincidence_levels_reject_strings_and_bools(wrong, shape):
     level = wrong if shape == "shared" else {"dut": -0.1, "ref": wrong}
@@ -528,3 +547,133 @@ def test_a_slot_without_a_file_is_hit_in_no_event(tmp_path):
             result = read_triggered(output)
             assert result.event.tolist() == expected
             assert result.events_seen == 2
+
+
+def _noisy_slot(path, edge, pulses, seed):
+    """A 12-bit, 0.4 V digitized file of one electrode whose pulses go
+    ``edge``: ``pulses`` maps an event to its step [V] from sample 100 on,
+    over a 1 mV rms noise; 10 GS/s, 5 ns before the pulse."""
+    config = DigitizerSettings.from_component(
+        "test",
+        {
+            "channels": 1,
+            "bits": 12,
+            "max_sampling_rate_GSps": 20,
+            "response": "none",
+            "aperture_jitter_ps": 0,
+        },
+        10,
+        0.4,
+        0,
+    )
+    generator = np.random.default_rng(seed)
+    for number, step in pulses.items():
+        volts = generator.normal(0.0, 1e-3, (1, 200))
+        volts[0, 100:] += step
+        codes, clipped = quantize(volts, config)
+        append_digitized(
+            path,
+            ["a"],
+            DigitizerFileSettings.from_settings(config, "test", 5e-9, "config", 0),
+            EventDigitized(
+                number, codes, clipped, np.zeros(1), ["a"], np.zeros(1, dtype=bool)
+            ),
+            [edge],
+        )
+
+
+# Deliberate changes: one slope (that of the first slot) for every slot;
+# the level set from the noise without the sign of the slot's slope.
+@pytest.mark.parametrize("unset", [None, {"ref": None, "dut": None}])
+def test_a_falling_lgad_and_a_rising_sic_coincide_with_slope_and_level_null(
+    tmp_path, unset
+):
+    paths = {"ref": tmp_path / "ref.h5", "dut": tmp_path / "dut.h5"}
+    _noisy_slot(
+        paths["ref"], "falling", {1: -0.05, 2: -0.05, 3: -0.05, 4: -0.05, 5: 0.0}, 1
+    )
+    _noisy_slot(paths["dut"], "rising", {1: 0.03, 2: 0.03, 3: 0.03, 4: 0.0, 5: 0.0}, 2)
+    settings = CoincidenceSettings.from_component(
+        {
+            "level_V": unset,
+            "slope": unset,
+            "require": "all",
+            "coincidence_window_ns": 1,
+        },
+        ["ref", "dut"],
+    )
+    outputs = {slot: tmp_path / f"trigger_{slot}.h5" for slot in paths}
+    used = write_coincidence(paths, outputs, settings, plot_path=tmp_path / "plots")
+    assert used["ref"]["slope"] == "falling"
+    assert used["dut"]["slope"] == "rising"
+    assert used["ref"]["slope_from"] == used["dut"]["slope_from"] == "pulse_edge"
+    # 5 sigma of the 1 mV noise below and above the baselines of about 0 V
+    assert -6e-3 < used["ref"]["level_V"] < -4e-3
+    assert 4e-3 < used["dut"]["level_V"] < 6e-3
+    recorded = read_triggered(outputs["ref"])
+    np.testing.assert_array_equal(recorded.event, [1, 2, 3])
+    # both cross on the sample of the step, 10 ns into the record
+    np.testing.assert_allclose(recorded.trigger_time, 10e-9, rtol=0, atol=0.1e-9)
+
+
+# Deliberate change: the level of a slot without a file (None) or with an
+# unset level (NaN) handed to the plot, which then divides None or bins NaN.
+@pytest.mark.parametrize(("require", "expected"), [("all", []), ("any", [1, 2, 3, 4])])
+def test_a_slot_without_a_file_and_unset_settings_follows_the_logic_and_draws(
+    tmp_path, require, expected
+):
+    ref = tmp_path / "ref.h5"
+    _noisy_slot(ref, "falling", {1: -0.05, 2: -0.05, 3: -0.05, 4: -0.05, 5: 0.0}, 1)
+    paths = {"ref": ref, "dut": None}
+    settings = CoincidenceSettings.from_component(
+        {"level_V": None, "slope": None, "require": require, "coincidence_window_ns": 1},
+        ["ref", "dut"],
+    )
+    outputs = {slot: tmp_path / f"trigger_{slot}.h5" for slot in paths}
+    used = write_coincidence(paths, outputs, settings, plot_path=tmp_path / "plots")
+    assert set(used) == {"ref"}
+    for output in outputs.values():
+        assert read_triggered(output).event.tolist() == expected
+    assert (tmp_path / "plots" / "trigger_amplitude.png").exists()
+
+
+def _empty_slot(path, pre_window_s):
+    """A digitized file of one electrode with two events and no stored trace."""
+    config = _digitizer_config()
+    for number in (1, 2):
+        append_digitized(
+            path,
+            ["a"],
+            DigitizerFileSettings.from_settings(config, "test", pre_window_s, "config", 0),
+            EventDigitized(
+                number,
+                np.zeros((0, 4), dtype=np.int64),
+                np.zeros(0, dtype=np.int64),
+                np.zeros(0),
+                [],
+                np.zeros(0, dtype=bool),
+            ),
+            ["falling"],
+        )
+
+
+# Deliberate change: the pre-window of a slot checked before its traces, so
+# a file with no trace and a short pre-window raises instead of leaving the
+# level unset.
+@pytest.mark.parametrize("pre_window_s", [0.5e-9, 5e-9])
+def test_a_slot_with_no_trace_leaves_its_level_unset_whatever_its_pre_window(
+    tmp_path, pre_window_s
+):
+    paths = {"ref": tmp_path / "ref.h5", "dut": tmp_path / "dut.h5"}
+    for path in paths.values():
+        _empty_slot(path, pre_window_s)
+    settings = CoincidenceSettings.from_component(
+        {"level_V": None, "slope": None, "require": "all", "coincidence_window_ns": 1},
+        ["ref", "dut"],
+    )
+    outputs = {slot: tmp_path / f"trigger_{slot}.h5" for slot in paths}
+    used = write_coincidence(paths, outputs, settings, plot_path=tmp_path / "plots")
+    for slot in paths:
+        assert used[slot]["level_from"] == "none"
+        assert np.isnan(used[slot]["level_V"])
+        assert read_triggered(outputs[slot]).event.size == 0

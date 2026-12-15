@@ -26,7 +26,7 @@ from raser.supports.paths import component_path
 from raser_bench.tct import WORKFLOW as TCT
 from raser_bench.tct import laser as tct_laser
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 ELECTRON = 1.602176634e-19  # C
 
 
@@ -144,10 +144,11 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     _device(project)
     experiment.mkdir()
     field.mkdir(parents=True)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
+    work.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work)
     monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
     monkeypatch.setattr(workflow, "_commit", lambda: "abc123")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setitem(sys.modules, "raser.supports.seeding", SimpleNamespace(seed_generators=lambda seed: None))
     monkeypatch.setattr(
         workflow,
         "_own_process",
@@ -157,7 +158,7 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     )
     monkeypatch.setattr(LaserInjection, "draw_nocarrier3D", lambda self, path: None)
     monkeypatch.setattr(LaserInjection, "draw_nocarrier2D", lambda self, path: None)
-    monkeypatch.setattr(current_draw, "draw_currents", lambda *args, **kwargs: None)
+    monkeypatch.setattr(current_draw, "draw_currents", lambda *args, **kwargs: [])
     monkeypatch.setattr(tct_laser, "solved", lambda my_d, kwargs: _UniformField(my_d.l_z))
 
     shared = Shared(

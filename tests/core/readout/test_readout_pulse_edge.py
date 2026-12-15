@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pytest
+from readout_pwl import pwl_sources
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
@@ -44,7 +45,7 @@ def _device(name):
         ("SCIPP-DJ-LGAD-1D", "falling"),
         ("ITk-md8", "falling"),
         ("NJU-PiN", "rising"),
-        ("SICAR-1-PiN", "rising"),
+        ("SICAR-1.4-PiN", "rising"),
         ("SICAR-1", "rising"),
         ("IMB-CNM-iLGAD", "rising"),
     ],
@@ -62,8 +63,9 @@ def test_an_inverting_stage_turns_the_pulse_over():
     plain = {"stages": {"wire": WIRE}, "load": LOAD}
     inverted = {"stages": {"inverting": INVERTING}, "load": LOAD}
 
-    assert chain_sign(plain) == 1
-    assert chain_sign(inverted) == -1
+    with pwl_sources(dense=True):
+        assert chain_sign(plain) == 1
+        assert chain_sign(inverted) == -1
     # HPK-Si-PiN collects electrons: down through the wire, up when inverted
     assert pulse_edges(_device("HPK-Si-PiN"), plain, ["a", "b"]) == ["falling"] * 2
     assert pulse_edges(_device("HPK-Si-PiN"), inverted, ["a"]) == ["rising"]

@@ -70,6 +70,12 @@ import h5py
 import numpy as np
 
 from raser.core.digitizer.digital_waveforms import finite_starts
+from raser.core.digitizer.digital_waveforms import read_digitized
+from raser.core.digitizer.digital_waveforms import require_reachable_amplitude
+from raser.core.digitizer.digital_waveforms import trace_volts
+from raser.core.readout.waveforms import EventWaveforms
+from raser.core.readout.waveforms import Waveforms
+from raser.core.trigger.job import read_triggered
 
 from .event import cfd_labels
 from .event import baseline_points
@@ -80,6 +86,7 @@ from .event import get_ToA
 from .event import get_ToT
 from .event import net_pulse
 
+MILLIVOLT = 1.0e-3  # V
 ELECTRODE_COLUMNS = ("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")
 EVENT_COLUMNS = ("event", "selected", "cluster_size", "cluster_center", "cluster_seed")
 EDGE_SIGN = {"rising": 1.0, "falling": -1.0}
@@ -235,7 +242,7 @@ def chosen_edges(given, derived, electrodes):
     """
     if given is None:
         return list(derived), []
-    if given not in EDGE_SIGN:
+    if not isinstance(given, str) or given not in EDGE_SIGN:
         raise ValueError(
             f"edge {given!r}: the thresholds are set on a rising (positive pulses) "
             "or a falling (negative pulses) edge"
@@ -351,3 +358,211 @@ def read_event_table(path):
             charge_threshold=float(file.attrs.get("charge_threshold", math.nan)),
             seed_charge_threshold=float(file.attrs.get("seed_charge_threshold", math.nan)),
         )
+
+
+def _capacities(digitized, edges):
+    """(edge, baseline [V]) of every stored trace of a digitized file.
+
+    A baseline is what `net_pulse` subtracts from that trace, over the
+    ``baseline_points`` of the pre-window, the count `event_table` takes; the
+    edge is the one its own electrode is read with, ``edges`` mapping an
+    electrode to it, so a baseline is never paired with another electrode's
+    edge. A trace shorter than that count contributes nothing; event_table is
+    what refuses it."""
+    count = baseline_points(digitized.pre_window, digitized.sampling_period)
+    pairs: list[tuple[str, float]] = []
+    if count < 2:
+        return pairs
+    for event in digitized.events:
+        for row, name in enumerate(event.electrodes):
+            samples = trace_volts(digitized, event, row)
+            if samples.size > count:
+                pairs.append((edges[name], net_pulse(samples, count)[1]))
+    return pairs
+
+
+def recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot="digitizer", edge=None):
+    """The digitized waveforms of the events the trigger recorded, their
+    voltages [V], decoded for a real digitizer or read directly for an ideal one,
+    and whether an amplitude can reach every threshold of ``amplitudes``.
+    The k-th sample of an electrode, from 0, is at its t0 + k sampling_period [s].
+    A digitizer file without events is a ValueError.
+
+    ``amplitudes`` are the ``(what, threshold_V)`` settings of the table: a
+    threshold has to be finite and no larger than the amplitude the slot's
+    ADC can give above its baseline on the edges ``edge`` chooses, as
+    ``chosen_edges`` takes it; ``slot`` names the slot of the digitized file
+    in their error. A threshold above that amplitude of a range the
+    waveforms set, with no sample clipped at the rail of those edges, is no
+    error but unreachable (require_reachable_amplitude)."""
+    recorded = set(read_triggered(trigger_path).event.tolist())
+    try:
+        digitized = read_digitized(digitizer_path, slot)
+    except FileNotFoundError as error:
+        if recorded:
+            raise ValueError(f"{digitizer_path}: triggered events {sorted(recorded)} have no digitized waveforms") from error
+        raise
+    chosen = chosen_edges(edge, digitized.pulse_edge, digitized.electrodes)[0]
+    capacities = (
+        []
+        if not amplitudes
+        or digitized.ideal
+        or digitized.range_from == "none"
+        or not chosen
+        else _capacities(digitized, dict(zip(digitized.electrodes, chosen)))
+    )
+    reached = [
+        require_reachable_amplitude(
+            digitized, threshold_V, digitizer_path, what, slot, capacities, chosen
+        )
+        for what, threshold_V in amplitudes
+    ]
+    if not digitized.events:
+        raise ValueError(f"{digitizer_path} holds no event")
+    missing = recorded.difference(record.event for record in digitized.events)
+    empty = set()
+    for record in digitized.events:
+        if record.event not in recorded:
+            continue
+        samples = record.voltage if digitized.ideal else record.code
+        if samples is None or not samples.size:
+            empty.add(record.event)
+    if missing or empty:
+        raise ValueError(f"{digitizer_path}: triggered events {sorted(missing | empty)} have no digitized waveforms")
+    period = digitized.sampling_period
+    events = [
+        EventWaveforms(
+            record.event,
+            # the times of a row are those of the middles of its bins
+            record.t0 - 0.5 * period,
+            trace_volts(digitized, record),
+            list(record.electrodes),
+        )
+        for record in digitized.events
+        if record.event in recorded
+    ]
+    waveforms = Waveforms(list(digitized.electrodes), period, events, list(digitized.pulse_edge), digitized.pre_window)
+    return waveforms, all(reached)
+
+
+# The value of each cluster column of an event without a cluster.
+_NO_CLUSTER = {
+    "cluster_size": 0,
+    "cluster_center": np.nan,
+    "cluster_seed": -1,
+    "cluster_x": np.nan,
+    "cluster_y": np.nan,
+    "clusters": 0,
+    "cluster_pixels": 0,
+}
+
+
+def tabulate(
+    waveforms,
+    source,
+    path,
+    threshold,
+    amplitude_threshold,
+    fractions,
+    edge,
+    *,
+    device=None,
+    pixels=False,
+    reached=True,
+):
+    """Write the table of the events of `waveforms`, read from `source`, into `path`.
+    `reached` False, a threshold no amplitude of the slot reaches (see
+    `recorded_waveforms`), keeps every row and selects none of them, whatever
+    the other threshold selects.
+    With `pixels`, the device is a pixel device whose hits an experiment
+    declared: the fired pixels are joined into clusters on the 2D array, as
+    the other two sources of hits join them, and an event is selected when
+    it has a cluster.
+
+    threshold, amplitude_threshold : [mV]
+    edge : "rising", "falling" or None, as `chosen_edges` takes it; each
+        electrode whose pulse goes the other way than a given edge is told
+
+    A pulse that is above the threshold at the start or at the end of the
+    record has no ToT: the number of such events of each electrode is printed.
+    """
+    edges, notes = chosen_edges(edge, waveforms.pulse_edge, waveforms.electrodes)
+    for note in notes:
+        print(f"{source}: {note}")
+    threshold *= MILLIVOLT
+    amplitude_threshold *= MILLIVOLT
+    if waveforms.events:
+        table = event_table(waveforms, threshold, amplitude_threshold, fractions, edges, source=source)
+    else:
+        table = empty_signal_event_table(
+            threshold=threshold,
+            amplitude_threshold=amplitude_threshold,
+            fractions=fractions,
+            electrodes=waveforms.electrodes,
+            edges=edges,
+        )
+    if device is not None and "resistive_layer" not in device.device_dict:
+        if device.is_strip:
+            first_x = (device.l_x - device.x_ele_num * device.p_x) / 2
+            table.columns["cluster_x"] = first_x + (table.columns["cluster_center"] + 0.5) * device.p_x
+            table.columns["cluster_y"] = np.full(len(table), np.nan)
+        elif device.electrodes == "pad":
+            selected = table.columns["selected"]
+            table.columns["cluster_x"] = np.where(selected, device.l_x / 2, np.nan)
+            table.columns["cluster_y"] = np.where(selected, device.l_y / 2, np.nan)
+        elif pixels and device.is_pixel:
+            # Deferred to break the circular import with pixel_clusters.EventTable.
+            from .pixel_clusters import fired_from_table
+            from .pixel_clusters import pixel_cluster_columns
+            from .pixel_clusters import pixel_origin
+
+            fired, weight, seed_threshold = fired_from_table(table, device.x_ele_num, device.y_ele_num)
+            first_x, first_y = pixel_origin(device)
+            clusters = pixel_cluster_columns(
+                fired, weight, seed_threshold, device.p_x, device.p_y, first_x, first_y
+            )
+            table.columns.update(clusters)
+            table.columns["selected"] = clusters["clusters"] > 0
+    if not reached:
+        print(f"{source}: a threshold no amplitude reaches: none of the {len(table)} events is selected")
+        table.columns["selected"] = np.zeros(len(table), dtype=bool)
+        for name, value in _NO_CLUSTER.items():
+            if name in table.columns:
+                table.columns[name] = np.full_like(table.columns[name], value)
+    write_event_table(path, table)
+    for k, name in enumerate(table.electrodes):
+        above = table.columns["above"][:, k]
+        missing = int(np.sum(above & np.isnan(table.columns["ToT"][:, k])))
+        if missing:
+            print(
+                f"{source}: electrode {name}: {missing} of {int(np.sum(above))} events "
+                "above threshold have no ToT: the pulse is above threshold at the "
+                "start or the end of the record"
+            )
+    return table
+
+
+def reconstruct(digitizer_path, trigger_path, path, threshold, amplitude_threshold, fractions, edge, *, device=None, pixels=False, slot="digitizer"):
+    """Write the table of the events of one job the trigger recorded into
+    `path`, as `tabulate` does of their digitized waveforms.
+    A trigger that recorded none of the events leaves an empty table and a note.
+    A threshold that is not finite, or above the amplitude the slot's ADC can
+    give, is a ValueError, as `recorded_waveforms` takes it; above that
+    amplitude of a range the waveforms set, with no sample clipped toward the
+    pulses, the table keeps the recorded events and selects none."""
+    waveforms, reached = recorded_waveforms(
+        digitizer_path,
+        trigger_path,
+        amplitudes=(
+            ("reconstruction.threshold", threshold * MILLIVOLT),
+            ("reconstruction.amplitude_threshold", amplitude_threshold * MILLIVOLT),
+        ),
+        slot=slot,
+        edge=edge,
+    )
+    if not waveforms.events:
+        seen = read_triggered(trigger_path).events_seen
+        print(f"{trigger_path}: the trigger recorded 0 of {seen} events: the event table is empty")
+    return tabulate(
+        waveforms, digitizer_path, path, threshold, amplitude_threshold, fractions, edge, device=device, pixels=pixels, reached=reached
+    )

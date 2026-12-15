@@ -49,9 +49,9 @@ All slots of `pimg` are reference devices: the command names no device, and the 
 raser pimg
 ```
 
-The experiment configuration lives in `work/pimg/config.json`, one section per stage; `examples/pimg/config.json` writes all eight sections. Before the jobs start, two things are checked: `deposit.require` must take all seven slots (`"all"` or an equivalent `AND` expression such as `"front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter"`; `"any"` and expressions that allow a missing slot are refused), and the beam must be a single monoenergetic proton source. Limitation: the built-in `pCT_tracker.json` has no field mesh yet, so the tracking layers can take only the `"deposit"` tier for now.
+The experiment configuration lives in `./pimg/config.json`, one section per stage; `config.json` of the built-in template `pimg` writes all eight sections. Before the jobs start, two things are checked: `deposit.require` must take all seven slots (`"all"` or an equivalent `AND` expression such as `"front1 AND front2 AND front3 AND rear1 AND rear2 AND rear3 AND calorimeter"`; `"any"` and expressions that allow a missing slot are refused), and the beam must be a single monoenergetic proton source. Limitation: the built-in `pCT_tracker.json` has no field mesh yet, so the tracking layers can take only the `"deposit"` tier for now.
 
-The keys of `examples/pimg/config.json` most relevant to this page:
+The keys of `config.json` of the built-in template `pimg` most relevant to this page:
 
 ```json
 {
@@ -76,7 +76,7 @@ The keys of `examples/pimg/config.json` most relevant to this page:
 }
 ```
 
-The main configuration keys a user can set are listed below. "Example value" is the value written in `examples/pimg/config.json`; when `config.json` lacks a key in use, an error names the missing "section.key":
+The main configuration keys a user can set are listed below. "Example value" is the value written in `config.json` of the built-in template `pimg`; when `config.json` lacks a key in use, an error names the missing "section.key":
 
 | Section.key | Example value | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ The main configuration keys a user can set are listed below. "Example value" is 
 
 ## Output
 
-Results are stored under `work/pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `work/pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `work/pimg/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/analysis` is a single symlink), and the parameter table is written to `work/pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node. `pimg` writes no summary across scan points, so there is no `across` node and no `work/pimg/analysis`; once every point of the run has its analysis node, `points/latest` is switched to this generation.
+Results are stored under `./pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `./pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `./pimg/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/analysis` is a single symlink), and the parameter table is written to `./pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node. `pimg` writes no summary across scan points, so there is no `across` node and no `./pimg/analysis`; once every point of the run has its analysis node, `points/latest` is switched to this generation.
 
 The output data files and images:
 

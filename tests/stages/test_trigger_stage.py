@@ -1,16 +1,29 @@
 import json
+import os
+import shutil
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
 
+from raser.core.trigger.conditions import TriggerCondition
+from raser.core.trigger.job import read_trigger_stages
+from raser.lifecycle import jobs as jobs_module
+from raser.lifecycle import slices as slices_module
+from raser.lifecycle import workflow as workflow_module
+from raser.lifecycle.slices import Slice
+from raser.lifecycle.workflow import Workflow, execute
+from raser.stages import trigger as trigger_stage
 from raser.core.trigger.job import read_triggered
 from raser.stages.digitizer import digitized
 from raser.stages.trigger import coincident
 from raser.stages.trigger import triggered, triggered_point
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
+from raser.core.readout.waveforms import write_noise_spectra
+
+SOURCE = Path(__file__).resolve().parents[2] / "src" / "raser"
 
 DT_S = 50e-12
 BINS = 200
@@ -32,6 +45,7 @@ def write_readout(path: Path, amplitudes_V: dict[int, float]) -> None:
             EventWaveforms(number, 0.0, volts),
             pulse_edge=["falling"],
         )
+    write_noise_spectra(path, [0.0, 1e9], [[1e-15, 1e-15]])
 
 
 def make_kwargs(tmp_path: Path, *names: str) -> dict:
@@ -45,7 +59,7 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "_node_paths": paths,
         "_files": {
             "digitizer": json.loads(
-                Path("src/raser/components/digitizer/toy.json").read_text(
+                (SOURCE / "components/digitizer/toy.json").read_text(
                     encoding="utf-8"
                 )
             )
@@ -166,7 +180,7 @@ def test_the_all_mode_records_every_event_of_an_ideal_digitizer(tmp_path: Path) 
     kwargs = make_kwargs(tmp_path)
     kwargs["device"] = "ideal"
     kwargs["_files"]["digitizer"] = json.loads(
-        Path("src/raser/components/digitizer/ideal.json").read_text(encoding="utf-8")
+        (SOURCE / "components/digitizer/ideal.json").read_text(encoding="utf-8")
     )
     kwargs["sampling_rate_GSps"] = None
     kwargs["full_scale_V"] = None
@@ -261,7 +275,7 @@ def _two_positions(
         "trigger.B",
     )
     kwargs["_files"]["trigger"] = json.loads(
-        Path("src/raser/components/trigger/coincidence.json").read_text(
+        (SOURCE / "components/trigger/coincidence.json").read_text(
             encoding="utf-8"
         )
     )
@@ -362,3 +376,408 @@ def test_triggered_point_refuses_missing_digitizer_when_position_is_none(
     with pytest.raises(FileNotFoundError, match="digitizer.h5"):
         triggered_point([kw_present, kw_absent])
     assert not (present / "trigger" / "trigger.h5").exists()
+
+
+# Deliberate changes: trigger_output ignores shared "trigger" node,
+# reconstruction._position_option ignores reconstruction.<pos>.amplitude_threshold,
+# or the events of dut cut to those it crossed its trigger level in.
+def test_shared_trigger_node_feeds_reconstruction_with_per_slot_amplitude_cut(tmp_path: Path) -> None:
+    from raser.core.reconstruction.event_table import read_event_table
+    from raser.stages import reconstruction
+
+    kwargs = make_kwargs(tmp_path, "readout.ref", "readout.dut", "digitizer.ref", "digitizer.dut", "reconstruction.ref", "reconstruction.dut")
+    kwargs["_files"]["trigger"] = {
+        **json.loads((SOURCE / "components/trigger/coincidence.json").read_text(encoding="utf-8")),
+        "require": "ref",
+    }
+    _digitize(tmp_path, kwargs, {1: -0.020, 2: -0.020, 3: FLAT_V}, "ref")
+    _digitize(tmp_path, kwargs, {1: -0.020, 2: -0.001, 3: -0.020}, "dut")
+    assert coincident(kwargs, ["ref", "dut"]) == {"events": 2}
+    # event 2 stays below the -2 mV trigger level at dut
+    dut_slot_event = read_trigger_stages(tmp_path / "trigger" / "trigger.dut.h5").slot_event
+    assert dut_slot_event is not None and dut_slot_event.tolist() == [1, 3]
+    base = {**kwargs, "det_name": "dev", "threshold": 5.0, "amplitude_threshold": 5.0, "fractions": [0.5], "edge": None}
+    reconstruction.run(base, "ref")
+    reconstruction.run({**base, "reconstruction.dut.amplitude_threshold": 12.0}, "dut")
+    ref_t = read_event_table(tmp_path / "reconstruction.ref" / "reconstruction.ref.h5")
+    dut_t = read_event_table(tmp_path / "reconstruction.dut" / "reconstruction.dut.h5")
+    assert ref_t.columns["event"].tolist() == dut_t.columns["event"].tolist() == [1, 2]
+    assert ref_t.columns["selected"].tolist() == [True, True]
+    assert dut_t.columns["selected"].tolist() == [True, False]
+
+
+def test_together_shared_edge_via_real_workflow_job_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real workflow execution shares one edge resolution per job via _job_cache,
+    never leaks across jobs or into run.json/node.json, survives in-place same-mtime
+    rewrites between jobs, clears on mid-job exception and restarts cleanly, handles
+    unhit positions, and leaves standalone triggered() calls uncached."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "test-commit")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
+
+    pads = ("A", "B", "C")
+    digitizer_file = json.loads(
+        (SOURCE / "components/digitizer/toy.json").read_text(encoding="utf-8")
+    )
+    calls = 0
+    real_resolve = trigger_stage.edge_from_digitized_files
+
+    def counting_resolve(paths, condition):
+        nonlocal calls
+        calls += 1
+        return real_resolve(paths, condition)
+
+    monkeypatch.setattr(trigger_stage, "edge_from_digitized_files", counting_resolve)
+
+    state: dict[str, object] = {
+        "fail_once_B": False,
+        "skip_C": False,
+        "captured_caches": [],
+    }
+    captured_caches: list[dict[object, object]] = []
+
+    def _build_workflow(name: str) -> Workflow:
+        def make_readout(pos: str):
+            def run(opts: dict) -> dict:
+                if state["skip_C"] and pos == "C":
+                    return {"events": 0}
+                path = Path(trigger_stage.output(opts, f"readout.{pos}"))
+                rng = np.random.default_rng(int(opts["seed"]) % (2**31))
+                scale = 1.0 + 0.5 * (int(opts["seed"]) % 5)
+                for ev in (1, 2):
+                    volts = rng.normal(0.0, 0.5e-3 * scale, (1, BINS))
+                    if pos == "A":
+                        volts[0, 100:] = PULSE_V
+                    append_waveforms(
+                        path,
+                        ["a"],
+                        DT_S,
+                        40 * DT_S,
+                        EventWaveforms(ev, 0.0, volts),
+                        pulse_edge=["falling"],
+                    )
+                return {"events": 2}
+
+            return run
+
+        def make_digitizer(pos: str):
+            def run(opts: dict) -> dict:
+                if not os.path.exists(trigger_stage.output(opts, f"readout.{pos}")):
+                    return {"events": 0}
+                return digitized(opts, pos)
+
+            return run
+
+        def make_trigger(pos: str):
+            def run(opts: dict) -> dict:
+                cache = opts.get("_job_cache")
+                if isinstance(cache, dict):
+                    captured_caches.append(cache)
+                if state["fail_once_B"] and pos == "B":
+                    state["fail_once_B"] = False
+                    raise RuntimeError("injected trigger failure")
+                return triggered(opts, pos, together=pads)
+
+            return run
+
+        dig_keys = (
+            "digitizer.device",
+            "digitizer.sampling_rate_GSps",
+            "digitizer.full_scale_V",
+            "digitizer.offset_V",
+            "digitizer.plots",
+        )
+        trig_keys = (
+            "trigger.mode",
+            "trigger.source",
+            "trigger.slope",
+            "trigger.level_V",
+            "trigger.channels",
+            "trigger.plots",
+        )
+        all_slices = (
+            *(Slice(f"readout.{p}", make_readout(p), needs=()) for p in pads),
+            *(
+                Slice(
+                    f"digitizer.{p}",
+                    make_digitizer(p),
+                    keys=dig_keys,
+                    kinds=("digitizer",),
+                    needs=(f"readout.{p}",),
+                )
+                for p in pads
+            ),
+            *(
+                Slice(
+                    f"trigger.{p}",
+                    make_trigger(p),
+                    keys=trig_keys,
+                    needs=tuple(f"digitizer.{q}" for q in pads),
+                )
+                for p in pads
+            ),
+        )
+        return Workflow(
+            name=name,
+            slices=all_slices,
+            keys=dig_keys + trig_keys,
+            sections=("digitizer", "trigger"),
+            components={"digitizer": "digitizer.device"},
+            nullable=("trigger.slope", "trigger.level_V", "trigger.channels"),
+            device=False,
+        )
+
+    def _run_jobs_sync(workflow: Workflow):
+        def run_indexed_jobs(prefix, tail, count, *, indices, **options):
+            run_id = tail[tail.index("--run-id") + 1] if "--run-id" in tail else None
+            generation = (
+                tail[tail.index("--generation") + 1]
+                if "--generation" in tail
+                else None
+            )
+            job_dir = tail[-1]
+            for idx in indices:
+                workflow_module._run_job(
+                    workflow,
+                    {
+                        "job_dir": job_dir,
+                        "job_index": idx,
+                        "run_id": run_id,
+                        "generation": generation,
+                    },
+                )
+
+        monkeypatch.setattr(jobs_module, "run_indexed_jobs", run_indexed_jobs)
+
+    def _write_cfg(folder: Path, name: str) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        cfg = {
+            "workflow": name,
+            "digitizer": {
+                "device": "toy",
+                "sampling_rate_GSps": 20,
+                "full_scale_V": 0.04,
+                "offset_V": -0.01,
+                "plots": 0,
+            },
+            "trigger": {
+                "mode": "edge",
+                "source": "CH1",
+                "slope": None,
+                "level_V": None,
+                "channels": None,
+                "plots": 0,
+            },
+        }
+        (folder / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    # 1) Two consecutive jobs under identical conditions: 1 shared edge resolution per job.
+    wf = _build_workflow("toytrig")
+    _run_jobs_sync(wf)
+    proj = tmp_path / "toytrig"
+    _write_cfg(proj, "toytrig")
+    execute(
+        wf,
+        {
+            "jobs": 2,
+            "batch": False,
+            "mem": 1,
+            "seed": 7,
+            "dry_run": False,
+            "until": None,
+            "_entry_command_prefix": ("toytrig",),
+        },
+    )
+    assert calls == 2
+    assert len(captured_caches) == 6
+    # Job 0 and job 1 got distinct private dicts, both cleared on exit.
+    job0_cache, job1_cache = captured_caches[0], captured_caches[3]
+    assert job0_cache is not job1_cache
+    assert job0_cache == {} and job1_cache == {}
+
+    run_dir = proj / "runs" / "default" / "seed_7"
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    # _job_cache never leaks into run.json or any node.json.
+    assert "_job_cache" not in (run_dir / "run.json").read_text(encoding="utf-8")
+    for nf in (proj / "nodes").rglob("node.json"):
+        assert "_job_cache" not in nf.read_text(encoding="utf-8")
+
+    def _trig_levels(job_idx: int) -> list[float]:
+        planned = workflow_module.job_nodes(wf, record, job_idx)
+        lvls = []
+        for p in pads:
+            _, node = planned[f"trigger.{p}"]
+            tf = proj / "nodes" / "trigger" / node / f"trigger.{p}.h5"
+            with h5py.File(tf, "r") as f:
+                lvls.append(float(f.attrs["level_V"]))
+        return lvls
+
+    lvls0 = _trig_levels(0)
+    lvls1 = _trig_levels(1)
+    assert len(set(lvls0)) == 1
+    assert len(set(lvls1)) == 1
+    assert lvls0[0] != lvls1[0]
+
+    # 2) In-place same-size, same-(atime_ns, mtime_ns) rewrite between jobs:
+    #    re-running job 0 recomputes without relying on mtime/ctime.
+    planned0 = workflow_module.job_nodes(wf, record, 0)
+    dig_b_node = planned0["digitizer.B"][1]
+    dig_b_h5 = proj / "nodes" / "digitizer" / dig_b_node / "digitizer.B.h5"
+    st_before = os.stat(dig_b_h5)
+    with h5py.File(dig_b_h5, "r+") as f:
+        f.attrs.modify("offset_V", float(f.attrs["offset_V"]) + 0.002)
+    os.utime(dig_b_h5, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+    st_after = os.stat(dig_b_h5)
+    assert st_after.st_size == st_before.st_size
+    assert st_after.st_atime_ns == st_before.st_atime_ns
+    assert st_after.st_mtime_ns == st_before.st_mtime_ns
+
+    for p in pads:
+        slices_module.mark(run_dir, 0, f"trigger.{p}").unlink()
+        shutil.rmtree(proj / "nodes" / "trigger" / planned0[f"trigger.{p}"][1])
+    (run_dir / "batch" / "job_0.done").unlink(missing_ok=True)
+    workflow_module._run_job(
+        wf,
+        {
+            "job_dir": str(run_dir),
+            "job_index": 0,
+            "run_id": record.get("run_id"),
+            "generation": record.get("generation"),
+        },
+    )
+    assert calls == 3
+    lvls0_rewritten = _trig_levels(0)
+    assert len(set(lvls0_rewritten)) == 1
+    assert lvls0_rewritten[0] != lvls0[0]
+
+    # 3) Mid-job exception clears the private container; restarting recomputes cleanly.
+    for p in pads:
+        slices_module.mark(run_dir, 0, f"trigger.{p}").unlink()
+        shutil.rmtree(proj / "nodes" / "trigger" / planned0[f"trigger.{p}"][1])
+    (run_dir / "batch" / "job_0.done").unlink(missing_ok=True)
+    captured_caches.clear()
+    state["fail_once_B"] = True
+    with pytest.raises(RuntimeError, match="injected trigger failure"):
+        workflow_module._run_job(
+            wf,
+            {
+                "job_dir": str(run_dir),
+                "job_index": 0,
+                "run_id": record.get("run_id"),
+                "generation": record.get("generation"),
+            },
+        )
+    assert calls == 4  # trigger.A resolved once before trigger.B failed
+    assert len(captured_caches) == 2
+    failed_cache = captured_caches[0]
+    assert failed_cache == {}  # cleared in finally despite exception
+
+    # Restart job 0: trigger.A already marked done; B and C share one fresh resolution.
+    workflow_module._run_job(
+        wf,
+        {
+            "job_dir": str(run_dir),
+            "job_index": 0,
+            "run_id": record.get("run_id"),
+            "generation": record.get("generation"),
+        },
+    )
+    assert calls == 5
+    restarted_cache = captured_caches[-1]
+    assert restarted_cache is not failed_cache
+    assert restarted_cache == {}
+    lvls0_restarted = _trig_levels(0)
+    assert len(set(lvls0_restarted)) == 1
+    assert lvls0_restarted[0] == lvls0_rewritten[0]
+
+    # 4) Unhit position (readout.C / digitizer.C absent): returns events=0, others share 1 resolve.
+    wf_unhit = _build_workflow("toyunhit")
+    _run_jobs_sync(wf_unhit)
+    proj_u = tmp_path / "toyunhit"
+    _write_cfg(proj_u, "toyunhit")
+    state["skip_C"] = True
+    execute(
+        wf_unhit,
+        {
+            "jobs": 1,
+            "batch": False,
+            "mem": 1,
+            "seed": 11,
+            "dry_run": False,
+            "until": None,
+            "_entry_command_prefix": ("toyunhit",),
+        },
+    )
+    state["skip_C"] = False
+    assert calls == 6
+    run_u = proj_u / "runs" / "default" / "seed_11"
+    rec_u = json.loads((run_u / "run.json").read_text(encoding="utf-8"))
+    pl_u = workflow_module.job_nodes(wf_unhit, rec_u, 0)
+    assert slices_module.notes(run_u, 0, "trigger.C")["events"] == 0
+    lvls_u = []
+    for p in ("A", "B"):
+        with h5py.File(
+            proj_u / "nodes" / "trigger" / pl_u[f"trigger.{p}"][1] / f"trigger.{p}.h5",
+            "r",
+        ) as f:
+            lvls_u.append(float(f.attrs["level_V"]))
+    assert lvls_u[0] == lvls_u[1]
+
+    # 5) Standalone triggered() without _job_cache recomputes every call; manual & pre-resolved skip it.
+    sa_root = tmp_path / "standalone"
+    sa_root.mkdir()
+    sa_kw = make_kwargs(
+        sa_root,
+        *(f"readout.{p}" for p in pads),
+        *(f"digitizer.{p}" for p in pads),
+        *(f"trigger.{p}" for p in pads),
+    )
+    sa_kw.update(plots=0, slope=None, level_V=None, _files={"digitizer": digitizer_file})
+    rng_sa = np.random.default_rng(19)
+    for p in pads:
+        for ev in (1, 2):
+            v = rng_sa.normal(0.0, 0.5e-3, (1, BINS))
+            if p == "A":
+                v[0, 100:] = PULSE_V
+            append_waveforms(
+                sa_root / f"readout.{p}" / f"readout.{p}.h5",
+                ["a"],
+                DT_S,
+                40 * DT_S,
+                EventWaveforms(ev, 0.0, v),
+                pulse_edge=["falling"],
+            )
+        digitized(sa_kw, p)
+
+    before_sa = calls
+    for p in pads:
+        triggered(sa_kw, p, together=pads)
+    assert calls == before_sa + 3  # no _job_cache -> uncached, 1 resolve per call
+
+    # Manual condition does not call edge_from_digitized_files.
+    manual_kw = {**sa_kw, "slope": "falling", "level_V": -0.002}
+    for p in pads:
+        triggered(manual_kw, p, together=pads)
+    assert calls == before_sa + 3
+
+    # Explicit _resolved_edge bypasses _edge_together even if _job_cache is present
+    # and writes the distinct preset level directly into the output files.
+    auto_cond, auto_used = real_resolve(
+        [str(sa_root / f"digitizer.{p}" / f"digitizer.{p}.h5") for p in pads],
+        TriggerCondition("CH1", None, slope=None),
+    )
+    preset_level_V = -0.003
+    assert auto_cond.level_V != pytest.approx(preset_level_V)
+    pre = (
+        TriggerCondition("CH1", preset_level_V, slope="falling"),
+        {**auto_used, "level_V": preset_level_V},
+    )
+    for p in pads:
+        triggered({**sa_kw, "_job_cache": {}, "_resolved_edge": pre}, p, together=pads)
+    assert calls == before_sa + 3
+    for p in pads:
+        with h5py.File(sa_root / f"trigger.{p}" / f"trigger.{p}.h5", "r") as f:
+            assert float(f.attrs["level_V"]) == pytest.approx(preset_level_V)

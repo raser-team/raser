@@ -19,6 +19,7 @@ from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.job import write_triggered
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.readout.waveforms import read_waveforms
+from raser.core.reconstruction import event_table
 from raser.core.reconstruction.event_table import read_event_table
 from raser.stages import reconstruction
 from raser.supports import figures
@@ -59,7 +60,7 @@ def _run(folder, threshold, amplitude_threshold, edge="falling", fractions=FRACT
     """The table of the waveforms of the node, as the slice writes it of the
     digitized ones."""
     node = folder / "node"
-    reconstruction.tabulate(
+    event_table.tabulate(
         read_waveforms(node / "readout.h5"), node / "readout.h5", node / "reconstruction.h5",
         threshold, amplitude_threshold, fractions, edge,
     )
@@ -148,7 +149,6 @@ def test_an_ideal_digitizer_and_the_all_trigger_reconstruct_exactly(tmp_path) ->
         0,
         0,
         node / "plots",
-        lambda event: [],
     )
     write_triggered(
         node / "digitizer.h5",
@@ -262,6 +262,34 @@ def test_position_reads_and_writes_the_files_of_its_own_slices(tmp_path) -> None
     assert not (node / "reconstruction.right.h5").exists()
 
 
+# Deliberate change: a position whose trigger recorded nothing read the
+# digitizer file it lacks, or that holds no event, and raised.
+@pytest.mark.parametrize("digitizer", ["absent file", "no event"])
+def test_a_position_with_no_input_and_no_record_counts_zero_events(tmp_path, digitizer) -> None:
+    node = tmp_path / "node"
+    node.mkdir()
+    names = {f"{name}.dut": str(node) for name in ("digitizer", "trigger", "reconstruction")}
+    if digitizer == "no event":
+        settings = DigitizerFileSettings(PERIOD, LSB, 0.0, BITS, 4, "toy", BEFORE * PERIOD, "config")
+        create_digitized(node / "digitizer.dut.h5", ["left"], settings, ["falling"])
+    _triggered(node / "trigger.dut.h5", [], 0)
+    kwargs = {"_node_paths": names, "threshold": 3, "amplitude_threshold": 5, "fractions": FRACTIONS, "edge": "falling"}
+
+    assert reconstruction.run(kwargs, "dut") == {"events": 0}
+    assert not (node / "reconstruction.dut.h5").exists()
+
+
+def test_a_position_that_recorded_events_without_their_waveforms_is_refused(tmp_path) -> None:
+    node = tmp_path / "node"
+    node.mkdir()
+    names = {f"{name}.dut": str(node) for name in ("digitizer", "trigger", "reconstruction")}
+    _triggered(node / "trigger.dut.h5", [1], 1)
+    kwargs = {"_node_paths": names, "threshold": 3, "amplitude_threshold": 5, "fractions": FRACTIONS, "edge": "falling"}
+
+    with pytest.raises(ValueError, match=r"digitizer\.dut\.h5: triggered events \[1\] have no digitized waveforms"):
+        reconstruction.run(kwargs, "dut")
+
+
 @pytest.mark.parametrize("failure", ["absent file", "absent event", "no traces", "no samples"])
 def test_triggered_event_requires_digitized_waveforms(tmp_path, failure):
     digitizer = tmp_path / "digitizer.h5"
@@ -279,7 +307,7 @@ def test_triggered_event_requires_digitized_waveforms(tmp_path, failure):
     _triggered(trigger, [1, 7], 2)
 
     with pytest.raises(ValueError, match=r"digitizer\.h5: triggered events \[.*7\].*no digitized waveforms"):
-        reconstruction.reconstruct(digitizer, trigger, result, 3, 5, FRACTIONS, None)
+        event_table.reconstruct(digitizer, trigger, result, 3, 5, FRACTIONS, None)
     assert not result.exists()
 
 
@@ -483,7 +511,7 @@ def test_events_the_trigger_records_none_of_give_an_empty_table_and_a_note(tmp_p
     })
     _triggered(node / "trigger.h5", [], 3)
 
-    reconstruction.reconstruct(
+    event_table.reconstruct(
         node / "digitizer.h5", node / "trigger.h5", node / "reconstruction.h5",
         3.0, 5.0, FRACTIONS, None,
     )
@@ -508,7 +536,7 @@ def test_a_digitizer_file_without_events_is_an_error(tmp_path) -> None:
     _triggered(tmp_path / "trigger.h5", [], 0)
 
     with pytest.raises(ValueError) as error:
-        reconstruction.reconstruct(
+        event_table.reconstruct(
             digitizer, tmp_path / "trigger.h5", tmp_path / "reconstruction.h5",
             3.0, 5.0, FRACTIONS, None,
         )
@@ -565,7 +593,7 @@ def _pixel_geometry() -> dict:
 
 def _setup_pixel_device(tmp_path, monkeypatch: pytest.MonkeyPatch, device: dict) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     project = tmp_path / device.get("det_name", "Pixel")
     project.mkdir(exist_ok=True)
     (project / "device.json").write_text(json.dumps(device), encoding="utf-8")
