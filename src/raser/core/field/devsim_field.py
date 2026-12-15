@@ -1152,6 +1152,7 @@ class DevsimField:
                 # component changes sign, split at the zero so each part keeps
                 # its own direction instead of a middle value near zero.
                 a, b = at_low[depth], at_high[depth]
+                parts: tuple[tuple[float, float, float], ...]
                 if a < 0 < b or b < 0 < a:
                     cut = low + a / (a - b) * (high - low)
                     parts = ((low, cut, a / 2), (cut, high, b / 2))
