@@ -68,7 +68,9 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "sampling_rate_GSps": 20,
         "full_scale_V": 1.0,
         "offset_V": 0.0,
-        "plots": 2,
+        # No test here asserts digitizer plots; trigger_amplitude is drawn
+        # unconditionally by write_triggered.
+        "plots": 0,
         "seed": 7,
         "job_index": 0,
         "mode": "edge",

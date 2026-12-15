@@ -101,7 +101,8 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "sampling_rate_GSps": 20,
         "full_scale_V": 1.0,
         "offset_V": 0.0,
-        "plots": 2,
+        # Tests that assert drawn pictures set plots > 0 themselves.
+        "plots": 0,
         "seed": 7,
         "job_index": 0,
     }
@@ -113,6 +114,7 @@ def test_the_digitized_file_and_pictures_are_written_into_the_node_of_the_slice(
     tmp_path: Path,
 ) -> None:
     kwargs = make_kwargs(tmp_path)
+    kwargs["plots"] = 2
     write_readout(
         tmp_path / "readout" / "readout.h5", {3: PULSE_V, 5: FLAT_V, 8: PULSE_V}
     )
@@ -154,6 +156,7 @@ def test_the_ideal_component_passes_the_readout_through_without_codes(
     tmp_path: Path,
 ) -> None:
     kwargs = make_kwargs(tmp_path)
+    kwargs["plots"] = 2
     kwargs["device"] = "ideal"
     kwargs["_files"]["digitizer"] = json.loads(
         (SOURCE / "components/digitizer/ideal.json").read_text(encoding="utf-8")
@@ -268,6 +271,7 @@ def test_a_position_without_a_readout_returns_no_events_and_writes_nothing(
 # digitizer.h5.
 def test_a_position_reads_and_writes_the_files_named_with_it(tmp_path: Path) -> None:
     kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A")
+    kwargs["plots"] = 2
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: PULSE_V})
 
     assert digitized(kwargs, "A") is None
