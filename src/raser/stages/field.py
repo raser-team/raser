@@ -19,6 +19,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import tempfile
 from contextlib import AbstractContextManager
 from contextlib import contextmanager
@@ -644,7 +645,11 @@ def _ramp_or_weighting(kwargs, cv, wf):
     """One solve into the folder of the node: the bias ramp, or the weighting field."""
     from raser.core.field import solver_section
 
-    solver_section.main(_solve_kwargs(kwargs, cv, wf))
+    try:
+        solver_section.main(_solve_kwargs(kwargs, cv, wf))
+    finally:
+        if "devsim" in sys.modules:
+            _empty_devsim()
 
 
 def _capacitance(kwargs):
@@ -660,9 +665,13 @@ def _capacitance(kwargs):
     my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     voltage = _bias(kwargs) if kwargs["cv"] is None or kwargs["cv"] is True else float(kwargs["cv"])
     folder = Path(kwargs["_run_path"])
-    value, frequency = saved_point.capacitance(
-        my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads")
-    )
+    try:
+        value, frequency = saved_point.capacitance(
+            my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads")
+        )
+    finally:
+        if "devsim" in sys.modules:
+            _empty_devsim()
     point = {
         "voltage_V": voltage,
         "specific_capacitance_pF": value,

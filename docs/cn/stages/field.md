@@ -269,7 +269,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
 5. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
-   - 若 `done > 0`，调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM。
+   - 若 `done > 0`（或共用中心截面），先调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM；每个实际运行的 `_capacitance` 与 `_ramp_or_weighting` 子任务也会在 `finally` 中（`devsim` 已加载时）调用 `_empty_devsim()`，使 `solve` 正常返回或中途抛出后 DEVSIM 中均无残留器件与网格。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
      1. 令 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
      2. 调用 `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads"))` 加载 `folder / bias_file_name(voltage, ".devsim")`（零偏含 $-0.0$ 为 `0.0V.devsim`；缺失时抛出 `FileNotFoundError`）；

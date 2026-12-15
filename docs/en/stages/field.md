@@ -269,7 +269,7 @@ A field-solving job enters `solve(kwargs)` and executes in the following strict 
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`, and `_weighting_written` is true: `Potential_<V>V.pkl` and `Capacitance_<V>V.json` of every readout electrode are there.
    - Set `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`. If `left` is empty, print `f"{kwargs['_run_path']}: already solved"` and return.
 5. **Solve remaining subtasks sequentially and reset DEVSIM state**: Iterate `done, part in enumerate(left)`:
-   - When `done > 0`, call `_empty_devsim()`: read `"direct_solver"` and `"solver_callback"` if present in `devsim.get_parameter_list()`, call `devsim.reset_devsim()`, and restore those two parameters in DEVSIM.
+   - When `done > 0` (or on a shared central section), call `_empty_devsim()`: read `"direct_solver"` and `"solver_callback"` if present in `devsim.get_parameter_list()`, call `devsim.reset_devsim()`, and restore those two parameters in DEVSIM; each real `_capacitance` and `_ramp_or_weighting` subtask also calls `_empty_devsim()` in `finally` whenever `devsim` is loaded, so `solve` leaves no residual DEVSIM device or mesh on either return or exception.
    - When `part == "cv"`, call `_capacitance(kwargs)`:
      1. Set `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`, `voltage = _bias(kwargs)` (when `kwargs["cv"] is True`) or `float(kwargs["cv"])` ($\text{V}$), and `folder = Path(kwargs["_run_path"])`;
      2. Call `value, frequency = saved_point.capacitance(my_d, folder, voltage, _solver(kwargs), threads=kwargs.get("threads"))` to load `folder / bias_file_name(voltage, ".devsim")` (`0.0V.devsim` for a zero bias, $-0.0$ included; raising `FileNotFoundError` if missing);

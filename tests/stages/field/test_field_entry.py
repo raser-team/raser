@@ -1147,13 +1147,24 @@ def test_thread_override_is_used_for_solve_and_cv_without_changing_the_field_nod
 
     monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
     monkeypatch.setenv("RASER_LOCAL_WORKERS", "8")
+    seen_threads: list[int] = []
+    real_solve = devsim.solve
+
+    def record_solve(*args: Any, **kwargs: Any) -> Any:
+        seen_threads.append(int(devsim.get_parameter(name="threads_available")))
+        return real_solve(*args, **kwargs)
+
+    monkeypatch.setattr(devsim, "solve", record_solve)
     name = "HPK-Si-PiN"
     folder = work / name / "field"
     command = ["field", name, "-bias", "10"]
     solver_section._empty_devsim()
     try:
         assert main([*command, "-iv", "--threads", "8"]) == 0
-        assert devsim.get_parameter(name="threads_available") == 8
+        assert seen_threads
+        assert set(seen_threads) == {8}
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
         (node_file,) = (folder / "nodes").glob("*/node.json")
         saved = node_file.with_name("10.0V.parameters.json")
         before = node_file.read_bytes()
@@ -1162,17 +1173,21 @@ def test_thread_override_is_used_for_solve_and_cv_without_changing_the_field_nod
         for content in (before, parameters, config):
             assert b"threads" not in content
 
+        seen_threads.clear()
         capsys.readouterr()
         assert main([*command, "-iv", "--threads", "1"]) == 0
         assert "already solved" in capsys.readouterr().out
+        assert seen_threads == []
         assert list((folder / "nodes").glob("*/node.json")) == [node_file]
         assert node_file.read_bytes() == before
         assert saved.read_bytes() == parameters
         assert (folder / "config.json").read_bytes() == config
 
-        solver_section._empty_devsim()
         assert main([*command, "-cv", "--threads", "16"]) == 0
-        assert devsim.get_parameter(name="threads_available") == 16
+        assert seen_threads
+        assert set(seen_threads) == {16}
+        assert list(devsim.get_device_list()) == []
+        assert list(devsim.get_mesh_list()) == []
         assert node_file.with_name("10.0V.cv.json").is_file()
         assert list((folder / "nodes").glob("*/node.json")) == [node_file]
         assert b"threads" not in node_file.read_bytes()
