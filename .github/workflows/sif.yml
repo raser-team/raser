@@ -6,14 +6,37 @@ on:
   push:
     branches: [main]
     paths: ["env/**", "bootstrap/**"]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Optional extra GHCR image tag (e.g. v6.0.0b1)"
+        required: false
+        default: ""
+        type: string
+      update_latest:
+        description: "Also update the :latest tag"
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      image_tag:
+        description: "Version tag to push (e.g. v6.0.0b1)"
+        required: true
+        type: string
+      update_latest:
+        description: "Also update the :latest tag"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
   packages: write
 
 concurrency:
-  group: sif-${{ github.ref }}
-  cancel-in-progress: true
+  group: sif-${{ github.ref }}-${{ inputs.image_tag || 'default' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -30,9 +53,23 @@ jobs:
       - name: Build raser-${{ matrix.route }}.sif
         run: sudo apptainer build raser-${{ matrix.route }}.sif bootstrap/${{ matrix.route }}/raser-${{ matrix.route }}-sif.def
       - name: Push to ghcr.io
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
+          set -euo pipefail
+          if [ -n "$IMAGE_TAG" ] && ! [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "ERROR: invalid image_tag: $IMAGE_TAG" >&2
+            exit 1
+          fi
           echo "${{ secrets.GITHUB_TOKEN }}" | apptainer registry login -u "${{ github.actor }}" --password-stdin oras://ghcr.io
           image=oras://ghcr.io/${{ github.repository_owner }}/raser-${{ matrix.route }}-sif
           apptainer push raser-${{ matrix.route }}.sif "$image:${{ github.sha }}"
-          apptainer push raser-${{ matrix.route }}.sif "$image:latest"
+          if [ -n "$IMAGE_TAG" ]; then
+            apptainer push raser-${{ matrix.route }}.sif "$image:${IMAGE_TAG}"
+          fi
+          if [ "$EVENT_NAME" = "push" ] || [ "$UPDATE_LATEST" = "true" ]; then
+            apptainer push raser-${{ matrix.route }}.sif "$image:latest"
+          fi
