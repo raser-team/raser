@@ -4,19 +4,47 @@ import subprocess
 import sys
 from pathlib import Path
 
+import matplotlib.axes
+import numpy as np
 import pytest
 
 from raser.cli.raser import main
+from raser.core.device.build_device import device_file
+from raser.core.readout import draw_chain
+from raser.lifecycle import nodes
+from raser.supports.paths import component_path
 
 
 def _experiment(tmp_path: Path, config: dict) -> Path:
     folder = tmp_path / "HPK-Si-PiN" / "signal"
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
     return folder
 
 
-def test_draw_schematic_writes_the_parts_of_the_chain_of_the_experiment(
+def _afe_nodes(root: Path, chain_name: str) -> list[Path]:
+    nodes_root = root / "afe" / chain_name / "nodes"
+    if not nodes_root.is_dir():
+        return []
+    return sorted(
+        path for path in nodes_root.iterdir() if path.is_dir() and (path / "node.json").is_file()
+    )
+
+
+def _write_fake_ir(
+    out: Path, device: str | None = None
+) -> list[Path]:
+    out.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for name in draw_chain.chain_figures("impulse_response", device):
+        target = out / name
+        target.write_bytes(b"FAKE_FIGURE_BYTES")
+        if name.endswith(".png"):
+            written.append(target)
+    return written
+
+
+def test_draw_schematic_writes_fingerprinted_node_without_bare_plots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -31,9 +59,92 @@ def test_draw_schematic_writes_the_parts_of_the_chain_of_the_experiment(
 
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
 
-    path = tmp_path / "afe" / "Termination50" / "plots" / "schematic.png"
+    assert not (tmp_path / "afe" / "Termination50" / "plots").exists()
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    node_dir = found[0]
+    assert len(node_dir.name) == 12
+    path = node_dir / "plots" / "schematic.png"
     assert path.is_file()
+    assert (node_dir / "plots" / "schematic.pdf").is_file()
+    record = json.loads((node_dir / "node.json").read_text(encoding="utf-8"))
+    assert record["stage"] == "afe"
+    assert record["state"] == "done"
+    assert record["inputs"]["mode"] == "schematic"
+    assert record["inputs"]["amplifier"]["name"] == "Termination50"
     assert f"raser: wrote {path}" in capsys.readouterr().out
+
+
+def test_draw_schematic_supports_single_loadless_stage_as_node(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "SantaCruz"},
+        },
+    )
+
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+
+    assert not (tmp_path / "afe" / "SantaCruz" / "plots").exists()
+    found = _afe_nodes(tmp_path, "SantaCruz")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "schematic.png").is_file()
+    assert (found[0] / "plots" / "schematic.pdf").is_file()
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert "SantaCruz" in record["inputs"]["amplifier"]["sha256"]
+
+
+def test_draw_reuses_identical_node_and_recovers_missing_figure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    calls: list[Path] = []
+    orig_schem = draw_chain.schematic
+
+    def spy_schem(chain_name, out, *, chain=None, stages=None, hints_by_part=None):
+        calls.append(Path(out))
+        return orig_schem(
+            chain_name,
+            out,
+            chain=chain,
+            stages=stages,
+            hints_by_part=hints_by_part,
+        )
+
+    monkeypatch.setattr(draw_chain, "schematic", spy_schem)
+
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    assert len(calls) == 1
+    node_dir = _afe_nodes(tmp_path, "Termination50")[0]
+
+    # Second run with identical inputs reuses node without redrawing
+    capsys.readouterr()
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    assert len(calls) == 1
+    out_reuse = capsys.readouterr().out
+    assert "reusing its node" in out_reuse
+    assert f"raser: wrote {node_dir / 'plots' / 'schematic.png'}" in out_reuse
+
+    # Deleting schematic.pdf triggers atomic redraw into the same node
+    (node_dir / "plots" / "schematic.pdf").unlink()
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    assert len(calls) == 2
+    assert (node_dir / "plots" / "schematic.png").is_file()
+    assert (node_dir / "plots" / "schematic.pdf").is_file()
+    assert len(_afe_nodes(tmp_path, "Termination50")) == 1
 
 
 def test_draw_without_an_amplifier_names_the_key_it_reads(
@@ -49,8 +160,6 @@ def test_draw_without_an_amplifier_names_the_key_it_reads(
 def test_draw_impulse_response_handles_experiment_without_device(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from raser.core.readout import draw_chain
-
     monkeypatch.chdir(tmp_path)
     folder = _experiment(
         tmp_path,
@@ -58,22 +167,26 @@ def test_draw_impulse_response_handles_experiment_without_device(
     )
     recorded: list[tuple[str, object, object]] = []
 
-    def fake_impulse_responses(chain_name, out, device=None, capacitance_pf=None):
+    def fake_impulse_responses(
+        chain_name, out, device=None, capacitance_pf=None, *, chain=None
+    ):
+        assert chain is not None
         recorded.append((chain_name, device, capacitance_pf))
-        return [out / "impulse_response.png"]
+        return _write_fake_ir(Path(out), device)
 
     monkeypatch.setattr(draw_chain, "impulse_responses", fake_impulse_responses)
 
     assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
     assert recorded == [("Termination50", None, None)]
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "impulse_response.png").is_file()
+    assert not (tmp_path / "afe" / "Termination50" / "plots").exists()
 
 
-def test_draw_impulse_response_reads_the_device_of_the_project(
+def test_draw_impulse_response_reads_project_device_and_forks_on_capacitance_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from raser.core.device.build_device import device_file
-    from raser.core.readout import draw_chain
-
     monkeypatch.chdir(tmp_path)
     project = tmp_path / "proj"
     folder = project / "signal"
@@ -95,15 +208,33 @@ def test_draw_impulse_response_reads_the_device_of_the_project(
     device.write_text(json.dumps(content), encoding="utf-8")
     recorded: list[float | None] = []
 
-    def fake_impulse_responses(chain_name, out, device=None, capacitance_pf=None):
+    def fake_impulse_responses(
+        chain_name, out, device=None, capacitance_pf=None, *, chain=None
+    ):
+        assert chain is not None
         recorded.append(capacitance_pf)
-        return [out / "impulse_response.png"]
+        return _write_fake_ir(Path(out), device)
 
     monkeypatch.setattr(draw_chain, "impulse_responses", fake_impulse_responses)
 
     assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
-
     assert recorded == [pytest.approx(12.34)]
+    nodes_first = _afe_nodes(tmp_path, "Termination50")
+    assert len(nodes_first) == 1
+
+    # Rerunning with identical capacitance reuses the node (no extra call)
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    assert len(recorded) == 1
+
+    # Changing device capacitance forks a second node without overwriting the first
+    content["capacitance_pF"] = 25.0
+    device.write_text(json.dumps(content), encoding="utf-8")
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    assert recorded == [pytest.approx(12.34), pytest.approx(25.0)]
+    nodes_after = _afe_nodes(tmp_path, "Termination50")
+    assert len(nodes_after) == 2
+    assert nodes_first[0] in nodes_after
+    assert (nodes_first[0] / "plots" / "impulse_response_HPK-Si-PiN.png").is_file()
 
 
 def test_draw_schematic_needs_no_root(tmp_path: Path) -> None:
@@ -135,7 +266,9 @@ def test_draw_schematic_needs_no_root(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "afe" / "Termination50" / "plots" / "schematic.png").is_file()
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "schematic.png").is_file()
 
 
 def test_draw_in_an_experiment_folder_takes_that_folder_without_a_target(
@@ -155,8 +288,11 @@ def test_draw_in_an_experiment_folder_takes_that_folder_without_a_target(
 
     assert main(["readout", "--draw", "schematic"]) == 0
 
-    # The drawing goes under the folder run in.
-    assert (folder / "afe" / "Termination50" / "plots" / "schematic.png").is_file()
+    # The drawing goes into a fingerprinted node under the folder run in.
+    found = _afe_nodes(folder, "Termination50")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "schematic.png").is_file()
+    assert not (folder / "afe" / "Termination50" / "plots").exists()
 
 
 def test_draw_without_a_target_outside_an_experiment_names_the_folder(
@@ -168,7 +304,7 @@ def test_draw_without_a_target_outside_an_experiment_names_the_folder(
         main(["readout", "--draw", "schematic"])
 
 
-def _override_experiment(tmp_path: Path) -> tuple[str, Path]:
+def _override_experiment(tmp_path: Path, cf_farad: float = 2e-12) -> tuple[str, Path]:
     chain_name = "ChargeSensitiveCremat+Termination50"
     folder = _experiment(
         tmp_path,
@@ -178,7 +314,7 @@ def _override_experiment(tmp_path: Path) -> tuple[str, Path]:
             "readout": {
                 "amplifier": {
                     "name": chain_name,
-                    "ChargeSensitiveCremat": {"Cf": 2e-12},
+                    "ChargeSensitiveCremat": {"Cf": cf_farad},
                     "Termination50": {"R1": 75.0},
                 }
             },
@@ -187,13 +323,11 @@ def _override_experiment(tmp_path: Path) -> tuple[str, Path]:
     return chain_name, folder
 
 
-def test_draw_object_override_updates_schematic_labels(
+def test_draw_object_override_updates_schematic_labels_and_forks_distinct_nodes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import matplotlib.axes
-
     monkeypatch.chdir(tmp_path)
-    _, folder = _override_experiment(tmp_path)
+    chain_name, folder = _override_experiment(tmp_path, cf_farad=2e-12)
     texts: list[str] = []
     orig_text = matplotlib.axes.Axes.text
 
@@ -206,16 +340,24 @@ def test_draw_object_override_updates_schematic_labels(
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
     assert "Cf\n2 pF" in texts
     assert "R1\n75 Ω" in texts
+    nodes_2pf = _afe_nodes(tmp_path, chain_name)
+    assert len(nodes_2pf) == 1
+    bytes_2pf = (nodes_2pf[0] / "plots" / "schematic.png").read_bytes()
+
+    # Overriding Cf to 3 pF forks a second node without overwriting the 2 pF node
+    _, folder_3pf = _override_experiment(tmp_path, cf_farad=3e-12)
+    texts.clear()
+    assert main(["readout", "--draw", "schematic", str(folder_3pf)]) == 0
+    assert "Cf\n3 pF" in texts
+    nodes_both = _afe_nodes(tmp_path, chain_name)
+    assert len(nodes_both) == 2
+    assert (nodes_2pf[0] / "plots" / "schematic.png").read_bytes() == bytes_2pf
 
 
 @pytest.mark.ngspice
 def test_draw_object_override_updates_impulse_response(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import numpy as np
-
-    from raser.core.readout import draw_chain
-
     monkeypatch.chdir(tmp_path)
     chain_name, folder = _override_experiment(tmp_path)
     captured_chains: list[dict] = []
@@ -233,6 +375,10 @@ def test_draw_object_override_updates_impulse_response(
         "farad"
     ] == pytest.approx(2e-12)
     assert captured_chains[0]["load"]["elements"]["R1"]["ohm"] == pytest.approx(75.0)
+    nodes_ir = _afe_nodes(tmp_path, chain_name)
+    assert len(nodes_ir) == 1
+    assert (nodes_ir[0] / "plots" / "impulse_response.png").is_file()
+    assert (nodes_ir[0] / "plots" / "impulse_response_HPK-Si-PiN.png").is_file()
 
     v_default = draw_chain.impulse_response(chain_name, draw_chain.BARE_PF)
     v_override = draw_chain.impulse_response(
@@ -245,10 +391,6 @@ def test_draw_object_override_updates_impulse_response(
 def test_draw_repeated_stage_and_null_load_keeps_default_and_refuses_bad_address(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import matplotlib.axes
-
-    from raser.core.readout import draw_chain
-
     monkeypatch.chdir(tmp_path)
     chain_name = "SantaCruz+Gali52+Gali52+Termination50"
     folder = _experiment(
@@ -284,7 +426,7 @@ def test_draw_repeated_stage_and_null_load_keeps_default_and_refuses_bad_address
     def fake_ir(name, out, device=None, capacitance_pf=None, *, chain=None):
         assert chain is not None
         recorded.append(chain)
-        return [out / "impulse_response.png"]
+        return _write_fake_ir(Path(out), device)
 
     monkeypatch.setattr(draw_chain, "impulse_responses", fake_ir)
     assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
@@ -331,7 +473,7 @@ def test_draw_repeated_stage_and_null_load_keeps_default_and_refuses_bad_address
         ),
     ],
 )
-def test_draw_failures_refuse_clearly_without_touching_existing_plots(
+def test_draw_failures_refuse_clearly_without_touching_existing_nodes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_amp, pattern: str
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -340,14 +482,22 @@ def test_draw_failures_refuse_clearly_without_touching_existing_plots(
         if isinstance(bad_amp, dict)
         else "SantaCruz+Gali52+Termination50"
     )
-    existing_dir = tmp_path / "afe" / chain_name / "plots"
-    existing_dir.mkdir(parents=True)
-    sentinel_schem = existing_dir / "schematic.png"
-    sentinel_ir = existing_dir / "impulse_response.png"
-    sentinel_schem.write_bytes(b"SENTINEL_SCHEMATIC_BYTES")
-    sentinel_ir.write_bytes(b"SENTINEL_IMPULSE_BYTES")
+    # First create a valid fingerprinted node and capture its exact contents
+    good_folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": chain_name},
+        },
+    )
+    assert main(["readout", "--draw", "schematic", str(good_folder)]) == 0
+    existing_nodes = _afe_nodes(tmp_path, chain_name)
+    assert len(existing_nodes) == 1
+    existing_png = existing_nodes[0] / "plots" / "schematic.png"
+    sentinel_bytes = existing_png.read_bytes()
 
-    folder = _experiment(
+    bad_folder = _experiment(
         tmp_path,
         {
             "workflow": "signal",
@@ -357,6 +507,397 @@ def test_draw_failures_refuse_clearly_without_touching_existing_plots(
     )
     for mode in ("schematic", "impulse_response"):
         with pytest.raises(SystemExit, match=pattern):
-            main(["readout", "--draw", mode, str(folder)])
-    assert sentinel_schem.read_bytes() == b"SENTINEL_SCHEMATIC_BYTES"
-    assert sentinel_ir.read_bytes() == b"SENTINEL_IMPULSE_BYTES"
+            main(["readout", "--draw", mode, str(bad_folder)])
+    assert existing_png.read_bytes() == sentinel_bytes
+    assert _afe_nodes(tmp_path, chain_name) == existing_nodes
+    assert not list((tmp_path / "afe" / chain_name / "nodes").glob("*.part"))
+
+
+def test_draw_schematic_single_loadless_stage_overrides_and_rejects_bad_multistage_topology(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    bare_folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "SantaCruz"},
+        },
+    )
+    assert main(["readout", "--draw", "schematic", str(bare_folder)]) == 0
+    bare_nodes = _afe_nodes(tmp_path, "SantaCruz")
+    assert len(bare_nodes) == 1
+
+    # Valid null override on a single loadless stage matches the bare node ID
+    null_folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {
+                "amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": None}}
+            },
+        },
+    )
+    assert main(["readout", "--draw", "schematic", str(null_folder)]) == 0
+    assert _afe_nodes(tmp_path, "SantaCruz") == bare_nodes
+
+    # Numeric override on a single loadless stage renders updated label and forks a new node
+    texts: list[str] = []
+    orig_text = matplotlib.axes.Axes.text
+
+    def spy_text(self, *args, **kwargs):
+        if len(args) >= 3 and isinstance(args[2], str):
+            texts.append(args[2])
+        return orig_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.axes.Axes, "text", spy_text)
+    override_folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {
+                "amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": 500.0}}
+            },
+        },
+    )
+    assert main(["readout", "--draw", "schematic", str(override_folder)]) == 0
+    assert "R1\n500 Ω" in texts
+    assert len(_afe_nodes(tmp_path, "SantaCruz")) == 2
+
+    # Invalid multi-part topology (load before stage) must still be refused
+    bad_chain_folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50+SantaCruz"},
+        },
+    )
+    with pytest.raises(SystemExit, match="load"):
+        main(["readout", "--draw", "schematic", str(bad_chain_folder)])
+    assert not (tmp_path / "afe" / "Termination50+SantaCruz").exists()
+
+
+def test_draw_schematic_bad_layout_hint_fails_before_lock_leaving_no_lock_or_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", "R1 in 0 66 ; typo"), encoding="utf-8"
+    )
+
+    with pytest.raises(SystemExit, match="typo"):
+        main(["readout", "--draw", "schematic", str(folder)])
+
+    nodes_root = tmp_path / "afe" / "Termination50" / "nodes"
+    assert not nodes_root.exists()
+
+
+def test_draw_schematic_uses_single_read_snapshot_when_cir_changes_before_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8"
+    )
+
+    orig_lock = nodes.lock
+
+    def mutating_lock(node_dir, wait=False):
+        cir_path.write_text(
+            orig_cir.replace("R1 in 0 50", "R1 in 0 68"), encoding="utf-8"
+        )
+        return orig_lock(node_dir, wait=wait)
+
+    texts: list[str] = []
+    orig_text = matplotlib.axes.Axes.text
+
+    def spy_text(self, *args, **kwargs):
+        if len(args) >= 3 and isinstance(args[2], str):
+            texts.append(args[2])
+        return orig_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(nodes, "lock", mutating_lock)
+    monkeypatch.setattr(matplotlib.axes.Axes, "text", spy_text)
+
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"]["ohm"] == pytest.approx(67.0)
+    assert "R1\n67 Ω" in texts
+    assert "R1\n68 Ω" not in texts
+
+
+@pytest.mark.ngspice
+def test_draw_impulse_response_uses_single_read_snapshot_when_cir_changes_before_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8"
+    )
+
+    orig_lock = nodes.lock
+    solved_ohms: list[float] = []
+    solved_peaks: list[float] = []
+    orig_ir = draw_chain.impulse_response
+
+    def mutating_lock(node_dir, wait=False):
+        cir_path.write_text(
+            orig_cir.replace("R1 in 0 50", "R1 in 0 68"), encoding="utf-8"
+        )
+        return orig_lock(node_dir, wait=wait)
+
+    def spy_ir(chain_name, capacitance_pf, *args, chain=None, **kwargs):
+        assert chain is not None
+        solved_ohms.append(float(chain["load"]["elements"]["R1"]["ohm"]))
+        waveform = orig_ir(chain_name, capacitance_pf, *args, chain=chain, **kwargs)
+        solved_peaks.append(float(np.max(np.abs(waveform))))
+        return waveform
+
+    monkeypatch.setattr(nodes, "lock", mutating_lock)
+    monkeypatch.setattr(draw_chain, "impulse_response", spy_ir)
+
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"]["ohm"] == pytest.approx(67.0)
+    assert solved_ohms == [pytest.approx(67.0), pytest.approx(67.0)]
+    # Peak on 67 Ohm bare load matches 67/50 * peak(50 Ohm) and differs from 68 Ohm
+    peak_50 = float(np.max(np.abs(orig_ir("Termination50", draw_chain.BARE_PF))))
+    assert solved_peaks[0] == pytest.approx(peak_50 * (67.0 / 50.0), rel=1e-2)
+    assert abs(solved_peaks[0] - peak_50 * (68.0 / 50.0)) > 0.005 * peak_50
+
+
+def test_draw_impulse_response_sanitizes_device_name_with_slash_in_filename_and_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Slash",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    content["det_name"] = "HPK/Si-PiN"
+    dev_file = project / "components" / "device" / "HPK-Slash.json"
+    dev_file.parent.mkdir(parents=True)
+    dev_file.write_text(json.dumps(content), encoding="utf-8")
+
+    def fake_ir(chain_name, out, device=None, capacitance_pf=None, *, chain=None):
+        assert device == "HPK/Si-PiN"
+        return _write_fake_ir(Path(out), device)
+
+    monkeypatch.setattr(draw_chain, "impulse_responses", fake_ir)
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    plots_dir = found[0] / "plots"
+    flat_png = plots_dir / "impulse_response_HPK_Si-PiN.png"
+    assert flat_png.is_file()
+    assert not any(p.is_dir() for p in plots_dir.iterdir())
+    out_text = capsys.readouterr().out
+    assert f"raser: wrote {flat_png}" in out_text
+
+
+def test_draw_impulse_response_handles_device_without_capacitance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "3d_column_series",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    recorded: list[tuple[object, object]] = []
+
+    def fake_ir(chain_name, out, device=None, capacitance_pf=None, *, chain=None):
+        recorded.append((device, capacitance_pf))
+        return _write_fake_ir(Path(out), device)
+
+    monkeypatch.setattr(draw_chain, "impulse_responses", fake_ir)
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    assert recorded == [("3d_column_series", None)]
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "impulse_response_3d_column_series.png").is_file()
+
+
+@pytest.mark.parametrize(
+    ("hint", "pattern"),
+    [
+        ("down 0", "non-zero"),
+        ("down nan", "finite"),
+        ("down inf", "finite"),
+    ],
+)
+def test_draw_schematic_numeric_bad_layout_hints_fail_before_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hint: str, pattern: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", f"R1 in 0 66 ; {hint}"), encoding="utf-8"
+    )
+
+    lock_calls = 0
+    orig_lock = nodes.lock
+
+    def spy_lock(node_dir, wait=False):
+        nonlocal lock_calls
+        lock_calls += 1
+        return orig_lock(node_dir, wait=wait)
+
+    monkeypatch.setattr(nodes, "lock", spy_lock)
+    with pytest.raises(SystemExit, match=pattern):
+        main(["readout", "--draw", "schematic", str(folder)])
+
+    assert lock_calls == 0
+    assert not (tmp_path / "afe" / "Termination50").exists()
+
+
+def test_draw_schematic_allows_zero_shift_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", "R1 in 0 66 ; down 2, shift right 0"),
+        encoding="utf-8",
+    )
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    assert (found[0] / "plots" / "schematic.png").is_file()
+
+
+@pytest.mark.ngspice
+def test_draw_impulse_response_truncates_overlong_device_name_without_enametoolong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / "proj"
+    folder = project / "signal"
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Long",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    long_name = "HPK-" + "A" * 235
+    content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    content["det_name"] = long_name
+    dev_file = project / "components" / "device" / "HPK-Long.json"
+    dev_file.parent.mkdir(parents=True)
+    dev_file.write_text(json.dumps(content), encoding="utf-8")
+
+    assert main(["readout", "--draw", "impulse_response", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    stem = draw_chain.device_figure_stem(long_name)
+    assert len(f"{stem}.png".encode("utf-8")) <= draw_chain.MAX_DEVICE_STEM_BYTES + 4
+    png_path = found[0] / "plots" / f"{stem}.png"
+    pdf_path = found[0] / "plots" / f"{stem}.pdf"
+    assert png_path.is_file()
+    assert pdf_path.is_file()
+    assert not list((tmp_path / "afe" / "Termination50" / "nodes").glob("*.part"))
+    assert f"raser: wrote {png_path}" in capsys.readouterr().out

@@ -40,22 +40,15 @@ def spice_number(text):
     return float(match.group(1)) * scale
 
 
-def read_subcircuit(path):
-    """Description, as subcircuit takes it, of the stage in a SPICE file.
-
-    The stage is the subcircuit named like the file, with the nodes in, or in
-    and out. Its elements may be resistors, capacitors, inductors, DC voltage
-    sources, voltage-controlled voltage sources and instances of other
-    subcircuits; the SPICE name of an element is its designator. Everything else in the file, the other subcircuits and
-    their models, goes into "models" as it is written.
-    """
-    path = Path(path)
-    name = path.stem
+def read_subcircuit_text(name, text, source=None):
+    """Description, as subcircuit takes it, of the stage named ``name`` in
+    SPICE text ``text``."""
+    label = str(name) if source is None else str(source)
     inside = False
     ports = None
     elements = {}
     models = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in text.splitlines():
         line = raw.split(";")[0].strip()
         words = line.split()
         if not inside:
@@ -101,10 +94,10 @@ def read_subcircuit(path):
                 QUANTITIES[letter]: spice_number(words[-1]),
             }
         else:
-            raise ValueError(f"Cannot read the element {line!r} of {path}")
+            raise ValueError(f"Cannot read the element {line!r} of {label}")
     if ports is None or len(ports) not in (1, 2):
         raise ValueError(
-            f"{path} has to hold .subckt {name} with the nodes in, or in and out"
+            f"{label} has to hold .subckt {name} with the nodes in, or in and out"
         )
     description: dict = {
         "ports": dict(zip(("in", "out"), ports)),
@@ -113,6 +106,47 @@ def read_subcircuit(path):
     if models:
         description["models"] = models
     return description
+
+
+def read_subcircuit(path):
+    """Description, as subcircuit takes it, of the stage in a SPICE file.
+
+    The stage is the subcircuit named like the file, with the nodes in, or in
+    and out. Its elements may be resistors, capacitors, inductors, DC voltage
+    sources, voltage-controlled voltage sources and instances of other
+    subcircuits; the SPICE name of an element is its designator. Everything else in the file, the other subcircuits and
+    their models, goes into "models" as it is written.
+    """
+    path = Path(path)
+    return read_subcircuit_text(path.stem, path.read_text(encoding="utf-8"), source=path)
+
+
+def read_chain_texts(parts):
+    """Chain, as spice.solve takes it, from ``[(part_name, text, source), ...]``
+    already read into memory: each leading part must be a two-port stage and
+    the final part must be a one-port load."""
+    *stage_items, load_item = list(parts)
+    stages: dict = {}
+    for place, (part_name, text, source) in enumerate(stage_items, start=1):
+        stage = read_subcircuit_text(part_name, text, source=source)
+        if "out" not in stage["ports"]:
+            raise ValueError(
+                f"{source} has no output: it can only be the load, the last of "
+                f"the chain, not its part {place} of {len(parts)}"
+            )
+        name, number = part_name, 1
+        while name in stages:
+            number += 1
+            name = f"{part_name}_{number}"
+        stages[name] = stage
+    load_name, load_text, load_source = load_item
+    load = read_subcircuit_text(load_name, load_text, source=load_source)
+    if "out" in load["ports"]:
+        raise ValueError(
+            f"{load_source} is the last of the chain and has to be a load, with "
+            "the node in alone"
+        )
+    return {"stages": stages, "load": load}
 
 
 def read_chain(paths):
@@ -124,27 +158,11 @@ def read_chain(paths):
     is already taken in the chain, by the name and the first number from 2
     that frees it: Gali52, then Gali52_2.
     """
-    *stage_paths, load_path = [Path(path) for path in paths]
-    stages: dict = {}
-    for place, path in enumerate(stage_paths, start=1):
-        stage = read_subcircuit(path)
-        if "out" not in stage["ports"]:
-            raise ValueError(
-                f"{path} has no output: it can only be the load, the last of "
-                f"the chain, not its part {place} of {len(paths)}"
-            )
-        name, number = path.stem, 1
-        while name in stages:
-            number += 1
-            name = f"{path.stem}_{number}"
-        stages[name] = stage
-    load = read_subcircuit(load_path)
-    if "out" in load["ports"]:
-        raise ValueError(
-            f"{load_path} is the last of the chain and has to be a load, with "
-            "the node in alone"
-        )
-    return {"stages": stages, "load": load}
+    items = [
+        (Path(path).stem, Path(path).read_text(encoding="utf-8"), Path(path))
+        for path in paths
+    ]
+    return read_chain_texts(items)
 
 
 def chain_paths(name):
@@ -165,13 +183,22 @@ def read_afe(name):
     """Snapshot of the front-end amplifier chain `name` for run.json and
     node.json: its "name", "sha256" mapping each unique component name to the
     SHA-256 hex digest of its `.cir` file bytes, and the parsed "stages" and
-    "load" from read_chain. Content enters the fingerprint; file paths do not."""
+    "load" from read_chain. Each unique component is read from disk once and
+    reused across repeated stages as independent dicts so per-stage overrides
+    remain isolated. Content enters the fingerprint; file paths do not."""
     resolved = chain_paths(name)
     digests: dict[str, str] = {}
+    cached: dict[str, tuple[str, Path]] = {}
+    items: list[tuple[str, str, Path]] = []
     for part, path in resolved:
-        if part not in digests:
-            digests[part] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    chain = read_chain([path for _, path in resolved])
+        path_obj = Path(path)
+        if part not in cached:
+            raw_bytes = path_obj.read_bytes()
+            digests[part] = hashlib.sha256(raw_bytes).hexdigest()
+            cached[part] = (raw_bytes.decode("utf-8"), path_obj)
+        text, src_path = cached[part]
+        items.append((part, text, src_path))
+    chain = read_chain_texts(items)
     return {
         "name": str(name),
         "sha256": digests,

@@ -1,0 +1,340 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref or tag to build (empty = current branch; e.g. v5.0 for backfill)"
+        required: false
+        default: ""
+        type: string
+      version_override:
+        description: "Isolated build-only PEP 440 version override (allowed only when ref is an existing v* tag, e.g. 5.0.0)"
+        required: false
+        default: ""
+        type: string
+      publish_pypi:
+        description: "Continue to PyPI (requires pypi environment approval) after TestPyPI succeeds"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}-${{ inputs.ref || 'default' }}-${{ inputs.version_override || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      update_sif_latest: ${{ steps.meta.outputs.update_sif_latest }}
+    steps:
+      - name: Resolve target ref and validate inputs
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            target_ref="$GITHUB_REF_NAME"
+            override=""
+          else
+            target_ref="${INPUT_REF:-$GITHUB_REF_NAME}"
+            override="$VERSION_OVERRIDE"
+          fi
+          if [ -n "$override" ]; then
+            if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+              echo "ERROR: version_override is only allowed on workflow_dispatch" >&2
+              exit 1
+            fi
+            if ! [[ "$target_ref" =~ ^v[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?$ ]]; then
+              echo "ERROR: version_override requires ref to be a v* tag, got: $target_ref" >&2
+              exit 1
+            fi
+            if ! [[ "$override" =~ ^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?$ ]]; then
+              echo "ERROR: invalid PEP 440 version_override: $override" >&2
+              exit 1
+            fi
+          fi
+          echo "target_ref=$target_ref" >> "$GITHUB_OUTPUT"
+          echo "version_override=$override" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.target_ref }}
+          fetch-depth: 0
+
+      - name: Verify tag ref when version_override is used
+        if: steps.resolve.outputs.version_override != ''
+        env:
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify "refs/tags/${TARGET_REF}" >/dev/null
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install build check tools
+        run: python -m pip install --upgrade twine
+
+      - name: Apply isolated version override (build-only, never committed)
+        if: steps.resolve.outputs.version_override != ''
+        env:
+          VERSION_OVERRIDE: ${{ steps.resolve.outputs.version_override }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, re, sys
+
+          ver = os.environ["VERSION_OVERRIDE"]
+          touched = []
+
+          init_py = pathlib.Path("src/raser/__init__.py")
+          if init_py.is_file():
+              text = init_py.read_text(encoding="utf-8")
+              new_text, n = re.subn(
+                  r'^(__version__\s*=\s*["\'])([^"\']+)(["\'])',
+                  rf'\g<1>{ver}\g<3>',
+                  text,
+                  count=1,
+                  flags=re.M,
+              )
+              if n:
+                  init_py.write_text(new_text, encoding="utf-8")
+                  touched.append(str(init_py))
+
+          pyproject = pathlib.Path("pyproject.toml")
+          if pyproject.is_file():
+              text = pyproject.read_text(encoding="utf-8")
+              new_text, n = re.subn(
+                  r'^(version\s*=\s*["\'])([^"\']+)(["\'])',
+                  rf'\g<1>{ver}\g<3>',
+                  text,
+                  count=1,
+                  flags=re.M,
+              )
+              if n:
+                  pyproject.write_text(new_text, encoding="utf-8")
+                  touched.append(str(pyproject))
+
+          setup_py = pathlib.Path("setup.py")
+          if setup_py.is_file():
+              text = setup_py.read_text(encoding="utf-8")
+              new_text, n = re.subn(
+                  r'(version\s*=\s*["\'])([^"\']+)(["\'])',
+                  rf'\g<1>{ver}\g<3>',
+                  text,
+                  count=1,
+              )
+              if n:
+                  setup_py.write_text(new_text, encoding="utf-8")
+                  touched.append(str(setup_py))
+
+          cli_py = pathlib.Path("src/raser/cli/raser.py")
+          if cli_py.is_file():
+              text = cli_py.read_text(encoding="utf-8")
+              new_text, n = re.subn(
+                  r'^(VERSION\s*=\s*)(.+)$',
+                  rf'\g<1>"{ver}"',
+                  text,
+                  count=1,
+                  flags=re.M,
+              )
+              if n:
+                  cli_py.write_text(new_text, encoding="utf-8")
+                  touched.append(str(cli_py))
+
+          if not touched:
+              sys.exit("ERROR: version_override matched no version declaration")
+          print("Applied isolated build-only version override to:", ", ".join(touched))
+          PY
+
+      - name: Run repository package-data check when present
+        run: |
+          if [ -f .github/scripts/check_package_data.py ]; then
+            python .github/scripts/check_package_data.py
+          fi
+
+      - name: Build sdist and wheel
+        run: |
+          rm -rf dist release-assets
+          mkdir -p dist release-assets
+          uv build --out-dir dist
+          rm -f dist/.gitignore
+          twine check dist/*.whl dist/*.tar.gz
+
+      - name: Verify built version and prepare release assets
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+          VERSION_OVERRIDE: ${{ steps.resolve.outputs.version_override }}
+        run: |
+          python - <<'PY'
+          import hashlib, os, pathlib, re, shutil, subprocess, sys, zipfile
+
+          dist = pathlib.Path("dist")
+          whls = sorted(dist.glob("*.whl"))
+          sdists = sorted(dist.glob("*.tar.gz"))
+          if len(whls) != 1 or len(sdists) != 1:
+              sys.exit(f"ERROR: expected 1 wheel and 1 sdist, found {whls} and {sdists}")
+
+          with zipfile.ZipFile(whls[0]) as zf:
+              meta_name = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
+              meta_text = zf.read(meta_name).decode("utf-8")
+          m = re.search(r"^Version:\s*(\S+)\s*$", meta_text, re.M)
+          if not m:
+              sys.exit("ERROR: Version field missing in wheel METADATA")
+          built_version = m.group(1)
+
+          event_name = os.environ["EVENT_NAME"]
+          target_ref = os.environ["TARGET_REF"]
+          override = os.environ["VERSION_OVERRIDE"]
+
+          if override:
+              expected = override
+          elif event_name == "push" and target_ref.startswith("v"):
+              expected = target_ref[1:]
+          else:
+              expected = built_version
+
+          if built_version != expected:
+              sys.exit(f"ERROR: built version {built_version!r} != expected {expected!r}")
+
+          assets = pathlib.Path("release-assets")
+          for src in (whls[0], sdists[0]):
+              shutil.copy2(src, assets / src.name)
+
+          env_script = pathlib.Path("env/write_release_environment.py")
+          if env_script.is_file():
+              out_yml = assets / f"raser-{built_version}-linux-x86.yml"
+              subprocess.run([sys.executable, str(env_script), str(out_yml)], check=True)
+
+          files = sorted(p for p in assets.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt")
+          checksum_lines = [
+              f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+              for p in files
+          ]
+          (assets / "SHA256SUMS.txt").write_text("".join(checksum_lines), encoding="utf-8")
+
+          is_stable_tag = (
+              event_name == "push"
+              and target_ref.startswith("v")
+              and re.fullmatch(r"v[0-9]+(\.[0-9]+)*", target_ref) is not None
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={built_version}\n")
+              fh.write(f"tag={target_ref}\n")
+              fh.write(f"update_sif_latest={'true' if is_stable_tag else 'false'}\n")
+          print(f"Verified version={built_version} (expected={expected}); assets={[p.name for p in sorted(assets.iterdir())]}")
+          PY
+
+      - name: Upload PyPI distribution artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+
+      - name: Upload GitHub release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+
+  publish-testpypi:
+    needs: build
+    runs-on: ubuntu-22.04
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/raser
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+
+      - name: Publish to TestPyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+      - name: Verify installation from TestPyPI
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Smoke-test TestPyPI package metadata
+        env:
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/testpypi-smoke
+          for attempt in 1 2 3 4; do
+            if /tmp/testpypi-smoke/bin/pip install --no-deps --force-reinstall \
+              --index-url https://test.pypi.org/simple/ "raser==${EXPECTED_VERSION}"; then
+              break
+            fi
+            if [ "$attempt" -eq 4 ]; then
+              echo "ERROR: failed to install raser==${EXPECTED_VERSION} from TestPyPI" >&2
+              exit 1
+            fi
+            sleep 15
+          done
+          /tmp/testpypi-smoke/bin/python - <<'PY'
+          import importlib.metadata, os
+          got = importlib.metadata.version("raser")
+          expected = os.environ["EXPECTED_VERSION"]
+          assert got == expected, f"installed {got!r} != expected {expected!r}"
+          print(f"TestPyPI install verified: raser=={got}")
+          PY
+
+  publish-pypi:
+    needs: [build, publish-testpypi]
+    if: ${{ github.event_name == 'push' || inputs.publish_pypi }}
+    runs-on: ubuntu-22.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/raser
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distribution artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pypi-dist
+          path: dist/
+
+      - name: Publish to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  sif:
+    needs: build
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/sif.yml
+    with:
+      image_tag: ${{ needs.build.outputs.tag }}
+      update_latest: ${{ needs.build.outputs.update_sif_latest == 'true' }}

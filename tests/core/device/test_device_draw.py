@@ -93,14 +93,50 @@ def test_the_command_draws_the_geometry_and_the_doping(tmp_path, monkeypatch) ->
 
     assert main(["device", "--draw", "HPK-Si-PiN"]) == 0
 
-    plots = tmp_path / "HPK-Si-PiN" / "plots"
+    (node_json,) = (tmp_path / "HPK-Si-PiN" / "device_draw").glob("*/node.json")
+    record = json.loads(node_json.read_text(encoding="utf-8"))
+    assert record["stage"] == "device_draw"
+    assert record["state"] == "done"
+    assert node_json.parent.name == record["fingerprint"][:12]
+    plots = node_json.parent / "plots"
     assert (plots / "geometry.png").is_file()
     assert (plots / "doping.png").is_file()
+    assert not (tmp_path / "HPK-Si-PiN" / "plots").exists()
 
     depth_um, donors, acceptors = doping_profile(Detector("HPK-Si-PiN"))
     net = donors - acceptors
     assert net[np.argmin(np.abs(depth_um - 0.5))] > 0
     assert net[np.argmin(np.abs(depth_um - 10.0))] < 0
+
+
+def test_device_draw_diverging_inputs_and_external_path_stay_isolated(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    supplier = tmp_path / "supplier"
+    supplier.mkdir()
+    content = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    dev_path = supplier / "device.json"
+    dev_path.write_text(json.dumps(content), encoding="utf-8")
+
+    assert main(["device", "--draw", "./supplier/device.json"]) == 0
+    (first_json,) = (supplier / "device_draw").glob("*/node.json")
+    assert not (tmp_path / "HPK-Si-PiN").exists()
+    assert not (supplier / "plots").exists()
+
+    changed = json.loads(json.dumps(content))
+    changed["l_z"] = 100
+    dev_path.write_text(json.dumps(changed), encoding="utf-8")
+    assert main(["device", "--draw", "./supplier/device.json"]) == 0
+    nodes_after = sorted(
+        p.parent for p in (supplier / "device_draw").glob("*/node.json")
+    )
+    assert len(nodes_after) == 2
+    assert first_json.parent in nodes_after
+    for node_dir in nodes_after:
+        assert (node_dir / "plots" / "geometry.png").is_file()
+        assert (node_dir / "plots" / "doping.png").is_file()
 
 
 def _spatial_scales(monkeypatch):

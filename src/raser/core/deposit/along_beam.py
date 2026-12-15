@@ -16,11 +16,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from numbers import Real
+from typing import Literal
 from urllib.parse import quote
 
 import numpy as np
 
 from raser.core.device.build_device import MetalLayer
+
+from .deposits import EventDeposits, primary_direction
 
 # (cos, sin) of the rotations about z that a slot may have [degree].
 ROTATIONS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
@@ -221,6 +224,63 @@ class PlacedSlot:
         if along == 0:
             raise ValueError(f"the line runs along the active layer of slot {self.name!r}")
         return (-start[2] / along, (self.l_z - start[2]) / along)
+
+
+@dataclass(frozen=True)
+class PrimaryProjection:
+    """A launch direction in device axes and its dimensionless slopes, if defined."""
+
+    status: Literal["ok", "directionless", "grazing"]
+    track_id: int | None
+    local_direction: tuple[float, float, float] | None = None
+    slope_x: float | None = None
+    slope_y: float | None = None
+    forward: bool | None = None
+
+
+def project_primary(
+    slot: PlacedSlot, direction, track_id: int | None = None
+) -> PrimaryProjection:
+    """Project a world unit direction with the transpose of the slot rotation."""
+    world = primary_direction(direction)
+    if world is None:
+        return PrimaryProjection("directionless", track_id)
+    x, y, z = (sum(row[i] * d for row, d in zip(slot.matrix, world)) for i in range(3))
+    if abs(z) <= 1e-12:
+        return PrimaryProjection("grazing", track_id, (x, y, z))
+    return PrimaryProjection("ok", track_id, (x, y, z), x / z, y / z, z > 0)
+
+
+def project_primaries(
+    slot: PlacedSlot, event: EventDeposits | None
+) -> tuple[PrimaryProjection, ...] | None:
+    """Keep every primary in launch order. None denotes absent truth columns."""
+    if event is None or event.check_primaries() is None:
+        return None
+    dx, dy, dz = event.primary_dx, event.primary_dy, event.primary_dz
+    assert dx is not None and dy is not None and dz is not None
+    ids = event.primary_track_id
+    return tuple(
+        project_primary(slot, direction, None if ids is None else ids[i])
+        for i, direction in enumerate(zip(dx, dy, dz, strict=True))
+    )
+
+
+def single_primary_slope(
+    slot: PlacedSlot, event: EventDeposits | None
+) -> tuple[float, float, bool, tuple[float, float, float]]:
+    """Return dx/dz, dy/dz, forward and local direction for one valid primary."""
+    projections = project_primaries(slot, event)
+    if not projections:
+        raise ValueError("missing primary direction truth")
+    if len(projections) != 1:
+        raise ValueError(f"multi_primary event has {len(projections)} primaries")
+    (one,) = projections
+    if one.status != "ok":
+        raise ValueError(f"primary slope undefined: {one.status}")
+    assert one.slope_x is not None and one.slope_y is not None
+    assert one.forward is not None and one.local_direction is not None
+    return one.slope_x, one.slope_y, one.forward, one.local_direction
 
 
 @dataclass(frozen=True)

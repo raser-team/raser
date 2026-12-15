@@ -81,7 +81,14 @@ def _on_side_face(x: float, y: float, l_x: float, l_y: float) -> bool:
 
 def test_geant4_generates_until_enough_events_are_recorded() -> None:
     device = Detector("HPK-Si-PiN")
-    source = json.loads(component_path("source", "decay", "Sr90.json").read_text())
+    source = {
+        "name": "Sr90",
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 2500,
+        "par_cone": 15,
+        "activity": 3.7e7,
+    }
     # about one Sr-90 decay in thirty leaves energy in the device alone
     result = _simulate(
         {

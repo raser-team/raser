@@ -69,7 +69,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN ./santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic ./santacruz-schematic/signal`，写入 `./afe/SantaCruz/plots/schematic.png`（不要改第 5 节用于仿真的 `./my-PiN`，仿真读出要求链末为终端负载）。直接对第 3 节建出的 project 运行 `raser readout --draw schematic ./HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `./afe/SantaCruz+Gali52+Termination50/plots/schematic.png`。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN ./santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic ./santacruz-schematic/signal`，写入 `./afe/SantaCruz/nodes/<节点号>/plots/schematic.png`（不要改第 5 节用于仿真的 `./my-PiN`，仿真读出要求链末为终端负载）。直接对第 3 节建出的 project 运行 `raser readout --draw schematic ./HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `./afe/SantaCruz+Gali52+Termination50/nodes/<节点号>/plots/schematic.png`；此外，正常 `raser signal` 的 `readout` 节点 `plots/` 现亦 1:1 自带整条链的原理图与冲激响应。
 
 ### 4.4 digitizer
 

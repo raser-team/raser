@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import secrets
 import shutil
 import sys
 import tempfile
@@ -26,6 +27,7 @@ from contextlib import contextmanager
 from contextlib import nullcontext
 from contextvars import ContextVar
 from pathlib import Path
+from sys import float_info
 from typing import IO
 from typing import cast
 
@@ -57,6 +59,7 @@ from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.supports import paths
+from raser.supports.components import load_component
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
 
@@ -147,6 +150,40 @@ def _effective_device(options, device):
     if "bandgap_narrowing" not in options:
         return device
     return {**device, "bandgap_narrowing": options["bandgap_narrowing"]}
+
+
+def read_mesh(selector):
+    """Read the 1D spacing table without changing the recorded selector."""
+    if not isinstance(selector, str) or not selector.strip():
+        raise ValueError("field.mesh needs a component name or a JSON file path")
+    try:
+        return load_component("mesh", selector)[1]
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"field.mesh needs a JSON object: {error}") from error
+
+
+def _selected_device(options, files):
+    """Only the field reads the selected spacings. Keep the deposit device intact."""
+    device = _effective_device(options, files["device"])
+    if options.get("field.mesh") is None:
+        return device
+    detector = signal_device(device)
+    lines = device.get("mesh", {}).get("1D_mesh", {}).get("mesh_line")
+    if detector.dimension != 1 or detector.mesher == "sde" or not lines:
+        raise ValueError(f"field.mesh requires a 1D DEVSIM mesh on {detector.det_name}")
+    mesh = files.get("mesh")
+    if not isinstance(mesh, dict) or set(mesh) != {"ps"} or not isinstance(mesh["ps"], dict):
+        raise ValueError("field.mesh must contain only a ps object of 1D spacings [cm]")
+    ps = mesh["ps"]
+    if len(ps) != len(lines) or ps.keys() != {line.get("tag") for line in lines}:
+        raise ValueError("field.mesh needs exactly one ps for each 1D mesh_line tag")
+    selected = copy.deepcopy(device)
+    for line in selected["mesh"]["1D_mesh"]["mesh_line"]:
+        value = ps[line["tag"]]
+        if type(value) not in (int, float) or not 0 < value <= float_info.max:
+            raise ValueError(f"field.mesh needs a positive finite ps [cm] for {line['tag']}")
+        line["ps"] = value
+    return selected
 
 
 def _settings(options, device):
@@ -301,10 +338,75 @@ def _published(folder, inputs, name):
         raise RuntimeError(f"{folder} has no node.json, it is not a whole mesh: remove it and run again")
     record = nodes.found(folder, inputs)  # another fingerprint of the same name is an error
     assert record is not None
-    digest = record.get("notes", {}).get("sha256")
+    notes = record.get("notes", {})
+    digest = notes.get("sha256")
     if record.get("state") != "done" or not (folder / name).is_file() or nodes.file_digest(folder / name) != digest:
         raise RuntimeError(f"{folder / name} is not the mesh its node.json records: remove {folder} and run again")
+    if notes.get("plot"):
+        missing_plots = [
+            f"plots/mesh{ext}"
+            for ext in (".png", ".pdf")
+            if not (folder / "plots" / f"mesh{ext}").is_file()
+        ]
+        if missing_plots:
+            raise RuntimeError(
+                f"{folder} is missing recorded mesh plot(s) {', '.join(missing_plots)}: "
+                f"remove {folder} and run again"
+            )
     return digest
+
+
+def _draw_gmsh_mesh(msh_path, plots_dir, my_d):
+    """Draw pure Gmsh mesh `plots/mesh.png` (no doping) for a published mesh asset."""
+    from raser.core.field import mesh_draw
+
+    return mesh_draw.draw_msh(msh_path, plots_dir, my_d)
+
+
+def _ensure_legacy_mesh_plot(folder, inputs, name, my_d):
+    """Backfill `plots/mesh.{png,pdf}` under the node lock for a legacy Gmsh
+    cache written before `notes.plot` existed."""
+    plots_dir = folder / "plots"
+    for target in (
+        folder,
+        plots_dir,
+        plots_dir / "mesh.png",
+        plots_dir / "mesh.pdf",
+        folder / "node.json",
+    ):
+        paths.refuse_in_templates(target)
+    held = cast("IO[str] | None", nodes.lock(folder, wait=True))
+    try:
+        _published(folder, inputs, name)
+        record = nodes.read(folder)
+        notes = record.get("notes") or {}
+        if notes.get("plot"):
+            return
+        for target in (
+            plots_dir,
+            plots_dir / "mesh.png",
+            plots_dir / "mesh.pdf",
+            folder / "node.json",
+        ):
+            paths.refuse_in_templates(target)
+        tmp_dir = folder / f".plots.{os.getpid()}_{secrets.token_hex(4)}.part"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            _draw_gmsh_mesh(folder / name, tmp_dir, my_d)
+            plots_dir.mkdir(exist_ok=True)
+            for ext in (".png", ".pdf"):
+                os.replace(tmp_dir / f"mesh{ext}", plots_dir / f"mesh{ext}")
+            updated = dict(record)
+            updated["notes"] = {**notes, "plot": "plots/mesh.png"}
+            tmp_json = folder / f".node.{os.getpid()}_{secrets.token_hex(4)}.json"
+            tmp_json.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp_json, folder / "node.json")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        _published(folder, inputs, name)
+    finally:
+        if held is not None:
+            held.close()
 
 
 def _publish(folder, inputs, name, my_d):
@@ -321,6 +423,7 @@ def _publish(folder, inputs, name, my_d):
             part = nodes.start(folder, "field", inputs, {"code": _commit()})
             try:
                 made = gmsh_mesh.generate_mesh(name, my_d.device_dict, part / name)
+                _draw_gmsh_mesh(part / name, part / "plots", my_d)
             except BaseException:
                 shutil.rmtree(part, ignore_errors=True)
                 raise
@@ -328,6 +431,7 @@ def _publish(folder, inputs, name, my_d):
                 "file": name,
                 "sha256": nodes.file_digest(part / name),
                 "bytes": (part / name).stat().st_size,
+                "plot": "plots/mesh.png",
                 **made,
             }
             nodes.finish(part, notes=notes)
@@ -355,6 +459,8 @@ def _generated(my_d, name, make):
         if not make:
             return None
         digest = _publish(folder, inputs, name, my_d)
+    elif make and not (nodes.read(folder).get("notes") or {}).get("plot"):
+        _ensure_legacy_mesh_plot(folder, inputs, name, my_d)
     return {
         name: {
             "path": str(folder / name),
@@ -547,6 +653,8 @@ def point_name(settings, device, options=None):
         named.append(("mode", settings["mode"]))
     named.append(("voltage", settings["voltage"]))
     named = sorted([*named, *settings.get("own", {}).items()], key=lambda item: item[0])
+    if options and "field.mesh_id" in options:
+        named.insert(0, ("mesh", options["field.mesh_id"]))
     return nodes.check_name(
         "_".join(
             f"{key}_{nodes.number_text(value)}"
@@ -575,6 +683,8 @@ def _view(settings, device, folder, options=None, *, wait: bool = False):
     name = point_name(settings, device, options)
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
     values.update(settings.get("own", {}))
+    if options and "field.mesh_id" in options:
+        values["mesh_id"] = options["field.mesh_id"]
     if options is not None and "bandgap_narrowing" in options:
         eff_bgn = signal_device(_effective_device(options, device)).bandgap_narrowing
         if eff_bgn != _raw_bgn_name(device):
@@ -766,10 +876,11 @@ def solve(kwargs):
     raw_device = kwargs["_files"]["device"]
     device = _effective_device(kwargs, raw_device)
     asked = _settings(kwargs, device)
+    solve_device = _solve_device(device, asked)
     meshed: AbstractContextManager[dict] = (
         nullcontext({})
         if kwargs["input"] is not None
-        else _ready_mesh(signal_device(device, kwargs["det_name"]))
+        else _ready_mesh(signal_device(solve_device, kwargs["det_name"]))
     )
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
@@ -813,9 +924,19 @@ def _solve_into(kwargs, device, asked, files):
             if solve_kwargs["input"] is not None and not _weighting_written(folder, solve_device, asked["voltage"]):
                 _complete_import({**solve_kwargs, "_run_path": str(folder)})
             elif solve_kwargs["input"] is not None:
+                from raser.core.field import circuit_draw
+
+                circuit_draw.maybe_draw_device_circuit(
+                    Detector(kwargs["det_name"], device, files),
+                    folder,
+                    bias=asked["voltage"],
+                    is_tcad=True,
+                )
                 print(f"{folder}: already solved")
             else:
-                _parts({**solve_kwargs, "_run_path": str(folder)})
+                _parts(
+                    {**solve_kwargs, "_run_path": str(folder), "_raw_device": device}
+                )
     finally:
         if held is not None:
             held.close()
@@ -861,6 +982,19 @@ def _parts(kwargs):
             _capacitance(kwargs)
         else:
             _ramp_or_weighting(kwargs, cv=not named, wf=part == "wf")
+    if have["wf"] and "wf" not in left:
+        from raser.core.field import circuit_draw
+
+        circuit_draw.maybe_draw_device_circuit(
+            Detector(
+                kwargs["det_name"],
+                kwargs.get("_raw_device", kwargs["_files"]["device"]),
+                kwargs.get("_mesh_files"),
+            ),
+            kwargs["_run_path"],
+            bias=_bias(kwargs),
+            is_tcad=False,
+        )
     if not left:
         print(f"{kwargs['_run_path']}: already solved")
     return None
@@ -903,17 +1037,23 @@ def outdated(old, record):
     is_imported = record.get("settings", {}).get("imported") is not None
     path = device_file_of_run()
     my_d = signal_device(device, path)
+    now = _solved_as(options, my_d)
+    solve_device = _solve_device(device, now)
     try:
         # An imported field reads no Gmsh mesh.
-        files = {} if is_imported else _gmsh_files(my_d) or {}
+        files = (
+            {}
+            if is_imported
+            else _gmsh_files(signal_device(solve_device, path or device["det_name"]))
+            or {}
+        )
     except FileNotFoundError:
         files = {}  # changed() finds the mesh gone
-    now = _solved_as(options, my_d)
     if differing := [key for key in now if now[key] != old_settings[key]]:
         return "another " + ", ".join(differing)
     if my_d.device_dict.get("field") != before.device_dict.get("field"):
         return 'other settings under "field" in the device file'
-    my_d = signal_device(_solve_device(device, now), path or device["det_name"], files=files)
+    my_d = signal_device(solve_device, path or device["det_name"], files=files)
     if "read" not in old:
         return None  # nothing was solved yet
     if not is_imported and not _models_recorded(old["read"]):
@@ -973,6 +1113,10 @@ def _one_bias_and_a_mode(options, files, left_out):
     field.voltage gives, and two values of it would solve one of them."""
     if options.get("field.mode") is None:
         raise ValueError("config.json has no field.mode")
+    if options.get("field.mesh") is not None:
+        # A standalone job and its freshness check read the same device snapshot.
+        files["device"] = _selected_device(options, files)
+        options["field.mesh_id"] = nodes.node_of(files["mesh"])
     inside = options.get("field.device.bias.voltage")
     if inside is not None and float(inside) != float(options["field.voltage"]):
         raise ValueError(
@@ -986,11 +1130,18 @@ WORKFLOW = Workflow(
     job=solve,
     command=job_command,
     runtime_command=job_runtime_command,
-    keys=("field.voltage", "field.irradiation_flux", "field.mode", "field.bandgap_narrowing", "field.own"),
-    optional=("field.bandgap_narrowing", "field.own"),
+    keys=(
+        "field.voltage", "field.irradiation_flux", "field.mode", "field.bandgap_narrowing",
+        "field.mesh", "field.mesh_id", "field.own",
+    ),
+    optional=("field.bandgap_narrowing", "field.mesh", "field.mesh_id", "field.own"),
+    nullable=("field.mesh",),
+    components={"mesh": "field.mesh"},
+    readers={"mesh": read_mesh},
     # field.own: the field settings an experiment has of its own, as one
     # object, which only a field solved for its points is handed.
-    internal=("field.own",),
+    # The spacing fingerprint names the view, never the physical field.
+    internal=("field.own", "field.mesh_id"),
     sections=("field",),
     scanned=("field",),
     slots={"field.device": "device"},
@@ -1097,6 +1248,114 @@ def _refuse_with_draw(kwargs):
         raise SystemExit("raser field: give a device or an experiment folder, or --draw DEVICE, not both")
 
 
+def _mesh_check_inputs(my_d, files):
+    """Canonical inputs that uniquely identify a `field --draw` mesh-check node."""
+    inputs = {
+        "kind": "field_mesh_check",
+        "det_name": my_d.det_name,
+        "dimension": my_d.dimension,
+        "axes": list(mesh_axes(my_d)) if my_d.dimension in (1, 2, 3) else None,
+        "mesh": my_d.device_dict.get("mesh"),
+        "doping": my_d.device_dict.get("doping"),
+        "mesh_files": {
+            fname: {
+                "source": meta.get("source"),
+                "sha256": meta["sha256"],
+                **(
+                    {"fingerprint": meta["fingerprint"]}
+                    if "fingerprint" in meta
+                    else {}
+                ),
+            }
+            for fname, meta in sorted(files.items())
+        },
+    }
+    for extra in ("outer_edge_section", "boundary_conditions", "hemt_physics"):
+        if extra in my_d.device_dict:
+            inputs[extra] = my_d.device_dict[extra]
+    return inputs
+
+
+def _ready_mesh_check(folder: Path, inputs: dict) -> list[Path] | None:
+    """Return existing plot paths when `folder` is a completed mesh_check node
+    matching `inputs`, None when `folder` does not exist, or raise RuntimeError
+    if `folder` exists but is incomplete or corrupted."""
+    if not folder.exists():
+        return None
+    if not (folder / "node.json").is_file():
+        raise RuntimeError(
+            f"{folder} has no node.json, it is not a complete field_mesh_check node: "
+            f"remove {folder} and run again"
+        )
+    record = nodes.found(folder, inputs)
+    if record is None or record.get("state") != "done":
+        raise RuntimeError(
+            f"{folder} is not a completed field_mesh_check node: "
+            f"remove {folder} and run again"
+        )
+    stems = ("mesh", "mesh_doping")
+    missing = [
+        f"plots/{stem}{ext}"
+        for stem in stems
+        for ext in (".png", ".pdf")
+        if not (folder / "plots" / f"{stem}{ext}").is_file()
+    ]
+    if missing:
+        raise RuntimeError(
+            f"{folder} is missing expected plot(s) {', '.join(missing)}: "
+            f"remove {folder} and run again"
+        )
+    return [folder / "plots" / f"{stem}.png" for stem in stems]
+
+
+def _draw_mesh_check(drawn: str) -> list[Path]:
+    """Run `raser field --draw <device>` into
+    `<project>/field/mesh_check/<P[:12]>/plots/{mesh,mesh_doping}.png`."""
+    # devsim is imported only when a mesh is drawn.
+    from raser.core.field import mesh_draw as draw_module
+    from raser.lifecycle.workflow import _commit
+
+    project = (
+        paths.project_root().resolve()
+        if os.environ.get("RASER_PROJECT_PATH")
+        else project_of(drawn, here=False).resolve()
+    )
+    # The device of the name, never that the experiments of its project name,
+    # found once and then named by its absolute path alone.
+    my_d = Detector(device_file(drawn, experiments=False).resolve())
+    draw_module.check_drawable(my_d)
+    # A sde device has no mesh RASER builds: mesh_draw says so.
+    meshed: AbstractContextManager[dict] = (
+        nullcontext({}) if my_d.mesher == "sde" else _ready_mesh(my_d)
+    )
+    with meshed as files:
+        # The device read once draws the mesh this run checked.
+        my_d.ready_files = dict(files)
+        inputs = _mesh_check_inputs(my_d, files)
+        node_folder = project / "field" / "mesh_check" / nodes.node_of(inputs)
+        held = cast("IO[str] | None", nodes.lock(node_folder, wait=True))
+        try:
+            existing = _ready_mesh_check(node_folder, inputs)
+            if existing is not None:
+                return existing
+            part = nodes.start(
+                node_folder, "field_mesh_check", inputs, {"code": _commit()}, held
+            )
+            try:
+                written = [Path(p) for p in draw_module.draw(my_d, part / "plots")]
+            except BaseException:
+                shutil.rmtree(part, ignore_errors=True)
+                raise
+            notes = {"plots": [path.name for path in written]}
+            final = nodes.finish(part, notes=notes)
+            verified = _ready_mesh_check(final, inputs)
+            assert verified is not None
+            return verified
+        finally:
+            if held is not None:
+                held.close()
+
+
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
@@ -1105,24 +1364,8 @@ def run(kwargs):
     drawn = kwargs.get("draw")
     if drawn is not None:
         _refuse_with_draw(kwargs)
-        # devsim is imported only when a mesh is drawn.
-        from raser.core.field import mesh_draw as draw_module
-
-        # The command line runs this in the project of the device drawn (_project).
-        # The device of the name, never that the experiments of its project name,
-        # found once and then named by its absolute path alone.
-        named = None if paths.is_path_input(drawn) else paths.named_project(drawn, device=True)
-        my_d = Detector(device_file(drawn, experiments=False).resolve())
-        folder = (named or paths.project_of(my_d.det_name)) / "plots"
-        # A sde device has no mesh RASER builds: mesh_draw says so.
-        meshed: AbstractContextManager[dict] = (
-            nullcontext({}) if my_d.mesher == "sde" else _ready_mesh(my_d)
-        )
-        with meshed as files:
-            # The device read once draws the mesh this run checked.
-            my_d.ready_files = dict(files)
-            for path in draw_module.draw(my_d, folder):
-                print(f"raser: wrote {path}")
+        for path in _draw_mesh_check(drawn):
+            print(f"raser: wrote {path}")
         return None
     if kwargs["det_name"] is None:
         if not (Path.cwd() / "config.json").is_file():
@@ -1149,7 +1392,12 @@ def run(kwargs):
                 # has that bias alone, whatever field.voltage would scan.
                 from raser.core.field import tcad
 
-                written = read_config(WORKFLOW, project_path("field")).get("set", {})
+                config = read_config(WORKFLOW, project_path("field"))
+                written = config.get("set", {})
+                if written.get("field.mesh") is not None or any(
+                    value is not None for value in config.get("scan", {}).get("field.mesh", ())
+                ):
+                    raise ValueError("field.mesh cannot override the mesh of a TCAD import")
                 electrode = written.get("field.device.bias.electrode") or device["bias"]["electrode"]
                 bias = tcad.bias_of(kwargs["input"], electrode, kwargs["bias"])
                 kwargs = {**kwargs, "bias": bias}
@@ -1204,7 +1452,7 @@ def ready(options, files, iv_only=False):
     device as it is, or the one there is has no field at the bias of the
     point, or, unless the point takes the field and its IV alone (`iv_only`),
     not the weighting field and the capacitances of every electrode."""
-    device = _effective_device(options, files["device"])
+    device = _selected_device(options, files)
     asked = _settings(options, device)
     folder = find(asked, device, device_name=device_file_of_run())
     if folder is None:
@@ -1271,7 +1519,9 @@ def view(options, files, iv_only=False, folder=None):
     if folder is None:
         return
     _note_code_differs(folder, once=True)
-    settings = _settings(options, _effective_device(options, files["device"]))
+    settings = _settings(options, _selected_device(options, files))
+    if options.get("field.mesh") is not None:
+        options = {**options, "field.mesh_id": nodes.node_of(files["mesh"])}
     try:
         _view(settings, files["device"], folder, options)
     except nodes.Running as running:
@@ -1302,7 +1552,7 @@ def start(kwargs, options, files, iv_only=False):
     the cluster when the command has -b. With `iv_only` the field and its IV
     alone, -iv; the field settings the experiment has of its own,
     options["own"], are handed as one object, field.own."""
-    device = _effective_device(options, files["device"])
+    device = _selected_device(options, files)
     path = device_file_of_run()
     my_d = signal_device(device, path)
     if options.get("mode") is None:
@@ -1326,6 +1576,8 @@ def start(kwargs, options, files, iv_only=False):
     own = options.get("own") or {}
     if own:
         overlay["set"]["field.own"] = own
+    if options.get("field.mesh") is not None:
+        overlay["set"]["field.mesh_id"] = nodes.node_of(files["mesh"])
     # jobs=1: each field is solved in a process of its own, as devsim holds
     # one device a process, and the command of the experiment never loads it.
     field_kwargs.update(
@@ -1394,8 +1646,8 @@ def register(subparsers):
         "--draw",
         metavar="DEVICE",
         help="draw the mesh of DEVICE and the net doping on its nodes into "
-        "./<device>/plots/ of the current folder (mesh.png, mesh_doping.png; a built-in "
-        "template is copied to ./<device>/ first), and solve nothing",
+        "<project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png; a built-in "
+        "template is copied to ./<device>/ first for bare names), and solve nothing",
     )
     parser.add_argument("-iv", help="the field and its IV", action="store_true")
     parser.add_argument(

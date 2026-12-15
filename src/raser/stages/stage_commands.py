@@ -19,7 +19,6 @@ from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
-from raser.stages import chain
 from raser.supports.paths import calling_folder
 from raser.supports.paths import fixed_calling_folder
 from raser.supports.paths import is_path_input
@@ -63,6 +62,14 @@ _DISALLOWED_DRAW_OPTIONS = {
         ("job_dir", "--job-dir", lambda value: value is not None),
         ("job_index", "--job-index", lambda value: value is not None),
     ),
+    "deposit": (
+        _BATCH,
+        _TEST,
+        _DRY_RUN,
+        ("jobs", "-s/--jobs", lambda v: v is not None),
+        ("mem", "-mem", lambda v: v is not None),
+        ("run_job", "--run-job", lambda v: v is not None),
+    ),
     "network": (
         _BATCH,
         _DRY_RUN,
@@ -70,7 +77,6 @@ _DISALLOWED_DRAW_OPTIONS = {
         ("jobs", "-s/--jobs", lambda v: v is not None),
         ("seed", "--seed", lambda v: v is not None),
         _MEM,
-        ("g4_vis", "-g4_vis", bool),
         ("run_job", "--run-job", lambda v: v is not None),
     ),
 }
@@ -113,8 +119,13 @@ def _attach_stage_arguments(parser, stage: str) -> None:
         help="experiment folder, or a device for ./<device>/signal; defaults to "
         "'.' when config.json is in the current folder",
     )
-    chain.run_arguments(parser)
     run_arguments(parser)
+    if stage == "deposit":
+        parser.add_argument("--draw", action="store_true", help="preview Geant4 geometry and tracks")
+        parser.add_argument("--driver", default=None, help="Geant4 driver for --draw (default: TSG_OFFSCREEN)")
+        parser.add_argument("-t", "--test", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        parser.add_argument("--run-job", nargs="?", const=True, help=argparse.SUPPRESS)
+        parser.set_defaults(mem=None)  # distinguish an explicit -mem 1 from no option
     if stage == "readout":
         parser.add_argument(
             "--draw",
@@ -188,7 +199,18 @@ def _reject_chain_options(kwargs):
 
 def run(stage, kwargs):
     target = kwargs["target"]
-    draw = kwargs.get("draw") if stage == "readout" else None
+    draw = kwargs.get("draw")
+    if stage == "deposit":
+        if kwargs.get("driver") is not None and not draw:
+            raise SystemExit("--driver can only be used with --draw")
+        if draw:
+            flags = disallowed_draw_flags(kwargs, "deposit")
+            if flags:
+                raise SystemExit(f"raser deposit --draw: does not support {', '.join(flags)}")
+        elif kwargs.get("run_job") is not None:
+            raise SystemExit("raser deposit: does not support --run-job")
+        if kwargs.get("mem") is None:
+            kwargs["mem"] = 1
     if stage == "readout":
         if kwargs.get("at") is not None and draw != "network":
             raise SystemExit("--at can only be used with --draw network")
@@ -199,7 +221,7 @@ def run(stage, kwargs):
             from raser.stages import readout
 
             return readout.draw_network({**kwargs, "target": target or "."})
-    if draw:
+    if stage == "readout" and draw:
         flags = [
             f
             for f, on in (("-b/--batch", kwargs.get("batch")), ("-t/--test", kwargs.get("test")), ("--dry-run", kwargs.get("dry_run")))
@@ -219,9 +241,13 @@ def run(stage, kwargs):
     project = active_project_root(workflow, folder, kwargs)
     components = kwargs["_components_of"][words[0]]
     if draw:
-        from raser.stages import readout
-
         with project_root_context(project, components):
+            if stage == "deposit":
+                from raser.stages import deposit
+
+                return deposit.draw(folder, workflow, device, kwargs)
+            from raser.stages import readout
+
             return readout.draw(folder, device, kwargs)
     # The stages this command runs: those its config.json chooses.
     config = read_config(workflow, folder)

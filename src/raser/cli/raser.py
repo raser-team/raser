@@ -27,8 +27,8 @@ from raser.supports.paths import project_root_context
 
 LIBRARY = {  # command of the library -> the module that registers it
     "analysis": "raser.stages.stage_commands",
-    "device": "raser.core.device.draw",
-    "model": "raser.core.model.draw",
+    "device": "raser.stages.device",
+    "model": "raser.stages.model",
     "field": "raser.stages.field",
     "deposit": "raser.stages.stage_commands",
     "current": "raser.stages.stage_commands",
@@ -246,13 +246,16 @@ def main(argv=None):
     if (kwargs["global_batch"] != 0 or kwargs["test"]) and not {"batch", "dry_run", "mem"}.issubset(kwargs):
         flags = [f for f, on in (("-b/--batch", kwargs["global_batch"] != 0), ("-t/--test", kwargs["test"])) if on]
         raise SystemExit(f"raser {command}: does not support {', '.join(flags)}")
-    if kwargs["global_batch"] != 0:
+    if command == "deposit" and kwargs.get("draw"):
+        # Let the preview report explicit options before batch implies -mem or --dry-run.
+        kwargs["batch"] = kwargs["batch"] or bool(kwargs["global_batch"])
+    elif kwargs["global_batch"] != 0:
         # Every command splits into jobs and submits each job itself: -b, -bb,
         # ... before it is its own -b, with the memory level the b's count, and
         # -t is its --dry-run.
         kwargs["dry_run"] = kwargs["dry_run"] or kwargs["test"]
         kwargs["batch"] = True
-        kwargs["mem"] = max(kwargs["mem"], kwargs["global_batch"])
+        kwargs["mem"] = max(kwargs["mem"] or 1, kwargs["global_batch"])
         kwargs["global_batch"] = 0
     elif kwargs["test"] and kwargs["batch"]:
         # -t after the subcommand, with its -b: the same preview.

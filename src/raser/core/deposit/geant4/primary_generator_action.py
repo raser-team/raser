@@ -22,6 +22,19 @@ from raser.supports.seeding import (
 
 g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
+
+def beam_choices(par_type, par_energy):
+    # par_type and par_energy are one particle, or lists of the same
+    # length: every event fires one of them, each with the same chance.
+    types = par_type if isinstance(par_type, list) else [par_type]
+    energies = par_energy if isinstance(par_energy, list) else [par_energy]
+    if len(types) != len(energies):
+        raise ValueError(
+            f"par_type has {len(types)} particles and par_energy {len(energies)}"
+        )
+    return types, energies
+
+
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
     def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=_UNSET,seed=None,start_event=0,event_seed=None,observers=None,par_num=_UNSET):
@@ -46,6 +59,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         # primary method may drop particles before they are launched
         self.observers = [] if observers is None else list(observers)
         self.dropped_primaries = 0
+        self.error = None
         # Every event fires all the particles; without `particles` there is the
         # single beam configuration repeated `par_num` times per event. A
         # particle has par_in and par_out [um], par_randx and par_randy [um],
@@ -64,14 +78,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     def _shot(particle):
         par_in, par_out = particle["par_in"], particle["par_out"]
         par_type, par_energy = particle["par_type"], particle["par_energy"]
-        # par_type and par_energy are one particle, or lists of the same
-        # length: every event fires one of them, each with the same chance.
-        types = par_type if isinstance(par_type, list) else [par_type]
-        energies = par_energy if isinstance(par_energy, list) else [par_energy]
-        if len(types) != len(energies):
-            raise ValueError(
-                f"par_type has {len(types)} particles and par_energy {len(energies)}"
-            )
+        types, energies = beam_choices(par_type, par_energy)
         particle_table = g4b.G4ParticleTable.GetParticleTable()
         guns = []
         pdgs = []
@@ -135,7 +142,13 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
                     0.0,
                 ),
             })
-        launches = self._observed(event.GetEventID(), launches)
+        try:
+            launches = self._observed(event.GetEventID(), launches)
+        except ValueError as error:
+            # Never propagate a Python exception through Geant4's C++ callback.
+            self.error = error.with_traceback(None)
+            g4b.G4RunManager.GetRunManager().AbortRun(True)
+            return
         # the observers with a launched method see the particles that are
         # sent to Geant4, after every primary method has dropped its own
         for observer in self.observers:

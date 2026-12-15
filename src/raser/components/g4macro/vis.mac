@@ -5,7 +5,7 @@
 # Use these open statements to open selected visualization
 #
 # Open the visualization driver before executing this macro.
-# RASER does that from Python using --g4-vis-driver or G4VIS_DEFAULT_DRIVER.
+# RASER does that from Python using raser deposit --draw --driver or G4VIS_DEFAULT_DRIVER.
 #
 # Use this open statement to create an OpenInventor view:
 #/vis/open OIX

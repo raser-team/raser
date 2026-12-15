@@ -31,6 +31,32 @@ from raser.supports.paths import app_component_root
 EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
+@pytest.mark.parametrize(
+    ("args", "flag"),
+    [
+        (["--batch"], "-b/--batch"),
+        (["--test"], "-t/--test"),
+        (["--dry-run"], "--dry-run"),
+        (["-s", "2"], "-s/--jobs"),
+        (["--jobs", "1"], "-s/--jobs"),
+        (["-mem", "1"], "-mem"),
+        (["-mem", "3"], "-mem"),
+        (["--run-job", "2"], "--run-job"),
+        (["--run-job"], "--run-job"),
+    ],
+)
+def test_preview_rejects_job_options_before_copying_a_template(args, flag):
+    with pytest.raises(SystemExit) as stopped:
+        main(["dep", "--draw", "HPK-Si-PiN", "--seed", "3", *args])
+    assert str(stopped.value) == f"raser deposit --draw: does not support {flag}"
+    assert not Path("HPK-Si-PiN").exists()
+
+
+def test_driver_requires_a_preview():
+    with pytest.raises(SystemExit, match="--driver can only be used with --draw"):
+        main(["deposit", "--driver", "OGL", "HPK-Si-PiN"])
+
+
 def test_field_and_network_draw_report_their_own_run_options() -> None:
     flags = ["--dry-run", "--generation", "1"]
     with pytest.raises(SystemExit) as field_error:
@@ -917,7 +943,7 @@ def test_a_bare_name_with_a_relative_calling_folder(tmp_path, monkeypatch):
     # with RASER_CALL_PATH=. it is ./bmos, one part, and recurses.
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
-    shutil.copytree(paths.TEMPLATES / "bmos", "bmos")
+    shutil.copytree(EXAMPLES / "bmos", "bmos")
     monkeypatch.setenv("RASER_CALL_PATH", ".")
     assert main(["current", "bmos", "--dry-run"]) in (None, 0)
 

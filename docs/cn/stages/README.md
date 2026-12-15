@@ -110,8 +110,6 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction` | `raser.stages.reconstruction` | 写这个作业的特征表 |
 | `analysis` | `raser.stages.analysis` | 汇总这个点各作业的节点，写这个点的 `analysis` 节点 |
 
-开启 `-g4_vis` 时，`chain.job_command` 把 `-g4_vis` 和 `--g4-vis-driver <驱动>` 加到每个作业的命令里，子进程照样打开 Geant4 可视化。
-
 ### 跑整链的实验类
 
 跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
@@ -128,8 +126,8 @@ raser readout HPK-Si-PiN/signal
 ### 源文件分工
 
 - `src/raser/stages/__init__.py`：`raser.stages` 包入口。
-- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，以及 `-g4_vis` 的转发 `job_command`。粒子源的组件定义与装置覆盖由 `core/deposit/source_pose.py` 的 `source_of` 合并，`chain.DERIVED` 注册这个函数供生命周期读取源快照。
-- `src/raser/stages/stage_commands.py`：注册除 `field` 外的七个环节命令与短别名，提供环节命令共用的实验解析（`_experiment`）、截断运行（`run`）以及 `field --draw` 与 `readout --draw network` 共用的禁传选项表（`disallowed_draw_flags`）。
+- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的）及组件种类映射。粒子源的组件定义与装置覆盖由 `core/deposit/source_pose.py` 的 `source_of` 合并，`chain.DERIVED` 注册这个函数供生命周期读取源快照。
+- `src/raser/stages/stage_commands.py`：注册除 `field` 外的七个环节命令与短别名，提供环节命令共用的实验解析（`_experiment`）、截断运行（`run`）以及 `field --draw`、`deposit --draw` 与 `readout --draw network` 共用的禁传选项表（`disallowed_draw_flags`）。
 - `src/raser/stages/files.py`：提供切片输出路径 `output`、图像目录 `plots` 与多器件共享场项目切换 `field_project`。
 - 各环节的模块：`field.py`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis.py`。每个模块提供各自的运行回调；`field.py` 自行注册 `raser field`（`fld`）命令，其余七个环节命令由 `stage_commands.py` 注册。
 
@@ -161,7 +159,7 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例 |
 | `reconstruction.edge` | `null`（沿用 `readout` 写出的 `pulse_edge`） | 无 | 阈值所在的脉冲边沿，取 `"rising"` 或 `"falling"` |
 
-两个命令行开关只在命令行给出：`-g4_vis` 打开 Geant4 几何与径迹可视化（或离屏导出几何图）后退出作业，默认关；`--g4-vis-driver` 是它用的可视化驱动，默认 `"TSG_QT_GLES"`。
+`raser deposit --draw` 在实验目录独立预览 Geant4 几何与生成事例的径迹，不调度作业；`--driver` 选择离屏输出（写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`）或交互窗口（不写节点）。
 
 ### 读写的文件
 
@@ -170,7 +168,7 @@ raser readout HPK-Si-PiN/signal
 - **`<实验>/nodes/<环节>/<节点号>/`**：一个环节节点，内有这一环节写出的文件和 `node.json`。
 - **`<实验>/points/<代>/<点名>/<环节>/<作业号>`**：每次运行新建一代视图，其中指向这个作业在这一环节的节点的软链接；`<点名>/field`、`<点名>/analysis` 各是一个软链接。`points/latest` 指向最近一次完整运行的那一代，规则见[架构总纲](../architecture.md#视图)。点名按扫描轴的取值起，例如 `voltage_100`。
 - **`<器件 project>/field/nodes/<节点号>/`**：器件的场节点，格式见[场求解与加载（`core/field`）](../core/field.md)。
-- **`deposit` 节点的沉积文件 `deposit.h5`**：能量沉积步与电子-空穴对；记录事例数为 `0` 时仍写出，并抛出 `Ended` 结束作业。属性有 `generated_events`、`recorded_events`、`generated_fraction`（束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$；规划中的出射分布路径实现后，带准直孔源将改记 `emission_probability`，现行代码尚未实现），以及可选的 `edep_min`、`edep_max`（$\text{MeV}$）；数据集按事例存 `event`、`count`，按沉积步存 `detector`、`x`/`y`/`z`（$\mu\text{m}$，可选起点 `x_start`/`y_start`/`z_start`）、`t`（$\text{s}$，可选 `t_fwhm`）、`e`（$\text{MeV}$）、`pairs`（对）。形状、类型和单位见[能量沉积与电离（`core/deposit`）](../core/deposit.md)。
+- **`deposit` 节点的沉积文件 `deposit.h5`**：能量沉积步与电子-空穴对；记录事例数为 `0` 时仍写出，并抛出 `Ended` 结束作业。属性有 `generated_events`、`recorded_events`、直接发射时的 `generated_fraction`（束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）或准直源重放时的 `emission_probability`（按[`core/deposit`](../core/deposit.md) 式 (24) 将用到的各块出射衰变总数除以对应的完整衰变总数；有生成事例的作业必须提供正的归一化因子），以及可选的 `edep_min`、`edep_max`（$\text{MeV}$）；数据集按事例存 `event`、`count`，按沉积步存 `detector`、`x`/`y`/`z`（$\mu\text{m}$，可选起点 `x_start`/`y_start`/`z_start`）、`t`（$\text{s}$，可选 `t_fwhm`）、`e`（$\text{MeV}$）、`pairs`（对）；Geant4 与 toy MIP 另按独立的 `primary_count` 列存初级世界方向 `primary_dx`/`primary_dy`/`primary_dz`（Geant4 另含 `primary_track_id`），历史节点、激光与 CFLM 可不含这些列（单径迹分析应区分缺失、多初级、静止与掠射事例，多径迹分析保留全部有效编号及投影状态）。形状、类型和单位见[能量沉积与电离（`core/deposit`）](../core/deposit.md)。
 - **`current` 节点的电流文件 `current.h5`**：各读出电极的时域感应电流与净感应电荷；多位置实验里每个位置一个文件 `current.<位置>.h5`，放在同一个作业的节点里，某位置有沉积时才写。属性有 `electrodes`、`dt`（$\text{s}$）；数据集按事例存 `event`、`t0`（$\text{s}$）、`count`、`pairs`（对）、场漂移时另存 `sensitive_pairs`（对）与 `carriers_without_field`（个）、`charge`（$\text{C}$）、`stored`，按存储电极存 `index`，按时间箱展平存非零电流电极的 `current`（$\text{A}$）。见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
 - **`readout` 节点的波形文件 `readout.h5`**：经器件等效电路和前端放大器链求解后的输出电压波形；多位置实验里是 `readout.<位置>.h5`，有对应电流文件时才写。属性有 `electrodes`、`dt`（$\text{s}$）、`pulse_edge`（各电极 `"rising"` 或 `"falling"`）、`device_circuit`（JSON 字符串）；数据集按事例存 `event`、`t0`（$\text{s}$）、`count`、`stored`，按存储电极存 `index`，按采样点展平存 `voltage`（$\text{V}$）。见[电子学读出（`core/readout`）](../core/readout.md)。
 - **`digitizer`、`trigger` 节点**：数字波形与被记录的事例，见[数字化环节（`stages/digitizer`）](digitizer.md)和[触发环节（`stages/trigger`）](trigger.md)。

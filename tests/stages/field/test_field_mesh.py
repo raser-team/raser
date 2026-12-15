@@ -48,8 +48,16 @@ def made(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
             "elapsed_s": 0.0,
         }
 
+    def draw_stub(msh_path, plots_dir, my_d):
+        out = Path(plots_dir) / "mesh.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"stub-mesh-png")
+        out.with_suffix(".pdf").write_bytes(b"stub-mesh-pdf")
+        return out
+
     monkeypatch.setattr(gmsh_mesh, "generate_mesh", generate)
     monkeypatch.setattr(field, "validate_msh", lambda *args: {})
+    monkeypatch.setattr(field, "_draw_gmsh_mesh", draw_stub)
     return calls
 
 
@@ -97,6 +105,9 @@ def test_a_mesh_is_made_once_into_its_fingerprint_and_then_found(
     assert (
         record["notes"]["sha256"] == entry["sha256"] == nodes.file_digest(folder / NAME)
     )
+    assert record["notes"]["plot"] == "plots/mesh.png"
+    assert (folder / "plots" / "mesh.png").is_file()
+    assert not (folder / "plots" / "mesh_doping.png").exists()
     assert [path.name for path in (project / "field" / "mesh").glob("[!.]*")] == [
         fingerprint[:12]
     ]
@@ -323,7 +334,15 @@ _RACE = textwrap.dedent(
         Path(output_path).write_text(f"made by {os.getpid()}")
         return {"nodes": 3, "elements": 1, "physical_groups": {}, "gmsh_version": "stub", "elapsed_s": 1.0}
 
+    def draw_stub(msh_path, plots_dir, my_d):
+        out = Path(plots_dir) / "mesh.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"stub-mesh-png")
+        out.with_suffix(".pdf").write_bytes(b"stub-mesh-pdf")
+        return out
+
     gmsh_mesh.generate_mesh = generate
+    field._draw_gmsh_mesh = draw_stub
     if sys.argv[2] == "nolock":
         nodes.lock = lambda folder, wait=False: None
     (marks / f"ready.{os.getpid()}").touch()
@@ -882,8 +901,17 @@ def _drawn(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
                 **({"read": my_d.file(name).read_text(), "folder": folder} if name else {}),
             }
         )
-        return []
+        plots = Path(folder)
+        plots.mkdir(parents=True, exist_ok=True)
+        out = []
+        for stem in ("mesh", "mesh_doping"):
+            png = plots / f"{stem}.png"
+            png.write_bytes(b"stub-png")
+            png.with_suffix(".pdf").write_bytes(b"stub-pdf")
+            out.append(png)
+        return out
 
+    stub.check_drawable = lambda my_d: None  # type: ignore[attr-defined]
     stub.draw = draw  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "raser.core.field.mesh_draw", stub)
     monkeypatch.setattr(raser.core.field, "mesh_draw", stub, raising=False)
@@ -992,7 +1020,11 @@ def test_the_project_of_a_drawing_is_that_of_the_device_drawn(
     expected = paths.infer_project_root(drawn) if paths.is_path_input(drawn) else paths.project_of(drawn)
     assert project == expected.resolve()
     assert project != broken_field_folder.parent.resolve()
-    assert [item["folder"] for item in drawings] == [broken_field_folder / "3d_column_series" / "plots"]
+    assert len(drawings) == 1
+    assert drawings[0]["folder"].name == "plots"
+    assert drawings[0]["folder"].parent.parent == project / "field" / "mesh_check"
+    (check_json,) = (project / "field" / "mesh_check").glob("*/node.json")
+    assert check_json.parent.parent == project / "field" / "mesh_check"
     assert len(made) == 1
     assert made[0].parent.parent == project / "field" / "mesh"
 
@@ -1038,9 +1070,18 @@ def test_a_drawing_reads_no_experiment_of_the_project_it_draws_in(
     stub = types.ModuleType("raser.core.field.mesh_draw")
 
     def draw(my_d, plots) -> list[Path]:
-        drawn.append((my_d.det_name, Path(plots)))
-        return []
+        plots_dir = Path(plots)
+        drawn.append((my_d.det_name, plots_dir))
+        plots_dir.mkdir(parents=True, exist_ok=True)
+        out = []
+        for stem in ("mesh", "mesh_doping"):
+            png = plots_dir / f"{stem}.png"
+            png.write_bytes(b"stub-png")
+            png.with_suffix(".pdf").write_bytes(b"stub-pdf")
+            out.append(png)
+        return out
 
+    stub.check_drawable = lambda my_d: None  # type: ignore[attr-defined]
     stub.draw = draw  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "raser.core.field.mesh_draw", stub)
     monkeypatch.setattr(raser.core.field, "mesh_draw", stub, raising=False)
@@ -1055,7 +1096,11 @@ def test_a_drawing_reads_no_experiment_of_the_project_it_draws_in(
     )
 
     assert main(["field", "--draw", "3d_column_series"]) in (0, None)
-    assert drawn == [("3d_column_series", folder.parent.resolve() / "plots")]
+    assert len(drawn) == 1
+    assert drawn[0][0] == "3d_column_series"
+    assert drawn[0][1].name == "plots"
+    assert drawn[0][1].parent.parent == folder.resolve() / "mesh_check"
+    assert not (folder.parent.resolve() / "plots").exists()
 
 
 def _beside(json_path: Path, content: dict, mesh: str) -> Path:

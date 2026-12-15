@@ -8,6 +8,9 @@ Datasets, one value per recorded event:
     event_seed  seed of the event (event_seed(seed, event), or a plain replay
               seed), where seeded
     count     number of deposits of the event
+Optional primary truth: primary_count per recorded event cuts the flat
+world direction columns primary_dx, primary_dy, primary_dz and optional
+primary_track_id independently of the step counts.
 Datasets, one value per deposit:
     detector  name of the detector the deposit lies in
     x, y, z   position in the coordinates of that detector [um]: the middle
@@ -31,7 +34,7 @@ source generated;
 recorded_events, those of them the file holds; generated_fraction, the part
 of what the source emits that was generated, such as the directions within
 the cone of a radioactive source (1 for a beam or a toy MIP, which emit
-nothing else); dropped_primaries, the primary particles the observers
+nothing else), or emission_probability for collimated replay; dropped_primaries, the primary particles the observers
 dropped; vetoed_events, the events the observers vetoed; require, the logic
 expression over the slots that an event
 satisfies to be recorded; coincidence_window_ns, its window in time [ns],
@@ -39,7 +42,7 @@ where there is one; and edep_min.<slot>, edep_max.<slot> [MeV], the window
 of the energy deposited in the slot, where it has that bound. The share of
 the generated events that was recorded is not generated_fraction but
 recorded_events / generated_events; the events recorded per emission of the source are recorded_events / generated_events
-* generated_fraction.
+* the corresponding fraction or emission probability.
 """
 
 from __future__ import annotations
@@ -49,7 +52,7 @@ import math
 import os
 import shutil
 import tempfile
-from typing import Any
+from typing import Any, Literal
 
 import h5py
 import numpy as np
@@ -61,6 +64,9 @@ from .recording import slot_hits
 _NUMBERS = ("x", "y", "z", "t", "e")
 _STARTS = ("x_start", "y_start", "z_start")
 _TRACK_FIELDS = ("track_id", "parent_id", "pdg")
+_DIRECTIONS = ("primary_dx", "primary_dy", "primary_dz")
+_PRIMARY_FIELDS = ("primary_count", *_DIRECTIONS, "primary_track_id")
+PrimarySchema = Literal["directions", "tracked"]
 # the columns every deposit has a finite value in
 _FINITE = (*_NUMBERS, "pairs")
 
@@ -102,6 +108,19 @@ def _is_finite_number(value: Any) -> bool:
     return _is_real_number(value) and math.isfinite(real_value(value))
 
 
+def primary_direction(direction) -> tuple[float, float, float] | None:
+    """Check a world unit vector. Only a triple of NaNs means directionless."""
+    try:
+        x, y, z = (real_value(value) for value in direction)
+    except (TypeError, ValueError) as error:
+        raise ValueError("primary direction requires three real components") from error
+    if math.isnan(x) and math.isnan(y) and math.isnan(z):
+        return None
+    if not math.isclose(math.hypot(x, y, z), 1.0, rel_tol=0, abs_tol=1e-9):
+        raise ValueError("primary direction must be a finite unit vector or three NaNs")
+    return x, y, z
+
+
 @dataclass
 class EventDeposits:
     event: int
@@ -125,6 +144,40 @@ class EventDeposits:
     track_id: list[int] | None = None
     parent_id: list[int] | None = None
     pdg: list[int] | None = None
+    # All primaries launched in this event, including those without a step.
+    primary_count: int | None = None
+    primary_dx: list[float] | None = None
+    primary_dy: list[float] | None = None
+    primary_dz: list[float] | None = None
+    primary_track_id: list[int] | None = None
+
+    def __post_init__(self) -> None:
+        self.check_primaries()
+
+    def check_primaries(self) -> PrimarySchema | None:
+        count = self.primary_count
+        if count is None:
+            if any(getattr(self, name) is not None for name in _PRIMARY_FIELDS[1:]):
+                raise ValueError("primary columns require primary_count")
+            return None
+        if not _is_non_bool_int(count) or not 0 <= count <= MAX_INT64:
+            raise ValueError("primary_count must be a nonnegative int64")
+        ids = self.primary_track_id
+        dx, dy, dz = self.primary_dx, self.primary_dy, self.primary_dz
+        if dx is None or dy is None or dz is None:
+            raise ValueError("primary_count requires primary_dx, primary_dy and primary_dz")
+        for name, column in zip(_DIRECTIONS, (dx, dy, dz)):
+            if not isinstance(column, (list, tuple)) or len(column) != count:
+                raise ValueError(f"{name} must have primary_count entries")
+        for direction in zip(dx, dy, dz, strict=True):
+            primary_direction(direction)
+        if ids is None:
+            return "directions"
+        if not isinstance(ids, (list, tuple)) or len(ids) != count:
+            raise ValueError("primary_track_id must have primary_count entries")
+        if any(not _is_non_bool_int(i) or not 0 < i <= MAX_INT64 for i in ids) or len(set(ids)) != count:
+            raise ValueError("primary_track_id must hold distinct positive int64 IDs per event")
+        return "tracked"
 
 
 @dataclass
@@ -138,7 +191,7 @@ class Deposits:
     coincidence_window_ns: float | None
     events: list[EventDeposits]
     # the part of what the source emits that was generated
-    generated_fraction: float = 1.0
+    generated_fraction: float | None = 1.0
     # the seed of the job, which the event seeds are derived from; None when
     # unseeded or replayed from a plain event_seed
     seed: int | None = None
@@ -146,6 +199,43 @@ class Deposits:
     dropped_primaries: int = 0
     # events vetoed by the observers' event methods
     vetoed_events: int = 0
+    emission_probability: float | None = None
+    # Inferred from nonempty batches. Explicit for zero recorded events.
+    primary_schema: PrimarySchema | None = None
+
+    def __post_init__(self) -> None:
+        normalization(vars(self))
+        self.primary_schema = self.check_primaries()
+
+    def check_primaries(self) -> PrimarySchema | None:
+        if self.primary_schema not in (None, "directions", "tracked"):
+            raise ValueError("unknown primary_schema")
+        schemas = {record.check_primaries() for record in self.events}
+        if self.primary_schema is not None:
+            schemas.add(self.primary_schema)
+        if len(schemas) > 1:
+            raise ValueError("inconsistent primary columns across events")
+        return schemas.pop() if schemas else None
+
+
+def normalization(values) -> tuple[str, float]:
+    """Exactly one dimensionless factor per deposit job, in memory or on disk."""
+    given = [
+        key
+        for key in ("generated_fraction", "emission_probability")
+        if values.get(key) is not None
+    ]
+    if len(given) != 1:
+        raise ValueError(
+            "expected exactly one of generated_fraction and emission_probability"
+        )
+    key = given[0]
+    factor = real_value(values[key])
+    if key == "emission_probability" and not 0 < factor <= 1:
+        raise ValueError("emission_probability must be a finite probability in (0, 1]")
+    if not 0 <= factor <= 1:
+        raise ValueError(f"{key} must be a finite probability in [0, 1]")
+    return key, factor
 
 
 def hits_slot(deposits: Deposits, record: EventDeposits, slot: str) -> bool:
@@ -267,6 +357,11 @@ def joined(per_detector: list[list[EventDeposits]]) -> list[EventDeposits]:
                 by_number[event.event] = event
                 continue
             into = by_number[event.event]
+            if into.check_primaries() != event.check_primaries() or any(
+                not np.array_equal(getattr(into, name), getattr(event, name), equal_nan=True)
+                for name in _PRIMARY_FIELDS if getattr(into, name) is not None
+            ):
+                raise ValueError(f"event {event.event} has conflicting primary columns")
             for name in ("detector", *_NUMBERS):
                 getattr(into, name).extend(getattr(event, name))
             for name in (*_STARTS, *_TRACK_FIELDS):
@@ -338,6 +433,7 @@ def write_deposits(path: str, deposits: Deposits) -> None:
     `path` and replaces it only once written whole, so it is also left as it
     was when writing fails."""
     events = deposits.events
+    schema = deposits.check_primaries()
     optional_float = [
         name
         for name in (*_STARTS, "t_fwhm")
@@ -365,6 +461,10 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         raise ValueError("deposits.seed is set, so every event must carry an event_seed")
     for record in events:
         check_event(record)
+    if schema == "tracked":
+        optional_int.append("primary_track_id")
+    if schema is not None:
+        optional_float.extend(_DIRECTIONS)
     track_arrays = {
         name: np.array(
             [int(value) for record in events for value in getattr(record, name)],
@@ -387,7 +487,8 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         with h5py.File(written, "w") as file:
             file.attrs["generated_events"] = deposits.generated_events
             file.attrs["recorded_events"] = len(events)
-            file.attrs["generated_fraction"] = deposits.generated_fraction
+            key, factor = normalization(vars(deposits))
+            file.attrs[key] = factor
             file.attrs["dropped_primaries"] = deposits.dropped_primaries
             file.attrs["vetoed_events"] = deposits.vetoed_events
             file.attrs["require"] = deposits.require
@@ -403,6 +504,8 @@ def write_deposits(path: str, deposits: Deposits) -> None:
             if event_seeds is not None:
                 file["event_seed"] = np.array(event_seeds, dtype="int64")
             file["count"] = np.array([len(record.e) for record in events], dtype="int64")
+            if schema is not None:
+                file["primary_count"] = np.array([r.primary_count for r in events], dtype="int64")
             file.create_dataset(
                 "detector",
                 data=[name for record in events for name in record.detector],
@@ -417,6 +520,35 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         shutil.rmtree(folder)
 
 
+def _read_primaries(file, size: int) -> tuple[PrimarySchema | None, dict]:
+    """Check stored types and lengths before slicing the primary columns."""
+    if not any(name in file for name in _PRIMARY_FIELDS):
+        return None, {}
+    if file.attrs.get("recorded_events") != size:
+        raise ValueError("primary_count requires one entry per recorded event")
+    schema: PrimarySchema = "tracked" if "primary_track_id" in file else "directions"
+    columns = {}
+    length = size
+    for name in _PRIMARY_FIELDS:
+        if name == "primary_track_id" and schema == "directions":
+            continue
+        data = file.get(name)
+        dtype = np.dtype("float64" if name in _DIRECTIONS else "int64")
+        if (
+            not isinstance(data, h5py.Dataset)
+            or data.shape != (length,)
+            or data.dtype.newbyteorder("=") != dtype
+            or data.dtype.metadata
+        ):
+            raise ValueError(f"{name} must be a ({length},) {dtype} dataset")
+        columns[name] = data[()]
+        if name == "primary_count":
+            if (columns[name] < 0).any():
+                raise ValueError("primary_count must be nonnegative")
+            length = sum(map(int, columns[name]))
+    return schema, columns
+
+
 def read_deposits(path: str) -> Deposits:
     """The deposits of the file at `path`. The counts must be one nonnegative
     integer for each event and every step column as long as their sum; x, y,
@@ -424,7 +556,7 @@ def read_deposits(path: str) -> Deposits:
     not negative, or ValueError is raised."""
     with h5py.File(str(path), "r") as file:
         generated_events = int(file.attrs["generated_events"])
-        generated_fraction = float(file.attrs["generated_fraction"])
+        attribute, factor = normalization(file.attrs)
         dropped_primaries = int(file.attrs["dropped_primaries"])
         vetoed_events = int(file.attrs["vetoed_events"])
         require = str(file.attrs["require"])
@@ -452,6 +584,7 @@ def read_deposits(path: str) -> Deposits:
                 f"{stored_numbers.shape} dataset of {stored_numbers.dtype} events"
             )
         numbers, counts = stored_numbers[()], stored_counts[()]
+        schema, primaries = _read_primaries(file, len(numbers))
         # summed as Python integers: an int64 sum can wrap around to the column length
         total_steps = sum(int(count) for count in counts)
         for name in ("detector", *_FINITE, *_STARTS, "t_fwhm", *_TRACK_FIELDS):
@@ -485,7 +618,18 @@ def read_deposits(path: str) -> Deposits:
         }
     events = []
     first = 0
-    for number, count, one_seed in zip(numbers, counts, event_seeds, strict=True):
+    offset = 0
+    for index, (number, count, one_seed) in enumerate(zip(numbers, counts, event_seeds, strict=True)):
+        primary = {}
+        if schema is not None:
+            n = int(primaries["primary_count"][index])
+            primary = {
+                name: column[offset : offset + n].tolist()
+                for name, column in primaries.items()
+                if name != "primary_count"
+            }
+            primary["primary_count"] = n
+            offset += n
         last = first + int(count)
         events.append(
             EventDeposits(
@@ -505,6 +649,7 @@ def read_deposits(path: str) -> Deposits:
                 parent_id=optional["parent_id"][first:last].tolist() if "parent_id" in optional else None,
                 pdg=optional["pdg"][first:last].tolist() if "pdg" in optional else None,
                 event_seed=None if one_seed is None else int(one_seed),
+                **primary,
             )
         )
         first = last
@@ -514,8 +659,10 @@ def read_deposits(path: str) -> Deposits:
         require,
         coincidence_window_ns,
         events,
-        generated_fraction,
+        factor if attribute == "generated_fraction" else None,
         seed,
         dropped_primaries,
         vetoed_events,
+        factor if attribute == "emission_probability" else None,
+        primary_schema=schema,
     )

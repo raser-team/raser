@@ -30,17 +30,17 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ### Geant4 装置几何
 
-默认装置为 `device_alone`（`raser/components/g4setup/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（规划中带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起；准直孔功能规划中，现行代码尚未实现），$z$ 轴沿束流指向下游；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
+默认装置为 `device_alone`（`raser/components/g4setup/device_alone.py`，见 [`../components/deposit.md`](../components/deposit.md)）：世界立方体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。世界坐标原点 $(0, 0, 0)\ \mu\text{m}$ 在源上（带准直孔时在准直孔出口面中心，准直孔本体在 $z < 0$ 一侧，装置里各 `gap` 从准直孔出口面算起），$z$ 轴沿束流指向下游；装置通过 `"along_beam": ["source", {"gap": 17000}, {"slot": "Device"}]`（`"materials": {}`、`"objects": {}`）在源下游 $17\ \text{mm}$ 处放置被测器件逻辑体 `"Device"`，前表面中心位于 $(0, 0, 17000)\ \mu\text{m}$，有源层占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [17000, 17000 + l_z]\ \mu\text{m}$（器件如含灵敏层以外的各层则紧接在其下游），器件内最大步长 `maxstep = 2` $\mu\text{m}$。
 
 电荷收集效率就由这个装置给出，和时间分辨用同一批事例，测效率不另换装置。
 
-`device_alone` 的 `source` 块写 `{"name": "decay/Sr90"}`：现行 `decay/Sr90` 使用 `par_radius = 2500` $\mu\text{m}$、`par_cone = 15^\circ`（不含 `collimator`）；带铜准直孔的 `decay/Sr90` 准直源出射分布为规划设计（现行代码尚未实现）。此外，`signal` 组件目录（`src/raser_bench/signal/components/g4setup/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块写 `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`）。
+`device_alone` 的 `source` 块写 `{"name": "decay/Sr90"}`：默认 `decay/Sr90` 源在铜准直孔入口轴线上等概率选择静止的 Sr-90 或 Y-90 核素，按全空间衰变；铜准直孔长 `3000` $\mu\text{m}$，孔半径 `500` $\mu\text{m}$，方形外截面边长 `8000` $\mu\text{m}$，装置中的源位置表示出口中心，后续间距从出口面算起，作业按完整出射块的统计量记录 `emission_probability`。此外，`signal` 组件目录（`src/raser_bench/signal/components/g4setup/`，见 [`../components/deposit.md`](../components/deposit.md)）还提供 `pcb_readout_gdml`（`"geant4_model": "gdml_import"`，导入外部 `pcb_readout.gdml`，世界半边长 `world_half_size_um = 2000000` $\mu\text{m}$，`source` 块写 `{"name": "decay/Sr90", "at": [0, 0, -60000], "towards": [0, 0, 10000]}`）。
 
 ### 四类信号源
 
 换源就是换装置 `source` 块指的源组件，链和输出不变：
 
-- **$\beta$ 源**：`device_alone` 写的是 `decay/Sr90`（`raser/components/source/decay/Sr90.json`，`"kind": "decay_source"`）。现行代码中每个事例等概率抽取 $^{90}\text{Sr}$（`[38, 90]`）或子核 $^{90}\text{Y}$（`[39, 90]`）在半径 `par_radius = 2500` $\mu\text{m}$ 的圆盘上静止衰变一次，直接发射的粒子限制在轴向 `par_cone = 15^\circ` 锥内（尚无 `collimator`）。规划设计（现行代码尚未实现）为在 `decay/Sr90` 所带铜准直孔（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、外边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）的入口面上静止衰变一次，由实验从准直孔出口面的出射分布发出粒子。电子穿透器件，整条径迹穿过灵敏区，近似最小电离粒子。
+- **$\beta$ 源**：`device_alone` 写的是 `decay/Sr90`（`raser/components/source/decay/Sr90.json`，`"kind": "decay_source"`）。每个事例等概率抽取 $^{90}\text{Sr}$（`[38, 90]`）或子核 $^{90}\text{Y}$（`[39, 90]`）在所带铜准直孔（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、方形外截面边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）入口轴线上静止按全空间衰变，实验从准直孔出口面的共享出射块逐次重放衰变粒子，并按完整出射块统计量记录 `emission_probability`。电子穿透器件，整条径迹穿过灵敏区，近似最小电离粒子。
 - **$\alpha$ 源**：例如 `decay/Am241`（`raser/components/source/decay/Am241.json`，`"kind": "decay_source"`，`nuclides = [[95, 241]]`，Geant4 模拟 $^{241}\text{Am}$ 衰变，$\alpha$ 主线 $5.486\ \text{MeV}$）。$\alpha$ 粒子在器件表层很浅的深度内停下，能量沉积集中在入射面附近。
 - **激光**：单光子吸收（`"SPA"`）或双光子吸收（`"TPA"`），从顶面、底面或侧面（`"top"`、`"bottom"`、`"edge"`）入射，在焦点 $(x_{\text{focus}}, y_{\text{focus}}, z_{\text{focus}}) = (\text{fx\_rel}\cdot l_x,\, \text{fy\_rel}\cdot l_y,\, \text{fz\_rel}\cdot l_z)$（单位 $\mu\text{m}$）附近产生载流子。激光组件的键见 [`../components/deposit.md`](../components/deposit.md)。
 
@@ -107,6 +107,10 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ## 跑法与配置
 
+要在同一偏压比较内置网格与自定义网格，在 `signal/config.json` 的 `field` 段写入 `"mesh": [null, "fine"]`。实验视图 `signal/points/latest/` 下的两个点分别叫作 `mesh_None` 和 `mesh_fine`。表中的轴值仍为 `null` 和 `"fine"`。`fine` 指向项目的 `components/mesh/fine.json`。也可以使用绝对路径或相对 `signal/` 的显式路径。文件只能包含 `{"ps": {...}}`，每个键对应 `mesh.1D_mesh.mesh_line` 的一个 `tag`，步长为有限正数（cm）。标签必须完整且无额外键。非一维器件、Gmsh、SDE、`direct_edep` 或其他格式会引发 `ValueError`。完整示例见[场求解环节](../stages/field.md)。
+
+单点省略 `field.mesh` 与写 `null` 都选择内置网格，所有节点号和种子保持一致。场视图和 `field/points.json` 沿用 `voltage_<V>`，自定义网格使用 `mesh_<M[:12]>_voltage_<V>`，其中 `M` 是步长表的规范 JSON 指纹。单点把 `"coarse"` 换成同内容的 `"alias"` 或 `"../components/mesh/coarse.json"` 时，物理场和沉积节点复用。`current` 的 `inputs.settings` 保留引用原串，因此节点号不同，种子相同。列表扫描保留 `field.mesh` 轴的 `null` 或原始字符串，电流及后续随机环节按轴值派生种子。各点共享沉积节点及种子。
+
 直接对被测器件运行 `signal`（快速入门示例，链上每一步的结果和图见[快速入门第 4 节](../getting-started.md#4-链上每一步的结果)）；当前文件夹下没有 `HPK-Si-PiN` 时先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，结果存在 `./HPK-Si-PiN/` 下：
 
 ```bash
@@ -161,6 +165,7 @@ raser signal HPK-Si-PiN
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
+| `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
@@ -190,7 +195,7 @@ raser signal HPK-Si-PiN
 
 | 路径 | 写出环节 | 内容与主要字段 | 单位 |
 | --- | --- | --- | --- |
-| `nodes/deposit/<节点号>/deposit.h5` | [`deposit`](../stages/deposit.md) | 沉积步数据：属性 `generated_events`、`recorded_events`、`generated_fraction`（束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$；`emission_probability` 为规划中属性，现行代码尚未实现）、`edep_min`/`edep_max`；数据集 `event`、`count`、`detector`、`x`/`y`/`z`、`t`、`e`、`pairs` | 坐标 $\mu\text{m}$，时间 $\text{s}$，能量 $\text{MeV}$，`pairs` 为对 |
+| `nodes/deposit/<节点号>/deposit.h5` | [`deposit`](../stages/deposit.md) | 沉积步数据：属性 `generated_events`、`recorded_events`、直接发射时的 `generated_fraction`（束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）或准直源重放时的 `emission_probability`（按完整出射块出射衰变总数除以完整衰变总数，见 [`core/deposit`](../core/deposit.md) 式 (24)）、`edep_min`/`edep_max`；数据集 `event`、`count`、`detector`、`x`/`y`/`z`、`t`、`e`、`pairs` | 坐标 $\mu\text{m}$，时间 $\text{s}$，能量 $\text{MeV}$，`pairs` 为对 |
 | `nodes/current/<节点号>/current.h5` | [`current`](../stages/current.md) | 感应电流与净电荷：属性 `electrodes`、`dt`；数据集 `event`、`t0`、`count`、`pairs`、`sensitive_pairs`、`carriers_without_field`、`charge`、`stored`、`index`、`current` | `dt`、`t0` 为 $\text{s}$，`charge` 为 $\text{C}$，`current` 为 $\text{A}$ |
 | `nodes/readout/<节点号>/readout.h5` | [`readout`](../stages/readout.md) | 前端读出电压波形：属性 `electrodes`、`dt`、`pulse_edge`、`pre_window`、`device_circuit`；数据集 `event`、`t0`、`count`、`stored`、`index`、`voltage` | `dt`、`pre_window`、`t0` 为 $\text{s}$，`voltage` 为 $\text{V}$ |
 | `nodes/digitizer/<节点号>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | 数字化量化码波形：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`pre_window`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code`（`int16`） | `sampling_period`、`pre_window`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |

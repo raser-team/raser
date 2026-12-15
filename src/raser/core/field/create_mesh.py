@@ -20,6 +20,7 @@ from raser.supports import figures
 from raser.supports.output import create_path
 from raser.supports.output import output
 from . import devsim_draw
+from . import mesh_draw
 from . import model_create
 from .interpolation import strip_triangles
 
@@ -474,6 +475,7 @@ class DevsimMesh:
     def __init__(self, my_d: Detector, devsim_solve_paras, output_directory=None, cells_either_side=0):
         # The mesh of the device is one cell of a row of equal electrodes:
         # copies of it are laid side by side, this many on either side.
+        self.my_d = my_d
         self.cells_either_side = cells_either_side
         self.pitch = my_d.p_x
         self.device_dict = my_d.device_dict
@@ -905,6 +907,12 @@ class DevsimMesh:
         devsim.edge_from_node_model(device=self.device, region=self.region, node_model="Donors")
 
     def drawDoping(self, path):
+        raw = self.my_d
+        while hasattr(raw, "_d"):
+            raw = raw._d
+        if (raw.device_dict.get("mesh") or {}).get("mesher") == "sde":
+            return
+        plots_dir = os.path.join(path, "plots")
         if self.dimension == 1:
             x = np.array(devsim.get_node_model_values(device=self.device, region=self.region, name="x"))
             depth = x * 1e-2 / figures.UNIT["um"]  # cm to um
@@ -921,8 +929,6 @@ class DevsimMesh:
             axis.set_xlabel(figures.label("Depth", "um"))
             axis.set_ylabel(figures.label("Doping", "cm-3"))
             axis.legend()
-            figures.save(figure, os.path.join(path, "plots"), "doping")
-        elif self.dimension == 2:
-            pass
-        elif self.dimension == 3:
-            pass
+            figures.save(figure, plots_dir, "doping")
+        if self.dimension in (1, 2, 3):
+            mesh_draw.draw_devsim(raw, plots_dir)

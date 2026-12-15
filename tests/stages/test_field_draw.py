@@ -139,9 +139,18 @@ def test_the_command_draws_the_mesh_and_the_doping_into_plots(tmp_path, monkeypa
 
     assert main(["field", "--draw", "HPK-Si-PiN"]) == 0
 
-    plots = tmp_path / "HPK-Si-PiN" / "plots"
+    (node_json,) = (tmp_path / "HPK-Si-PiN" / "field" / "mesh_check").glob(
+        "*/node.json"
+    )
+    node_dir = node_json.parent
+    record = json.loads(node_json.read_text(encoding="utf-8"))
+    assert record["stage"] == "field_mesh_check"
+    assert record["state"] == "done"
+    assert node_dir.name == record["fingerprint"][:12]
+    plots = node_dir / "plots"
     assert (plots / "mesh.png").is_file()
     assert (plots / "mesh_doping.png").is_file()
+    assert not (tmp_path / "HPK-Si-PiN" / "plots").exists()
     assert (tmp_path / "HPK-Si-PiN" / "field" / "config.json").is_file()
 
 
@@ -189,9 +198,13 @@ def test_field_draw_ignores_config_json_in_current_directory(tmp_path, monkeypat
 
     assert main(["field", "--draw", "HPK-Si-PiN"]) == 0
 
-    plots = experiment / "HPK-Si-PiN" / "plots"
+    (node_json,) = (experiment / "HPK-Si-PiN" / "field" / "mesh_check").glob(
+        "*/node.json"
+    )
+    plots = node_json.parent / "plots"
     assert (plots / "mesh.png").is_file()
     assert (plots / "mesh_doping.png").is_file()
+    assert not (experiment / "HPK-Si-PiN" / "plots").exists()
 
 
 @pytest.mark.parametrize("device", ["HPK-Si-PiN", "ITk-Si-strip", "3d_synthetic"])
@@ -262,3 +275,75 @@ def test_the_sections_of_the_strip_run_across_its_pitch_and_down_its_depth(
         assert drawn[:, 1] == pytest.approx((0.0, 305.0), abs=0.5)
         assert xlabel == figures.label("x", "um")
         assert ylabel == figures.label("Depth", "um")
+
+
+def test_field_draw_diverging_inputs_create_separate_nodes_and_reuse_identical(
+    tmp_path, monkeypatch
+):
+    from raser.core.device.build_device import device_json
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    supplier = tmp_path / "supplier"
+    supplier.mkdir()
+    content = device_json("HPK-Si-PiN")
+    dev_path = supplier / "device.json"
+    dev_path.write_text(json.dumps(content), encoding="utf-8")
+
+    assert main(["field", "--draw", "./supplier/device.json"]) == 0
+    (first_json,) = (supplier / "field" / "mesh_check").glob("*/node.json")
+    first_node = first_json.parent
+    assert not (tmp_path / "HPK-Si-PiN").exists()
+    assert not (supplier / "plots").exists()
+
+    # Modifying doping creates a second distinct 1:1 node without overwriting the first.
+    changed = json.loads(json.dumps(content))
+    changed["doping"]["Acceptors"] = "2e12*step(x-1e-4)"
+    dev_path.write_text(json.dumps(changed), encoding="utf-8")
+    assert main(["field", "--draw", "./supplier/device.json"]) == 0
+    nodes_after = sorted(
+        p.parent for p in (supplier / "field" / "mesh_check").glob("*/node.json")
+    )
+    assert len(nodes_after) == 2
+    assert first_node in nodes_after
+    for node_dir in nodes_after:
+        assert (node_dir / "plots" / "mesh.png").is_file()
+        assert (node_dir / "plots" / "mesh_doping.png").is_file()
+
+    # Reverting to original inputs reuses the first node without creating a third.
+    dev_path.write_text(json.dumps(content), encoding="utf-8")
+    assert main(["field", "--draw", "./supplier/device.json"]) == 0
+    nodes_final = sorted(
+        p.parent for p in (supplier / "field" / "mesh_check").glob("*/node.json")
+    )
+    assert nodes_final == nodes_after
+
+
+def test_field_draw_external_path_unifies_gmsh_asset_and_mesh_check_in_one_project(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("gmsh")
+    from raser.core.device.build_device import device_json
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    supplier = tmp_path / "supplier"
+    supplier.mkdir()
+    (supplier / "device.json").write_text(
+        json.dumps(device_json("3d_column_series")), encoding="utf-8"
+    )
+
+    assert main(["field", "--draw", "./supplier/device.json"]) == 0
+
+    (mesh_json,) = (supplier / "field" / "mesh").glob("*/node.json")
+    mesh_dir = mesh_json.parent
+    assert (mesh_dir / "3d_column_series.msh").is_file()
+    assert (mesh_dir / "plots" / "mesh.png").is_file()
+    assert not (mesh_dir / "plots" / "mesh_doping.png").exists()
+
+    (check_json,) = (supplier / "field" / "mesh_check").glob("*/node.json")
+    check_dir = check_json.parent
+    assert (check_dir / "plots" / "mesh.png").is_file()
+    assert (check_dir / "plots" / "mesh_doping.png").is_file()
+    assert not (tmp_path / "3d_column_series").exists()
+    assert not (supplier / "plots").exists()

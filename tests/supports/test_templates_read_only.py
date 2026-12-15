@@ -44,9 +44,9 @@ def test_current_on_a_link_into_the_templates(templates):
 
 def test_device_draw_with_plots_linked_into_the_templates(templates):
     # Red if the drawing checks only the project and writes its figures
-    # through a plots link into the template.
+    # through a device_draw link into the template.
     Path("HPK-Si-PiN").mkdir()
-    Path("HPK-Si-PiN/plots").symlink_to(templates / "HPK-Si-PiN")
+    Path("HPK-Si-PiN/device_draw").symlink_to(templates / "HPK-Si-PiN")
     before = files(templates)
     with pytest.raises(SystemExit, match="built-in templates"):
         main(["device", "--draw", "HPK-Si-PiN"])
@@ -152,13 +152,16 @@ def test_locks_linked_into_the_templates(templates, monkeypatch):
 def test_a_figure_linked_into_the_templates(templates):
     # Red if only the plots folder is checked and a figure that is a link
     # into the template is written through.
+    from raser.core.device.build_device import Detector
+    from raser.core.device.draw import geometry
+
     Path("HPK-Si-PiN/plots").mkdir(parents=True)
     Path("HPK-Si-PiN/plots/geometry.png").symlink_to(
         templates / "bmos" / "geometry.png"
     )
     before = files(templates)
     with pytest.raises(SystemExit, match="built-in templates"):
-        main(["device", "--draw", "HPK-Si-PiN"])
+        geometry(Detector("HPK-Si-PiN"), Path("HPK-Si-PiN/plots"))
     assert files(templates) == before
 
 

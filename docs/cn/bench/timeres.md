@@ -37,7 +37,7 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 ### `time_resolution` 装置几何
 
-`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`：现行 `decay/Sr90` 使用 `par_radius = 2500` $\mu\text{m}$、`par_cone = 15^\circ`（尚无 `collimator`），世界坐标原点 $(0, 0, 0)$ 在源起始面上；带铜准直孔的 `decay/Sr90`（`par_radius = 0`，世界坐标原点在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧，见 [`../components/deposit.md`](../components/deposit.md)）为规划设计，现行代码尚未实现。
+`timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`：默认 `decay/Sr90` 源在铜准直孔（`par_radius = 0`，孔长 `3000` $\mu\text{m}$、孔半径 `500` $\mu\text{m}$、方形外截面边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）入口轴线上等概率选择静止的 Sr-90 或 Y-90 核素按全空间衰变，世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧，后续间距从出口面算起。
 
 装置用 `along_beam` 从源开始沿 $+z$ 依次排布铝片 `Al`、参考器件（槽位 `ref`）、中心开圆孔的上层 PCB 板 `pcb1`、被测器件（槽位 `dut`）和中心开圆孔的下层 PCB 板 `pcb2`：
 
@@ -58,8 +58,8 @@ Geant4 完整模拟 $\beta$ 电子穿过铝片、参考器件（含衬底）、�
 
 | 项（按沿束流顺序） | 类型 | 材料与密度 | 到前一项的间隔 `gap`（$\mu\text{m}$） | 横向尺寸 `size[0] × size[1]`（$\mu\text{m}$） | 厚度 `size[2]` 或 $l_z + t$（$\mu\text{m}$） | 中心圆孔 `hole`（$\mu\text{m}$） |
 | --- | --- | --- | --- | --- | --- | --- |
-| `"source"`（`decay/Sr90`） | 源 | — | — | 现行源为 `par_radius = 2500` $\mu\text{m}$ 圆盘（`par_cone = 15^\circ`）；规划带准直孔时为出口面（`par_radius = 0`，规划中，现行代码尚未实现） | `0` | 无 |
-| `Al` | 周边物体（`box`） | `"G4_Al"` | `1990`（从源起始面算起；规划带准直孔时从准直孔出口算起） | $5000 \times 5000$ | `10` | 无 |
+| `"source"`（`decay/Sr90`） | 源 | — | — | 铜准直孔出口面（`par_radius = 0`，孔半径 `500` $\mu\text{m}$、长 `3000` $\mu\text{m}$、外边长 `8000` $\mu\text{m}$） | `0` | 无 |
+| `Al` | 周边物体（`box`） | `"G4_Al"` | `1990`（从准直孔出口面算起） | $5000 \times 5000$ | `10` | 无 |
 | 参考器件（槽位 `ref`，默认 `HPK-Si-LGAD`） | 器件（含灵敏层与以外各层） | 取器件文件 | `0`（紧贴） | 取器件文件（$l_{x,\text{ref}} \times l_{y,\text{ref}}$） | 取器件文件（有源层 $l_{z,\text{ref}}$ 加以外各层 $t_{\text{ref}}$） | 无 |
 | `pcb1` | 周边物体（`box`） | `"SiO2"`（`Si:O = 1:2`，`2.2 g/cm^3`） | `0`（紧贴） | $20000 \times 20000$ | `1500` | `500` |
 | 被测器件（槽位 `dut`，命令行给定） | 器件（含灵敏层与以外各层） | 取器件文件 | `500` | 取器件文件（$l_x \times l_y$） | 取器件文件（有源层 $l_z$ 加以外各层 $t$） | 无 |
@@ -92,7 +92,7 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 下面是当前双槽位 `timeres` 的执行步骤。
 
 1. **求解或复用共享场（`field`）**：分别为被测器件和参考器件定位各自在目标偏压 `voltage`（$\text{V}$）与辐照注量 `irradiation_flux`（$\text{cm}^{-2}$，$1\ \text{MeV}$ 中子等效注量）下的电场、权重场与等效电路参数，未就绪时在作业开始前补算。两块器件的共享场节点各自存放在对应器件 project 的 `field/nodes/<节点号>/` 下。
-2. **在 `time_resolution` 装置下模拟双器件沉积（`deposit`）**：按各自器件文件同时建出参考器件与被测器件实体，并放置 `Al`、`pcb1`、`pcb2`。从 `decay/Sr90` 发射衰变产物，记录任一器件有沉积的事例（双器件符合由 `trigger` 判）直到录满 `events_per_job` 个事例（示例里为 `10000`；最多生成 `generated_limit` 个源事例），按 `ionized_pairs` 抽样电子-空穴对数写入 `deposit` 节点的同一份 `deposit.h5`，并以 `detector` 字段区分参考器件和被测器件的沉积步。
+2. **在 `time_resolution` 装置下模拟双器件沉积（`deposit`）**：按各自器件文件同时建出参考器件与被测器件实体，并放置 `Al`、`pcb1`、`pcb2`。从 `decay/Sr90` 铜准直孔出口面的共享出射块逐次重放衰变产物（按完整出射块统计量记录 `emission_probability`），记录任一器件有沉积的事例（双器件符合由 `trigger` 判）直到录满 `events_per_job` 个事例（示例里为 `10000`；最多生成 `generated_limit` 个源事例），按 `ionized_pairs` 抽样电子-空穴对数写入 `deposit` 节点的同一份 `deposit.h5`，并以 `detector` 字段区分参考器件和被测器件的沉积步。
 3. **两块器件各自漂移、读出与数字化（`current`、`readout`、`digitizer`）**：被测器件与参考器件各自在对应求解场中漂移载流子算出感应电流（示例里 `current.plots = 0`，不画逐事例图），经各自器件等效电路与前端放大器链（默认 `SantaCruz+Gali52+Termination50`）求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，再按 `digitizer.device` 指定的数字化器组件（如示例配置中的 `MXR608A`）的模拟带宽、采样和量化设置（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）生成两路量化码数字波形写入 `digitizer` 节点。若某个槽位在 `deposit` 记录的某事例未命中（没有沉积步，或沉积能量低于该槽位的能量下限 `deposit.<槽位>.edep_min`，没设时取 `deposit.edep_min`），该槽位在该事例不走 `current`、`readout`，`digitizer` 按它的噪声谱资产抽出纯噪声的数字波形，点数、时钟相位与同一事例其他槽位相同；每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`。
 4. **触发（`trigger`）**：示例里每块器件按 `trigger` 段的边沿触发（`CH1`，`slope` 与 `level_V` 均为 `null`：沿用 `pulse_edge` 并按脉冲前样点定对齐 `lsb_V` 的 5σ 电平）各自记录越过电平的事例，写进自己的 `trigger.<位置>.h5`，分析只配对两块都选中的事例。`trigger.device` 写独立触发设备 `coincidence` 时，链条把两块器件合并为一个 `trigger` 片，读两路量化数字波形，按它的符合条件判断：默认 `require = "all"` 要求全部器件在同一事例过阈，也可设 `require = "ref"` 只由参考道开窗、被测道整窗读出；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值，噪声造成的假触发会自然出现。各位置在同一 `trigger` 节点下写出含同一批事例号的 `trigger.<位置>.h5`（另保存触发前 `seen_event`、各槽位单触发 `slot_event` 和全槽位符合 `coincidence_event`）。三种设置记录的事例不同：设事例 1、2、3 里参考器件越过电平的是 1、2，被测器件是 1、3，示例的各自触发重建参考器件 `[1, 2]`、被测器件 `[1, 3]`；`examples/HPK-Si-PiN/timeres-coincidence/config.json`（`require = "all"`）两块都重建 `[1]`；`examples/HPK-Si-PiN/timeres-ref/config.json`（`require = "ref"`）两块都重建 `[1, 2]`。各槽位四格表的触发数随之不同。
 5. **两块器件各自提取脉冲定时（`reconstruction`）**：读取 `digitizer.h5` 中被 `trigger.<位置>.h5` 记录的符合事例，按 `lsb_V`、`offset_V` 将量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`；分别对被测器件与参考器件的波形扣除前段内 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点的均值基线并按脉冲边沿翻正，在相邻采样点间线性插值求出过阈到达时间 `ToA`、过阈时长 `ToT`、过阈区间时间重心 `CoG` 以及越过 `fractions`（示例里 `0.1` 至 `0.9` 共 `9` 档）乘以峰值幅度 `amplitude` 的恒比定时时刻 `CFD10`–`CFD90`，找到团簇种子的事例记为 `selected` 并写入 `reconstruction` 节点。

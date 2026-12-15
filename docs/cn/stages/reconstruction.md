@@ -58,9 +58,14 @@ raser reco ./my-PiN/signal
 
 触发文件存在且没有记录事例时，写出零行事件表，保留电极顺序、实际使用的边沿、电压阈值、恒比比例和 `hits="signal"`，各列的其余维度与非空表一致。可达幅度检查（第 5 步）先于写零行表：量程来自配置，或该极性方向有样点削顶在轨上（见[数字化器](../core/digitizer.md#量程由波形定)）而阈值超出可达幅度时，触发文件没有记录事例也报错；量程来自波形（`range_from = "waveforms"`）且没有这样的削顶时，波形没有到达轨外的触发电平或重建阈值，这一分片同样记 0 触发或 0 选中，不报错。触发列表中的事例缺少数字波形时，抛出包含数字化文件路径及事例号的 `ValueError`。
 
-### 条和焊盘的命中位置
+### 条、焊盘与阻性层器件的命中位置
 
-独立条和单电极焊盘添加 `cluster_x` 和 `cluster_y` 两个 `float64` 列，单位为 $\mu\text{m}$。条阵列沿 $x$ 轴居中，命中的 `cluster_x` 为 $(l_x - N p_x)/2 + (\bar{i}+1/2)p_x$，其中 $N$ 是条数，$p_x$ 是条间距，$\bar{i}$ 为 `cluster_center`。沿条方向的 `cluster_y` 填 `NaN`。焊盘命中的两列分别为 $l_x/2$ 和 $l_y/2$。未选中事例的两列均填 `NaN`，零触发时两列均为 `(0,)`。
+独立条、单电极焊盘及含 `resistive_layer` 的阻性层器件均添加 `cluster_x` 和 `cluster_y` 两个 `float64` 列，单位为 $\mu\text{m}$：
+
+- **独立条与单电极焊盘**：条阵列沿 $x$ 轴居中，命中的 `cluster_x` 为 $(l_x - N p_x)/2 + (\bar{i}+1/2)p_x$，其中 $N$ 是条数，$p_x$ 是条间距，$\bar{i}$ 为 `cluster_center`，沿条方向的 `cluster_y` 填 `NaN`。焊盘命中的两列分别为 $l_x/2$ 和 $l_y/2$。
+- **阻性层器件（`resistive_layer`）**：按电极名绑定 `device_dict["resistive_layer"]` 物理中心，并在构簇选邻时采用与列序无关的物理拓扑（一维 `strips` 按物理坐标 $x_{\text{ele}}$ 升序取左右紧邻，只写 `cluster_x`、`cluster_y` 填 `NaN`；二维 `pads` 按轴向正交四邻域取紧邻，同时写 `cluster_x` 与 `cluster_y`），对团簇成员求振幅加权几何重心。该计算支持单条、非等间距、任意电极列序与二维焊盘，保留既有 `event`、`selected`、`cluster_size`、`cluster_center`、`cluster_seed`、`amplitude` 原义不变（$\eta$ 校正的 `>= 2` 条、单调有序、等间距前提仍由 `eta_position` 独立要求，见[事件重建（`core/reconstruction`）](../core/reconstruction.md#跨电极成簇与事例选中规则)）。
+
+上述所有几何中，未选中事例的两列均填 `NaN`，零触发时两列均为 `(0,)`。
 
 ### 沿用脉冲方向与反向提示
 
@@ -101,7 +106,7 @@ raser reco ./my-PiN/signal
 实验的 `reconstruction.hits` 为 `"deposit"` 时（见[跑整链的实验类](README.md#跑整链的实验类)），外层仿真链只构建并运行 `deposit` → `reconstruction`（不排布也不补跑 `field`、`current`、`readout`、`digitizer`、`trigger`），本环节不读波形，下面 1–6 步都不做：读本作业的 `deposit.h5`，取沉积步标为这个位置的能损（没有一步标为这个位置时，取它所属槽位的，即同一槽位各位置共用的能损），调用[事件重建（`core/reconstruction`）](../core/reconstruction.md)的 `table_from_deposits`，把事件表写进 `reconstruction.h5`，再执行第 7 步写出像素击中图。为 `"charge"` 时外层仿真链只构建并运行 `deposit` → `field` → `current` → `reconstruction`（不排布也不补跑 `readout`、`digitizer`、`trigger`），本环节同样不读波形：读本位置的 `current.h5`（多位置为 `current.<位置>.h5`），对这块像素器件调用 `table_from_charges`，阈值从 $\text{fC}$ 乘 `1e-15` 换成 $\text{C}$，写进 `reconstruction.h5` 后执行第 7 步；该位置本作业没有电流文件时记 `0` 个事例且不画图。
 
 1. **多位置预检**：给了位置且该位置本作业没有输入波形时，直接返回 `{"events": 0}`：没有触发文件，或触发一个事例也没记录、而数字化文件不存在或一个事例也没有（例如符合触发里没有波形的槽位）。触发记录了事例而数字化文件缺这些事例时，照常在第 3 步报错。
-2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge)`。
+2. **调用重建**：`reconstruct(数字波形, 被记录事例, 输出事件表, float(threshold), float(amplitude_threshold), tuple(float(part) for part in fractions), edge, device=device, pixels=..., slot=...)`。
 3. **读入被记录事例的数字波形**：读 `trigger.h5` 的数据集 `event`，从 `digitizer.h5` 取出这些事例的码，按 $V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$ 换回电压（单位 $\text{V}$，$N$ 为属性 `bits`）；理想示波器写出的文件没有 `code`，直接取它存下的 `voltage`（单位 $\text{V}$）；每个电极第 $k$ 个点（从 `0` 起）的时刻为该电极的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。脉冲方向取 `digitizer.h5` 的属性 `pulse_edge`。`digitizer.h5` 里一个事例也没有时抛出
 
    ```text
@@ -125,7 +130,7 @@ raser reco ./my-PiN/signal
    - `fractions` 里有不在 $(0, 1)$ 开区间内的元素时抛出 `ValueError: fractions <非法列表>: a constant fraction lies between 0 and 1`。
    - 触发文件中的事例列表为空时，打印 `<trigger.h5 的路径>: the trigger recorded 0 of <N> events: the event table is empty`（`<N>` 是 `trigger.h5` 的属性 `events_seen`，即 `digitizer.h5` 见过的事例数），照常写出零行表、退出码 0，本点的分析继续；触发条件由 `trigger` 环节在同一份作业日志里打出。调用 `empty_signal_event_table`，沿用同一组阈值、电极、边沿和恒比比例。
    - 对每个事例每个存了波形的电极调用 `net_pulse(samples, baseline_points)`，`baseline_points` 为 $N_{\text{base}}$。采样点数 `<= N_base` 时抛出 `ValueError: <点数> samples, not more than the <baseline_points> of the baseline`，检查模拟时间窗长度与采样间隔 `sampling_period` 是否太短。点数大于 $N_{\text{base}}$ 时扣除前 $N_{\text{base}}$ 点均值 `baseline`（$\text{V}$）、求前 $N_{\text{base}}$ 点总体标准差 `noise`（$\text{V}$），乘以 `EDGE_SIGN[edge]` 翻正后由 `electrode_row` 与 `cluster` 算出单电极特征和跨电极团簇，组成 `EventTable`。
-6. **写出（`write_event_table(path, table)`）**。有独立条或焊盘几何时，先加入位置列，再把 `EventTable` 写进 `reconstruction.h5`。写完后，某个电极有 $k > 0$ 个事例 `above` 为真而 `ToT` 为 `NaN` 时打印 `<digitizer.h5 的路径>: electrode <电极名>: <k> of <m> events above threshold have no ToT: the pulse is above threshold at the start or the end of the record`，`<m>` 是该电极 `above` 为真的事例数；这些事例照样在表里，`ToT` 为 `NaN` 不改变其他列的值。
+6. **写出（`write_event_table(path, table)`）**。有阻性层几何、独立条或焊盘几何时，先加入位置列 `cluster_x`、`cluster_y`，再把 `EventTable` 写进 `reconstruction.h5`。写完后，某个电极有 $k > 0$ 个事例 `above` 为真而 `ToT` 为 `NaN` 时打印 `<digitizer.h5 的路径>: electrode <电极名>: <k> of <m> events above threshold have no ToT: the pulse is above threshold at the start or the end of the record`，`<m>` 是该电极 `above` 为真的事例数；这些事例照样在表里，`ToT` 为 `NaN` 不改变其他列的值。
 7. **写出像素击中图（`_draw_pixel_hitmap` → `draw_hitmap`）**。若器件为独立像素器件（`electrodes == "pixel"` 且不含 `resistive_layer`）、事件表含二维团簇列（`"deposit"`、`"charge"` 或声明了 `reconstruction.hits` 的 `"signal"`），且至少存在 1 个单团簇事例（`clusters == 1` 且 `cluster_x`、`cluster_y` 有限），则向本节点 `plots/` 目录写出 `hitmap.png` 与 `hitmap.pdf`（多位置/多槽位实验为 `hitmap_<位置>.png` 与 `hitmap_<位置>.pdf`；`<位置>` 符合 `[a-z0-9]+(?:_[a-z0-9]+)*` 时原样保留，否则转为小写下划线并附原始槽位名 UTF-8 SHA-256 前 6 位十六进制；采用线性坐标轴与线性色标）。不满足上述任一条件时直接跳过且不报错。本环节没有 `reconstruction.plots` 开关。
 
 ## 软件实现
@@ -159,7 +164,7 @@ raser reco ./my-PiN/signal
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `[路径]` | 当前文件夹 | 无 | 实验文件夹 |
-| `reconstruction.threshold` | `10.0` | $\text{mV}$ | 脉冲过阈阈值（环节内乘以 `1e-3` 换算为 $\text{V}$）；用来判定单电极 `above`、计算 `ToA`、`ToT`、`CoG`、`area`，以及种子左右紧邻电极的入簇条件 |
+| `reconstruction.threshold` | `10.0` | $\text{mV}$ | 脉冲过阈阈值（环节内乘以 `1e-3` 换算为 $\text{V}$）；用来判定单电极 `above`、计算 `ToA`、`ToT`、`CoG`、`area`，以及种子紧邻电极的入簇条件（默认按列表左右下标，阻性层器件按一跳物理拓扑紧邻） |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的幅度阈值（环节内乘以 `1e-3` 换算为 $\text{V}$）；幅度为正且不低于它的电极作种子，被 `trigger` 记录的事例里找到种子的记为 `selected`，`analysis` 的时间统计用 `selected` 事例 |
 | `reconstruction.<位置>.threshold` | 可省略（沿用 `reconstruction.threshold`） | $\text{mV}$ | 多信号位置实验可选：覆写该位置的过阈阈值；省略或写 `null` 时沿用 `reconstruction.threshold` |
 | `reconstruction.<位置>.amplitude_threshold` | 可省略（沿用 `reconstruction.amplitude_threshold`） | $\text{mV}$ | 多信号位置实验可选：覆写该位置的团簇种子幅度阈值；省略或写 `null` 时沿用 `reconstruction.amplitude_threshold`，只改该位置阈值时不重算上游和其他位置的重建 |
@@ -169,7 +174,7 @@ raser reco ./my-PiN/signal
 | `reconstruction.<位置>.hits` | 无 | 无 | 声明了 `reconstruction.hits` 且信号位置多于 `1` 个的实验才有：这个位置自己的击中来源，取值同上；`null` 时沿用 `reconstruction.hits` |
 | `reconstruction.charge_threshold_fC`、`reconstruction.seed_charge_threshold_fC` | 无 | $\text{fC}$ | 声明了 `reconstruction.hits` 的实验才有，只给 `"charge"` 的位置：像素过阈与团簇种子的净电荷阈值；有位置取 `"charge"` 时须为有限数、前者大于 `0`、后者不小于前者，否则开跑前报错，没有位置取 `"charge"` 时可为 `null` |
 
-位置自己的击中来源在 `reconstruction` 段里写成以位置名开头的一个键 `"<位置>.hits"`，不写成嵌套对象；省略或写 `null` 时沿用 `hits`。下面这段让位置 `rear` 读净电荷、位置 `front` 沿用 `"deposit"`（`reconstruction` 段的其余设置照常写）。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`，见[跑整链的实验类](README.md#跑整链的实验类)。这类实验里取 `"signal"` 的重建格式版本为 `1`，像素表带二维团簇列：此前写下的同输入节点不复用，重建重算，`trigger` 及上游节点照常复用（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。取 `"deposit"` 时也使用版本 `1`。以前的同输入节点会重算，按 `deposit.h5` 中的槽位能量窗筛选事例。
+位置自己的击中来源在 `reconstruction` 段里写成以位置名开头的一个键 `"<位置>.hits"`，不写成嵌套对象；省略或写 `null` 时沿用 `hits`。下面这段让位置 `rear` 读净电荷、位置 `front` 沿用 `"deposit"`（`reconstruction` 段的其余设置照常写）。声明了 `reconstruction.hits` 的实验要给自己的 `analysis`，见[跑整链的实验类](README.md#跑整链的实验类)。这类实验里取 `"signal"` 的重建格式版本为 `2`（标准信号重建同为 `2`，兼含阻性层物理邻接构簇、`cluster_x`/`cluster_y` 重心列与像素二维团簇列）：此前写下的旧版本同输入节点不复用，重建重算，`trigger` 及上游节点照常复用（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。取 `"deposit"` 时使用版本 `1`。以前的同输入节点会重算，按 `deposit.h5` 中的槽位能量窗筛选事例。
 
 ```json
 "reconstruction": {
@@ -188,7 +193,7 @@ raser reco ./my-PiN/signal
 ### 读写的文件
 
 - **读：`trigger` 节点的 `trigger.h5` 与 `digitizer` 节点的 `digitizer.h5`**（多位置实验里为同节点下的 `trigger.<位置>.h5`、`digitizer.<位置>.h5`）。`trigger.h5` 的数据集 `event`（`(recorded,)`，`int64`）给出被记录的事例号；`digitizer.h5` 给出这些事例的量化码 `code`（`int16`，理想示波器的文件改存 `voltage`，`float64`）及属性 `electrodes`、`sampling_period`（$\text{s}$）、`lsb_V`（$\text{V}$）、`offset_V`（$\text{V}$）、`bits`、`pulse_edge`、`pre_window`（$\text{s}$，前段长度，定基线采样点数），格式见[数字化环节（`stages/digitizer`）](digitizer.md)。
-- **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。波形表的结构见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。触发文件和数字化输入齐备时，零行表也写入相同的六个属性与各数据集。
+- **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。波形表的结构见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。触发文件和数字化输入齐备时，零行表也写入相同的八个属性（含 `charge_threshold` 与 `seed_charge_threshold`）与各数据集。
 - **写：`nodes/reconstruction/<节点号>/plots/hitmap.png`、`.pdf`**（多位置/多槽位实验为同节点 `plots/` 下的 `hitmap_<位置>.png`、`.pdf`；触发条件、槽位名哈希与绘图规格见上文第 7 步）。
 - **写：`nodes/reconstruction/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/reconstruction/<作业号>`**。参数表记各点 `reconstruction` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

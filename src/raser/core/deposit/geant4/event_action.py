@@ -5,6 +5,8 @@ Description:  event_action.py
 @version    : 2.0
 '''
 
+import math
+
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
 from raser.supports.seeding import (
     MAX_INT64,
@@ -18,6 +20,29 @@ from ..recording import event_recorded
 
 g4b.include("G4UserEventAction.hh")
 g4b.include("G4RunManager.hh")
+
+
+def _primaries(event):
+    """Read launch directions and assigned IDs while the event still owns its vertices."""
+    ids, dx, dy, dz = [], [], [], []
+    vertex = event.GetPrimaryVertex()
+    while vertex:
+        particle = vertex.GetPrimary()
+        while particle:
+            ids.append(int(particle.GetTrackID()))
+            if particle.GetKineticEnergy() == 0:
+                # GPS supplies a nominal axis even for a nuclide at rest.
+                x = y = z = math.nan
+            else:
+                direction = particle.GetMomentumDirection()
+                x, y, z = direction.getX(), direction.getY(), direction.getZ()
+            dx.append(x)
+            dy.append(y)
+            dz.append(z)
+            particle = particle.GetNext()
+        vertex = vertex.GetNext()
+    return ids, dx, dy, dz
+
 
 class GeneralEventAction(g4b.G4UserEventAction):
     "My Event Action"
@@ -38,6 +63,8 @@ class GeneralEventAction(g4b.G4UserEventAction):
         # event method may veto the event
         self.observers = [] if observers is None else list(observers)
         self.vetoed_events = 0
+        self.primaries: dict[int, tuple] = {}
+        self.error = None
         # the Geant4 event number the steps of the event belong to
         self.event_number = 0
         # the first this many recorded events are kept for the picture of the run
@@ -87,6 +114,13 @@ class GeneralEventAction(g4b.G4UserEventAction):
             self.vetoed_events += 1
         kept = in_condition and not vetoed
         if kept:
+            try:
+                self.primaries[eventID] = _primaries(event)
+            except Exception as error:
+                # Re-raise after BeamOn, never through a C++ callback.
+                self.error = error.with_traceback(None)
+                g4b.G4RunManager.GetRunManager().AbortRun(True)
+                return
             self.save_geant4_events(eventID)
             self.recorded += 1
             if self.recorded <= self.drawn:

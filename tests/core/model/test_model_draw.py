@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
-from raser.core.model.draw import draw
+from raser.cli.raser import main
+from raser.core.model import draw as core_model_draw
 from raser.core.model.draw import drift_velocity
 from raser.core.model.draw import ionization_coefficients
 from raser.core.model.material import AVALANCHE_MODELS
+from raser.stages.model import draw
 
 
 def test_the_drift_velocity_is_linear_at_low_field_and_saturates() -> None:
@@ -24,10 +28,30 @@ def test_the_command_draws_what_each_material_has(tmp_path, monkeypatch) -> None
 
     paths = draw("Diamond")
 
-    folder = tmp_path / "model" / "Diamond" / "plots"
+    (node_json,) = (tmp_path / "model" / "Diamond").glob("*/node.json")
+    record = json.loads(node_json.read_text(encoding="utf-8"))
+    assert record["stage"] == "model_draw"
+    assert record["state"] == "done"
+    assert node_json.parent.name == record["fingerprint"][:12]
+    folder = node_json.parent / "plots"
     assert {path.name for path in paths} == {"drift_velocity.png"}
     assert (folder / "drift_velocity.png").is_file()
     assert not (folder / "ionization_coefficient.png").is_file()
+    assert not (tmp_path / "model" / "Diamond" / "plots").exists()
+
+    assert main(["model", "--draw", "Si"]) == 0
+    (si_json,) = (tmp_path / "model" / "Si").glob("*/node.json")
+    si_plots = si_json.parent / "plots"
+    assert (si_plots / "drift_velocity.png").is_file()
+    assert (si_plots / "ionization_coefficient.png").is_file()
+    assert not (tmp_path / "model" / "Si" / "plots").exists()
+
+    # Changing model drawing inputs creates a new node without overwriting the previous one.
+    monkeypatch.setitem(core_model_draw.DOPING, "Si", 5e12)
+    assert main(["model", "--draw", "Si"]) == 0
+    si_nodes = sorted(p.parent for p in (tmp_path / "model" / "Si").glob("*/node.json"))
+    assert len(si_nodes) == 2
+    assert si_json.parent in si_nodes
 
     field = np.logspace(np.log10(3e5), np.log10(1e6), 60)
     for material, models in AVALANCHE_MODELS.items():
