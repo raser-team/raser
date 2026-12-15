@@ -868,10 +868,10 @@ def test_real_devsim_central_section_reuse_bias_resolve_and_multirow_channels(
         assert ez_left == pytest.approx(ez_right, abs=1e-5)
         start, end = ls_points[0], ls_points[2]
         delta_cm = np.subtract(end, start) * 1e-4
-        integral = sum(
-            (b - a) * sum(vector * delta_cm)
-            for a, b, vector in field.field_segments(start, end)
-        )
+        integral = 0.0
+        for a, b, start_field, end_field in field.field_segments(start, end):
+            assert start_field == pytest.approx(end_field, abs=1e-12)
+            integral += (b - a) * sum(start_field * delta_cm)
         drop = field.get_potential(*start) - field.get_potential(*end)
         assert integral == pytest.approx(drop, abs=1e-6)
 

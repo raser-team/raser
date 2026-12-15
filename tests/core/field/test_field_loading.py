@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from raser.core.device.build_device import Detector, device_json
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.interpolation import interpolate_3d
@@ -464,7 +463,7 @@ def test_a_weighting_potential_that_does_not_start_at_0_is_not_loaded(
             load()
 
 
-def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
+def test_unstructured_3d_field_is_linear() -> None:
     points = np.asarray(
         [
             (0.0, 0.0, 0.0),
@@ -475,14 +474,11 @@ def test_unstructured_3d_field_is_regularized_with_explicit_bins() -> None:
         ]
     )
     values = np.sum(points, axis=1)
-    interpolation = interpolate_3d(
-        {"points": points, "values": values},
-        bins={"x": 5, "y": 5, "z": 5},
-    )
+    interpolation = interpolate_3d({"points": points, "values": values})
 
     assert interpolation(0.0, 0.0, 0.0) == pytest.approx(0.0)
     assert interpolation(1.0, 1.0, 1.0) == pytest.approx(3.0)
-    assert 0.0 < interpolation(0.5, 0.5, 0.5) < 3.0
+    assert interpolation(0.5, 0.5, 0.5) == pytest.approx(1.5)
 
 
 def test_repeated_3d_points_do_not_leave_an_uninitialized_grid_cell() -> None:
@@ -498,12 +494,11 @@ def test_repeated_3d_points_do_not_leave_an_uninitialized_grid_cell() -> None:
             (1.0, 0.0, 1.0),
         ]
     )
-    interpolation = interpolate_3d(
-        {"points": points, "values": np.sum(points, axis=1)},
-        bins={"x": 3, "y": 3, "z": 3},
-    )
+    interpolation = interpolate_3d({"points": points, "values": np.sum(points, axis=1)})
 
+    np.testing.assert_array_equal(interpolation(*points.T), points.sum(axis=1))
     assert np.isfinite(interpolation(1.0, 1.0, 1.0))
+    assert interpolation(1.0, 1.0, 1.0) == 2.0
 
 
 def _write_field_pickle(path: Path, points, values, *, voltage: float) -> None:
@@ -631,20 +626,15 @@ def depth_cloud():
     return points_um / 1e4, _depth_profile(*points_um.T)
 
 
-DEPTH_BINS = {"x": 4, "y": 4, "z": 40}
 DEPTH_QUERIES = [(45, 57, z) for z in (40, 48, 55)]
 
 
-def test_3d_bins_follow_physical_axes(depth_cloud) -> None:
+def test_3d_barycentric_values_follow_physical_axes(depth_cloud) -> None:
     points, values = depth_cloud
-    default = interpolate_3d({"points": points, "values": values}, bins=DEPTH_BINS)
-    xyz = interpolate_3d(
-        {"points": points, "values": values}, bins=DEPTH_BINS, axes=("x", "y", "z")
-    )
+    default = interpolate_3d({"points": points, "values": values})
+    xyz = interpolate_3d({"points": points, "values": values}, axes=("x", "y", "z"))
     zxy = interpolate_3d(
-        {"points": points[:, [2, 0, 1]], "values": values},
-        bins=DEPTH_BINS,
-        axes=("z", "x", "y"),
+        {"points": points[:, [2, 0, 1]], "values": values}, axes=("z", "x", "y")
     )
 
     for x, y, z in DEPTH_QUERIES:
@@ -658,7 +648,7 @@ def test_3d_bins_follow_physical_axes(depth_cloud) -> None:
     ("axes", "columns"),
     [(("x", "y", "z"), [0, 1, 2]), (("z", "x", "y"), [2, 0, 1])],
 )
-def test_3d_field_assets_use_physical_axis_bins(
+def test_3d_field_assets_use_physical_axes(
     tmp_path: Path, depth_cloud, axes, columns
 ) -> None:
     points, potential = depth_cloud
@@ -674,13 +664,7 @@ def test_3d_field_assets_use_physical_axis_bins(
             tmp_path / name, points[:, columns], values, voltage=voltage
         )
     (tmp_path / "node.json").write_text(json.dumps({"axes": axes}))
-    field = DevsimField(
-        "synthetic",
-        57,
-        [{"name": "center"}],
-        field_directory=tmp_path,
-        interpolation_bins=DEPTH_BINS,
-    )
+    field = DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)
 
     for query in DEPTH_QUERIES:
         expected = pytest.approx(_depth_profile(*query), abs=0.025)
@@ -704,37 +688,6 @@ def test_3d_field_rejects_repeated_axes(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="3D interpolation axes"):
         DevsimField("synthetic", 57, [{"name": "center"}], field_directory=tmp_path)
-
-
-def test_3d_interpolation_bins_ignores_comment_key(depth_cloud) -> None:
-    points, potential = depth_cloud
-    name = "SCIPP-DJ-LGAD-3x3-pixel"
-    device = device_json(name)
-    device["field_interpolation_bins"] = {**DEPTH_BINS, "comment": "denser along depth"}
-    bins = Detector(name, device).field_interpolation_bins
-    interpolator = interpolate_3d({"points": points, "values": potential}, bins=bins)
-    for query in DEPTH_QUERIES:
-        x_cm, y_cm, z_cm = (coord * 1e-4 for coord in query)
-        assert interpolator(x_cm, y_cm, z_cm) == pytest.approx(
-            _depth_profile(*query), abs=0.025
-        )
-
-
-@pytest.mark.parametrize(
-    ("bins", "message"),
-    [
-        ({"w": 3}, "Unknown interpolation axes"),
-        ({"z": 1}, "at least two bins"),
-        ({"z": True}, "must be integers"),
-        ({"z": 4.5}, "must be integers"),
-    ],
-)
-def test_unstructured_3d_interpolation_rejects_invalid_bins(
-    depth_cloud, bins, message
-) -> None:
-    points, values = depth_cloud
-    with pytest.raises(ValueError, match=message):
-        interpolate_3d({"points": points, "values": values}, bins=bins)
 
 
 def test_a_field_marked_without_trapping_loads_and_refuses_trapping_queries(

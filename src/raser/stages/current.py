@@ -38,7 +38,6 @@ def solved(my_d, kwargs):
         electrodes,
         bounds=my_d.bound,
         field_directory=directory,
-        interpolation_bins=my_d.device_dict.get("field_interpolation_bins"),
         pitch=pitch,
         electrode_counts=electrode_counts,
     )

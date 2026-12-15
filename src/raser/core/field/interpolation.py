@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from fractions import Fraction
+import math
+from functools import cached_property
 from math import isfinite
-from numbers import Integral, Real
+from numbers import Real
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -13,7 +15,9 @@ from matplotlib.tri import LinearTriInterpolator, Triangulation
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import RegularGridInterpolator
 from scipy.interpolate import interp1d
-from scipy.spatial import ConvexHull, Delaunay, cKDTree
+from scipy.spatial import ConvexHull, Delaunay
+
+from .tetrahedra import _WEIGHT_TOL, Tetrahedra, tetrahedra
 
 _DELAUNAY_TYPE = Delaunay
 
@@ -52,12 +56,14 @@ class _Linear1D(interp1d):
         return (self._slope(i),)
 
     def segments(self, start, end):
-        """Clip a path in cm to its intersected intervals, in path order."""
+        """Clip a path in cm to its intersected intervals, in path order,
+        with the field at the first and the last end of each."""
         a, b = start[0], end[0]
         xs = self._xs
         if a == b:
             if xs[0] <= a <= xs[-1]:
-                yield 0.0, 1.0, (-self.cell_gradient(a)[0],)
+                field = (-self.cell_gradient(a)[0],)
+                yield 0.0, 1.0, field, field
             return
         low, high = sorted((a, b))
         cells = range(max(0, bisect_right(xs, low) - 1), min(len(xs) - 1, bisect_left(xs, high)))
@@ -65,7 +71,8 @@ class _Linear1D(interp1d):
             left, right = max(low, xs[i]), min(high, xs[i + 1])
             if left < right:
                 first, last = sorted(((left - a) / (b - a), (right - a) / (b - a)))
-                yield first, last, (-self._slope(i),)
+                field = (-self._slope(i),)
+                yield first, last, field, field
 
 
 def interpolate_1d(data: Mapping[str, Any]):
@@ -429,7 +436,7 @@ def _hull_reader(tri, points, values):
 class SimplexField:
     """Piecewise-constant negative gradient on a triangulated potential mesh."""
 
-    def __init__(self, mesh: Delaunay | SolverTriangles, values: np.ndarray):
+    def __init__(self, mesh: Delaunay | SolverTriangles | Tetrahedra, values: np.ndarray):
         self.mesh = mesh
         self.hull: np.ndarray | None = None
         self.field = -_simplex_gradients(mesh, values)
@@ -446,7 +453,9 @@ class SimplexField:
         return float(low), float(high)
 
     def segments(self, start, end):
-        """Yield (first fraction, last fraction, field) in path order, in mesh axes."""
+        """Yield (first fraction, last fraction, field at the first, field at
+        the last) in path order, in mesh axes: one constant field per cell."""
+        assert isinstance(self.mesh, (Delaunay, SolverTriangles))  # _TetrahedralField has its own segments
         delta = end - start
         low, high = 0.0, 1.0
         if np.any(self.mesh.find_simplex([start, end], tol=1e-10) < 0):
@@ -465,7 +474,8 @@ class SimplexField:
             if high - low <= 1e-12:
                 continue
             if resolved is not None:
-                yield low, high, self.field[resolved]
+                field = self.field[resolved]
+                yield low, high, field, field
                 continue
             middle = (low + high) / 2
             place = start + middle * delta
@@ -494,76 +504,544 @@ class SimplexField:
                 pending.append((low, first, None))
 
 
-def _interpolation_bins_3d(
-    bins: Mapping[str, int] | None,
-    axes: Sequence[str],
-) -> tuple[int, int, int]:
-    values = {"x": 30, "y": 30, "z": 30}
-    if bins is not None:
-        if not isinstance(bins, Mapping):
-            raise ValueError("3D interpolation bins must be a mapping by axis name")
-        unknown = set(bins) - set(values)
-        if unknown:
-            raise ValueError(
-                f"Unknown interpolation axes: {', '.join(sorted(map(str, unknown)))}"
-            )
-        if any(
-            isinstance(count, bool) or not isinstance(count, Integral)
-            for count in bins.values()
+_FLOAT64_EPS = float(np.finfo(np.float64).eps)
+_FLOAT64_TINY = float(np.finfo(np.float64).tiny)
+_UNDERFLOW_GUARD = _FLOAT64_TINY / (_FLOAT64_EPS * _FLOAT64_EPS)
+_TINY_SCALE_GUARD = 1e-90
+_CANCEL_REL_GUARD = 1e-10
+_OVERFLOW_GUARD = 0.5 * float(np.finfo(np.float64).max)
+
+
+def _dyadic_node_fields_for_subset(points, values, simplices, suspect_nodes):
+    """Exact volume-weighted nodal electric field for suspect nodes via dyadic
+    power-of-two integer scaling. Coordinates share one power 2**kp and
+    potentials share one power 2**ku, so every tetrahedral 3x3 determinant and
+    node sum is computed in exact Python integer arithmetic without GCD cost,
+    and a single exact int/int division removes the common power at the end."""
+    suspect_set = {int(v) for v in suspect_nodes}
+    incident_cells = np.flatnonzero(np.isin(simplices, suspect_nodes).any(axis=1))
+    active_nodes = np.unique(simplices[incident_cells])
+
+    pts_list = points.tolist()
+    val_list = values.tolist()
+    raw_p: dict[int, tuple[tuple[int, int], tuple[int, int], tuple[int, int]]] = {}
+    raw_u: dict[int, tuple[int, int]] = {}
+    kp = 0
+    ku = 0
+    for v in active_nodes.tolist():
+        px, py, pz = pts_list[v]
+        uv = val_list[v]
+        if not (
+            math.isfinite(px)
+            and math.isfinite(py)
+            and math.isfinite(pz)
+            and math.isfinite(uv)
         ):
-            raise ValueError("3D interpolation bin counts must be integers")
-        values.update({axis: int(count) for axis, count in bins.items()})
-    if any(count < 2 for count in values.values()):
-        raise ValueError("3D interpolation requires at least two bins per axis")
-    first, second, third = axes
-    return values[first], values[second], values[third]
+            raise ValueError(
+                "the recovered 3D field is not finite at a node of the mesh"
+            )
+        rx = px.as_integer_ratio()
+        ry = py.as_integer_ratio()
+        rz = pz.as_integer_ratio()
+        ru = uv.as_integer_ratio()
+        raw_p[v] = (rx, ry, rz)
+        raw_u[v] = ru
+        kp = max(
+            kp,
+            rx[1].bit_length() - 1,
+            ry[1].bit_length() - 1,
+            rz[1].bit_length() - 1,
+        )
+        ku = max(ku, ru[1].bit_length() - 1)
+
+    scaled_p: dict[int, tuple[int, int, int]] = {
+        v: (
+            rx[0] << (kp - (rx[1].bit_length() - 1)),
+            ry[0] << (kp - (ry[1].bit_length() - 1)),
+            rz[0] << (kp - (rz[1].bit_length() - 1)),
+        )
+        for v, (rx, ry, rz) in raw_p.items()
+    }
+    scaled_u: dict[int, int] = {
+        v: ru[0] << (ku - (ru[1].bit_length() - 1)) for v, ru in raw_u.items()
+    }
+
+    sums: dict[int, list[int]] = {v: [0, 0, 0, 0] for v in suspect_set}
+    for cid in incident_cells.tolist():
+        i0, i1, i2, i3 = (int(x) for x in simplices[cid])
+        x0, y0, z0 = scaled_p[i0]
+        x1, y1, z1 = scaled_p[i1]
+        x2, y2, z2 = scaled_p[i2]
+        x3, y3, z3 = scaled_p[i3]
+        u0 = scaled_u[i0]
+
+        dx1, dy1, dz1 = x1 - x0, y1 - y0, z1 - z0
+        dx2, dy2, dz2 = x2 - x0, y2 - y0, z2 - z0
+        dx3, dy3, dz3 = x3 - x0, y3 - y0, z3 - z0
+        du1 = scaled_u[i1] - u0
+        du2 = scaled_u[i2] - u0
+        du3 = scaled_u[i3] - u0
+
+        n1x = dy2 * dz3 - dz2 * dy3
+        n1y = dz2 * dx3 - dx2 * dz3
+        n1z = dx2 * dy3 - dy2 * dx3
+        det = dx1 * n1x + dy1 * n1y + dz1 * n1z
+        vol6 = abs(det)
+        try:
+            vol_f = vol6 / (1 << (3 * kp)) if kp > 0 else float(vol6)
+        except OverflowError as exc:
+            raise ValueError(
+                "a tetrahedron of the 3D mesh has no finite, nonzero volume"
+            ) from exc
+        if vol6 == 0 or vol_f == 0.0 or not math.isfinite(vol_f):
+            raise ValueError(
+                "a tetrahedron of the 3D mesh has no finite, nonzero volume"
+            )
+
+        n2x = dy3 * dz1 - dz3 * dy1
+        n2y = dz3 * dx1 - dx3 * dz1
+        n2z = dx3 * dy1 - dy3 * dx1
+        n3x = dy1 * dz2 - dz1 * dy2
+        n3y = dz1 * dx2 - dx1 * dz2
+        n3z = dx1 * dy2 - dy1 * dx2
+
+        sign = -1 if det > 0 else 1
+        num_x = sign * (du1 * n1x + du2 * n2x + du3 * n3x)
+        num_y = sign * (du1 * n1y + du2 * n2y + du3 * n3y)
+        num_z = sign * (du1 * n1z + du2 * n2z + du3 * n3z)
+        for v in (i0, i1, i2, i3):
+            row = sums.get(v)
+            if row is not None:
+                row[0] += num_x
+                row[1] += num_y
+                row[2] += num_z
+                row[3] += vol6
+
+    shift = kp - ku
+    out: dict[int, tuple[float, float, float]] = {}
+    for v, (sx, sy, sz, w) in sums.items():
+        try:
+            if shift > 0:
+                ex = (sx << shift) / w
+                ey = (sy << shift) / w
+                ez = (sz << shift) / w
+            elif shift < 0:
+                denom = w << (-shift)
+                ex = sx / denom
+                ey = sy / denom
+                ez = sz / denom
+            else:
+                ex = sx / w
+                ey = sy / w
+                ez = sz / w
+        except OverflowError as exc:
+            raise ValueError(
+                "the recovered 3D field is not finite at a node of the mesh"
+            ) from exc
+        if not (math.isfinite(ex) and math.isfinite(ey) and math.isfinite(ez)):
+            raise ValueError(
+                "the recovered 3D field is not finite at a node of the mesh"
+            )
+        out[v] = (ex, ey, ez)
+    return out
 
 
-def resampled_axes_3d(
-    points: np.ndarray,
-    bins: Mapping[str, int] | None,
-    *,
-    axes: Sequence[str] = ("x", "y", "z"),
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return equally spaced resampling nodes in the order of the point columns."""
-    points = np.asarray(points, dtype=np.float64)
-    counts = _interpolation_bins_3d(bins, axes)
-    first, second, third = (
-        np.linspace(np.min(points[:, axis]), np.max(points[:, axis]), counts[axis])
-        for axis in range(3)
+def _node_fields(mesh, values, _field=None):
+    """Volume-weighted nodal electric field recovered from linear potentials
+    on 3D tetrahedra: fast vectorized float64 direct cross-products with
+    per-component forward rounding bounds, escalating only suspect nodes to
+    exact dyadic integer determinants."""
+    points = np.asarray(mesh.points, dtype=float)
+    vals = np.asarray(values, dtype=float)
+    simplices = np.asarray(mesh.simplices, dtype=np.intp)
+    n_nodes = len(points)
+    if len(simplices) == 0:
+        return np.full((n_nodes, 3), np.nan, dtype=float)
+
+    p0 = points[simplices[:, 0]]
+    p1 = points[simplices[:, 1]]
+    p2 = points[simplices[:, 2]]
+    p3 = points[simplices[:, 3]]
+
+    u0 = vals[simplices[:, 0]]
+    u1 = vals[simplices[:, 1]]
+    u2 = vals[simplices[:, 2]]
+    u3 = vals[simplices[:, 3]]
+
+    if not np.all(
+        np.isfinite(p0) & np.isfinite(p1) & np.isfinite(p2) & np.isfinite(p3)
+    ):
+        raise ValueError("a tetrahedron of the 3D mesh has no finite, nonzero volume")
+    if not np.all(
+        np.isfinite(u0) & np.isfinite(u1) & np.isfinite(u2) & np.isfinite(u3)
+    ):
+        raise ValueError("the recovered 3D field is not finite at a node of the mesh")
+
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        d1 = p1 - p0
+        d2 = p2 - p0
+        d3 = p3 - p0
+
+        n1 = np.cross(d2, d3)
+        n2 = np.cross(d3, d1)
+        n3 = np.cross(d1, d2)
+
+        det = np.einsum("ij,ij->i", d1, n1)
+        volumes = np.abs(det)
+
+    du1 = u1 - u0
+    du2 = u2 - u0
+    du3 = u3 - u0
+
+    sign = np.where(det > 0.0, 1.0, -1.0)[:, None]
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        cell_num = -sign * (du1[:, None] * n1 + du2[:, None] * n2 + du3[:, None] * n3)
+
+    du1_a = np.abs(du1)
+    du2_a = np.abs(du2)
+    du3_a = np.abs(du3)
+    d1_a = np.abs(d1)
+    d2_a = np.abs(d2)
+    d3_a = np.abs(d3)
+
+    cell_bound = np.empty_like(cell_num)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for c in range(3):
+            a = (c + 1) % 3
+            b = (c + 2) % 3
+            nb1 = d2_a[:, a] * d3_a[:, b] + d2_a[:, b] * d3_a[:, a]
+            nb2 = d3_a[:, a] * d1_a[:, b] + d3_a[:, b] * d1_a[:, a]
+            nb3 = d1_a[:, a] * d2_a[:, b] + d1_a[:, b] * d2_a[:, a]
+            cell_bound[:, c] = du1_a * nb1 + du2_a * nb2 + du3_a * nb3
+        det_bound = (
+            d1_a[:, 0] * (d2_a[:, 1] * d3_a[:, 2] + d2_a[:, 2] * d3_a[:, 1])
+            + d1_a[:, 1] * (d2_a[:, 2] * d3_a[:, 0] + d2_a[:, 0] * d3_a[:, 2])
+            + d1_a[:, 2] * (d2_a[:, 0] * d3_a[:, 1] + d2_a[:, 1] * d3_a[:, 0])
+        )
+
+    tiny_u = (
+        ((du1_a > 0.0) & (du1_a < _TINY_SCALE_GUARD))
+        | ((du2_a > 0.0) & (du2_a < _TINY_SCALE_GUARD))
+        | ((du3_a > 0.0) & (du3_a < _TINY_SCALE_GUARD))
     )
-    if any(axis_values[0] == axis_values[-1] for axis_values in (first, second, third)):
-        raise ValueError("3D interpolation point cloud must span every axis")
-    return first, second, third
+    tiny_d = (
+        ((d1_a > 0.0) & (d1_a < _TINY_SCALE_GUARD))
+        | ((d2_a > 0.0) & (d2_a < _TINY_SCALE_GUARD))
+        | ((d3_a > 0.0) & (d3_a < _TINY_SCALE_GUARD))
+    ).any(axis=1)
+
+    cell_cancel = (cell_bound > 0.0) & (
+        np.abs(cell_num) <= _CANCEL_REL_GUARD * cell_bound
+    )
+    det_cancel = (
+        (~np.isfinite(volumes))
+        | (volumes == 0.0)
+        | ((det_bound > 0.0) & (volumes <= _CANCEL_REL_GUARD * det_bound))
+    )
+    suspect_cell = (
+        cell_cancel.any(axis=1)
+        | det_cancel
+        | (~np.isfinite(cell_num).all(axis=1))
+        | (~np.isfinite(cell_bound).all(axis=1))
+        | (volumes < _UNDERFLOW_GUARD)
+        | tiny_u
+        | tiny_d
+        | ((cell_bound > 0.0) & (cell_bound < _UNDERFLOW_GUARD)).any(axis=1)
+    )
+
+    flat_nodes = simplices.ravel()
+    node_degree = np.bincount(flat_nodes, minlength=n_nodes)
+    referenced = node_degree > 0
+    node_weights = np.bincount(
+        flat_nodes, weights=np.repeat(volumes, 4), minlength=n_nodes
+    )
+
+    node_num = np.zeros((n_nodes, 3), dtype=float)
+    node_err = np.zeros((n_nodes, 3), dtype=float)
+    err_scale = _CANCEL_REL_GUARD * np.maximum(1.0, node_degree.astype(float))
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for c in range(3):
+            node_num[:, c] = np.bincount(
+                flat_nodes, weights=np.repeat(cell_num[:, c], 4), minlength=n_nodes
+            )
+            node_err[:, c] = err_scale * np.bincount(
+                flat_nodes,
+                weights=np.repeat(cell_bound[:, c] + np.abs(cell_num[:, c]), 4),
+                minlength=n_nodes,
+            )
+
+    suspect_node_mask = np.zeros(n_nodes, dtype=bool)
+    if np.any(suspect_cell):
+        suspect_node_mask[simplices[suspect_cell].ravel()] = True
+    suspect_node_mask |= ((node_err > 0.0) & (np.abs(node_num) <= node_err)).any(axis=1)
+    suspect_node_mask |= (~np.isfinite(node_num).all(axis=1)) | (
+        ~np.isfinite(node_weights)
+    )
+
+    result = np.full((n_nodes, 3), np.nan, dtype=float)
+    safe_ref = referenced & (~suspect_node_mask)
+    if np.any(safe_ref):
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            quotient = node_num[safe_ref] / node_weights[safe_ref, None]
+        bad_q = (~np.isfinite(quotient).all(axis=1)) | (
+            np.abs(quotient) >= _OVERFLOW_GUARD
+        ).any(axis=1)
+        if np.any(bad_q):
+            bad_ids = np.flatnonzero(safe_ref)[bad_q]
+            suspect_node_mask[bad_ids] = True
+            safe_ref[bad_ids] = False
+        result[safe_ref] = node_num[safe_ref] / node_weights[safe_ref, None]
+
+    suspect_nodes = np.flatnonzero(referenced & suspect_node_mask)
+    if len(suspect_nodes) > 0:
+        exact_map = _dyadic_node_fields_for_subset(
+            points, vals, simplices, suspect_nodes
+        )
+        for v, vec in exact_map.items():
+            result[v] = vec
+
+    return result
 
 
-def _idw_grid_3d(
-    points: np.ndarray,
-    values: np.ndarray,
-    axes: tuple[np.ndarray, np.ndarray, np.ndarray],
-) -> np.ndarray:
-    mesh = np.meshgrid(*axes, indexing="ij")
-    queries = np.column_stack([coordinate.ravel() for coordinate in mesh])
-    neighbors = min(8, len(points))
-    distances, indices = cKDTree(points).query(queries, k=neighbors)
-    distances = np.asarray(distances, dtype=np.float64)
-    indices = np.asarray(indices)
-    if distances.ndim == 1:
-        distances = distances[:, np.newaxis]
-        indices = indices[:, np.newaxis]
-    weights = 1.0 / np.square(np.maximum(distances, 1.0e-15))
-    interpolated = np.sum(weights * values[indices], axis=1) / np.sum(weights, axis=1)
-    exact = distances[:, 0] <= 1.0e-15
-    interpolated[exact] = values[indices[exact, 0]]
-    return interpolated.reshape(tuple(len(axis) for axis in axes))
+_ROUNDOFF = Fraction(8 * float(np.finfo(float).eps))
+
+
+def _fraction_on(vertex, origin, span, lead):
+    """The exact fraction along the segment from `origin` by `span` at which
+    `vertex` lies on it, or None when it lies off the segment."""
+    r = [Fraction(x) - o for x, o in zip(vertex, origin)]
+    d = span
+    if (
+        r[1] * d[2] != r[2] * d[1]
+        or r[2] * d[0] != r[0] * d[2]
+        or r[0] * d[1] != r[1] * d[0]
+    ):
+        return None
+    t = r[lead] / d[lead]
+    return t if 0 <= t <= 1 else None
+
+
+def _vertex_at(fraction, corners, candidates, fraction_of):
+    """The one candidate vertex that lies exactly on the path at the fraction
+    nearest `fraction`, within roundoff of it, with that exact fraction;
+    None when there is no such vertex or two are equally near. `fraction_of`
+    gives the exact fraction of a vertex on the path, None off it."""
+    errors = {}
+    for j in candidates:
+        t = fraction_of(corners[j])
+        if t is None:
+            continue
+        error = abs(fraction - t)
+        if error <= _ROUNDOFF * max(Fraction(1), abs(t)):
+            errors[int(j)] = error, t
+    if not errors:
+        return None
+    best = min(error for error, _ in errors.values())
+    picks = [j for j, (error, _) in errors.items() if error == best]
+    return (picks[0], errors[picks[0]][1]) if len(picks) == 1 else None
+
+
+class _TetrahedralField(SimplexField):
+    """Linear potential and recovered linear field on each tetrahedron."""
+
+    mesh: Tetrahedra
+
+    def __init__(self, mesh: Tetrahedra, values):
+        if not np.array_equal(values, values[mesh.alias]):
+            raise ValueError("conflicting 3D field values at the same node")
+        super().__init__(mesh, values)
+        if not np.isfinite(self.field).all():
+            raise ValueError("non-finite tetrahedral gradient")
+        self.locator = mesh
+        self.values = values
+        self.constant = bool(np.all(values == values[0]))
+
+    @cached_property
+    def node_field(self):
+        """The recovered field of every node, made at the first field read:
+        a doping or a weighting potential read only as a scalar never needs it."""
+        return _node_fields(self.mesh, self.values)
+
+    def _field(self, cell, weights):
+        return weights @ self.node_field[self.locator.simplices[cell]]
+
+    def cell_gradient(self, x, y, z):
+        """The negative of the recovered field at a point, NaN outside every cell."""
+        cell, weights = self.locator.locate((x, y, z))
+        if cell < 0:
+            return (float("nan"),) * 3
+        return tuple(-self._field(cell, weights))
+
+    def segments(self, start, end, *, place_at=None, vertex_fraction=None):
+        """Yield the pieces of a segment in each cell with the recovered field
+        at both ends of the piece: it is linear along the piece, so its mean
+        over the piece is the mean of the two.
+
+        `place_at`, when given, maps a fraction of this segment to the point
+        a point query at that fraction of the caller's own path reads: the
+        caller's path may be this segment only after rounding.
+        `vertex_fraction`, given with it, maps a vertex to its exact fraction
+        of this segment on the caller's own path, None when that path misses
+        it: two lines through one vertex may meet it at fractions one ulp
+        apart, and only the caller's own fraction places it there again."""
+        pieces = list(self.mesh.intervals(start, end))
+        if not pieces:
+            return
+        first, last, cells = (np.array(column) for column in zip(*pieces))
+        transform = self.mesh.transform[cells]
+        nodes = self.node_field[self.mesh.simplices[cells]]
+        corners = self.mesh.points[self.mesh.simplices[cells]]
+        rows = np.arange(len(cells))
+        # An end on a vertex of its own cell reads that node, as a point query
+        # does: a roundoff weight on a far node would add a false field at a
+        # node whose recovered field is exactly zero. start + at * delta is
+        # rounded three times and can land one ulp beside the point of that
+        # fraction, on a vertex beside the path or off a vertex on it. So an
+        # end near a vertex is placed again, rounded once from the exact
+        # fraction: by `place_at`, or on this segment. It reads a vertex it
+        # equals; else a vertex that lies exactly on the segment, tested in
+        # exact rational arithmetic, at a fraction within roundoff of that
+        # end; else the field at that place. A vertex off the line by any
+        # amount is never read, and when two vertices match equally well
+        # neither is.
+        start, end = np.asarray(start, float), np.asarray(end, float)
+        delta = end - start
+        moving = bool(np.any(delta != 0.0))
+        if moving:
+            # a still segment has no fraction to match: it reads exact vertices
+            lead = int(np.argmax(np.abs(delta)))
+            still = np.where(delta != 0.0, True, corners == start).all(axis=2)
+            with np.errstate(over="ignore", invalid="ignore"):
+                vertex = (corners[:, :, lead] - start[lead]) / delta[lead]
+            origin = [Fraction(x) for x in start.tolist()]
+            span = [Fraction(x) - o for x, o in zip(end.tolist(), origin)]
+            on_line: dict[tuple[float, float, float], Fraction | None] = {}
+
+            def fraction_of(corner):
+                if corner not in on_line:
+                    on_line[corner] = (
+                        _fraction_on(corner, origin, span, lead)
+                        if vertex_fraction is None
+                        else vertex_fraction(corner)
+                    )
+                return on_line[corner]
+
+        ends = []
+        for fraction in (first, last):
+            at = fraction[:, None]
+            place = np.where(
+                at == 1.0, end, np.where(at == 0.0, start, start + at * delta)
+            )
+            weights = np.einsum(
+                "kij,kj->ki", transform[:, :-1], place - transform[:, -1]
+            )
+            weights = np.column_stack((weights, 1 - weights.sum(axis=1)))
+            # weights @ nodes of each cell, as a point query reads it: a batched
+            # einsum may round differently on another platform
+            field = np.array([w @ n for w, n in zip(weights, nodes)])
+            exact = (corners == place[:, None, :]).all(axis=2)
+            if not moving:
+                hit = exact.any(axis=1)
+                field[hit] = nodes[rows[hit], exact[hit].argmax(axis=1)]
+                ends.append(field)
+                continue
+            # a coarse filter only: the exact tests below decide
+            with np.errstate(over="ignore", invalid="ignore"):
+                near = exact | (
+                    still
+                    & np.isfinite(vertex)
+                    & (np.abs(at - vertex) <= 1e-12 * np.maximum(1.0, np.abs(vertex)))
+                )
+            for k in np.flatnonzero(near.any(axis=1)):
+                value = float(fraction[k])
+                if place_at is not None:
+                    refined = np.asarray(place_at(value), float)
+                elif value in (0.0, 1.0):
+                    refined = place[k]
+                else:
+                    at_k = Fraction(value)
+                    refined = np.array(
+                        [float(o + at_k * d) for o, d in zip(origin, span)]
+                    )
+                on = (corners[k] == refined).all(axis=1)
+                if on.any():
+                    field[k] = nodes[k, on.argmax()]
+                    continue
+                pick = _vertex_at(
+                    Fraction(value),
+                    [tuple(corners[k, j].tolist()) for j in range(4)],
+                    np.flatnonzero(near[k]),
+                    fraction_of,
+                )
+                # a vertex is read only where a point query there reads it
+                if pick is not None and (
+                    place_at is None
+                    or np.array_equal(
+                        np.asarray(place_at(pick[1]), float), corners[k, pick[0]]
+                    )
+                ):
+                    field[k] = nodes[k, pick[0]]
+                elif not np.array_equal(refined, place[k]):
+                    weight = transform[k, :-1] @ (refined - transform[k, -1])
+                    weight = np.append(weight, 1 - weight.sum())
+                    if weight.min() >= -_WEIGHT_TOL:
+                        field[k] = weight @ nodes[k]
+                        continue
+                    # placed again outside its cell: never extrapolate it,
+                    # read the cell a point query there finds, when that
+                    # cell shares a node with this one (the same material)
+                    other, other_weight = self.mesh.locate(refined)
+                    if (
+                        other >= 0
+                        and np.intersect1d(
+                            self.mesh.simplices[cells[k]], self.mesh.simplices[other]
+                        ).size
+                    ):
+                        field[k] = self._field(other, other_weight)
+            ends.append(field)
+        # A cell whose four nodes recover one field has that field throughout:
+        # both ends of its piece are that one object.
+        constant = np.all(nodes == nodes[:, :1], axis=(1, 2))
+        for k, (low, high) in enumerate(zip(first.tolist(), last.tolist())):
+            if constant[k]:
+                field = nodes[k, 0]
+                yield low, high, field, field
+            else:
+                yield low, high, ends[0][k], ends[1][k]
+
+    def _value(self, point):
+        low, high = self.locator.bounds
+        if not (np.all(low <= point) and np.all(point <= high)):
+            raise ValueError("3D interpolation point outside mesh bounds")
+        cell, weights = self.locator.locate(point)
+        if cell < 0:
+            # Old point clouds defined scalar reads throughout their box.
+            # Never fill a hole in an explicitly connected mesh.
+            if self.locator.nodes is None:
+                return float("nan")
+            return float(self.values[self.locator.nodes.query(point)[1]])
+        nodes = self.locator.simplices[cell]
+        return float(weights @ self.values[nodes])
+
+    def __call__(self, x, y, z):
+        if self.constant:
+            return float(self.values[0])
+        if isinstance(x, Real) and isinstance(y, Real) and isinstance(z, Real):
+            return self._value((x, y, z))
+        points = np.stack(np.broadcast_arrays(x, y, z), axis=-1)
+        result = np.array([self._value(tuple(p)) for p in points.reshape(-1, 3)])
+        return (
+            float(result.item())
+            if result.size == 1
+            else result.reshape(points.shape[:-1])
+        )
 
 
 def interpolate_3d(
     data: Mapping[str, Any],
     *,
-    bins: Mapping[str, int] | None = None,
     axes: Sequence[str] = ("x", "y", "z"),
-    locator: _GridLocator | None = None,
+    locator: _GridLocator | Tetrahedra | None = None,
 ):
     """Interpolate a 3D field with points and queries in the given axis order."""
     if (
@@ -585,6 +1063,9 @@ def interpolate_3d(
         or not np.all(np.isfinite(values))
     ):
         raise ValueError("3D interpolation requires finite points and values")
+    grid_axes, grid = _grid_data(points, values)
+    if grid is None:
+        return _TetrahedralField(tetrahedra(data, points, locator), values)
     if np.all(values == values[0]):
         constant = float(values[0])
 
@@ -594,10 +1075,6 @@ def interpolate_3d(
         setattr(at_constant, "cell_gradient", lambda x, y, z: (0.0, 0.0, 0.0))
         setattr(at_constant, "locator", None)
         return at_constant
-    grid_axes, grid = _grid_data(points, values)
-    if grid is None:
-        grid_axes = resampled_axes_3d(points, bins, axes=axes)
-        grid = _idw_grid_3d(points, values, grid_axes)
     interpolator = RegularGridInterpolator(
         grid_axes,
         grid,
@@ -612,7 +1089,7 @@ def interpolate_3d(
         setattr(at_array, "cell_gradient", None)
         setattr(at_array, "locator", None)
         return at_array
-    if locator is None or any(
+    if not isinstance(locator, _GridLocator) or any(
         not np.array_equal(old, new) for old, new in zip(locator.axes, grid_axes)
     ):
         locator = _GridLocator(grid_axes)

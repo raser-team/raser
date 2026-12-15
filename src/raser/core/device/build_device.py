@@ -219,7 +219,6 @@ _DEVICE_TREE: dict[str, Any] = {
         "ports": dict.fromkeys(PORT_NAMES, dict.fromkeys(PORT_KEYS)),
     },
     "parameter": dict.fromkeys(("name", "value")),
-    "field_interpolation_bins": dict.fromkeys(("x", "y", "z")),
     "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
     "resistive_layer": {
         **dict.fromkeys(("contact", "sheet_resistance", "implanted", "thickness", "anneal",

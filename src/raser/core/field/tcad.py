@@ -36,6 +36,7 @@ from .conductive import undepleted_layer_of_mesh
 from ..device.geometry import mesh_axes
 from .reading import Reading
 from .saved_point import configure_assembly
+from .save_milestone import _region_elements
 from .save_milestone import save_milestone
 from .save_milestone import save_solved
 from .save_milestone import tcad_semiconductor_regions
@@ -497,20 +498,28 @@ def capacitances(device, dimension, held_by, electrode):
     }
 
 
-def _store(path, values, points, bias, dimension):
+def _store(path, values, points, bias, dimension, device):
     stored_points = np.concatenate(points)
     if dimension == 1:
         # a line has one coordinate per node, as save_milestone writes it
         stored_points = stored_points.reshape(-1)
-    with written_whole(path, "wb") as file:
-        pickle.dump(
-            {
-                "values": np.concatenate(values),
-                "points": stored_points.tolist(),
-                "metadata": {"voltage": bias, "dimension": dimension},
-            },
-            file,
+    data = {
+        "values": np.concatenate(values),
+        "points": stored_points.tolist(),
+        "metadata": {"voltage": bias, "dimension": dimension},
+    }
+    if dimension == 3:
+        offsets = np.cumsum([0] + [len(region) for region in points[:-1]])
+        data["elements"] = np.concatenate(
+            [
+                _region_elements(device, region, offset, dimension)
+                for region, offset in zip(
+                    devsim.get_region_list(device=device), offsets, strict=True
+                )
+            ]
         )
+    with written_whole(path, "wb") as file:
+        pickle.dump(data, file)
 
 
 def _reads(my_d):
@@ -643,6 +652,7 @@ def _write_weighting(
                 points,
                 bias,
                 dimension,
+                device,
             )
         if capacitance not in written:
             to_others = capacitances(device, dimension, held_by, contact)
@@ -949,6 +959,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
                 points,
                 bias,
                 dimension,
+                device,
             )
             configure_assembly(threads)
             _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)

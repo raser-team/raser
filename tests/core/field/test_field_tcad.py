@@ -4,6 +4,7 @@ import json
 import os
 import pickle
 from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -393,6 +394,9 @@ def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
         field_pickle_path(tmp_path, "Potential", -5.0).read_bytes()
     )
     points = np.array(potential["points"])
+    np.testing.assert_array_equal(
+        np.sort(potential["elements"], axis=1), [[0, 1, 2, 3]]
+    )
     assert points == pytest.approx(MICROMETRE * nodes_um[:, ::-1], rel=1e-12, abs=0)
     assert sorted(map(tuple, points / MICROMETRE)) == sorted(
         corner[::-1] for corner in corners
@@ -400,6 +404,100 @@ def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
     assert potential["values"] == pytest.approx(
         points @ [100.0, 10.0, 1.0] / MICROMETRE, rel=1e-12, abs=1e-12
     )
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize(
+    "upper, rows, below, above, integral",
+    [
+        # one silicon: continuous through the face, as in a single region
+        ("Silicon", 5, 249.9999985, 250.0000015, 0.6081241428),
+        # silicon under an insulator that holds the potential: each side its own
+        ("Oxide", 8, 100.0, 400.0, None),
+    ],
+)
+def test_a_3d_tcad_field_saved_by_region_is_continuous_within_one_material(
+    tmp_path: Path, monkeypatch, upper, rows, below, above, integral
+) -> None:
+    """Two tetrahedra on either side of the face z = 1 um, each its own
+    region, with a potential of -25 (z - 1) - 15 (z - 1)^2 V in um: the cell
+    fields are 100 and 400 kV/cm, the field recovered on the face 250."""
+    import devsim
+
+    from raser.core.field import save_milestone as storing
+    from raser.core.field.assets import field_pickle_path
+    from raser.core.field.devsim_field import DevsimField
+
+    corners = [(0, 0, 1), (2, 0, 1), (1, 2, 1), (1, 1, 0), (1, 1, 2)]
+    devsim.create_gmsh_mesh(
+        mesh="two",
+        coordinates=[float(value) for corner in corners for value in corner],
+        elements=[3, 0, 0, 1, 2, 3, 3, 1, 0, 1, 2, 4, 2, 2, 0, 1, 2],
+        physical_names=["lower", "upper", "face"],
+    )
+    devsim.add_gmsh_region(
+        mesh="two", gmsh_name="lower", region="lower", material="Silicon"
+    )
+    devsim.add_gmsh_region(
+        mesh="two", gmsh_name="upper", region="upper", material=upper
+    )
+    devsim.add_gmsh_interface(
+        mesh="two", gmsh_name="face", name="face", region0="lower", region1="upper"
+    )
+    devsim.finalize_mesh(mesh="two")
+    devsim.create_device(mesh="two", device="two")
+    monkeypatch.setattr(
+        storing.devsim_draw, "draw_field_map", lambda *drawn, **more: None
+    )
+    monkeypatch.setattr(storing, "_depth_boundaries", lambda *asked, **more: [])
+    try:
+        for region in ("lower", "upper"):
+            z = np.array(
+                devsim.get_node_model_values(device="two", region=region, name="z")
+            )
+            _stored(
+                "two",
+                region,
+                {
+                    "ElectrostaticPotential": list(-25 * (z - 1) - 15 * (z - 1) ** 2),
+                    "DopingConcentration": list(1e12 * (1 + z)),
+                    "eDensity": [1.0] * len(z),
+                    "hDensity": [1.0] * len(z),
+                    "eGapStatesRecombination": [0.0] * len(z),
+                    "hGapStatesRecombination": [0.0] * len(z),
+                },
+            )
+        storing.save_milestone(
+            "two", 57, str(tmp_path), 3, None, False, is_tcad=True, axes=["x", "y", "z"]
+        )
+    finally:
+        _empty_devsim()
+
+    potential = pickle.loads(field_pickle_path(tmp_path, "Potential", 57).read_bytes())
+    doping = pickle.loads(field_pickle_path(tmp_path, "NetDoping", 57).read_bytes())
+    assert len(potential["points"]) == rows
+    # the other fields keep one row per node of each region
+    assert len(doping["points"]) == 8
+    np.testing.assert_array_equal(doping["elements"], [[0, 1, 2, 3], [4, 5, 6, 7]])
+
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 57, ("x", "y", "z")
+    field.set_potential(field_pickle_path(tmp_path, "Potential", 57))
+    field.set_doping(field_pickle_path(tmp_path, "NetDoping", 57))
+    np.testing.assert_array_equal(
+        field.Potential(*field.potential_points.T), potential["values"]
+    )
+    sides = [field.get_e_field(1, 1, 1 + dz)[2] / 1e3 for dz in (-1e-8, 1e-8)]
+    assert sides == pytest.approx([below, above], rel=1e-9)
+    assert field.get_doping(1, 1, 1) == pytest.approx(2e12)
+    device = SimpleNamespace(
+        material="Si", avalanche_model="vanOverstraeten", temperature=300.0
+    )
+    if integral is None:
+        with pytest.raises(ValueError, match="breaks down"):
+            field.check_breakdown(device)
+    else:
+        assert field.check_breakdown(device) == pytest.approx(integral, rel=1e-9)
 
 
 def _gmsh_rect_2d(
@@ -2086,6 +2184,14 @@ def test_tcad_import_3d_trapping_modes_end_to_end(tmp_path: Path, mode: str) -> 
     trapping_arg = "lifetime" if mode == "lifetime" else "tdr"
     bias = import_field(tdr, my_d, folder, trapping=trapping_arg)
 
+    for asset in folder.rglob("*.pkl"):
+        stored = pickle.loads(asset.read_bytes())
+        vertices = np.array(stored["points"])[stored["elements"]]
+        assert vertices.shape == (6, 4, 3)
+        volumes = np.abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1])) / 6
+        assert volumes.sum() == pytest.approx(
+            np.prod(np.ptp(stored["points"], axis=0)), rel=1e-12, abs=0
+        )
     assert bias == -100.0
     record = json.loads((folder / "node.json").read_text())
     expected_record = {

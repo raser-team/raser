@@ -459,6 +459,7 @@ def test_every_library_device_json_passes_unknown_key_validation() -> None:
         ("top", "voltag", {"voltag": 100.0}),
         ("top", "electron_release_time", {"electron_release_time": 1.0e-9}),
         ("top", "hole_release_time", {"hole_release_time": None}),
+        ("top", "field_interpolation_bins", {"field_interpolation_bins": {"x": 10, "y": 10, "z": 10}}),
         ("bias", "voltag", {"bias": {"electrode": "top", "voltage": 100.0, "voltag": 1}}),
         ("doping", "Donor", {"doping": {"Donors": "1e12", "Acceptors": "0", "Donor": "0"}}),
         (
@@ -478,7 +479,6 @@ def test_every_library_device_json_passes_unknown_key_validation() -> None:
         ("mesh.gmsh_mesh", "filename", {"mesh": {"gmsh_mesh": {"file": "a.msh", "region": [], "contact": [], "filename": "a"}}}),
         ("mesh.tcad_mesh", "flie", {"mesh": {"tcad_mesh": {"flie": "strip.tdr"}}}),
         ("parameter", "unit", {"parameter": {"name": "F_sat", "value": 1e5, "unit": "V/cm"}}),
-        ("field_interpolation_bins", "w", {"field_interpolation_bins": {"x": 10, "y": 10, "z": 10, "w": 1}}),
         ("read_out_contact[0]", "x_spn", {"read_out_contact": [{"name": "top", "x_spn": 0}]}),
         ("resistive_layer", "sheet_res", {"resistive_layer": {"contact": "node", "sheet_res": 1000}}),
         (
@@ -532,7 +532,6 @@ def test_comment_key_is_allowed_in_top_level_and_nested_sections(tmp_path: Path)
             "comment": "doping note",
         },
         "mesh": {"tcad_mesh": {"file": "strip.tdr", "comment": "tcad note"}, "comment": "mesh note"},
-        "field_interpolation_bins": {"x": 10, "y": 10, "z": 10, "comment": "bins note"},
         "parameter": {"name": "F_sat", "value": 1e5, "comment": "saturation electricfield of TAT [V/cm]"},
         "read_out_contact": [{"name": "top", "x_span": 0, "y_span": 0, "comment": "contact note"}],
     }

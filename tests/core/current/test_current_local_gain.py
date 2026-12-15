@@ -35,11 +35,8 @@ class _Field:
         crossings = ((z - start[2]) / dz for z in self.interfaces) if dz else ()
         cuts = [0.0, *sorted(t for t in crossings if 0 < t < 1), 1.0]
         for first, last in zip(cuts, cuts[1:]):
-            yield (
-                first,
-                last,
-                self.get_e_field(0.0, 0.0, start[2] + (first + last) / 2 * dz),
-            )
+            field = self.get_e_field(0.0, 0.0, start[2] + (first + last) / 2 * dz)
+            yield first, last, field, field
 
     def get_e_field(self, x, y, z):
         return (0.0, 0.0, FIELD)
@@ -365,7 +362,6 @@ def test_gain_crosses_a_thin_cell_layer_with_any_step_size_and_diffusion(
     field = object.__new__(_MeshField)
     field.axes = axes
     field.read_out_contact = []
-    field.interpolation_bins = None
     field.set_potential(path)
     # Keep drift uniform so a coarse step straddles the whole gain layer.
     dev = _device(dimension=dimension, max_drift_time_ns=1.0, gain_pair_threshold=1e30)
@@ -441,7 +437,7 @@ def test_device_mobility_model_applies_to_drift_and_timeout() -> None:
 def test_local_gain_raises_on_an_invalid_cell_field() -> None:
     class _InvalidCell(_Field):
         def field_segments(self, start, end):
-            yield 0.0, 1.0, (0.0, 0.0, math.nan)
+            yield 0.0, 1.0, (0.0, 0.0, math.nan), (0.0, 0.0, math.nan)
 
     with pytest.raises(ValueError, match="non-finite field on local gain step"):
         CalCurrent(
@@ -513,3 +509,137 @@ def test_a_track_gains_as_much_after_another_track_through_the_same_cells_as_alo
 
     assert sum(after.gain_current.hole_system.carriers) == pytest.approx(gain, rel=1e-12, abs=0)
     assert gain / 100.0 > 0.8
+
+
+def _tetrahedral_field(folder: Path, points_um, potential) -> DevsimField:
+    data = dict(
+        points=np.asarray(points_um, dtype=float) * 1e-4,
+        values=np.asarray(potential, dtype=float),
+        elements=np.array([[0, 1, 2, 3], [0, 1, 2, 4]]),
+        metadata={"dimension": 3},
+    )
+    path = folder / "Potential_57V.pkl"
+    path.write_bytes(pickle.dumps(data))
+    field = object.__new__(DevsimField)
+    field.name, field.voltage, field.axes = "device", 57, ("x", "y", "z")
+    field.set_potential(path)
+    return field
+
+
+def _gain_along_z(field, charge, z_um, steps):
+    """The gain pairs of one carrier of `charge` moving along x = y = 1 um
+    from z_um[0] to z_um[1] in `steps` equal steps."""
+    path = np.linspace([1.0, 1.0, z_um[0], 0.0], [1.0, 1.0, z_um[1], 1e-11], steps + 1)
+    carriers = SimpleNamespace(paths=[path], carriers=[charge], remaining=[None])
+    current = SimpleNamespace(
+        electron_system=carriers if charge < 0 else None,
+        hole_system=carriers if charge > 0 else None,
+        gain_clusters_before=0,
+    )
+    device = _device(gain_pair_threshold=1e30, gain_max_carriers=50000)
+    starts: list[tuple[float, ...]] = []
+    pairs: list[float] = []
+    cal_current.CalCurrentGain._build_local_gain_carriers(
+        object.__new__(cal_current.CalCurrentGain),
+        device,
+        field,
+        current,
+        starts,
+        pairs,
+    )
+    return sum(pairs)
+
+
+def _expected_gain(field, charge, z_um):
+    """expm1 of the integral of alpha(|E|) max(0, q dz E_z / |E|) along the
+    path, by adaptive quadrature of the field read point by point."""
+    from scipy.integrate import quad
+
+    alpha = Material("Si", avalanche_model="vanOverstraeten").cal_coefficient
+    heading = math.copysign(1.0, z_um[1] - z_um[0])
+
+    def integrand(z):
+        e = np.asarray(field.get_e_field(1.0, 1.0, z))
+        size = float(np.linalg.norm(e))
+        along = max(0.0, charge * heading * e[2] / size) if size else 0.0
+        return alpha(size, charge, 300.0) * along if along else 0.0
+
+    integral, _ = quad(
+        integrand, min(z_um), max(z_um), epsabs=0, epsrel=1e-13, limit=400
+    )
+    return math.expm1(integral * 1e-4)
+
+
+def test_the_gain_through_cells_of_a_recovered_field_does_not_depend_on_the_step(
+    tmp_path: Path,
+) -> None:
+    # two tetrahedra about the face z = 1 um, of fields 100 and 400 kV/cm
+    # recovered to one that grows from 100 to 400 kV/cm across them
+    points = np.array(
+        [[0, 0, 1], [2, 0, 1], [1, 2, 1], [1, 1, 0], [1, 1, 2]], dtype=float
+    )
+    field = _tetrahedral_field(
+        tmp_path, points, -25 * (points[:, 2] - 1) - 15 * (points[:, 2] - 1) ** 2
+    )
+    gains = [_gain_along_z(field, 1.0, (0.0, 2.0), steps) for steps in (1, 2, 4, 8, 64)]
+    assert gains == pytest.approx(
+        [_expected_gain(field, 1.0, (0.0, 2.0))] * 5, rel=1e-9
+    )
+
+
+def test_only_the_part_of_a_cell_where_the_carrier_runs_with_its_force_gains(
+    tmp_path: Path,
+) -> None:
+    # One tetrahedron from z = 0 to 10 um whose recovered E_z rises from
+    # -600 to 600 kV/cm: an electron moving to +z gains only below 5 um.
+    points = np.array(
+        [[0, 0, 10], [2, 0, 10], [1, 2, 10], [1, 1, 0], [51, 1, 20]], dtype=float
+    )
+    field = _tetrahedral_field(tmp_path, points, [0.0, 0.0, 0.0, -600.0, -1800.0])
+    assert [
+        field.get_e_field(1.0, 1.0, z)[2] for z in (0.0, 5.0, 10.0)
+    ] == pytest.approx([-6e5, 0.0, 6e5], abs=1e-6)
+    expected = _expected_gain(field, -1.0, (0.0, 10.0))
+    assert expected == pytest.approx(_expected_gain(field, -1.0, (0.0, 5.0)), rel=1e-12)
+    gains = [
+        _gain_along_z(field, -1.0, (0.0, 10.0), steps) for steps in (1, 2, 4, 8, 64)
+    ]
+    # eight Gauss-Legendre points on the half where it gains, in each step
+    assert gains[0] == pytest.approx(expected, rel=2e-4)
+    assert gains[2:] == pytest.approx([expected] * 3, rel=2e-6)
+    # above 5 um the field pushes it back: it gains nothing there
+    assert _gain_along_z(field, -1.0, (5.0, 10.0), 4) == 0.0
+
+
+@pytest.mark.parametrize("steps", [1, 3])
+@pytest.mark.parametrize("slices", [1, 4])
+def test_the_gain_pairs_start_where_the_carrier_runs_with_its_force(
+    tmp_path: Path, steps: int, slices: int
+) -> None:
+    # One tetrahedron from z = 0 to 0.1 um whose recovered E_z rises from
+    # -300 to 600 kV/cm, zero at z = 0.1/3 um: an electron moving to +z in
+    # 1 ps gains only below that depth, before t = 1/3 ps, and its pairs
+    # start there, not on the part of the step where the field pushes back.
+    field = _tetrahedral_field(
+        tmp_path,
+        [[0, 0, 0.1], [2, 0, 0.1], [1, 2, 0.1], [1, 1, 0], [51, 1, 0.2]],
+        [0.0, 0.0, 0.0, -3.0, -15.0],
+    )
+    device = _device(local_gain_emit_slices=slices)
+    assert field.check_breakdown(device) < 1
+    path = np.linspace([1.0, 1.0, 0.0, 0.0], [1.0, 1.0, 0.1, 1e-12], steps + 1)
+    carriers = SimpleNamespace(paths=[path], carriers=[-1.0], remaining=[None])
+    current = SimpleNamespace(electron_system=carriers, hole_system=None, gain_clusters_before=0)
+    starts: list[tuple[float, ...]] = []
+    pairs: list[float] = []
+    cal_current.CalCurrentGain._build_local_gain_carriers(
+        object.__new__(cal_current.CalCurrentGain), device, field, current, starts, pairs
+    )
+    # eight Gauss-Legendre points on the part that gains, against adaptive
+    # quadrature of the field read point by point
+    assert sum(pairs) == pytest.approx(_expected_gain(field, -1.0, (0.0, 0.1)), rel=5e-6)
+    assert sum(pairs) == pytest.approx(0.006404737103, rel=1e-9)
+    assert len(starts) == slices
+    for x, y, z, t in starts:
+        assert z < 0.1 / 3 and t < 1e-12 / 3
+        assert field.get_e_field(x, y, z)[2] < 0
