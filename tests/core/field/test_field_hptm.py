@@ -2,6 +2,7 @@
 
 import math
 from pathlib import Path
+from unittest.mock import Mock
 
 import devsim
 import numpy as np
@@ -312,9 +313,30 @@ def hptm_at_twenty_volts_reverse_bias(no_devices, tmp_path: Path):
     return solve, runner
 
 
+def _check_trap_charge_jacobian(mesh, assemble) -> None:
+    """Check the ordered off-node derivatives on the restored diode."""
+    matrix, _, _ = assemble("MATRIXONLY", "DC")
+    nodes, weights, volume = irr.project_hurkx_field(**mesh)
+    potential = devsim.get_equation_numbers(**mesh, variable="Potential")
+    charge = devsim.get_node_model_values(**mesh, name="HptmCharge:HurkxFieldSquared")
+    # The two carrier diagonals precede the chain rule for the trap charge.
+    start = 6 * len(volume)
+    expected: list[int | float] = []
+    for output, weight in zip(nodes, weights):
+        for i, neighbour in enumerate(nodes):
+            derivative = devsim.get_edge_model_values(
+                **mesh, name=f"{irr.HURKX_PROJECTION}:Potential@n{i}"
+            )
+            for a, b, w, slope in zip(output, neighbour, weight, derivative):
+                value = volume[a] * charge[a] * w * slope
+                expected.extend((potential[a], potential[b], value))
+    assert any(expected[2::3])
+    assert matrix[start : start + len(expected)] == expected
+
+
 @pytest.mark.devsim
 def test_hptm_saved_point_preserves_current_field_and_capacitance(
-    hptm_at_twenty_volts_reverse_bias, tmp_path: Path
+    hptm_at_twenty_volts_reverse_bias, tmp_path: Path, monkeypatch
 ) -> None:
     solve, runner = hptm_at_twenty_volts_reverse_bias
     mesh = {"device": solve.device, "region": solve.region}
@@ -324,6 +346,8 @@ def test_hptm_saved_point_preserves_current_field_and_capacitance(
     saved_point.save_point(solve.device, tmp_path / "-30.0V.devsim")
     solver_section._forget_devices()
 
+    register = Mock(wraps=devsim.custom_equation)
+    monkeypatch.setattr(devsim, "custom_equation", register)
     capacitance, _ = saved_point.capacitance(
         solve.MyDetector, tmp_path, -30.0, solver_section.SOLVER
     )
@@ -341,6 +365,7 @@ def test_hptm_saved_point_preserves_current_field_and_capacitance(
         atol=1e-3,
     )
     assert capacitance == pytest.approx(runner.capacitance[-1] / area, rel=1e-4)
+    _check_trap_charge_jacobian(mesh, register.call_args.kwargs["procedure"])
 
 
 @pytest.mark.devsim
