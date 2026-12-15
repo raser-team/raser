@@ -136,7 +136,9 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
             if name not in cache:
                 probe = np.zeros((len(part.sources), bins + 1))
                 probe[k, 1] = probe_a
-                voltage = solve(chain, list(part.sources), dt, probe, part, cable)
+                voltage = solve(
+                    chain, list(part.sources), dt, probe, part, cable, compress_zeros=True
+                )
                 rest = voltage[:, :1]
                 response = (voltage[:, 1:] - rest) / probe_a
                 cache[name] = rest.copy(), np.fft.rfft(response, nfft)

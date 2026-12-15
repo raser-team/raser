@@ -108,6 +108,7 @@ def test_lti_chain_matches_transients_and_rc_step(tmp_path, chain, monkeypatch):
     solve = job.solve
 
     def counted(*args, **kwargs):
+        assert kwargs["compress_zeros"] is True
         probes.append(args[3].copy())
         return solve(*args, **kwargs)
 
