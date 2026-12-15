@@ -35,6 +35,9 @@ The example uses `device_alone`, `fano = true` and the built-in `decay/Sr90` poi
 | --- | --- | --- | --- | --- |
 | `event` | `(200,)` | `int64` | None | Geant4 event ID of each recorded event |
 | `count` | `(200,)` | `int64` | steps | Number of deposit steps contained in each recorded event |
+| `primary_count` | `(200,)` | `int64` | particles | Primaries per recorded event |
+| `primary_dx`, `primary_dy`, `primary_dz` | `(P,)` | `float64` | dimensionless | World direction cosines of each primary |
+| `primary_track_id` | `(P,)` | `int64` | dimensionless | Geant4 primary track number within the event |
 | `detector` | `(5476,)` | `object` (variable-length string) | None | Logical volume name of the detector containing the deposit step |
 | `x`, `y`, `z` | `(5476,)` | `float64` | `μm` | Local coordinates of the deposit-step midpoint (step start coordinates under `cflm`) |
 | `x_start`, `y_start`, `z_start` | `(5476,)` | `float64` | `μm` | Local coordinates of the deposit-step start (optional columns) |
@@ -44,6 +47,8 @@ The example uses `device_alone`, `fano = true` and the built-in `decay/Sr90` poi
 | `pairs` | `(5476,)` | `float64` | pairs | Converted number of electron-hole pairs |
 
 Here `5476` is the sum of `count` across the `200` recorded events; `x`, `y`, `z`, etc. are stored flattened across deposit steps, and the `current` stage slices them back into per-event deposit-step lists using `count` and passes `pairs` to the carrier drift calculation.
+
+Here `P = sum(primary_count)` includes every exit particle from each replayed decay. New Geant4 jobs automatically record directions and IDs of primaries launched after filtering. A directly emitted nuclide at rest retains one ID with all three direction components set to `NaN`. Each `toy_mip` event records one world direction without an ID. With zero recorded events the corresponding columns are empty. Lasers and CFLM omit all primary columns. Reused historical nodes may lack these optional columns. Use the [primary direction and local slope API](../core/deposit.md) to distinguish missing truth, multiple primaries, directionless primaries and grazing incidence.
 
 ### Running by Recorded or Generated Events and Early Exit on Zero Events
 

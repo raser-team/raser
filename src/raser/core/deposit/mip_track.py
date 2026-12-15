@@ -191,13 +191,14 @@ def mip_deposits(
         else:
             record = _single_slot_event(
                 number, slots[0], devices[slots[0]], source, generator, max_step, windows,
-                tree, coincidence_window_ns,
+                tree, coincidence_window_ns, layout,
             )
         if record is not None:
             record.event_seed = ev_seed
             recorded.append(record)
     return Deposits(
-        generated_count, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed
+        generated_count, dict(windows), require, coincidence_window_ns, recorded, seed=slice_seed,
+        primary_schema="directions",
     )
 
 
@@ -274,7 +275,7 @@ def _pieces(slot, my_d, segment, source, generator, max_step):
     ]
 
 
-def _event(number, pieces):
+def _event(number, pieces, direction):
     """The deposits of an event of pieces (slot, middle, begin, energy); each
     piece starts where the one before it ends, all at time 0."""
     x, y, z = ([middle[axis] for _, middle, _, _ in pieces] for axis in range(3))
@@ -283,11 +284,13 @@ def _event(number, pieces):
         number, [slot for slot, *_ in pieces], x, y, z,
         [0.0] * len(pieces), [energy for *_, energy in pieces],
         x_start=x_start, y_start=y_start, z_start=z_start,
+        primary_count=1,
+        primary_dx=[direction[0]], primary_dy=[direction[1]], primary_dz=[direction[2]],
     )
 
 
 def _single_slot_event(
-    number, slot, my_d, source, generator, max_step, windows, tree, coincidence_window_ns
+    number, slot, my_d, source, generator, max_step, windows, tree, coincidence_window_ns, layout
 ):
     start, end = _track_ends(my_d, source, generator)
     segment = _clip(start, end, (my_d.l_x, my_d.l_y, my_d.l_z))
@@ -297,7 +300,12 @@ def _single_slot_event(
         tree, [slot], windows, {slot: energy}, {slot: 0.0}, coincidence_window_ns
     ):
         return None
-    return _event(number, pieces)
+    length = math.dist(start, end)
+    direction = tuple((b - a) / length for a, b in zip(start, end))
+    if layout is not None:
+        matrix = layout.slot(slot).matrix
+        direction = tuple(sum(c * d for c, d in zip(row, direction)) for row in matrix)
+    return _event(number, pieces, direction)
 
 
 def _world_ray_event(
@@ -319,7 +327,7 @@ def _world_ray_event(
         tree, list(devices), windows, energies, dict.fromkeys(devices, 0.0), coincidence_window_ns
     ):
         return None
-    return _event(number, pieces)
+    return _event(number, pieces, direction)
 
 
 def _box_segment(

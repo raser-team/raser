@@ -260,6 +260,8 @@ class GeneralG4Interaction:
             error = self.action_initialization.primary_action.error
             if error is not None:
                 raise error
+        if self.action_initialization.event_action.error is not None:
+            raise self.action_initialization.event_action.error
         if self.picture is not None:
             self._close_picture(UImanager)
         if self.recorded_events is None:
@@ -323,12 +325,19 @@ class GeneralG4Interaction:
                     pdgs=records.pdgs[slot],
                 )
             )
+        events = joined(per_detector)
+        for record in events:
+            ids, dx, dy, dz = self.action_initialization.event_action.primaries[record.event]
+            record.primary_count = len(ids)
+            record.primary_track_id = ids
+            record.primary_dx, record.primary_dy, record.primary_dz = dx, dy, dz
         return Deposits(
             self.generated_events,
             self.windows,
             self.require,
             self.coincidence_window_ns,
-            joined(per_detector),
+            events,
+            primary_schema="tracked",
             generated_fraction=1.0 if self.replay is None else None,
             emission_probability=None if self.replay is None else self.replay.probability,
             dropped_primaries=getattr(

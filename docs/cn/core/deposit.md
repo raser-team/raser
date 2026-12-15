@@ -688,6 +688,21 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `x_start`, `y_start`, `z_start` | `(sum(count),)`, `float64`（可选） | $\mu\text{m}$ | 步起点，所有事例都有时写；步终点为 `2 * (x, y, z) - start` |
 | `t_fwhm` | `(sum(count),)`, `float64`（可选） | $\text{s}$ | 产生时刻围绕 `t` 的高斯展宽 FWHM，所有事例都有时写（`laser_deposits`） |
 | `track_id`, `parent_id`, `pdg` | `(sum(count),)`, `int64`（可选） | 无 | Geant4 步所属轨迹号、父轨迹号（初级轨迹为 `0`）与粒子 PDG 编码，所有事例都有时写（Geant4 步默认带出） |
+| `primary_count` | `(recorded_events,)`, `int64` | 粒子 | 每个记录事例的初级粒子数，零表示缺少初级真值 |
+| `primary_dx`, `primary_dy`, `primary_dz` | `(P,)`, `float64` | 无 | 世界坐标系中的初级单位方向余弦 |
+| `primary_track_id` | `(P,)`, `int64`（可选） | 无 | 初级径迹编号，在同一事例内按 `track_id` 关联 `parent_id == 0` 的步 |
+
+#### 初级方向真值与器件局部斜率
+
+每个 `EventDeposits` 可包含整数 `primary_count` 和三个等长的方向列表。四项同时提供或同时省略。文件按记录事例顺序展平这三个列表和可选的 `primary_track_id` 列表，按 `primary_count` 的前缀和切分，$P = \sum \texttt{primary\_count}$，与沉积步数无关。各事例必须提供相同的列。零记录作业通过 `Deposits.primary_schema` 保留零长列（`"tracked"` 含编号，`"directions"` 仅含计数与方向）。历史文件、激光和 CFLM 均可省略全部初级列（`None`）。
+
+计数必须非负，编号必须为同一事例内互异的正整数。每个方向必须是三个有限分量组成的单位向量（模长绝对误差不超过 $10^{-9}$），或三个分量全为 `NaN`，表示没有方向。构造和读写时校验以上约束。列不全、类型、形状或长度错误以及非法数值均引发 `ValueError`。
+
+Geant4 在记录事例结束时按顶点和粒子的发射顺序读取初级方向与实际径迹编号，包括未在器件中沉积能量的初级。束流保留观察者筛选后的全部粒子，与 `PrimaryStart` 一致。准直源重放保留同次衰变的全部出口粒子，方向为 $d_x\hat e_1 + d_y\hat e_2 + d_z\hat e_z$。直接发射的静止核素计作一个无方向初级。每条 `toy_mip` 径迹计作一个初级，省略编号。世界射线直接记录发射方向。单槽局部径迹按式 (18) 将裁切前的单位方向变换为 $M\hat d_{\rm dev}$。
+
+`along_beam.project_primary(slot, direction, track_id=None)` 对世界单位方向应用 $u=M^T\hat d_{\rm world}$，其中 $M$ 为 `slot.matrix`。结果包含 `status`、`track_id`、`local_direction`、`slope_x`、`slope_y` 和 `forward`。`ok` 时，局部方向为 $u$，斜率为 $u_x/u_z$ 和 $u_y/u_z$，正向表示 $u_z>0$。三个分量全为 `NaN` 时返回 `directionless`。当 $|u_z|\le 10^{-12}$ 时返回 `grazing`，保留局部方向。后两种状态的斜率和正反向均为 `None`。其他非法方向引发 `ValueError`。
+
+`project_primaries(slot, event)` 返回该事例全部初级的投影，缺列时返回 `None`，计数为零时返回空元组。`single_primary_slope(slot, event)` 仅对唯一且有效的初级返回 `(slope_x, slope_y, forward, local_direction)`。其他情况抛出 `ValueError`，说明原因是 `missing`、`multi_primary`、`directionless` 或 `grazing`。
 
 ### 图
 

@@ -14,7 +14,7 @@ from raser.core.deposit import emission
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.emission import read_emission
 from raser.core.deposit.simulate_deposits import DEVICE_ALONE
-from raser.core.deposit.source_pose import source_of
+from raser.core.deposit.source_pose import axis_and_plane, source_of
 from raser.core.device.build_device import Detector
 from raser.lifecycle import nodes
 from raser.stages.emission import deposit_inputs, replay_stream, write_replayed_deposits
@@ -49,14 +49,16 @@ def _source_block(root, source, master, number):
     return folder, block
 
 
-def _transport(root, source, master, count, start=0):
+def _transport(root, source, master, count, start=0, *, pose=None):
     inputs = deposit_inputs(source, master, 0)
     assert inputs["block_decays"] == 500
     job = {"master_seed": master, "index": 0}
     folder = root / "nodes/deposit" / nodes.node_of(inputs)
     part = nodes.start(folder, "deposit", inputs, {"job": job, "code": "test"})
     # Place the exit 100 um before the pad so the boundary events are recorded.
-    setup = dict(DEVICE_ALONE, source={"at": [0, 0, 16900], "towards": [0, 0, 17000]})
+    setup = dict(
+        DEVICE_ALONE, source=pose or {"at": [0, 0, 16900], "towards": [0, 0, 17000]}
+    )
     write_replayed_deposits(
         str(part / "deposit.h5"),
         {"Device": Detector("HPK-Si-PiN")},
@@ -135,6 +137,37 @@ def test_native_default_source_cross_block_and_single_event(small_blocks):
     assert snapshot() == before and not list(root.rglob("*.part"))
 
 
+def test_oblique_sr90_primary_directions_and_one_decay_replay(small_blocks):
+    root = Path.cwd()
+    source = source_of(DEVICE_ALONE)
+    folder, _ = _source_block(root, source, 31, 0)
+    block = read_emission(folder / "emission.h5")
+    pose = {"at": [-4, 3, 16900], "towards": [0, 0, 17000]}
+    axis, first, second = axis_and_plane(pose["at"], pose["towards"])
+    rotation = np.column_stack((first, second, axis))
+    world = rotation @ np.stack((block.dx, block.dy, block.dz))
+    offsets = np.cumsum([0, *block.count])
+    batch, _ = _transport(root / "oblique", source, 31, block.emitted, pose=pose)
+    for event in batch.events:
+        i = event.event
+        assert event.primary_count == block.count[i]
+        assert event.primary_track_id == list(range(1, int(block.count[i]) + 1))
+        directions = np.stack((event.primary_dx, event.primary_dy, event.primary_dz))
+        np.testing.assert_allclose(
+            directions, world[:, offsets[i] : offsets[i + 1]], rtol=0, atol=1e-15
+        )
+    target = next(
+        e for e in batch.events if e.primary_count is not None and e.primary_count >= 2
+    )
+    single, _ = _transport(root / "replayed", source, 31, 1, target.event, pose=pose)
+    (replayed,) = single.events
+    assert replayed == target
+    for name in ("primary_dx", "primary_dy", "primary_dz"):
+        assert np.asarray(getattr(replayed, name)).tobytes() == np.asarray(
+            getattr(target, name)
+        ).tobytes()
+
+
 def test_native_americium_alpha_and_delayed_products(small_blocks):
     root = Path.cwd()
     source = source_of(
@@ -199,6 +232,9 @@ finally:
     (record,) = deposits.events
     assert record.event == 1 and min(record.t) < 1e-9 and max(record.t) >= 2e-9
     assert record.track_id is not None and set(record.track_id) >= {1, 2}
+    assert record.primary_count == 2 and record.primary_track_id == [1, 2]
+    assert record.primary_dx == record.primary_dz == pytest.approx([2**-0.5] * 2)
+    assert record.primary_dy == [0, 0]
     assert record.pdg is not None and 11 in record.pdg
     assert sum(record.e) > 0
 

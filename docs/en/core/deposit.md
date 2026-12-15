@@ -688,6 +688,21 @@ Supply exactly one finite factor. Direct `generated_fraction` accepts [0, 1] and
 | `x_start`, `y_start`, `z_start` | `(sum(count),)`, `float64` (optional) | $\mu\text{m}$ | Step start point, written when present on all events; step end point is `2 * (x, y, z) - start` |
 | `t_fwhm` | `(sum(count),)`, `float64` (optional) | $\text{s}$ | Gaussian FWHM broadening of generation time around `t`, written when present on all events (`laser_deposits`) |
 | `track_id`, `parent_id`, `pdg` | `(sum(count),)`, `int64` (optional) | none | Geant4 track ID, parent track ID (`0` for primary tracks), and particle PDG code of each step, written when present on all events (populated automatically by Geant4 steps) |
+| `primary_count` | `(recorded_events,)`, `int64` | particles | Primaries per recorded event, zero for missing primary truth |
+| `primary_dx`, `primary_dy`, `primary_dz` | `(P,)`, `float64` | dimensionless | World direction cosines of each primary |
+| `primary_track_id` | `(P,)`, `int64` (optional) | dimensionless | Primary track number, joined within the event to steps with matching `track_id` and `parent_id == 0` |
+
+#### Primary directions and device slopes
+
+Each `EventDeposits` can carry an integer `primary_count` and three direction lists of that length. Supply or omit all four together. The file flattens the three lists and the optional `primary_track_id` list in recorded event order. Prefix sums of `primary_count` delimit each event, with $P = \sum \texttt{primary\_count}$ independent of the step count. All events must have the same columns. For zero recorded events, `Deposits.primary_schema` preserves empty columns (`"tracked"` includes IDs, `"directions"` includes only counts and directions). Historical files, lasers and CFLM may omit all primary columns (`None`).
+
+Counts must be nonnegative. IDs must be positive integers, unique within an event. Each direction must have three finite components with unit norm to an absolute tolerance of $10^{-9}$, or three `NaN` values for a directionless primary. Construction, reading and writing check these constraints. Incomplete columns, wrong types, shapes or lengths and invalid values raise `ValueError`.
+
+At the end of each recorded event, Geant4 supplies initial directions and actual track IDs in vertex and particle launch order, including primaries that left no energy in the device. Beams retain all particles after observer filtering, as in `PrimaryStart`. Collimated replay retains every exit particle of the decay with direction $d_x\hat e_1 + d_y\hat e_2 + d_z\hat e_z$. A directly emitted nuclide at rest counts as one directionless primary. Each `toy_mip` track counts as one primary without an ID. A world ray provides its launch direction directly. A local single-slot track uses Eq. (18) to transform its unit direction before clipping to $M\hat d_{\rm dev}$.
+
+`along_beam.project_primary(slot, direction, track_id=None)` applies $u=M^T\hat d_{\rm world}$ to a world unit direction, where $M$ is `slot.matrix`. The result contains `status`, `track_id`, `local_direction`, `slope_x`, `slope_y` and `forward`. For `ok`, the local direction is $u$, the slopes are $u_x/u_z$ and $u_y/u_z$, and forward means $u_z>0$. Three `NaN` components give `directionless`. For $|u_z|\le 10^{-12}$ the status is `grazing` and the local direction is retained. In both cases slopes and sense of travel are `None`. Other invalid directions raise `ValueError`.
+
+`project_primaries(slot, event)` returns all projections for the event, `None` for missing columns and an empty tuple for zero count. `single_primary_slope(slot, event)` returns `(slope_x, slope_y, forward, local_direction)` only for one valid primary. Otherwise it raises `ValueError` with a reason of `missing`, `multi_primary`, `directionless` or `grazing`.
 
 ### Plots
 
