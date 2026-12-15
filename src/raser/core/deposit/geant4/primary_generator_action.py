@@ -22,6 +22,19 @@ from raser.supports.seeding import (
 
 g4b.include("G4VUserPrimaryGeneratorAction.hh")
 
+
+def beam_choices(par_type, par_energy):
+    # par_type and par_energy are one particle, or lists of the same
+    # length: every event fires one of them, each with the same chance.
+    types = par_type if isinstance(par_type, list) else [par_type]
+    energies = par_energy if isinstance(par_energy, list) else [par_energy]
+    if len(types) != len(energies):
+        raise ValueError(
+            f"par_type has {len(types)} particles and par_energy {len(energies)}"
+        )
+    return types, energies
+
+
 class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     "My Primary Generator Action"
     def __init__(self,par_in,par_out,par_randx,par_randy,par_type,par_energy,geant4_model,particles=_UNSET,seed=None,start_event=0,event_seed=None,observers=None,par_num=_UNSET):
@@ -64,14 +77,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
     def _shot(particle):
         par_in, par_out = particle["par_in"], particle["par_out"]
         par_type, par_energy = particle["par_type"], particle["par_energy"]
-        # par_type and par_energy are one particle, or lists of the same
-        # length: every event fires one of them, each with the same chance.
-        types = par_type if isinstance(par_type, list) else [par_type]
-        energies = par_energy if isinstance(par_energy, list) else [par_energy]
-        if len(types) != len(energies):
-            raise ValueError(
-                f"par_type has {len(types)} particles and par_energy {len(energies)}"
-            )
+        types, energies = beam_choices(par_type, par_energy)
         particle_table = g4b.G4ParticleTable.GetParticleTable()
         guns = []
         pdgs = []

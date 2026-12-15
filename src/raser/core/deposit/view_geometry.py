@@ -46,6 +46,9 @@ def view_geometry(
     components. No deposits are returned.
     """
     tsg = driver.upper() in _TSG_DRIVERS
+    if tsg and output:
+        # g4ppyy registers the offscreen PNG system under this name alone.
+        driver = "TSG_OFFSCREEN"
     if output and not tsg and not driver.upper().startswith("OGL"):
         raise ValueError(
             f"the driver {driver!r} writes no picture to a given path; "
@@ -88,7 +91,7 @@ def view_geometry(
             # before the macros draw anything
             if output and tsg:
                 command("/vis/tsg/offscreen/set/format zb_png")
-                command(f"/vis/tsg/offscreen/set/file {output}.png")
+                command(f'/vis/tsg/offscreen/set/file "{output}.png"')
             command(f"/control/execute {component_path('g4macro', 'init_vis.mac')}")
             command(f"/control/execute {component_path('g4macro', 'vis.mac')}")
             if tsg:

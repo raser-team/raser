@@ -107,6 +107,10 @@ The built-in constants across the full chain are listed below:
 
 ## Usage and Configuration
 
+To compare built-in and custom spacings at one bias, set `"mesh": [null, "fine"]` in the `field` section of `signal/config.json`. The two views under `signal/points/latest/` are `mesh_None` and `mesh_fine`. Their axis values remain `null` and `"fine"`. The name `fine` selects the project's `components/mesh/fine.json`. An absolute path or an explicit path relative to `signal/` also works. The file must contain only `{"ps": {...}}`, with one finite positive spacing in cm for each `tag` in `mesh.1D_mesh.mesh_line`. Missing or extra keys, devices other than 1D, Gmsh, SDE, `direct_edep` and other formats raise `ValueError`. See the [field stage](../stages/field.md) for a complete example.
+
+At a single point, omitting `field.mesh` and setting it to `null` both use the built-in mesh with identical node IDs and seeds. The field views and `field/points.json` keep `voltage_<V>` for that mesh and use `mesh_<M[:12]>_voltage_<V>` for custom spacings, where `M` is the canonical JSON fingerprint of the spacing table. Changing `"coarse"` to an identical `"alias"` or `"../components/mesh/coarse.json"` at a single point reuses the physical field and deposit nodes. The original string in `inputs.settings` gives `current` a distinct node ID with the same seed. A list scan keeps `null` or the original string as the `field.mesh` axis value. Current and later stochastic stages derive their seeds from that value. All points share the deposit node and seed.
+
 Run `signal` directly on the device under test (quick-start example; see [Getting Started Section 4](../getting-started.md#4-results-of-each-step-in-the-chain) for outputs and plots at each step of the chain); when `HPK-Si-PiN` is not present in the current folder, the built-in template `HPK-Si-PiN` is first copied into `./HPK-Si-PiN/`, and results are stored under `./HPK-Si-PiN/`:
 
 ```bash
@@ -157,6 +161,7 @@ The configuration keys users can set in `signal` are listed below (see [Simulati
 
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
+| `field.mesh` | omitted | spacings in cm | Optional 1D spacing table name or path. Omit it or use `null` for the built-in mesh. |
 | `field.voltage` | `200.0` (uses bias from the device file if set to `null`) | $\text{V}$ | Reverse bias voltage of the device under test |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"device_alone"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |

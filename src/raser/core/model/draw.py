@@ -1,9 +1,11 @@
 """Figures of a material as its models describe it."""
 
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 
 from raser.supports import figures
-from raser.supports.paths import calling_folder
 
 from .material import AVALANCHE_MODELS
 from .material import Material
@@ -100,7 +102,7 @@ def _ionization_figure(material, folder):
     field = np.logspace(5, 6.5, 200)
     coefficients = ionization_coefficients(material, 300, field)
     figure, axis = figures.new()
-    for number, name in enumerate(AVALANCHE_MODELS[material]):
+    for number, name in enumerate(sorted(AVALANCHE_MODELS[material])):
         style = STYLES[number % len(STYLES)]
         for carrier, color in (("electron", figures.ELECTRON), ("hole", figures.HOLE)):
             axis.plot(
@@ -120,34 +122,40 @@ def _ionization_figure(material, folder):
     return figures.save(figure, folder, "ionization_coefficient")
 
 
-def draw(material):
-    """Draw the drift velocity of a material, and its impact ionization
-    coefficients when it has a model, into ./model/<material>/plots/, and
-    return the paths."""
+def draw_inputs(material: str) -> dict[str, Any]:
+    """Canonical inputs that uniquely identify a `model --draw` node."""
     if material not in AVALANCHE_MODELS:
-        raise ValueError(f"unknown material {material!r}: choose from {sorted(AVALANCHE_MODELS)}")
-    folder = calling_folder() / "model" / material / "plots"
-    paths = [_drift_velocity_figure(material, folder)]
+        raise ValueError(
+            f"unknown material {material!r}: choose from {sorted(AVALANCHE_MODELS)}"
+        )
+    model = Material(material)
+    return {
+        "kind": "model_draw",
+        "material": material,
+        "mobility_model": model.mobility_model,
+        "mobility_formulas": {
+            carrier: formula.text for carrier, formula in sorted(model.mobility.items())
+        },
+        "doping_cm3": DOPING[material],
+        "temperatures_k": list(TEMPERATURES),
+        "avalanche_models": {
+            name: {
+                carrier: formula.text for carrier, formula in sorted(formulas.items())
+            }
+            for name, formulas in sorted(AVALANCHE_MODELS[material].items())
+        },
+    }
+
+
+def draw(material: str, folder: str | Path) -> list[Path]:
+    """Draw the drift velocity of a material, and its impact ionization
+    coefficients when it has a model, into `folder`, returning the png paths."""
+    if material not in AVALANCHE_MODELS:
+        raise ValueError(
+            f"unknown material {material!r}: choose from {sorted(AVALANCHE_MODELS)}"
+        )
+    destination = Path(folder)
+    paths = [_drift_velocity_figure(material, destination)]
     if AVALANCHE_MODELS[material]:
-        paths.append(_ionization_figure(material, folder))
+        paths.append(_ionization_figure(material, destination))
     return paths
-
-
-def run(kwargs):
-    for path in draw(kwargs["draw"]):
-        print(f"raser: wrote {path}")
-
-
-def register(subparsers):
-    parser = subparsers.add_parser(
-        "model", help="the material alone: --draw its drift velocity and impact ionization"
-    )
-    parser.add_argument(
-        "--draw",
-        metavar="MATERIAL",
-        required=True,
-        choices=sorted(AVALANCHE_MODELS),
-        help="draw the drift velocity and the impact ionization coefficients of MATERIAL "
-        "into ./model/<material>/plots/ of the current folder",
-    )
-    parser.set_defaults(_run=run)

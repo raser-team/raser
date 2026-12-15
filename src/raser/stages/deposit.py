@@ -6,15 +6,25 @@ that owns the stage. Nothing is written onto the device.
 """
 
 import os
+import shutil
+from dataclasses import replace
 
 from raser.core.device import build_device as bdv
 from raser.core.deposit.gdml import read_gdml
 from raser.core.deposit.generation import asked
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
+from raser.core.deposit.view_geometry import _DRIVERS_WITHOUT_SESSION
+from raser.core.deposit.view_geometry import _TSG_DRIVERS
 from raser.core.deposit.view_geometry import view_geometry
+from raser.lifecycle import nodes
+from raser.lifecycle import workflow as workflows
 from raser.lifecycle.slices import Ended
+from raser.stages import chain
 from raser.stages.files import output
 from raser.stages.files import plots
+from raser.supports.components import component_directory
+from raser.supports.seeding import MAX_ROOT_SEED
+from raser.supports.seeding import as_positive_seed
 
 
 def detectors(kwargs, slots=None, slot_to_device=None):
@@ -45,6 +55,123 @@ def detectors(kwargs, slots=None, slot_to_device=None):
     if slots is None:
         return {"Device": bdv.Detector(kwargs["det_name"], files["device"])}
     return {slot: bdv.Detector(files[slot]["device"]["det_name"], files[slot]["device"]) for slot in slots}
+
+
+def _preview_components(workflow, config, device):
+    """Use the run's device and setup readers without opening downstream components."""
+    piece = next((s for s in workflow.slices if s.name == "deposit"), None)
+    if piece is None:
+        raise SystemExit(f"raser deposit --draw: {workflow.name} has no deposit slice")
+    if "deposit.g4setup" not in piece.kinds:
+        raise SystemExit(f"raser deposit --draw: {workflow.name} has no Geant4 deposit setup")
+
+    def relevant(key):
+        return key in workflow.in_file or key == "deposit.g4setup" or key.startswith(
+            ("deposit.g4setup.", "field.device.")
+        )
+
+    for key in config.get("scan", {}):
+        if relevant(key) or key == "deposit.plots":
+            raise SystemExit(f"raser deposit --draw requires a single value for {key}, not a scan")
+    if isinstance(device, list):
+        raise SystemExit("raser deposit --draw requires a single device, not a scan")
+    options = {key: val for key, val in config["set"].items() if relevant(key)}
+    preview = replace(workflow, components={"g4setup": "deposit.g4setup"}, slices=(piece,))
+    args = {"det_name": device, "_device_of_config": True}
+    _, files = workflows._point(preview, args, options)
+    kind = files["source"].get("kind")
+    if kind not in ("beam", "decay_source"):
+        raise SystemExit(f"raser deposit --draw requires a Geant4 source (beam or decay_source), got {kind!r}")
+    positions = chain._slot_to_device(workflow.devices) or None
+    placed = detectors({**args, "_files": files}, slot_to_device=positions)
+    return placed, files["source"], files["g4setup"]
+
+
+def draw(folder, workflow, device, kwargs):
+    """Preview generated events independently of recorded deposits and run views."""
+    config = workflows.read_config(workflow, folder)
+    if not config:
+        raise SystemExit(f"raser deposit --draw: no config.json in {folder}")
+    workflow = workflows.of_run(workflow, config.get("set", {}))
+    driver = kwargs.get("driver")
+    driver = "TSG_OFFSCREEN" if driver is None else driver.upper()
+    if not driver.strip() or (driver in _DRIVERS_WITHOUT_SESSION and driver not in _TSG_DRIVERS):
+        raise SystemExit(f"raser deposit --draw: driver {driver!r} writes no picture to a given path")
+    seed = kwargs.get("seed")
+    try:
+        seed = as_positive_seed(1 if seed is None else seed, max_value=MAX_ROOT_SEED)
+    except ValueError as error:
+        raise SystemExit(f"raser deposit --draw: --{error}") from None
+
+    with component_directory(folder):
+        placed, source, setup = _preview_components(workflow, config, device)
+        plots_count = config["set"].get("deposit.plots", 0)
+        if type(plots_count) is not int or plots_count < 0:
+            raise SystemExit("raser deposit --draw: deposit.plots must be a non-negative integer")
+        events = plots_count or 1
+
+        def render(output):
+            if setup.get("geant4_model") == "gdml_import":
+                read_gdml(setup["gdml"])
+            view_geometry(placed, source, setup, events, seed, driver, output=output)
+
+        if driver not in _DRIVERS_WITHOUT_SESSION:
+            render(None)
+            return 0
+
+        inputs = {
+            "slice": "deposit_vis",
+            "version": 1,
+            "settings": {"events": events, "driver": driver},
+            "components": {
+                "devices": {slot: detector.device_dict for slot, detector in placed.items()},
+                "g4setup": setup,
+                "source": source,
+            },
+            "seed": seed,
+        }
+        node = nodes.node_dir(folder, "deposit_vis", nodes.node_of(inputs))
+        _draw_node(node, inputs, render)
+        print(node / "plots" / "g4_geometry.png")
+    return 0
+
+
+def _draw_node(node, inputs, render):
+    """Publish a verified PNG, rechecking the winner after waiting for the lock."""
+
+    def complete(record):
+        image = node / "plots" / "g4_geometry.png"
+        return record and record["state"] == "done" and image.is_file() and image.stat().st_size > 0
+
+    if complete(nodes.found(node, inputs)):
+        return
+    held = nodes.lock(node, wait=True)
+    try:
+        record = nodes.found(node, inputs)
+        if complete(record):
+            return
+        noted = {"code": workflows._commit(), "job": {"seed": inputs["seed"]}}
+        part = nodes.start(node, "deposit_vis", inputs, noted=noted, held=held)
+        try:
+            image = part / "plots" / "g4_geometry.png"
+            image.parent.mkdir()
+            render(str(image.with_suffix("")))
+            if not image.is_file() or not image.stat().st_size:
+                raise RuntimeError(f"Geant4 produced no nonempty picture at {image}")
+            # finish keeps an existing node. Retire a damaged one only after
+            # its replacement has rendered successfully under the same lock.
+            if record is not None:
+                if held is None:
+                    raise RuntimeError(f"cannot replace damaged node {node} without a lock")
+                shutil.rmtree(node)
+            nodes.finish(part)
+        except BaseException:
+            if part.exists():
+                shutil.rmtree(part)
+            raise
+    finally:
+        if held is not None:
+            held.close()
 
 
 def deposits(kwargs, slots=None, slot_to_device=None):
@@ -81,23 +208,6 @@ def deposits(kwargs, slots=None, slot_to_device=None):
     raw_limit = kwargs["generated_limit"]
     asked(events, generated, raw_limit)
     limit = int(raw_limit)
-    if kwargs.get("g4_vis"):
-        # A window to turn the Geant4 geometry and the tracks in: the job ends
-        # when it is closed. An off-screen driver writes the picture instead.
-        driver = kwargs["g4_vis_driver"]
-        picture = None
-        if driver.upper() in ("TSG", "TSG_FILE", "TSG_OFFSCREEN"):
-            picture = os.path.join(kwargs["_run_path"], "g4_geometry")
-        view_geometry(
-            placed,
-            files["source"],
-            setup,
-            int(events if generated is None else generated),
-            kwargs["seed"],
-            driver,
-            picture,
-        )
-        raise SystemExit
     picture, drawn = _picture(kwargs)
     recorded = write_simulated_deposits(
         output(kwargs, "deposit"),

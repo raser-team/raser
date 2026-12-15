@@ -11,7 +11,7 @@ from raser.core.deposit.source_pose import axis_and_plane
 
 from .event_action import GeneralEventAction
 from .nuclide_source import DecayStackingAction, NuclideGeneratorAction
-from .primary_generator_action import GeneralPrimaryGeneratorAction
+from .primary_generator_action import GeneralPrimaryGeneratorAction, beam_choices
 from .run_action import GeneralRunAction
 from .stepping_action import GeneralSteppingAction
 
@@ -44,6 +44,14 @@ class GeneralActionInitialization(g4b.G4VUserActionInitialization):
             raise ValueError(
                 "observers with a primary or launched method need a source without nuclides"
             )
+        # A Python exception escaping the C++ Build callback can abort the
+        # process before the caller can release the geometry and its node.
+        if nuclides is None:
+            if self.particles is None:
+                beam_choices(par_type, par_energy)
+            else:
+                for particle in self.particles:
+                    beam_choices(particle["par_type"], particle["par_energy"])
         # owners: the slot or object each Geant4 volume belongs to, by name
         self.owners = owners
         self.primary_action = None

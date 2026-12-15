@@ -110,8 +110,6 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction` | `raser.stages.reconstruction` | 写这个作业的特征表 |
 | `analysis` | `raser.stages.analysis` | 汇总这个点各作业的节点，写这个点的 `analysis` 节点 |
 
-开启 `-g4_vis` 时，`chain.job_command` 把 `-g4_vis` 和 `--g4-vis-driver <驱动>` 加到每个作业的命令里，子进程照样打开 Geant4 可视化。
-
 ### 跑整链的实验类
 
 跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
@@ -128,8 +126,8 @@ raser readout HPK-Si-PiN/signal
 ### 源文件分工
 
 - `src/raser/stages/__init__.py`：`raser.stages` 包入口。
-- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的），组件种类映射，以及 `-g4_vis` 的转发 `job_command`。粒子源的组件定义与装置覆盖由 `core/deposit/source_pose.py` 的 `source_of` 合并，`chain.DERIVED` 注册这个函数供生命周期读取源快照。
-- `src/raser/stages/stage_commands.py`：注册除 `field` 外的七个环节命令与短别名，提供环节命令共用的实验解析（`_experiment`）、截断运行（`run`）以及 `field --draw` 与 `readout --draw network` 共用的禁传选项表（`disallowed_draw_flags`）。
+- `src/raser/stages/chain.py`：把八个环节组装成链（实验换上自己的 `deposit` 或 `current` 切片时，经 `expand` 的 `deposit_keys`、`deposit_kinds`、`deposit_counts` 与 `currents`、`current_keys`、`current_counts` 给出该切片读的键、文件种类与计数；不给时用环节自己的）及组件种类映射。粒子源的组件定义与装置覆盖由 `core/deposit/source_pose.py` 的 `source_of` 合并，`chain.DERIVED` 注册这个函数供生命周期读取源快照。
+- `src/raser/stages/stage_commands.py`：注册除 `field` 外的七个环节命令与短别名，提供环节命令共用的实验解析（`_experiment`）、截断运行（`run`）以及 `field --draw`、`deposit --draw` 与 `readout --draw network` 共用的禁传选项表（`disallowed_draw_flags`）。
 - `src/raser/stages/files.py`：提供切片输出路径 `output`、图像目录 `plots` 与多器件共享场项目切换 `field_project`。
 - 各环节的模块：`field.py`、`deposit.py`、`current.py`、`readout.py`、`digitizer.py`、`trigger.py`、`reconstruction.py`、`analysis.py`。每个模块提供各自的运行回调；`field.py` 自行注册 `raser field`（`fld`）命令，其余七个环节命令由 `stage_commands.py` 注册。
 
@@ -161,7 +159,7 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例 |
 | `reconstruction.edge` | `null`（沿用 `readout` 写出的 `pulse_edge`） | 无 | 阈值所在的脉冲边沿，取 `"rising"` 或 `"falling"` |
 
-两个命令行开关只在命令行给出：`-g4_vis` 打开 Geant4 几何与径迹可视化（或离屏导出几何图）后退出作业，默认关；`--g4-vis-driver` 是它用的可视化驱动，默认 `"TSG_QT_GLES"`。
+`raser deposit --draw` 在实验目录独立预览 Geant4 几何与生成事例的径迹，不调度作业；`--driver` 选择离屏输出（写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`）或交互窗口（不写节点）。
 
 ### 读写的文件
 

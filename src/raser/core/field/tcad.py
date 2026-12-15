@@ -22,6 +22,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
+from . import circuit_draw
 from .assets import bias_file_name
 from .assets import voltage_label
 from .assets import weighting_contacts
@@ -993,6 +994,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
                 solved[asset].append(bias)
         removals = [] if trapping_entry["available"] else _trapping_files(folder, bias)
         _publish(staging, folder, removals, record)
+        circuit_draw.maybe_draw_device_circuit(my_d, folder, bias=bias, is_tcad=True)
         return bias
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -1033,4 +1035,5 @@ def complete_weighting(tdr, my_d, folder, asked=None, flip=False, *, threads: in
         devsim.reset_devsim()
         _restore_solver(kept_solver)
     save_solved(str(folder), "weighting", bias)
+    circuit_draw.maybe_draw_device_circuit(my_d, folder, bias=bias, is_tcad=True)
     return bias

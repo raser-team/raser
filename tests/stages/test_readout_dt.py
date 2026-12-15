@@ -58,6 +58,9 @@ def test_readout_waveforms_reads_only_dt_without_calling_read_currents(
             (currents_path, out_path)
         ),
     )
+    monkeypatch.setattr(
+        readout, "_draw_runtime_circuit_plots", lambda *args, **kwargs: None
+    )
 
     kwargs = {
         "det_name": "D",

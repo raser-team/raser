@@ -151,7 +151,7 @@ raser status ./my-PiN
 
 ### 读写的文件
 
-结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果；例外是 `-g4_vis` 离屏导出的 `g4_geometry.png`，它只在 `runs/<点名>/<种子标签>/` 里，删前先挪走。
+结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果；独立离屏预览在 `nodes/deposit_vis/<节点号>/` 中保存 `node.json` 和 `plots/g4_geometry.png`，交互预览不创建节点。
 
 - `<实验>/config.json`：本模块只读。写全这次运行用的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段分开，格式见 [实验、扫描点与种子](experiments.md)。
 - `<实验>/nodes/table/<节点号>/points.json`：参数表。每次运行时从 `config.json` 算出，一行一个这次要的扫描点，写着各扫描轴的取值和每个环节用的节点号。`<实验>/points.json` 是指向 `points/latest/points.json` 的固定软链接。
@@ -161,7 +161,7 @@ raser status ./my-PiN
 - `./<器件>/field/points.json` 与 `./<器件>/field/points/<点名>`：场的参数表和视图，点名按偏压、辐照注量、场模式起，规则见[场求解环节（`stages/field`）](../stages/field.md)。
 - `<实验>/points/<代>/<点名>/<环节>/<作业号>`：视图，指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`。`points/latest` 和 `points/.<种子标签>` 是指向某一代的软链接；不给 `--seed` 的一代被 `points/latest` 换下时删掉，从未成为 `points/latest` 的留着。
 - `<实验>/nodes/across/<节点号>/` 与 `<实验>/analysis`：跨点节点，一代视图里的 `analysis` 指向它，`<实验>/analysis` 是指向 `points/latest/analysis` 的固定软链接；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
-- `<实验>/runs/<点名>/<种子标签>/`：运行记录，每次运行写入自己的 `run.<代>.json` 或 `run.<run_id>.json` 并由 `run.json` 软链接指向最新的一份，以及放各作业日志、按运行隔离的作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 里除运行记录外只有 `-g4_vis` 写出的 `g4_geometry.png`，`runs/latest.lock` 是视图锁；场的运行记录在 `./<器件>/field/runs/<点名>/`。
+- `<实验>/runs/<点名>/<种子标签>/`：运行记录，每次运行写入自己的 `run.<代>.json` 或 `run.<run_id>.json` 并由 `run.json` 软链接指向最新的一份，以及放各作业日志、按运行隔离的作业锁、完成标记与集群提交记录的 `batch/`；`runs/` 仅保存运行记录和作业日志，`runs/latest.lock` 是视图锁；场的运行记录在 `./<器件>/field/runs/<点名>/`。
 
 各作业把环节完成标记写入运行目录旁各自独立的临时文件 `<环节>_<作业号>.done.<随机串>.part`。旧运行目录改名时，临时文件仍在原处。作业取得等待列表锁，有视图代时再取得视图锁，在锁内核对运行标识、作业号和环节输入，再将临时文件原子替换为 `batch/<环节>_<作业号>.done`。即使两次运行复用同一节点，也只有当前运行的作业可以发布标记。上游没有记录到事例而跳过的环节也遵守这项规则。
 

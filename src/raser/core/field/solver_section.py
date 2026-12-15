@@ -21,6 +21,7 @@ import numpy as np
 from ..device.build_device import Detector
 from ..device.build_device import SOLVER
 from .create_mesh import DevsimMesh
+from . import circuit_draw
 from . import saved_point
 from . import terminals
 from . import tcad
@@ -649,6 +650,7 @@ def main(kwargs):
     if is_wf is True:
         # listed when the potential of every electrode is written
         save_milestone.save_solved(path, "weighting", float(v_goal))
+        circuit_draw.maybe_draw_device_circuit(MyDetector, path, bias=float(v_goal))
     else:
         save_milestone.save_record(path, read=MyDetector.read)
 

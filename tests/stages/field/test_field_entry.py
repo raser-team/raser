@@ -554,14 +554,19 @@ def test_an_explicit_null_bandgap_narrowing_is_kept_beside_settings_left_out(
         field.signal_device(field._effective_device(options, record["files"]["device"]))
 
 
+@pytest.mark.parametrize(
+    ("key", "value"), [("own", {"drain_bias": 0.05}), ("mesh_id", "75ff977644f1")]
+)
 def test_the_field_settings_of_an_experiment_are_not_in_the_config_of_a_field(
-    work: Path, started: list[dict[str, Any]]
+    work: Path, started: list[dict[str, Any]], key: str, value: Any
 ) -> None:
-    # field.own is what an experiment hands the field it solves first.
     folder = work / DEVICE / "field"
-    text = _write(folder, _field(own={"drain_bias": 0.05}))
+    text = _write(folder, _field(**{key: value}))
 
-    with pytest.raises(ValueError, match=r"no field\.own; the settings of field are voltage, irradiation_flux, mode, bandgap_narrowing$"):
+    with pytest.raises(
+        ValueError,
+        match=rf"no field\.{key}; the settings of field are voltage, irradiation_flux, mode, bandgap_narrowing, mesh$",
+    ):
         main(["field", DEVICE])
 
     assert (folder / "config.json").read_text() == text

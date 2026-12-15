@@ -6,9 +6,8 @@ The mesh is the one the ``mesh`` section of the device file describes and
 """
 
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
-import devsim
 import matplotlib.pyplot
 import matplotlib.tri
 import numpy as np
@@ -16,8 +15,8 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
 from raser.core.device.geometry import mesh_axes
-from raser.core.field.create_mesh import DevsimMesh
 from raser.core.field.devsim_draw import _axis_label
+from raser.core.field.reading import Reading
 from raser.supports import figures
 
 
@@ -69,6 +68,210 @@ def _limits(axis, points):
         setter(low, high)
 
 
+def mesh_data_from_devsim(my_d):
+    """Extract mesh coordinates, elements, and NetDoping from an already-built
+    DEVSIM device `my_d.device` without creating or deleting it, and without
+    recording extra reads on a `Reading` wrapper."""
+    # devsim is an optional dependency; load only when reading from a DEVSIM device.
+    import devsim
+
+    raw = my_d
+    while isinstance(raw, Reading):
+        raw = raw._d
+    my_d = raw
+
+    regions = [
+        r
+        for r in devsim.get_region_list(device=my_d.device)
+        if "NetDoping" in devsim.get_node_model_list(device=my_d.device, region=r)
+    ]
+    if not regions:
+        raise ValueError(
+            f"{my_d.det_name}: no region on device {my_d.device!r} has a NetDoping model"
+        )
+    region_blocks = []
+    offset = 0
+    combined_elements = []
+    for region in regions:
+        r_points = np.column_stack(
+            [
+                np.array(
+                    devsim.get_node_model_values(
+                        device=my_d.device, region=region, name=name
+                    )
+                )
+                * 1e-2
+                / figures.UNIT["um"]
+                for name in ("x", "y", "z")[: my_d.dimension]
+            ]
+        )
+        r_elements = np.array(
+            devsim.get_element_node_list(device=my_d.device, region=region),
+            dtype=int,
+        )
+        r_net = np.array(
+            devsim.get_node_model_values(
+                device=my_d.device, region=region, name="NetDoping"
+            )
+        )
+        region_blocks.append(
+            {"region": region, "points": r_points, "elements": r_elements, "net": r_net}
+        )
+        combined_elements.append(r_elements + offset)
+        offset += len(r_points)
+    points = np.concatenate([b["points"] for b in region_blocks], axis=0)
+    elements = np.concatenate(combined_elements, axis=0)
+    net = np.concatenate([b["net"] for b in region_blocks], axis=0)
+    return {
+        "dimension": my_d.dimension,
+        "points": points,
+        "elements": elements,
+        "net": net,
+        "axes": mesh_axes(my_d),
+        "regions": region_blocks,
+    }
+
+
+def mesh_data_from_msh(msh_path, dimension, axes, region_gmsh_names=None):
+    """Extract pure mesh coordinates [um] and elements of `dimension` from a Gmsh
+    MSH 2.2 file without doping or DEVSIM."""
+    # gmsh is an optional dependency; load only when reading a .msh file.
+    import gmsh
+
+    from raser.core.field.gmsh_mesh.validator import initialize
+
+    msh_path = Path(msh_path)
+    dimension = int(dimension)
+    if dimension not in (1, 2, 3):
+        raise ValueError(f"{msh_path}: unsupported mesh dimension {dimension}")
+    initialize(gmsh)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.open(str(msh_path))
+        tags, coordinates, _ = gmsh.model.mesh.getNodes()
+        if len(tags) == 0:
+            raise ValueError(f"{msh_path}: the mesh has no nodes")
+        tag_array = np.asarray(tags, dtype=int)
+        all_points = np.asarray(coordinates, dtype=float).reshape(-1, 3)
+        index = np.full(int(tag_array.max()) + 1, -1, dtype=int)
+        index[tag_array] = np.arange(len(tag_array), dtype=int)
+
+        if region_gmsh_names:
+            wanted = list(dict.fromkeys(region_gmsh_names))
+            wanted_set = set(wanted)
+            by_name: dict[str, list[int]] = {name: [] for name in wanted}
+            for dim, tag in gmsh.model.getPhysicalGroups(dimension):
+                phys_name = gmsh.model.getPhysicalName(dim, tag)
+                if phys_name in wanted_set:
+                    by_name[phys_name].extend(
+                        gmsh.model.getEntitiesForPhysicalGroup(dim, tag)
+                    )
+            missing = [name for name in wanted if not by_name[name]]
+            if missing:
+                raise ValueError(
+                    f"{msh_path}: missing physical group(s) of dimension {dimension}: "
+                    f"{', '.join(missing)}"
+                )
+            entities = [entity for name in wanted for entity in by_name[name]]
+            entities_by_name = by_name
+        else:
+            entities = [tag for _, tag in gmsh.model.getEntities(dimension)]
+            entities_by_name = None
+
+        chunks = []
+        matched_names: set[str] = set()
+        for entity in entities:
+            kinds, _, node_tags_list = gmsh.model.mesh.getElements(dimension, entity)
+            entity_had = False
+            for kind, node_tags in zip(kinds, node_tags_list):
+                _, elem_dim, _, count, _, corners = (
+                    gmsh.model.mesh.getElementProperties(kind)
+                )
+                if elem_dim != dimension or corners != dimension + 1:
+                    continue
+                nodes_of = np.asarray(node_tags, dtype=int).reshape(-1, count)[
+                    :, :corners
+                ]
+                if len(nodes_of):
+                    chunks.append(index[nodes_of])
+                    entity_had = True
+            if entity_had and entities_by_name is not None:
+                for phys_name, group_entities in entities_by_name.items():
+                    if entity in group_entities:
+                        matched_names.add(phys_name)
+        if entities_by_name is not None:
+            empty_names = [
+                name for name in entities_by_name if name not in matched_names
+            ]
+            if empty_names:
+                raise ValueError(
+                    f"{msh_path}: physical group(s) have no simplex elements of "
+                    f"dimension {dimension}: {', '.join(empty_names)}"
+                )
+        if not chunks:
+            raise ValueError(
+                f"{msh_path}: no simplex elements of dimension {dimension} found"
+            )
+        raw_elements = np.concatenate(chunks, axis=0)
+    finally:
+        gmsh.finalize()
+
+    used, remapped = np.unique(raw_elements, return_inverse=True)
+    points_um = all_points[used, :dimension] * (1e-2 / figures.UNIT["um"])
+    elements = remapped.reshape(-1, dimension + 1)
+    if dimension == 2:
+        tri_pts = points_um[elements]
+        e1 = tri_pts[:, 1] - tri_pts[:, 0]
+        e2 = tri_pts[:, 2] - tri_pts[:, 0]
+        twice_area = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0])
+        if np.any(twice_area <= 0.0):
+            raise ValueError(
+                f"{msh_path}: mesh contains degenerate zero-area triangle(s)"
+            )
+    elif dimension == 3:
+        tet_pts = points_um[elements]
+        edges = tet_pts[:, 1:] - tet_pts[:, :1]
+        six_vol = np.abs(np.linalg.det(edges))
+        if np.any(six_vol <= 0.0):
+            raise ValueError(
+                f"{msh_path}: mesh contains degenerate zero-volume tetrahedron(s)"
+            )
+    return {
+        "dimension": dimension,
+        "points": points_um,
+        "elements": elements,
+        "axes": tuple(axes),
+    }
+
+
+def check_drawable(my_d):
+    """Validate that `my_d` has a mesh RASER builds to draw; raise SystemExit otherwise."""
+    mesh_section = my_d.device_dict.get("mesh")
+    if not isinstance(mesh_section, dict):
+        mesh_section = {}
+    if mesh_section.get("mesher") == "sde":
+        raise SystemExit(
+            f'{my_d.det_name}: its mesh is "mesher": "sde", read from a Sentaurus TDR file; '
+            "RASER builds no mesh of it to draw"
+        )
+    dimension = my_d.dimension
+    if dimension not in (1, 2, 3):
+        raise SystemExit(
+            f"{my_d.det_name}: its dimension is {dimension}, which RASER builds no mesh of to draw"
+        )
+    mesh_kinds = {
+        1: {"1D_mesh"},
+        2: {"gmsh_mesh", "2D_mesh"},
+        3: {"gmsh_mesh"},
+    }[dimension]
+    if not any(mesh_section.get(kind) for kind in mesh_kinds):
+        listed = ", ".join(f'"{key}"' for key in mesh_section) or '"<none>"'
+        raise SystemExit(
+            f"{my_d.det_name}: its mesh is {listed}, which RASER does not build; "
+            "RASER draws no mesh of this kind"
+        )
+
+
 def mesh_of(my_d):
     """The mesh of a device and the net doping on its nodes, built as the
     field stage builds them, without solving.
@@ -99,91 +302,24 @@ def mesh_of(my_d):
         When the device reads its mesh from a Sentaurus TDR file, or its mesh
         section has no mesh kind that RASER builds for its dimension.
     """
-    mesh_section = my_d.device_dict.get("mesh")
-    if not isinstance(mesh_section, dict):
-        mesh_section = {}
-    if mesh_section.get("mesher") == "sde":
-        raise SystemExit(
-            f'{my_d.det_name}: its mesh is "mesher": "sde", read from a Sentaurus TDR file; '
-            "RASER builds no mesh of it to draw"
-        )
-    dimension = my_d.dimension
-    if dimension not in (1, 2, 3):
-        raise SystemExit(
-            f"{my_d.det_name}: its dimension is {dimension}, which RASER builds no mesh of to draw"
-        )
-    mesh_kinds = {
-        1: {"1D_mesh"},
-        2: {"gmsh_mesh", "2D_mesh"},
-        3: {"gmsh_mesh"},
-    }[dimension]
-    if not any(mesh_section.get(kind) for kind in mesh_kinds):
-        listed = ", ".join(f'"{key}"' for key in mesh_section) or '"<none>"'
-        raise SystemExit(
-            f'{my_d.det_name}: its mesh is {listed}, which RASER does not build; '
-            "RASER draws no mesh of this kind"
-        )
+    # devsim is optional, and create_mesh calls draw_devsim at runtime.
+    import devsim
+
+    from raser.core.field.create_mesh import DevsimMesh
+
+    check_drawable(my_d)
     had_device = my_d.device in devsim.get_device_list()
     had_mesh = my_d.device in devsim.get_mesh_list()
-    region_blocks = []
     try:
         DevsimMesh(my_d, {"weightfield": False}).mesh_define(
             write=False
         )
-        regions = [
-            r
-            for r in devsim.get_region_list(device=my_d.device)
-            if "NetDoping" in devsim.get_node_model_list(device=my_d.device, region=r)
-        ]
-        if not regions:
-            raise ValueError(
-                f"{my_d.det_name}: no region on device {my_d.device!r} has a NetDoping model"
-            )
-        offset = 0
-        combined_elements = []
-        for region in regions:
-            r_points = np.column_stack(
-                [
-                    np.array(
-                        devsim.get_node_model_values(
-                            device=my_d.device, region=region, name=name
-                        )
-                    )
-                    * 1e-2
-                    / figures.UNIT["um"]
-                    for name in ("x", "y", "z")[: my_d.dimension]
-                ]
-            )
-            r_elements = np.array(
-                devsim.get_element_node_list(device=my_d.device, region=region),
-                dtype=int,
-            )
-            r_net = np.array(
-                devsim.get_node_model_values(
-                    device=my_d.device, region=region, name="NetDoping"
-                )
-            )
-            region_blocks.append(
-                {"region": region, "points": r_points, "elements": r_elements, "net": r_net}
-            )
-            combined_elements.append(r_elements + offset)
-            offset += len(r_points)
-        points = np.concatenate([b["points"] for b in region_blocks], axis=0)
-        elements = np.concatenate(combined_elements, axis=0)
-        net = np.concatenate([b["net"] for b in region_blocks], axis=0)
+        return mesh_data_from_devsim(my_d)
     finally:
         if not had_device and my_d.device in devsim.get_device_list():
             devsim.delete_device(device=my_d.device)
         if not had_mesh and my_d.device in devsim.get_mesh_list():
             devsim.delete_mesh(mesh=my_d.device)
-    return {
-        "dimension": my_d.dimension,
-        "points": points,
-        "elements": elements,
-        "net": net,
-        "axes": mesh_axes(my_d),
-        "regions": region_blocks,
-    }
 
 
 def surface_facets(elements):
@@ -473,32 +609,214 @@ def mesh_doping(mesh_data, folder, name):
             raise
     else:
         normal = axes.index("y")
-        middle = 0.5 * (points[:, normal].min() + points[:, normal].max())
-        layers = np.unique(points[:, normal])
+        h_idx = axes.index("x")
+        v_idx = axes.index("z")
+        y_vals = points[:, normal]
+        y_span = float(y_vals.max() - y_vals.min())
+        y_tol = 1e-12 * max(1.0, y_span)
+        middle = 0.5 * (y_vals.min() + y_vals.max())
+        layers = np.unique(y_vals)
         layer = min(layers, key=lambda value: (abs(value - middle), value))
         triangles = faces_on_plane(points, elements, normal, layer)
-        if not len(triangles):
-            raise ValueError(
-                f"{name}: no tetrahedron face lies on the node layer y = "
-                f"{layer:.4g} um, the one nearest the middle of y"
+        tet_y = y_vals[elements]
+        has_straddling = bool(
+            len(elements)
+            and np.any(
+                (tet_y.min(axis=1) < layer - y_tol)
+                & (tet_y.max(axis=1) > layer + y_tol)
             )
-        node_indices, triangles = np.unique(triangles, return_inverse=True)
-        triangles = triangles.reshape(-1, 3)
-        lateral = points[node_indices, axes.index("x")]
-        depth = points[node_indices, axes.index("z")]
+        )
+        if len(triangles) and not has_straddling:
+            node_indices, triangles = np.unique(triangles, return_inverse=True)
+            triangles = triangles.reshape(-1, 3)
+            lateral = points[node_indices, h_idx]
+            depth = points[node_indices, v_idx]
+            slice_values = signed[node_indices]
+            slice_note = f"nodes at y = {layer:.4g} um"
+        else:
+            slice_y = layer if len(triangles) else middle
+            lateral, depth, triangles, slice_net = slice_tetrahedra_on_plane(
+                points, elements, net, normal, slice_y, h_idx, v_idx
+            )
+            if not len(triangles):
+                raise ValueError(
+                    f"{name}: no tetrahedron face lies on the node layer y = "
+                    f"{layer:.4g} um, and slicing y = {slice_y:.4g} um produced no "
+                    "non-degenerate 2D cross-section"
+                )
+            slice_values = _signed_log(slice_net)
+            slice_note = f"slice at y = {slice_y:.4g} um"
         figure, axis = figures.new()
         try:
             drawn = _draw_regions_on_grid(
-                axis, [(lateral, depth, triangles, signed[node_indices])], limit
+                axis, [(lateral, depth, triangles, slice_values)], limit
             )
             _section_axes(axis, lateral, depth)
             axis.set_title(title)
-            figures.in_frame_note(axis, f"nodes at y = {layer:.4g} um")
+            figures.in_frame_note(axis, slice_note)
             figure.colorbar(drawn, ax=axis).set_label(label)
         except Exception:
             matplotlib.pyplot.close(figure)
             raise
     return figures.save(figure, folder, "mesh_doping")
+
+
+def slice_tetrahedra_on_plane(
+    points, elements, values, normal_axis, position, h_axis, v_axis
+):
+    """Intersect 3D tetrahedra with `points[:, normal_axis] == position` and
+    linearly interpolate `values` on the cut edges.
+
+    Returns `(lateral, depth, triangles, sliced_values)` with edge-key vertex
+    deduplication, skipping zero-area / zero-extent degenerate cuts."""
+    points = np.asarray(points, dtype=float)
+    elements = np.asarray(elements, dtype=int)
+    values = np.asarray(values, dtype=float)
+    if not len(elements):
+        return (
+            np.empty(0, dtype=float),
+            np.empty(0, dtype=float),
+            np.empty((0, 3), dtype=int),
+            np.empty(0, dtype=float),
+        )
+    coord = points[:, normal_axis]
+    span = float(coord.max() - coord.min())
+    tol = 1e-12 * max(1.0, span)
+    diff = coord - float(position)
+
+    vertex_map: dict[tuple[Any, ...], int] = {}
+    out_h: list[float] = []
+    out_v: list[float] = []
+    out_val: list[float] = []
+    out_tris: list[tuple[int, int, int]] = []
+    seen_tris: set[tuple[int, int, int]] = set()
+
+    def add_vertex(key: tuple[Any, ...], h: float, v: float, val: float) -> int:
+        idx = vertex_map.get(key)
+        if idx is None:
+            idx = len(out_h)
+            vertex_map[key] = idx
+            out_h.append(h)
+            out_v.append(v)
+            out_val.append(val)
+        return idx
+
+    def emit_tri(i0: int, i1: int, i2: int) -> None:
+        if i0 == i1 or i1 == i2 or i0 == i2:
+            return
+        a, b, c = sorted((i0, i1, i2))
+        tri_key = (a, b, c)
+        if tri_key in seen_tris:
+            return
+        h0, h1, h2 = out_h[i0], out_h[i1], out_h[i2]
+        v0, v1, v2 = out_v[i0], out_v[i1], out_v[i2]
+        area2 = abs((h1 - h0) * (v2 - v0) - (h2 - h0) * (v1 - v0))
+        if (
+            area2 > 0.0
+            and (max(h0, h1, h2) > min(h0, h1, h2))
+            and (max(v0, v1, v2) > min(v0, v1, v2))
+        ):
+            seen_tris.add(tri_key)
+            out_tris.append((i0, i1, i2))
+
+    for tet in elements:
+        d = diff[tet]
+        neg = [int(v) for v, dv in zip(tet, d) if dv < -tol]
+        pos = [int(v) for v, dv in zip(tet, d) if dv > tol]
+        on = [int(v) for v, dv in zip(tet, d) if abs(dv) <= tol]
+        if len(on) == 3:
+            ids = [
+                add_vertex(
+                    ("v", v),
+                    float(points[v, h_axis]),
+                    float(points[v, v_axis]),
+                    float(values[v]),
+                )
+                for v in on
+            ]
+            emit_tri(ids[0], ids[1], ids[2])
+            continue
+        if not neg or not pos:
+            continue
+        pts_ids: list[int] = [
+            add_vertex(
+                ("v", v),
+                float(points[v, h_axis]),
+                float(points[v, v_axis]),
+                float(values[v]),
+            )
+            for v in on
+        ]
+        for a in neg:
+            da = float(diff[a])
+            for b in pos:
+                db = float(diff[b])
+                t = -da / (db - da)
+                key = ("e", a, b) if a < b else ("e", b, a)
+                h = float(
+                    points[a, h_axis] + t * (points[b, h_axis] - points[a, h_axis])
+                )
+                v = float(
+                    points[a, v_axis] + t * (points[b, v_axis] - points[a, v_axis])
+                )
+                val = float(values[a] + t * (values[b] - values[a]))
+                pts_ids.append(add_vertex(key, h, v, val))
+        if len(pts_ids) == 3:
+            emit_tri(pts_ids[0], pts_ids[1], pts_ids[2])
+        elif len(pts_ids) == 4:
+            ch = 0.25 * sum(out_h[i] for i in pts_ids)
+            cv = 0.25 * sum(out_v[i] for i in pts_ids)
+            ordered = sorted(
+                pts_ids, key=lambda i: float(np.arctan2(out_v[i] - cv, out_h[i] - ch))
+            )
+            emit_tri(ordered[0], ordered[1], ordered[2])
+            emit_tri(ordered[0], ordered[2], ordered[3])
+
+    if not out_tris:
+        return (
+            np.empty(0, dtype=float),
+            np.empty(0, dtype=float),
+            np.empty((0, 3), dtype=int),
+            np.empty(0, dtype=float),
+        )
+    return (
+        np.asarray(out_h, dtype=float),
+        np.asarray(out_v, dtype=float),
+        np.asarray(out_tris, dtype=int),
+        np.asarray(out_val, dtype=float),
+    )
+
+
+def draw_devsim(my_d, folder):
+    """Draw mesh.png and mesh_doping.png from an already-built DEVSIM device
+    into `folder`, returning the two png paths without recording Reading reads."""
+    raw = my_d
+    while isinstance(raw, Reading):
+        raw = raw._d
+    mesh_data = mesh_data_from_devsim(raw)
+    folder = Path(folder)
+    return [
+        mesh(mesh_data, folder, raw.det_name),
+        mesh_doping(mesh_data, folder, raw.det_name),
+    ]
+
+
+def draw_msh(msh_path, folder, my_d):
+    """Draw only the pure Gmsh mesh (mesh.png, no doping) of `msh_path` into
+    `folder`, returning the png path."""
+    gmsh_cfg = (my_d.device_dict.get("mesh") or {}).get("gmsh_mesh") or {}
+    region_names = [
+        entry["gmsh_name"]
+        for entry in gmsh_cfg.get("region", ())
+        if isinstance(entry, dict) and entry.get("gmsh_name")
+    ]
+    mesh_data = mesh_data_from_msh(
+        msh_path,
+        my_d.dimension,
+        mesh_axes(my_d),
+        region_gmsh_names=region_names or None,
+    )
+    return mesh(mesh_data, Path(folder), my_d.det_name)
 
 
 def draw(my_d, folder):

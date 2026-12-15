@@ -1,5 +1,6 @@
 """The waveforms slice of a signal job, and its network figures."""
 
+import hashlib
 import json
 import math
 import os
@@ -19,10 +20,16 @@ from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import part_of_row
 from raser.core.readout import draw_chain
 from raser.core.readout import draw_network as network_plots
+from raser.core.readout import schematic as schematic_module
 from raser.core.readout.cable import cable_of
+from raser.core.readout.circuit import afe_element_value
 from raser.core.readout.circuit import amplifier_overrides
+from raser.core.readout.circuit import chain_paths
 from raser.core.readout.circuit import finite
 from raser.core.readout.circuit import named_chain
+from raser.core.readout.circuit import read_chain_texts
+from raser.core.readout.circuit import read_subcircuit_text
+from raser.core.readout.circuit import set_afe_element_value
 from raser.core.readout.job import write_waveforms
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.network import NETWORK_CHARGE_C
@@ -42,11 +49,13 @@ from raser.stages.field import folder_of
 from raser.stages.field import signal_device
 from raser.stages.files import field_project
 from raser.stages.files import output
+from raser.stages.files import plots
 from raser.supports.paths import is_path_input
 from raser.supports.paths import named_project
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root_context
 from raser.supports.paths import calling_folder
+from raser.supports.paths import refuse_in_templates
 
 FIELD_KEYS = ("voltage", "irradiation_flux", "mode")
 
@@ -146,8 +155,10 @@ def waveforms(kwargs, position=None):
     afe = kwargs.get("_files", {}).get("afe")
     if isinstance(afe, dict) and "stages" in afe and "load" in afe:
         chain = {"stages": afe["stages"], "load": afe["load"]}
+        chain_name = str(afe.get("name") or kwargs["amplifier"])
     else:
-        chain = named_chain(str(kwargs["amplifier"]))
+        chain_name = str(kwargs["amplifier"])
+        chain = named_chain(chain_name)
     dt = read_currents_dt(output(kwargs, current))
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
@@ -159,9 +170,10 @@ def waveforms(kwargs, position=None):
         dt,
         max_post_ns * 1e-9,
     )
+    slice_name = "readout" if position is None else f"readout.{position}"
     write_waveforms(
         output(kwargs, current),
-        output(kwargs, "readout" if position is None else f"readout.{position}"),
+        output(kwargs, slice_name),
         chain,
         circuit,
         kwargs.get("seed"),
@@ -172,7 +184,323 @@ def waveforms(kwargs, position=None):
         pre_window_s=pre_ns * 1e-9,
         post_window_s=post_s,
     )
+    _draw_runtime_circuit_plots(
+        kwargs,
+        my_d,
+        chain_name,
+        chain,
+        afe if isinstance(afe, dict) else None,
+        farad,
+        circuit,
+        sheet_ohm,
+        Path(plots(kwargs, slice_name)),
+    )
     return None
+
+
+def _read_cir_snapshots(
+    chain_name: str,
+) -> tuple[list[tuple[str, str, Path]], dict[str, str], list[dict]]:
+    """Read each `.cir` component of ``chain_name`` once into memory, returning
+    ``(part_texts, sha256_digests, hints_by_part)`` from the exact same bytes."""
+    resolved = chain_paths(chain_name)
+    digests: dict[str, str] = {}
+    raw_by_part: dict[str, tuple[bytes, str, Path]] = {}
+    items: list[tuple[str, str, Path]] = []
+    hints_by_part: list[dict] = []
+    for part, path in resolved:
+        path_obj = Path(path)
+        if part not in raw_by_part:
+            raw_bytes = path_obj.read_bytes()
+            text = raw_bytes.decode("utf-8")
+            digests[part] = hashlib.sha256(raw_bytes).hexdigest()
+            raw_by_part[part] = (raw_bytes, text, path_obj)
+        _, text, src_path = raw_by_part[part]
+        items.append((part, text, src_path))
+        hints_by_part.append(schematic_module.read_hints_text(part, text))
+    return items, digests, hints_by_part
+
+
+def _apply_single_stage_overrides(
+    stage: dict, stage_name: str, amp_overrides: dict
+) -> None:
+    """Validate and apply ``readout.amplifier.<stage>.<element>`` overrides on
+    a single loadless two-port amplifier stage for ``--draw schematic``."""
+    prefix = "readout.amplifier."
+    fake_chain = {"stages": {stage_name: stage}, "load": {"elements": {}}}
+    for address, value in amp_overrides.items():
+        if not address.startswith(prefix):
+            continue
+        steps = address[len(prefix) :].split(".")
+        if len(steps) != 2:
+            raise ValueError(
+                f"{address}: give a value inside an amplifier as "
+                "readout.amplifier.<stage>.<element>=<value>"
+            )
+        if steps[0] != stage_name:
+            raise ValueError(
+                f"{address}: the stage is {stage_name}, not {steps[0]}"
+            )
+        if value is None:
+            afe_element_value(fake_chain, steps, address, amplifier_name=stage_name)
+        else:
+            set_afe_element_value(
+                fake_chain, steps, value, address, amplifier_name=stage_name
+            )
+
+
+def _afe_node_snapshot(
+    chain_name: str, amp_overrides: dict, mode: str
+) -> tuple[dict, dict | None, list[dict], list[dict]]:
+    """Build canonical fingerprint payload, resolved chain, stage list, and
+    layout hints from one in-memory `.cir` read, and validate schematic layout
+    before acquiring any node lock.
+
+    A single loadless two-port component (e.g. ``SantaCruz``) is supported only
+    for ``--draw schematic`` (including valid ``null`` or numeric overrides on
+    that component); multi-part chains and ``impulse_response`` always enforce
+    strict stage-to-load port topology."""
+    items, digests, hints_by_part = _read_cir_snapshots(chain_name)
+    if len(items) == 1 and mode == "schematic":
+        part_name, text, src_path = items[0]
+        sub = read_subcircuit_text(part_name, text, source=src_path)
+        if "out" in sub["ports"]:
+            if amp_overrides:
+                _apply_single_stage_overrides(sub, part_name, amp_overrides)
+            schematic_module.validate_stage(sub, hints_by_part[0])
+            return (
+                {
+                    "name": chain_name,
+                    "sha256": digests,
+                    "stage": sub,
+                },
+                None,
+                [sub],
+                hints_by_part,
+            )
+    chain = read_chain_texts(items)
+    if amp_overrides:
+        amplifier_overrides(chain, chain_name, amp_overrides)
+    resolved_stages = [*chain["stages"].values(), chain["load"]]
+    if mode == "schematic":
+        for stage_dict, hints in zip(resolved_stages, hints_by_part, strict=True):
+            schematic_module.validate_stage(stage_dict, hints)
+    return (
+        {
+            "name": chain_name,
+            "sha256": digests,
+            "stages": chain["stages"],
+            "load": chain["load"],
+        },
+        chain,
+        resolved_stages,
+        hints_by_part,
+    )
+
+
+def _afe_draw_inputs(
+    mode: str,
+    amp_payload: dict,
+    device: str | None = None,
+    capacitance_pf: float | None = None,
+) -> dict:
+    """Canonical node inputs for ``./afe/<chain>/nodes/<P[:12]>/``."""
+    if mode == "schematic":
+        return {
+            "mode": "schematic",
+            "amplifier": amp_payload,
+        }
+    return {
+        "mode": "impulse_response",
+        "amplifier": amp_payload,
+        "device": device,
+        "capacitance_pf": None if capacitance_pf is None else float(capacitance_pf),
+        "bare_pf": draw_chain.BARE_PF,
+        "dt": draw_chain.IMPULSE_DT_S,
+        "bins": draw_chain.IMPULSE_BINS,
+        "charge": draw_chain.IMPULSE_CHARGE_C,
+    }
+
+
+def _write_plot_bytes(plots_dir: Path, files: dict[str, bytes]) -> None:
+    """Write cached figure bytes into ``plots_dir`` after path & template safety checks."""
+    refuse_in_templates(plots_dir)
+    plots_dir.mkdir(parents=True, exist_ok=True)
+    for name, content in files.items():
+        if Path(name).parts != (name,):
+            raise ValueError(f"cached figure name must be a single filename, not {name!r}")
+        target = plots_dir / name
+        if target.parent != plots_dir:
+            raise ValueError(f"cached figure {name!r} escapes {plots_dir}")
+        refuse_in_templates(target)
+        target.write_bytes(content)
+
+
+def _read_existing_afe_node_plots(
+    chain_name: str,
+    mode: str,
+    amp_payload: dict | None,
+    device: str | None = None,
+    capacitance_pf: float | None = None,
+) -> dict[str, bytes] | None:
+    """Read-only lookup of a completed matching ``./afe/<chain>/nodes/<P[:12]>/``
+    node (requiring ``stage == 'afe'`` and ``state == 'done'``) so runtime can
+    reuse already-drawn circuit figures without writing outside its own slice
+    node. Concurrent file disappearance falls back cleanly to local rendering
+    while fingerprint conflicts still surface."""
+    if amp_payload is None:
+        return None
+    inputs = _afe_draw_inputs(mode, amp_payload, device, capacitance_pf)
+    node_dir = calling_folder() / "afe" / chain_name / "nodes" / nodes.node_of(inputs)
+    expected = draw_chain.chain_figures(mode, device)
+    try:
+        if not node_dir.is_dir():
+            return None
+        record = nodes.found(node_dir, inputs)
+        if record is None or record.get("stage") != "afe" or record.get("state") != "done":
+            return None
+        plots_dir = node_dir / "plots"
+        if any(not (plots_dir / name).is_file() for name in expected):
+            return None
+        return {name: (plots_dir / name).read_bytes() for name in expected}
+    except OSError:
+        return None
+
+
+def _draw_runtime_circuit_plots(
+    kwargs: dict,
+    my_d,
+    chain_name: str,
+    chain: dict,
+    afe_snapshot: dict | None,
+    farad: float,
+    circuit,
+    sheet_ohm,
+    plots_dir: Path,
+) -> None:
+    """Write 1:1 runtime circuit figures into ``<readout_node>/plots/``:
+    active amplifier ``schematic`` and ``impulse_response`` (plus device curve
+    at effective ``farad``), and for resistive-layer devices ``network_layout``
+    (and ``network_schematic`` within size limits). Reuses rendered bytes across
+    positions of the same job via ``_job_cache`` (and read-only from completed
+    matching ``./afe/<chain>/nodes/<P[:12]>/`` nodes when present) so 24-pad
+    jobs never re-run ngspice 1 fC impulse responses 24 times."""
+    capacitance_pf = float(farad) * 1e12
+    job_cache = kwargs.get("_job_cache")
+    digests: dict[str, str] | None = None
+    hints_by_part: list[dict] | None = None
+    recorded_digests = (
+        dict(afe_snapshot["sha256"])
+        if isinstance(afe_snapshot, dict) and isinstance(afe_snapshot.get("sha256"), dict)
+        else None
+    )
+    if recorded_digests is not None:
+        digests = recorded_digests
+        _, disk_digests, disk_hints = _read_cir_snapshots(chain_name)
+        if disk_digests != recorded_digests:
+            changed = sorted(
+                part
+                for part in set(disk_digests) | set(recorded_digests)
+                if disk_digests.get(part) != recorded_digests.get(part)
+            )
+            raise ValueError(
+                f"{chain_name}: afe/{', '.join(changed)}.cir changed on disk since the "
+                "readout snapshot was recorded"
+            )
+        hints_by_part = disk_hints
+    else:
+        try:
+            _, disk_digests, disk_hints = _read_cir_snapshots(chain_name)
+        except FileNotFoundError:
+            disk_digests = None
+            disk_hints = None
+        if disk_digests is not None:
+            digests = disk_digests
+            hints_by_part = disk_hints
+    amp_payload = (
+        None
+        if digests is None
+        else {
+            "name": chain_name,
+            "sha256": digests,
+            "stages": chain["stages"],
+            "load": chain["load"],
+        }
+    )
+
+    afe_cache_key = (
+        "readout.runtime_afe_plots",
+        nodes.text(
+            {
+                "chain_name": chain_name,
+                "sha256": digests,
+                "chain": chain,
+                "det_name": my_d.det_name,
+                "capacitance_pf": capacitance_pf,
+            }
+        ),
+    )
+    if isinstance(job_cache, dict) and afe_cache_key in job_cache:
+        _write_plot_bytes(plots_dir, cast("dict[str, bytes]", job_cache[afe_cache_key]))
+    else:
+        collected: dict[str, bytes] = {}
+        schem_bytes = _read_existing_afe_node_plots(chain_name, "schematic", amp_payload)
+        if schem_bytes is not None:
+            _write_plot_bytes(plots_dir, schem_bytes)
+            collected.update(schem_bytes)
+        else:
+            if hints_by_part is not None:
+                draw_chain.schematic(
+                    chain_name, plots_dir, chain=chain, hints_by_part=hints_by_part
+                )
+            else:
+                draw_chain.schematic(chain_name, plots_dir, chain=chain)
+            for name in draw_chain.chain_figures("schematic"):
+                collected[name] = (plots_dir / name).read_bytes()
+        ir_bytes = _read_existing_afe_node_plots(
+            chain_name, "impulse_response", amp_payload, my_d.det_name, capacitance_pf
+        )
+        if ir_bytes is not None:
+            _write_plot_bytes(plots_dir, ir_bytes)
+            collected.update(ir_bytes)
+        else:
+            draw_chain.impulse_responses(
+                chain_name, plots_dir, my_d.det_name, capacitance_pf, chain=chain
+            )
+            for name in draw_chain.chain_figures("impulse_response", my_d.det_name):
+                collected[name] = (plots_dir / name).read_bytes()
+        if isinstance(job_cache, dict):
+            job_cache[afe_cache_key] = collected
+
+    if "resistive_layer" in my_d.device_dict:
+        net_cache_key = (
+            "readout.runtime_network_plots",
+            nodes.text(
+                {
+                    "det_name": my_d.det_name,
+                    "device": my_d.device_dict,
+                    "sheet_ohm": sheet_ohm,
+                    "lines": list(circuit.lines),
+                    "outputs": circuit.outputs,
+                }
+            ),
+        )
+        if isinstance(job_cache, dict) and net_cache_key in job_cache:
+            _write_plot_bytes(
+                plots_dir, cast("dict[str, bytes]", job_cache[net_cache_key])
+            )
+        else:
+            net_collected: dict[str, bytes] = {}
+            network_plots.layout(my_d, plots_dir, sheet_ohm=sheet_ohm)
+            for name in ("network_layout.png", "network_layout.pdf"):
+                net_collected[name] = (plots_dir / name).read_bytes()
+            drawn_net_schem = network_plots.schematic(circuit, plots_dir)
+            if drawn_net_schem is not None:
+                net_collected["network_schematic.png"] = (
+                    plots_dir / "network_schematic.png"
+                ).read_bytes()
+            if isinstance(job_cache, dict):
+                job_cache[net_cache_key] = net_collected
 
 
 def _parse_amplifier_spec(amplifier):
@@ -200,8 +528,9 @@ def _parse_amplifier_spec(amplifier):
 
 def draw(folder, device, kwargs):
     """Draw the schematics of the parts of the amplifier chain of an
-    experiment, or its response to a 1 fC impulse, into
-    ./afe/<chain>/plots of the current folder, and run nothing.
+    experiment, or its response to a 1 fC impulse, into a fingerprinted node
+    ``./afe/<chain>/nodes/<P[:12]>/plots/`` of the current folder, and run
+    nothing else.
 
     folder : experiment folder, whose config.json names the chain in
         readout.amplifier.
@@ -239,37 +568,93 @@ def draw(folder, device, kwargs):
             f"{folder}: readout.amplifier must be a chain name string or override object, "
             f"not {raw_amplifier!r}"
         )
+    try:
+        nodes.check_name(chain_name)
+    except ValueError as exc:
+        raise SystemExit(f"{folder}: {exc}") from None
     for address, value in amp_overrides.items():
         if isinstance(value, list):
             raise SystemExit(
                 f"{folder}: {address} is a scan ({len(value)} values); "
                 f"--draw {mode} requires a single value"
             )
-    chain = None
-    if amp_overrides:
-        try:
-            chain = named_chain(chain_name)
-            amplifier_overrides(chain, chain_name, amp_overrides)
-        except ValueError as exc:
-            raise SystemExit(f"{folder}: {exc}") from None
-    out = calling_folder() / "afe" / chain_name / "plots"
-    if mode == "schematic":
-        paths = [
-            draw_chain.schematic(chain_name, out)
-            if chain is None
-            else draw_chain.schematic(chain_name, out, chain=chain)
-        ]
-    else:
-        capacitance_pf = None if device is None else bdv.Detector(device).capacitance
-        paths = (
-            draw_chain.impulse_responses(chain_name, out, device, capacitance_pf)
-            if chain is None
-            else draw_chain.impulse_responses(
-                chain_name, out, device, capacitance_pf, chain=chain
-            )
+    try:
+        amp_payload, chain, resolved_stages, hints_by_part = _afe_node_snapshot(
+            chain_name, amp_overrides, mode
         )
-    for path in paths:
-        print(f"raser: wrote {path}")
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(f"{folder}: {exc}") from None
+
+    capacitance_pf = None
+    draw_device = None
+    if mode == "impulse_response" and device is not None:
+        det = bdv.Detector(device)
+        draw_device = det.det_name
+        capacitance_pf = det.capacitance
+
+    inputs = _afe_draw_inputs(mode, amp_payload, draw_device, capacitance_pf)
+    node_dir = calling_folder() / "afe" / chain_name / "nodes" / nodes.node_of(inputs)
+    code = _commit()
+    held = cast("IO[str] | None", nodes.lock(node_dir))
+    try:
+        network_plots.recover_plots(node_dir / "plots")
+        record = nodes.found(node_dir, inputs)
+        if record is not None and not draw_chain.missing_figures(
+            node_dir / "plots", mode, draw_device
+        ):
+            note = nodes.code_differs(record, code)
+            if note is not None:
+                print(note)
+            print(f"{node_dir}: the {mode} is already drawn; reusing its node")
+            for name in draw_chain.chain_figures(mode, draw_device):
+                if name.endswith(".png"):
+                    print(f"raser: wrote {node_dir / 'plots' / name}")
+            return node_dir
+        if record is not None:
+            note = nodes.code_differs(record, code)
+            if note is not None:
+                print(note)
+            written = draw_chain.replace_plots(
+                node_dir / "plots",
+                mode,
+                chain_name,
+                draw_device,
+                capacitance_pf,
+                chain=chain,
+                stages=resolved_stages if mode == "schematic" else None,
+                hints_by_part=hints_by_part if mode == "schematic" else None,
+            )
+            print(f"{node_dir}: the figures are drawn again, the node is reused")
+            for path in written:
+                print(f"raser: wrote {path}")
+            return node_dir
+
+        part = nodes.start(node_dir, "afe", inputs, noted={"code": code}, held=held)
+        written = draw_chain.draw_chain_figures(
+            mode,
+            chain_name,
+            part / "plots",
+            draw_device,
+            capacitance_pf,
+            chain=chain,
+            stages=resolved_stages if mode == "schematic" else None,
+            hints_by_part=hints_by_part if mode == "schematic" else None,
+        )
+        missing = draw_chain.missing_figures(part / "plots", mode, draw_device)
+        if missing:
+            raise RuntimeError(
+                f"{part / 'plots'}: {', '.join(missing)} not written"
+            )
+        notes_dict: dict[str, object] = {"mode": mode, "chain": chain_name}
+        if draw_device is not None:
+            notes_dict["device"] = draw_device
+        finished = nodes.finish(part, state="done", notes=notes_dict)
+    finally:
+        if held is not None:
+            held.close()
+    for path in written:
+        print(f"raser: wrote {finished / 'plots' / path.name}")
+    return finished
 
 
 def _set_values(items):

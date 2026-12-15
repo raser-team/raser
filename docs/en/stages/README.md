@@ -110,8 +110,6 @@ Each stage is a module; `field` is the 1st stage and registers its command and p
 | `reconstruction` | `raser.stages.reconstruction` | Writes the feature table for this job |
 | `analysis` | `raser.stages.analysis` | Aggregates the nodes of all jobs at this point and writes the point's `analysis` node |
 
-When `-g4_vis` is enabled, `chain.job_command` appends `-g4_vis` and `--g4-vis-driver <driver>` to each job command so that child processes also launch Geant4 visualization.
-
 ### Experiment Classes That Run the Chain
 
 A bench or application that runs the whole chain subclasses `chain.Chain`. Besides its stages and devices (slots, see `Slot` in [Experiments, scan points and seeds](../lifecycle/experiments.md#core-data-structures)), the class may give two things:
@@ -128,8 +126,8 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 ### Source File Responsibilities
 
 - `src/raser/stages/__init__.py`: Package entry point for `raser.stages`.
-- `src/raser/stages/chain.py`: Assembles the eight stages into the chain (an experiment that puts its own `deposit` or `current` slice in place gives the keys, kinds of file and counts that slice reads through `expand`'s `deposit_keys`, `deposit_kinds`, `deposit_counts` and `currents`, `current_keys`, `current_counts`; those not given are the stage's own), defines component-kind mappings, and `job_command` for forwarding `-g4_vis`. The chain registers `core/deposit/source_pose.py`'s `source_of` in `DERIVED` to combine the source component and setup overrides for the lifecycle snapshot.
-- `src/raser/stages/stage_commands.py`: Registers the seven stage commands other than `field` with their short aliases, provides shared experiment resolution (`_experiment`) and truncated execution (`run`) for stage commands, and holds the shared disallowed-option table (`disallowed_draw_flags`) used by `field --draw` and `readout --draw network`.
+- `src/raser/stages/chain.py`: Assembles the eight stages into the chain (an experiment that puts its own `deposit` or `current` slice in place gives the keys, kinds of file and counts that slice reads through `expand`'s `deposit_keys`, `deposit_kinds`, `deposit_counts` and `currents`, `current_keys`, `current_counts`; those not given are the stage's own) and defines component-kind mappings. The chain registers `core/deposit/source_pose.py`'s `source_of` in `DERIVED` to combine the source component and setup overrides for the lifecycle snapshot.
+- `src/raser/stages/stage_commands.py`: Registers the seven stage commands other than `field` with their short aliases, provides shared experiment resolution (`_experiment`) and truncated execution (`run`) for stage commands, and holds the shared disallowed-option table (`disallowed_draw_flags`) used by `field --draw`, `deposit --draw`, and `readout --draw network`.
 - `src/raser/stages/files.py`: Provides per-slice output paths (`output`), plot folders (`plots`), and shared-field project switching (`field_project`) for multi-device runs.
 - Stage modules: `field.py`, `deposit.py`, `current.py`, `readout.py`, `digitizer.py`, `trigger.py`, `reconstruction.py`, `analysis.py`. Each module provides its execution callback; `field.py` registers `raser field` (`fld`) itself, and `stage_commands.py` registers the other seven stage commands.
 
@@ -161,7 +159,7 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Amplitude fractions for constant fraction discrimination (`CFD`) |
 | `reconstruction.edge` | `null` (inherits `pulse_edge` written by `readout`) | None | Pulse edge on which thresholds act: `"rising"` or `"falling"` |
 
-Two CLI switches are specified only on the command line: `-g4_vis` opens Geant4 geometry and track visualization (or exports an offscreen geometry image) and exits the job, disabled by default; `--g4-vis-driver` specifies its visualization driver, defaulting to `"TSG_QT_GLES"`.
+`raser deposit --draw` previews Geant4 geometry and generated tracks independently in the experiment directory without scheduling jobs; `--driver` selects offscreen output (writing `nodes/deposit_vis/<node_id>/plots/g4_geometry.png`) or an interactive window (creating no node).
 
 ### Files Read and Written
 

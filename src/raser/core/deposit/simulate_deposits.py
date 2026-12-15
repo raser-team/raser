@@ -36,7 +36,6 @@ DEVICE_ALONE: dict[str, Any] = {
     "objects": {},
     "world": "G4_Galactic",
     "maxstep": 2,
-    "g4_vis": False,
     "source": {"name": "decay/Sr90"},
     "along_beam": ["source", {"gap": 17000}, {"slot": "Device"}],
 }

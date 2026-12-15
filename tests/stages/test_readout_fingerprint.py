@@ -350,6 +350,9 @@ def test_waveforms_uses_recorded_afe_snapshot_when_present(
         "write_waveforms",
         lambda _in, _out, chain_arg, *args, **kwargs: seen.append(chain_arg),
     )
+    monkeypatch.setattr(
+        readout, "_draw_runtime_circuit_plots", lambda *args, **kwargs: None
+    )
 
     readout.waveforms(
         {

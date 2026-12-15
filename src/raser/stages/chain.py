@@ -118,7 +118,8 @@ def _read_cable(setting):
     return read_cable_snapshot(name)
 
 
-READERS = {"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable}  # kind of file -> what reads the file its setting names
+# kind of file -> what reads the file its setting names
+READERS = {"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable, "mesh": field.read_mesh}
 ACCESSORS = {"afe": (afe_element_value, set_afe_element_value)}
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
@@ -145,29 +146,6 @@ OPEN_BLOCKS = ("g4setup.source", "trigger.level_V")  # open blocks inside compon
 # The slope and level of each slot of a trigger device, given as an object
 # whole, its nulls (set from the waveforms of the slot) kept.
 WHOLE_KEYS = ("trigger.device.slope", "trigger.device.level_V")
-
-
-def run_arguments(parser):
-    """What holds for one run only and is no setting of config.json."""
-    parser.add_argument(
-        "-g4_vis", help="open a window to turn the Geant4 geometry and tracks in", action="store_true"
-    )
-    parser.add_argument(
-        "--g4-vis-driver",
-        default="TSG_QT_GLES",
-        help="Geant4 visualization driver of -g4_vis (default: TSG_QT_GLES, a window)",
-    )
-
-
-def add_arguments(parser):
-    parser.add_argument("det_name", help="Device project")
-    run_arguments(parser)
-
-
-def job_command(kwargs):
-    if kwargs.get("g4_vis"):
-        return ["-g4_vis", "--g4-vis-driver", kwargs["g4_vis_driver"]]
-    return []
 
 
 def analyse(root, generation):
@@ -633,7 +611,10 @@ def expand(
                 Slice(
                     name,
                     partial(_field, device=slot, name=named, shared=shared),
-                    keys=(f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode"),
+                    keys=(
+                        f"{prefix}voltage", f"{prefix}irradiation_flux", "field.mode",
+                        *(("field.mesh",) if not several else ()),
+                    ),
                     shared=shared,
                     needs=(),
                 )
@@ -954,6 +935,35 @@ def _check_charge_thresholds(options) -> None:
         )
 
 
+def _with_mesh(flow):
+    """A single field owns the mesh axis, except for a fixed null selector."""
+
+    def reslice(options):
+        pieces = flow.reslice(options) if flow.reslice else None
+        # Scans have no fixed key here. Keep the axis even at their null point.
+        if "field.mesh" not in options:
+            return pieces
+        if options["field.mesh"] is not None:
+            if pieces is not None and not any(piece.name == "field" for piece in pieces):
+                raise ValueError("field.mesh needs a run with a field")
+            return pieces
+        # A fixed null is unread: of_run marks it idle, keeping it out of all nodes.
+        return tuple(
+            replace(piece, keys=tuple(key for key in piece.keys if key != "field.mesh"))
+            if piece.name == "field" else piece
+            for piece in pieces or flow.slices
+        )
+
+    return replace(
+        flow,
+        keys=(*flow.keys, "field.mesh"),
+        optional=(*flow.optional, "field.mesh"),
+        nullable=(*flow.nullable, "field.mesh"),
+        components={**flow.components, "mesh": "field.mesh"},
+        reslice=reslice,
+    )
+
+
 class Chain(Experiment):
     """An experiment that runs the chain for its devices: a field for each
     slot, and a current, a readout, a digitizer, a trigger and a
@@ -995,7 +1005,7 @@ class Chain(Experiment):
         else:
             pieces = SLICES
         stages = {piece.name.split(".", 1)[0] for piece in pieces}
-        return Workflow(
+        flow = Workflow(
             name=cls.name,
             keys=(
                 *keys_of(devices, direct_edep),
@@ -1023,7 +1033,6 @@ class Chain(Experiment):
             device=bool(cls.tested()),
             slices=pieces,
             exclusive=EXCLUSIVE,
-            command=job_command,
             analysis=cls.analysis,
             reslice=(
                 _by_hits(devices, cls.application, direct_edep)
@@ -1039,12 +1048,4 @@ class Chain(Experiment):
             direct_edep=direct_edep,
             validate=cls.validate,
         )
-
-    @classmethod
-    def arguments(cls, parser) -> None:
-        # An application takes the device from its config.json, so its command
-        # names none.
-        if cls.application:
-            run_arguments(parser)
-        else:
-            add_arguments(parser)
+        return _with_mesh(flow) if any(piece.name == "field" for piece in pieces) else flow

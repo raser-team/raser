@@ -107,6 +107,10 @@ $$\Delta t = t_{\text{reco}} - t_{\text{truth}}, \qquad t_{\text{truth}} = \min_
 
 ## 跑法与配置
 
+要在同一偏压比较内置网格与自定义网格，在 `signal/config.json` 的 `field` 段写入 `"mesh": [null, "fine"]`。实验视图 `signal/points/latest/` 下的两个点分别叫作 `mesh_None` 和 `mesh_fine`。表中的轴值仍为 `null` 和 `"fine"`。`fine` 指向项目的 `components/mesh/fine.json`。也可以使用绝对路径或相对 `signal/` 的显式路径。文件只能包含 `{"ps": {...}}`，每个键对应 `mesh.1D_mesh.mesh_line` 的一个 `tag`，步长为有限正数（cm）。标签必须完整且无额外键。非一维器件、Gmsh、SDE、`direct_edep` 或其他格式会引发 `ValueError`。完整示例见[场求解环节](../stages/field.md)。
+
+单点省略 `field.mesh` 与写 `null` 都选择内置网格，所有节点号和种子保持一致。场视图和 `field/points.json` 沿用 `voltage_<V>`，自定义网格使用 `mesh_<M[:12]>_voltage_<V>`，其中 `M` 是步长表的规范 JSON 指纹。单点把 `"coarse"` 换成同内容的 `"alias"` 或 `"../components/mesh/coarse.json"` 时，物理场和沉积节点复用。`current` 的 `inputs.settings` 保留引用原串，因此节点号不同，种子相同。列表扫描保留 `field.mesh` 轴的 `null` 或原始字符串，电流及后续随机环节按轴值派生种子。各点共享沉积节点及种子。
+
 直接对被测器件运行 `signal`（快速入门示例，链上每一步的结果和图见[快速入门第 4 节](../getting-started.md#4-链上每一步的结果)）；当前文件夹下没有 `HPK-Si-PiN` 时先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，结果存在 `./HPK-Si-PiN/` 下：
 
 ```bash
@@ -161,6 +165,7 @@ raser signal HPK-Si-PiN
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
+| `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |

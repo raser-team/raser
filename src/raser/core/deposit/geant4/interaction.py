@@ -45,7 +45,6 @@ class GeneralG4Interaction:
         layout,
         g4_dic,
         g4_seed,
-        g4_vis=False,
         MyDetectorConstruction=GeneralDetectorConstruction,
         MyActionInitialization=GeneralActionInitialization,
         picture=None,
@@ -130,13 +129,6 @@ class GeneralG4Interaction:
                     raise ValueError(f"watched volume {name!r} is not in setup")
         # the slot or object each Geant4 volume belongs to, by volume name
         self.volume_owners = geant4_volumes(layout, objects_of(g4_dic))
-        # g4_vis keeps its place among the arguments until the callers that
-        # pass it by position are gone.
-        if g4_vis:
-            raise ValueError(
-                "GeneralG4Interaction does not draw; use "
-                "raser.core.deposit.view_geometry.view_geometry"
-            )
 
         self.my_g4d: Any = None
         self.devices = devices

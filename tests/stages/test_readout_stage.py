@@ -1,17 +1,29 @@
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from raser.cli.raser import main
 from raser.core.current.currents import EventCurrents
 from raser.core.current.currents import append_currents
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
+from raser.core.readout import draw_chain
+from raser.core.readout.circuit import amplifier_overrides
+from raser.core.readout.circuit import named_chain
+from raser.core.readout.circuit import read_afe
 from raser.core.readout.waveforms import read_circuit_values
 from raser.core.readout.waveforms import read_waveforms
+from raser.lifecycle import workflow as workflow_module
+from raser.lifecycle.slices import Slice
+from raser.lifecycle.workflow import Workflow
+from raser.lifecycle.workflow import execute
 from raser.stages import readout
 from raser.stages.readout import waveforms, window_lengths
+from raser.supports.paths import component_path
+from raser.supports.paths import project_root_context
 
 pytestmark = pytest.mark.ngspice
 
@@ -379,3 +391,655 @@ def test_window_keys_outside_their_range_are_refused(key, value, message):
 
 def test_window_keys_in_their_range_are_taken_in_ns():
     assert window_lengths({"pre_window_ns": 0, "max_post_window_ns": 5}) == (0.0, 5.0)
+
+
+def test_runtime_waveforms_writes_1to1_circuit_plots_for_planar_and_resistive_devices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1) Resistive-layer device gets schematic, impulse_response (+ device),
+    #    network_layout, and network_schematic in <readout_node>/plots/
+    res_dir = tmp_path / "resistive"
+    res_dir.mkdir()
+    _field_gives(monkeypatch)
+    waveforms(_resistive_strips(res_dir))
+    res_plots = res_dir / "plots"
+    for name in (
+        "schematic.png",
+        "schematic.pdf",
+        "impulse_response.png",
+        "impulse_response.pdf",
+        "impulse_response_SiC_DC-RSD_strip.png",
+        "impulse_response_SiC_DC-RSD_strip.pdf",
+        "network_layout.png",
+        "network_layout.pdf",
+        "network_schematic.png",
+    ):
+        assert (res_plots / name).is_file()
+        assert (res_plots / name).stat().st_size > 0
+
+    # 2) Regular planar device gets schematic and impulse_response (+ device), no network_*
+    pin_dir = tmp_path / "planar"
+    pin_dir.mkdir()
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    current = np.zeros((1, 200))
+    current[0, :10] = 1e-15 / (10 * DT_S)
+    append_currents(
+        pin_dir / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device},
+            "_node_paths": {"current": str(pin_dir), "readout": str(pin_dir)},
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        }
+    )
+    pin_plots = pin_dir / "plots"
+    for name in (
+        "schematic.png",
+        "schematic.pdf",
+        "impulse_response.png",
+        "impulse_response.pdf",
+        "impulse_response_HPK-Si-PiN.png",
+        "impulse_response_HPK-Si-PiN.pdf",
+    ):
+        assert (pin_plots / name).is_file()
+        assert (pin_plots / name).stat().st_size > 0
+    assert not (pin_plots / "network_layout.png").exists()
+
+
+def test_runtime_cflm_24_pads_reuses_single_impulse_response_via_job_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Across 24 pads sharing one amplifier chain and capacitance in a single job,
+    _job_cache runs ngspice 1 fC impulse response and schematic rendering once
+    (not 24 times) and writes byte-identical figures into every pad node."""
+    _field_gives(monkeypatch)
+    device = json.loads(device_file("NJU-PiN").read_text(encoding="utf-8"))
+    pads = [f"pad_{i:02d}" for i in range(24)]
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+
+    node_paths: dict[str, str] = {}
+    for pad in pads:
+        cur_dir = tmp_path / f"current.{pad}"
+        rdo_dir = tmp_path / f"readout.{pad}"
+        cur_dir.mkdir()
+        rdo_dir.mkdir()
+        append_currents(
+            cur_dir / f"current.{pad}.h5",
+            ["top"],
+            DT_S,
+            EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+        )
+        node_paths[f"current.{pad}"] = str(cur_dir)
+        node_paths[f"readout.{pad}"] = str(rdo_dir)
+
+    schem_calls = 0
+    ir_calls = 0
+    orig_schem = draw_chain.schematic
+    orig_ir = draw_chain.impulse_responses
+
+    def spy_schem(*args, **kwargs):
+        nonlocal schem_calls
+        schem_calls += 1
+        return orig_schem(*args, **kwargs)
+
+    def spy_ir(*args, **kwargs):
+        nonlocal ir_calls
+        ir_calls += 1
+        return orig_ir(*args, **kwargs)
+
+    monkeypatch.setattr(draw_chain, "schematic", spy_schem)
+    monkeypatch.setattr(draw_chain, "impulse_responses", spy_ir)
+
+    job_cache: dict[object, object] = {}
+    for pad in pads:
+        waveforms(
+            {
+                "det_name": "NJU-PiN",
+                "_files": {"device": device},
+                "_node_paths": node_paths,
+                "_job_cache": job_cache,
+                "amplifier": "Termination50",
+                "pre_window_ns": 0.0,
+                "max_post_window_ns": 100.0,
+            },
+            position=pad,
+        )
+
+    assert schem_calls == 1
+    assert ir_calls == 1
+    ref_schem = (tmp_path / "readout.pad_00" / "plots" / "schematic.png").read_bytes()
+    ref_ir = (
+        tmp_path / "readout.pad_00" / "plots" / "impulse_response_NJU-PiN.png"
+    ).read_bytes()
+    for pad in pads[1:]:
+        pdir = tmp_path / f"readout.{pad}" / "plots"
+        assert (pdir / "schematic.png").read_bytes() == ref_schem
+        assert (pdir / "impulse_response_NJU-PiN.png").read_bytes() == ref_ir
+
+
+def test_runtime_reuses_completed_afe_draw_node_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When matching ./afe/<chain>/nodes/<P[:12]>/ nodes already exist from --draw,
+    runtime copies their figures read-only with zero extra draw_chain calls."""
+    monkeypatch.chdir(tmp_path)
+    _field_gives(monkeypatch)
+    exp = tmp_path / "HPK-Si-PiN" / "signal"
+    exp.mkdir(parents=True)
+    (exp / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["readout", "--draw", "schematic", str(exp)]) == 0
+    assert main(["readout", "--draw", "impulse_response", str(exp)]) == 0
+
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    rdo_dir = tmp_path / "runtime_node"
+    rdo_dir.mkdir()
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+    append_currents(
+        rdo_dir / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+    monkeypatch.setattr(
+        draw_chain,
+        "schematic",
+        lambda *a, **kw: pytest.fail("should reuse existing ./afe schematic node"),
+    )
+    monkeypatch.setattr(
+        draw_chain,
+        "impulse_responses",
+        lambda *a, **kw: pytest.fail("should reuse existing ./afe impulse_response node"),
+    )
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device},
+            "_node_paths": {"current": str(rdo_dir), "readout": str(rdo_dir)},
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        }
+    )
+    assert (rdo_dir / "plots" / "schematic.png").is_file()
+    assert (rdo_dir / "plots" / "impulse_response.png").is_file()
+    assert (rdo_dir / "plots" / "impulse_response_HPK-Si-PiN.png").is_file()
+
+
+def test_runtime_job_cache_handles_device_name_with_slash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _field_gives(monkeypatch)
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    device["det_name"] = "HPK/Si-PiN"
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+    node_paths: dict[str, str] = {}
+    for slot in ("slot0", "slot1"):
+        cdir = tmp_path / f"current.{slot}"
+        rdir = tmp_path / f"readout.{slot}"
+        cdir.mkdir()
+        rdir.mkdir()
+        append_currents(
+            cdir / f"current.{slot}.h5",
+            ["top"],
+            DT_S,
+            EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+        )
+        node_paths[f"current.{slot}"] = str(cdir)
+        node_paths[f"readout.{slot}"] = str(rdir)
+
+    job_cache: dict[object, object] = {}
+    for slot in ("slot0", "slot1"):
+        waveforms(
+            {
+                "det_name": "HPK-Si-PiN",
+                "_files": {"device": device},
+                "_node_paths": node_paths,
+                "_job_cache": job_cache,
+                "amplifier": "Termination50",
+                "pre_window_ns": 0.0,
+                "max_post_window_ns": 100.0,
+            },
+            position=slot,
+        )
+
+    p0 = tmp_path / "readout.slot0" / "plots" / "impulse_response_HPK_Si-PiN.png"
+    p1 = tmp_path / "readout.slot1" / "plots" / "impulse_response_HPK_Si-PiN.png"
+    assert p0.is_file()
+    assert p1.is_file()
+    assert p0.read_bytes() == p1.read_bytes()
+    assert not any(p.is_dir() for p in p0.parent.iterdir())
+
+
+def test_runtime_circuit_plots_rejects_cir_drift_against_snapshot_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _field_gives(monkeypatch)
+    project = tmp_path / "proj"
+    cir_path = project / "components" / "afe" / "Termination50.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
+    cir_path.write_text(
+        orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8"
+    )
+
+    with project_root_context(project):
+        chain_67 = named_chain("Termination50")
+    afe_snapshot = {
+        "name": "Termination50",
+        "sha256": {"Termination50": "0" * 64},
+        "stages": chain_67["stages"],
+        "load": chain_67["load"],
+    }
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+    append_currents(
+        tmp_path / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+
+    with project_root_context(project):
+        with pytest.raises(ValueError, match="changed on disk"):
+            waveforms(
+                {
+                    "det_name": "HPK-Si-PiN",
+                    "_files": {"device": device, "afe": afe_snapshot},
+                    "_node_paths": {"current": str(tmp_path), "readout": str(tmp_path)},
+                    "amplifier": "Termination50",
+                    "pre_window_ns": 0.0,
+                    "max_post_window_ns": 100.0,
+                }
+            )
+
+
+def test_runtime_afe_node_lookup_requires_done_afe_stage_and_falls_back_on_concurrent_vanish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _field_gives(monkeypatch)
+    exp = tmp_path / "HPK-Si-PiN" / "signal"
+    exp.mkdir(parents=True)
+    (exp / "config.json").write_text(
+        json.dumps(
+            {
+                "workflow": "signal",
+                "device": "HPK-Si-PiN",
+                "readout": {"amplifier": "Termination50"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["readout", "--draw", "schematic", str(exp)]) == 0
+    assert main(["readout", "--draw", "impulse_response", str(exp)]) == 0
+
+    afe_nodes = sorted((tmp_path / "afe" / "Termination50" / "nodes").iterdir())
+    schem_node = next(
+        p
+        for p in afe_nodes
+        if p.is_dir()
+        and json.loads((p / "node.json").read_text(encoding="utf-8"))["inputs"]["mode"]
+        == "schematic"
+    )
+    ir_node = next(
+        p
+        for p in afe_nodes
+        if p.is_dir()
+        and json.loads((p / "node.json").read_text(encoding="utf-8"))["inputs"]["mode"]
+        == "impulse_response"
+    )
+    # Mark schematic node as non-done ("ended") and ir node as wrong stage ("other")
+    s_rec = json.loads((schem_node / "node.json").read_text(encoding="utf-8"))
+    s_rec["state"] = "ended"
+    (schem_node / "node.json").write_text(json.dumps(s_rec), encoding="utf-8")
+    i_rec = json.loads((ir_node / "node.json").read_text(encoding="utf-8"))
+    i_rec["stage"] = "other"
+    (ir_node / "node.json").write_text(json.dumps(i_rec), encoding="utf-8")
+
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    rdo_dir = tmp_path / "runtime_fallback"
+    rdo_dir.mkdir()
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+    append_currents(
+        rdo_dir / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+
+    schem_calls = 0
+    ir_calls = 0
+    orig_schem = draw_chain.schematic
+    orig_ir = draw_chain.impulse_responses
+
+    def spy_schem(*args, **kwargs):
+        nonlocal schem_calls
+        schem_calls += 1
+        return orig_schem(*args, **kwargs)
+
+    def spy_ir(*args, **kwargs):
+        nonlocal ir_calls
+        ir_calls += 1
+        return orig_ir(*args, **kwargs)
+
+    monkeypatch.setattr(draw_chain, "schematic", spy_schem)
+    monkeypatch.setattr(draw_chain, "impulse_responses", spy_ir)
+
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device},
+            "_node_paths": {"current": str(rdo_dir), "readout": str(rdo_dir)},
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        }
+    )
+    assert schem_calls == 1
+    assert ir_calls == 1
+
+    # Restore schematic node to done + afe, then simulate concurrent file vanish on read_bytes
+    s_rec["state"] = "done"
+    (schem_node / "node.json").write_text(json.dumps(s_rec), encoding="utf-8")
+    orig_read_bytes = Path.read_bytes
+
+    def vanishing_read_bytes(self: Path) -> bytes:
+        if self == schem_node / "plots" / "schematic.png":
+            raise FileNotFoundError("concurrently replaced")
+        return orig_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", vanishing_read_bytes)
+    rdo_dir2 = tmp_path / "runtime_vanish"
+    rdo_dir2.mkdir()
+    append_currents(
+        rdo_dir2 / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device},
+            "_node_paths": {"current": str(rdo_dir2), "readout": str(rdo_dir2)},
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        }
+    )
+    assert schem_calls == 2
+    assert (rdo_dir2 / "plots" / "schematic.png").is_file()
+
+    # Simulate concurrent vanish when opening node.json itself: falls back cleanly
+    def vanishing_node_json(self: Path, *args, **kwargs):
+        if self == schem_node / "node.json":
+            raise FileNotFoundError("node.json vanished")
+        return orig_read_text(self, *args, **kwargs)
+
+    orig_read_text = Path.read_text
+    monkeypatch.setattr(Path, "read_bytes", orig_read_bytes)
+    monkeypatch.setattr(Path, "read_text", vanishing_node_json)
+    rdo_dir3 = tmp_path / "runtime_vanish_meta"
+    rdo_dir3.mkdir()
+    append_currents(
+        rdo_dir3 / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device},
+            "_node_paths": {"current": str(rdo_dir3), "readout": str(rdo_dir3)},
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        }
+    )
+    assert schem_calls == 3
+    assert (rdo_dir3 / "plots" / "schematic.png").is_file()
+
+    # Fingerprint collision (RuntimeError from nodes.found) must still propagate
+    monkeypatch.setattr(Path, "read_text", orig_read_text)
+    s_rec["fingerprint"] = "0" * 64
+    (schem_node / "node.json").write_text(json.dumps(s_rec), encoding="utf-8")
+    rdo_dir4 = tmp_path / "runtime_collision"
+    rdo_dir4.mkdir()
+    append_currents(
+        rdo_dir4 / "current.h5",
+        ["top"],
+        DT_S,
+        EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+    )
+    with pytest.raises(RuntimeError, match="read other inputs"):
+        waveforms(
+            {
+                "det_name": "HPK-Si-PiN",
+                "_files": {"device": device},
+                "_node_paths": {"current": str(rdo_dir4), "readout": str(rdo_dir4)},
+                "amplifier": "Termination50",
+                "pre_window_ns": 0.0,
+                "max_post_window_ns": 100.0,
+            }
+        )
+
+
+def test_read_afe_reads_repeated_stage_once_and_keeps_overrides_isolated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "proj"
+    cir_path = project / "components" / "afe" / "Gali52.cir"
+    cir_path.parent.mkdir(parents=True)
+    orig_gali = component_path("afe", "Gali52.cir").read_text(encoding="utf-8")
+    cir_path.write_text(orig_gali, encoding="utf-8")
+
+    read_count = 0
+    orig_read_bytes = Path.read_bytes
+
+    def spy_read_bytes(self: Path) -> bytes:
+        nonlocal read_count
+        data = orig_read_bytes(self)
+        if self.resolve() == cir_path.resolve():
+            read_count += 1
+            if read_count == 1:
+                cir_path.write_text(
+                    orig_gali.replace("-27.17", "-12", 1), encoding="utf-8"
+                )
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    with project_root_context(project):
+        snap = read_afe("Gali52+Gali52+Termination50")
+
+    assert read_count == 1
+    assert snap["stages"]["Gali52"]["elements"]["E1"]["gain"] == pytest.approx(-27.17)
+    assert snap["stages"]["Gali52_2"]["elements"]["E1"]["gain"] == pytest.approx(-27.17)
+    # Overriding Gali52_2 must not mutate Gali52
+    amplifier_overrides(
+        snap,
+        "Gali52+Gali52+Termination50",
+        {"readout.amplifier.Gali52_2.E1": -12.0},
+    )
+    assert snap["stages"]["Gali52"]["elements"]["E1"]["gain"] == pytest.approx(-27.17)
+    assert snap["stages"]["Gali52_2"]["elements"]["E1"]["gain"] == pytest.approx(-12.0)
+
+
+def test_runtime_circuit_plots_fails_when_cir_missing_with_recorded_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _field_gives(monkeypatch)
+    afe_snap = read_afe("Termination50")
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+    node_paths: dict[str, str] = {}
+    for slot in ("p0", "p1"):
+        cdir = tmp_path / f"current.{slot}"
+        rdir = tmp_path / f"readout.{slot}"
+        cdir.mkdir()
+        rdir.mkdir()
+        append_currents(
+            cdir / f"current.{slot}.h5",
+            ["top"],
+            DT_S,
+            EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+        )
+        node_paths[f"current.{slot}"] = str(cdir)
+        node_paths[f"readout.{slot}"] = str(rdir)
+
+    job_cache: dict[object, object] = {}
+    # Warm up cache on slot p0
+    waveforms(
+        {
+            "det_name": "HPK-Si-PiN",
+            "_files": {"device": device, "afe": afe_snap},
+            "_node_paths": node_paths,
+            "_job_cache": job_cache,
+            "amplifier": "Termination50",
+            "pre_window_ns": 0.0,
+            "max_post_window_ns": 100.0,
+        },
+        position="p0",
+    )
+    assert len(job_cache) == 1
+
+    # On slot p1, inject missing .cir during snapshot verification: must fail, not bypass cache
+    def missing_cir(chain_name: str):
+        raise FileNotFoundError(f"missing {chain_name}.cir")
+
+    monkeypatch.setattr(readout, "_read_cir_snapshots", missing_cir)
+    with pytest.raises(FileNotFoundError, match="missing Termination50.cir"):
+        waveforms(
+            {
+                "det_name": "HPK-Si-PiN",
+                "_files": {"device": device, "afe": afe_snap},
+                "_node_paths": node_paths,
+                "_job_cache": job_cache,
+                "amplifier": "Termination50",
+                "pre_window_ns": 0.0,
+                "max_post_window_ns": 100.0,
+            },
+            position="p1",
+        )
+
+
+def test_existing_done_readout_node_reuse_does_not_backfill_missing_plots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When workflow reuses a pre-existing completed readout node by fingerprint,
+    it skips readout.waveforms and never backfills missing plots/."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    _field_gives(monkeypatch)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda *a, **kw: None)
+
+    def own_process(wf, kwargs, words):
+        generation = (
+            words[words.index("--generation") + 1] if "--generation" in words else None
+        )
+        run_id = words[words.index("--run-id") + 1] if "--run-id" in words else None
+        workflow_module._run_job(
+            wf,
+            {**kwargs, "job_dir": words[-1], "generation": generation, "run_id": run_id},
+        )
+
+    monkeypatch.setattr(workflow_module, "_own_process", own_process)
+
+    device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
+    current = np.zeros((1, 100))
+    current[0, :5] = 1e-15 / (5 * DT_S)
+
+    def write_cur(opts):
+        cur_dir = Path(opts["_node_paths"]["current"])
+        append_currents(
+            cur_dir / "current.h5",
+            ["top"],
+            DT_S,
+            EventCurrents(0, 0.0, current, current.sum(axis=1) * DT_S, 0.0),
+        )
+
+    wf_calls = 0
+
+    def tracked_waveforms(opts):
+        nonlocal wf_calls
+        wf_calls += 1
+        return waveforms(
+            {
+                **opts,
+                "det_name": "HPK-Si-PiN",
+                "_files": {"device": device},
+                "amplifier": "Termination50",
+                "pre_window_ns": 0.0,
+                "max_post_window_ns": 100.0,
+            }
+        )
+
+    mini_wf = Workflow(
+        name="mini-readout",
+        slices=(
+            Slice("current", write_cur),
+            Slice("readout", tracked_waveforms, needs=("current",)),
+        ),
+        device=False,
+    )
+    exp = tmp_path / "mini-readout"
+    exp.mkdir()
+    (exp / "config.json").write_text(
+        json.dumps({"workflow": "mini-readout", "set": {}, "scan": {}}),
+        encoding="utf-8",
+    )
+    run_kwargs = {
+        "jobs": None,
+        "batch": False,
+        "mem": 1,
+        "seed": 42,
+        "dry_run": False,
+        "_entry_command_prefix": ("mini-readout",),
+    }
+    execute(mini_wf, dict(run_kwargs))
+    assert wf_calls == 1
+
+    readout_nodes = [
+        p
+        for p in (exp / "nodes" / "readout").iterdir()
+        if p.is_dir() and (p / "node.json").is_file()
+    ]
+    assert len(readout_nodes) == 1
+    node_dir = readout_nodes[0]
+    assert (node_dir / "plots" / "schematic.png").is_file()
+    orig_h5 = (node_dir / "readout.h5").read_bytes()
+
+    # Remove plots/ to simulate a pre-existing legacy completed readout node,
+    # and clear runs/ + points/ so a second workflow execution must schedule the job
+    shutil.rmtree(node_dir / "plots")
+    shutil.rmtree(exp / "runs")
+    if (exp / "points").exists():
+        shutil.rmtree(exp / "points")
+
+    execute(mini_wf, dict(run_kwargs))
+    assert wf_calls == 1
+    assert not (node_dir / "plots").exists()
+    assert (node_dir / "readout.h5").read_bytes() == orig_h5
