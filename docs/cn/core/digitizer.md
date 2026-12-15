@@ -111,6 +111,34 @@ $$\sigma_b^2=\frac{1}{n^2}\sum_{i,j=0}^{n-1}C_{ij}=\int_0^{f_s/2} S_d^2(f)\left|
 
 局限：完整路径的砖墙作用在有限长的记录上，记录的第一个和最后一个采样点的方差比中段高（$6\ \text{GHz}$ 滚降的谱上高 $16\%$，$2\ \text{GHz}$ 滚降的谱上看不出）；纯噪声道没有这个端点效应。
 
+### 纯噪声窗的条件抽样（离散 $1/K$）
+
+纯噪声窗在高电平下越阈的概率很小（$5\sigma$ 时约 $10^{-5}$），自由抽样要约 $1/P$ 个窗才见到一次。`conditional_noise.py` 只抽至少有一个采样点越过固定模拟阈值的窗，再用权重还原自由窗的概率。它默认关闭，不进 `write_digitized` 和数字化环节，只由显式开关的调用方使用（见[触发](trigger.md#噪声窗的条件触发离散-1k)）。本节 $n$ 记窗的采样点数（式 (2) 的 $K$），$K$ 专指越阈点数。
+
+窗取自式 (6) 的格功率 $P_k$，是零均值平稳高斯序列 $X_0, \dots, X_{n-1}$，自协方差为
+
+$$R_l = \sum_k P_k \cos\!\left(\frac{2\pi k l}{N}\right),\qquad N = \texttt{RECORD}\cdot n,\qquad l = 0, \dots, n-1 \tag{8}$$
+
+由一次逆实 FFT 求得（`stationary_autocovariance`）。记 $Z = sX$（$s = +1$ 或 $-1$），阈值为 $u$（可正可负），每点越阈概率相同，$p = Q(u/\sqrt{R_0})$，$Q$ 为标准正态上尾函数。每个条件窗按下列步骤抽：$J$ 在 $0, \dots, n-1$ 上均匀取；$z^*$ 取自 $Z_J$ 在 $Z_J \ge u$ 下的截断正态分布；另抽一个自由窗 $W$（与[纯噪声道](#纯噪声道)同一合成），按高斯条件分布精确校正到 $Z_J = z^*$：
+
+$$Z_i^{\text{cond}} = W_i + \frac{R_{|i-J|}}{R_0}\,\bigl(z^* - W_J\bigr),\qquad K = \sum_{i=0}^{n-1} \mathbf{1}\bigl(Z_i^{\text{cond}} \ge u\bigr) \ge 1,\qquad w = \frac{S}{K},\qquad S = n\,p \tag{9}$$
+
+其中：
+
+- $S$：自由窗里越阈点数的期望（**是点数，不是概率**，低阈值时可大于 1）；
+- $K$：条件窗的越阈点数，至少 1（$Z_J^{\text{cond}} = z^* \ge u$）；
+- $w$：该条件窗的权重，返回的窗为 $X^{\text{cond}} = sZ^{\text{cond}}$。
+
+对任一在 $K = 0$ 处为零的泛函 $f$（如“有边沿触发”或“触发并重建选中”的指示函数及其上的时刻、幅度），
+
+$$\mathrm{E}\bigl[f(X)\bigr] = \sum_{j} p\,\mathrm{E}\!\left[\frac{f(X)}{K}\,\middle|\,Z_j \ge u\right] = S\,\mathrm{E}_{\text{cond}}\!\left[\frac{f(X^{\text{cond}})}{K}\right] \tag{10}$$
+
+所以 $M$ 个条件窗上 $w\,f$ 的均值是自由窗 $\mathrm{E}[f]$ 的无偏估计。式 (10) 对在 $K = 0$ 处为零的任意整窗泛函成立；不满足这个条件的 $f$（如常数 1），$w f$ 的均值估计的是 $\mathrm{E}[f\,\mathbf{1}\{K > 0\}]$。固定标定下保留多维联合分布；用有限样本对时刻、幅度等做的一维边际 KS 检验只能检查实现，不能当作多维联合分布相同的证明。
+
+截断正态在 $z_0 = u/\sqrt{R_0} < 3$ 时按上尾函数求逆（跳过恰好为 0 的原始均匀数并在逆函数舍入为 $-\infty$ 时重抽，不压到 $z_0$ 上），$z_0 \ge 3$ 时用 Robert 的指数拒绝法 [4]：速率 $\lambda = (z_0 + \sqrt{z_0^2 + 4})/2$ 用 `hypot` 求，提议 $z_0 + E/\lambda$ 的接受指数用增量写出，都不先平方 $z_0$，直到最大双精度数仍有限并立即返回；增量小于 $z_0$ 处浮点间距的一半时按最近浮点数舍入回 $z_0$ 本身。$S = \exp(\ln n + \ln Q(z_0))$ 由对数上尾函数求，只在小于最小正双精度数时（$n = 16$ 时 $z_0 \gtrsim 38.6$）下溢为 0，此时权重也为 0，这是不可表示，不是物理上不可能；$u/\sqrt{R_0}$ 超出双精度范围时报错。式 (8) 按最大格功率归一后再做 FFT，条件校正的相关系数直接由归一化滞后相除得到，避免次正规格功率先乘回尺度再相除损失精度；按非零频格的整数相位严格识别确定性周期与反周期（纯直流直接全窗取 $z^*$，纯奈奎斯特直接逐点交替取 $\pm z^*$，其余短周期谱按同相位类精确复用，消除长窗 FFT 舍入引入的假边沿或漏触发）；对 $|\rho_l|$ 极接近 1 的非退化滞后，在双精度可表示差量范围内直接由正项和 $1 - \rho_l = 2\sum_k P_k \sin^2(\pi k l/N)/\sum_k P_k$（或 $1 + \rho_l$ 的对称正项和）计算差量并按残差优先顺序施加，避免该范围内非退化高相关谱被舍入成 $\pm 1$；自由窗合成与自协方差共用同一份校验后的双精度格功率数组，复数、布尔、时间差与含缺失项的掩码数组报错，窗含非有限值时报错。没有噪声功率（$R_0 = 0$）时窗恒为 0：$u \le 0$ 时 $K = S = n$、$w = 1$（直接取 1，不经 $S/K$ 舍入）；$u > 0$ 时 $K = S = 0$，$1/K$ 与权重记 0。
+
+**适用边界**。阈值 $u$ 由 ADC 标定（$\text{LSB}$、$V_{\text{off}}$）和触发电平定（见[触发](trigger.md#噪声窗的条件触发离散-1k)），所以只用于量程来自配置的真实示波器：`require_fixed_range_settings` 要求 `range_from` 为 `"config"` 且给出 `full_scale_V`、`offset_V` 和正有限的 $\text{LSB}$，否则报错；理想示波器没有码，也报错。[量程由波形定](#量程由波形定)时，量程取决于所采的窗，而 $u$ 又要在采窗之前由量程定，形成循环依赖；两种绕法都不保留分布：跳过条件窗定量程（反例 A）会收窄轨限，条件噪声窗被削顶，触发电平还可能落出轨限；把条件窗也送去定量程（反例 B）会拉宽轨限、放大 $\text{LSB}$，并改写同一作业里真实信号窗的码。在 4638672 谱上的隔离压力试验中，反例 A 使 200 个作业中的 200 个触发电平落出下轨；反例 B 使 $\text{LSB}$ 平均放大 $11.4\%$，200 个作业里有 200 个改写了信号窗的码（最大码移中位数 107 LSB）。
+
 ## 算法
 
 单个事例按以下顺序处理：
@@ -139,6 +167,7 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `sampling.py`：分组、相位与式 (2)。
 - `quantize.py`：式 (3)–(5)。
 - `noise_only.py`：式 (6)、纯噪声道的码，以及 `noise_statistics`：按式 (6) 的格功率 $P_k$ 给出每条谱采样后的 $\sigma$（$\sigma^2 = \sum_k P_k$）与相邻两采样的相关系数 $\rho = \sum_k P_k \cos(2\pi k / N) / \sigma^2$（Wiener–Khinchin），$N$ 是 $K$ 个采样的窗所取自的记录长度 `RECORD` $\cdot K$（式 (6)），$k$ 是格号（直流为 0，最后一格为奈奎斯特频率）；$\rho$ 按窗长 $K$ 各算一个，$\sigma$ 与窗长无关；没有噪声功率时 $\sigma = 0$、$\rho = 1$。`baseline_rms` 给前 $N_{\text{base}}$ 个采样的均值（基线）的标准差 $\sigma_b$，$\sigma_b^2 = \sum_k P_k \bigl[\sin(N_{\text{base}}\omega_k/2) / (N_{\text{base}} \sin(\omega_k/2))\bigr]^2$，$\omega_k = 2\pi k/N$（Fejér 核），按窗长 $K$ 各算一个；没有噪声功率时 $\sigma_b = 0$。
+- `conditional_noise.py`：式 (8)–(10)：`stationary_autocovariance`、`require_fixed_range_settings`、`sample_truncated_standard_normal_ge` 与 `sample_conditional_noise_volts`（返回冻结的 `ConditionalNoiseSample`：窗 `waveforms`（$(M, n)$，$\text{V}$）、`exceedance_counts`（$K$）、`expected_exceedances`（$S$）、`inv_k`、`envelope_weights`（$S/K$））；默认不被任何环节调用。
 - `digital_waveforms.py`：数字波形文件的写与读。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、`range_from` 不是单个 UTF-8 文本或不是该文件可有的来源（真实 ADC 为 `"config"`、`"waveforms"`、`"none"`，理想文件为 `"ideal"`）、有码却写着 `range_from = "none"`、写着 `"none"` 而 `lsb_V`、`offset_V` 不都是 NaN、`bits`、`channels`、`range_beyond` 不是单个非布尔整数、`pre_window`、`sampling_period`、`lsb_V`、`offset_V` 不是单个非布尔实数（按文件存的原值核对，复数、文本和数组不转换）、`pre_window` 不是非负有限值、`sampling_period` 不是正有限值、真实 ADC 的 `bits` 不在 1 至 15 或 `channels` 小于 1，以及真实 ADC 已定量程（`range_from` 不是 `"none"`）而 `lsb_V` 不是正有限值、`offset_V` 不是有限值或由二者与 `bits` 算出的 `rails_V` 两端不都有限、不分居 `offset_V` 两侧，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$。`require_representable` 在触发入口检查电平，规则见[触发](trigger.md#算法)；`require_reachable_amplitude` 在重建入口检查阈值，规则见[事件重建环节](../stages/reconstruction.md)。
 - `job.py`：`write_digitized`，一个作业从 `readout` 文件到数字波形文件，每个事例里没存波形的电极补成纯噪声道；给了 `others`（别的位置的读出文件）时，它们有、本文件没有的事例按事例号并入，补成纯噪声窗（别的位置的文件只经 `read_windows` 读：交给数字化的是箱宽 `dt` 和各事例的事例号、`t0` 与窗长；为校验这些值另读 `stored` 列以及 `index`、`voltage` 两个数据集的形状；不读电压样点），写完后记下 `noise_statistics` 给的 `noise_rms_V`、文件里各窗长 `noise_count` 与每个窗长一行的 `noise_correlation`，以及 `baseline_rms` 给的每个窗长一行的 `noise_baseline_rms_V`（$N_{\text{base}} = \lfloor T_{\text{pre}}/T_{\text{s}}\,(1+10^{-12})\rfloor$，$T_{\text{pre}}$ 为 `readout` 的 `pre_window`）；噪声谱只在要抽噪声时读（`others` 里有本文件没有的事例，或有事例没存全部电极）。
 - `draw.py`：本环节的图。
@@ -216,3 +245,4 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - [1] Keysight Technologies, “Infiniium MXR-Series Oscilloscopes (A-Series)”, Data Sheet 7120-1115.EN, https://www.keysight.com/us/en/assets/7120-1115/data-sheets/Infiniium-MXR-Series.pdf
 - [2] M. Shinagawa, Y. Akazawa, T. Wakimoto, “Jitter analysis of high-speed sampling systems”, IEEE J. Solid-State Circuits 25 (1990) 220, doi:10.1109/4.50307
 - [3] W. R. Bennett, “Spectra of Quantized Signals”, Bell Syst. Tech. J. 27 (1948) 446, doi:10.1002/j.1538-7305.1948.tb01340.x
+- [4] C. P. Robert, “Simulation of truncated normal variables”, Statistics and Computing 5 (1995) 121, doi:10.1007/BF00143942
