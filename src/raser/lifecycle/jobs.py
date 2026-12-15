@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from raser.supports.process import LOCAL_WORKERS_ENV, positive_env_int
+from raser.supports.process import LOCAL_WORKERS_ENV, available_cpus, positive_env_int
 
 
 @dataclass(frozen=True)
@@ -167,7 +167,15 @@ def run_indexed_jobs(
 
     # With log_folder, the log of job i is <log_folder>/job_<i>.log.
     logs = [None if log_folder is None else Path(log_folder) / f"job_{index}.log" for index in numbers]
-    max_processes = min(len(plan.commands), os.cpu_count() or 4)
+    if len(plan.commands) == 1:
+        try:
+            _run_local_job(plan.commands[0], logs[0], workers=1)
+        except Exception as exc:
+            index = next(iter(numbers))
+            detail = f"\n  job {index}: {last_line(logs[0])} ({logs[0]})" if logs[0] else ""
+            raise RuntimeError(f"Local jobs failed for indices {[index]}" + detail) from exc
+        return plan
+    max_processes = min(len(plan.commands), available_cpus(fallback=4))
     with ProcessPoolExecutor(max_workers=max_processes) as executor:
         futures = [
             executor.submit(_run_local_job, command, log, workers=max_processes)

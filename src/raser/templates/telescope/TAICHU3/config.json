@@ -48,16 +48,16 @@
   "digitizer": {
     "device": "MXR608A",
     "sampling_rate_GSps": 16,
-    "full_scale_V": 0.04,
-    "offset_V": -0.01,
+    "full_scale_V": null,
+    "offset_V": null,
     "plots": 0
   },
   "trigger": {
     "device": null,
     "mode": "edge",
     "source": "CH1",
-    "slope": "falling",
-    "level_V": -0.002,
+    "slope": null,
+    "level_V": null,
     "channels": null
   },
   "reconstruction": {

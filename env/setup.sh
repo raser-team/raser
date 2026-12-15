@@ -150,7 +150,6 @@ if [ -d "$raser_python_startup_path" ]; then
 fi
 PYTHONPATH=$dir_raser/src:$dir_raser${PYTHONPATH:+:$PYTHONPATH}
 export PATH PYTHONPATH LD_LIBRARY_PATH GEANT4_INSTALL=$geant4_prefix GEANT4_DIR=$geant4_prefix
-export RASER_WORK_PATH=${RASER_WORK_PATH:-$dir_raser/work}
 export RASER_COMPONENT_PATH=${RASER_COMPONENT_PATH:-$dir_raser/src/raser/components}
 export RASER_SETTING_PATH=$RASER_COMPONENT_PATH OPENBLAS_NUM_THREADS=1 MPLCONFIGDIR=$raser_mplconfigdir
 

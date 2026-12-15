@@ -7,14 +7,17 @@ slices import their stage when they run.
 from collections.abc import Callable
 from collections.abc import Collection
 from collections.abc import Mapping
+from dataclasses import replace
 from functools import partial
 import math
 
-from raser.supports.components import load_component
 from raser.supports.components import read_g4setup
-from raser.core.deposit.source_pose import SOURCE_PLACEMENT_KEYS, source_points
+from raser.core.deposit.gdml import read_gdml
+from raser.core.deposit.source_pose import source_of
 from raser.core.readout.cable import read_cable_snapshot
+from raser.core.readout.circuit import afe_element_value
 from raser.core.readout.circuit import read_afe
+from raser.core.readout.circuit import set_afe_element_value
 from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
@@ -23,10 +26,8 @@ from raser.lifecycle.workflow import SECTIONS
 from raser.lifecycle.workflow import Workflow
 from raser.stages import field
 from raser.stages.files import field_project
-from raser.supports.paths import examples_root
 from raser.supports.paths import project_of
 from raser.supports.paths import project_root
-from raser.supports.paths import work_root
 
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
@@ -67,6 +68,9 @@ KEYS = (
     "reconstruction.fractions",
     "reconstruction.edge",
 )
+# Optional: left out of config.json it is no input of the current node; true writes the step record,
+# null writes none.
+RECORD_STEPS = "current.record_steps"
 _DIGITIZER_RESERVED_SLOT_NAMES = {
     "digitizer",
     *(key.split(".")[1] for key in KEYS if key.startswith("digitizer.")),
@@ -115,10 +119,12 @@ def _read_cable(setting):
 
 
 READERS = {"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable}  # kind of file -> what reads the file its setting names
+ACCESSORS = {"afe": (afe_element_value, set_afe_element_value)}
 # <section>.<slot> -> the kind of file: a key inside it is <section>.<slot>.<key>
 SLOTS = {
     "field.device": "device",
     "deposit.g4setup": "g4setup",
+    "readout.amplifier": "afe",
     "digitizer.device": "digitizer",
     "trigger.device": "trigger",
 }
@@ -126,20 +132,19 @@ SLOTS = {
 IN_FILE = {"field.voltage": "device.bias.voltage", "deposit.g4setup.source": "g4setup.source.name"}
 
 
-def source_of(g4setup: dict) -> dict:
-    """The source the g4setup names: the file of its source component, whose
-    keys the source block of the g4setup replaces except for name and world
-    placement."""
-    source_points(g4setup)
-    block = g4setup.get("source", {})
-    if "name" not in block:
-        raise ValueError(f"the g4setup {g4setup.get('name')!r} has no source.name: it names the source component")
-    keys = {key: value for key, value in block.items() if key not in ("name", *SOURCE_PLACEMENT_KEYS)}
-    return {**load_component("source", block["name"])[1], **keys}
+def _setup_snapshot(g4setup: dict) -> dict:
+    if g4setup.get("geant4_model") != "gdml_import":
+        return g4setup
+    gdml = g4setup.get("gdml", {})
+    _, _, digest = read_gdml(gdml)
+    return {**g4setup, "gdml": {**gdml, "sha256": digest}}
 
 
-DERIVED = {"source": ("g4setup", source_of)}  # kind of file -> (the kind it is read from, what reads it)
-OPEN_BLOCKS = ("g4setup.source",)  # a key of the source block of a g4setup replaces that of the source
+DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source_of)}
+OPEN_BLOCKS = ("g4setup.source", "trigger.level_V")  # open blocks inside component files
+# The slope and level of each slot of a trigger device, given as an object
+# whole, its nulls (set from the waveforms of the slot) kept.
+WHOLE_KEYS = ("trigger.device.slope", "trigger.device.level_V")
 
 
 def run_arguments(parser):
@@ -182,24 +187,13 @@ def _deposits(kwargs, slots=None, slot_to_device=None):
         deposit.deposits(kwargs, slots)
 
 
-def _field_project(name, device, application=False):
-    """The project the field of a slot is solved and found in: that of the
-    device `name` names. A reference device, `device` its row of the table, or
-    a tested slot of an application, `application`, whose project is one of the
-    examples is taken from work/ while the command of the experiment runs
-    outside them. Without a name the field stays in the active project."""
+def _field_project(name):
+    """The project the field of a slot is solved and found in: ./<name>, that
+    of the device `name` names, only looked up; no template is copied for it.
+    Without a name the field stays in the active project."""
     if name is None:
         return project_root()
-    project = project_of(name)
-    examples = examples_root()
-    if (
-        (device is not None or application)
-        and examples is not None
-        and project.resolve().is_relative_to(examples.resolve())
-        and not project_root().resolve().is_relative_to(examples.resolve())
-    ):
-        return work_root() / name
-    return project
+    return project_of(name)
 
 
 def _of(kwargs, device, name=None, *, application=None):
@@ -219,7 +213,7 @@ def _of(kwargs, device, name=None, *, application=None):
         if not application:
             return {**kwargs, **extra} if extra else kwargs
         target = kwargs["_files"]["device"]["det_name"]
-        return {**kwargs, **extra, "_field_project": str(_field_project(target, None, application=True))}
+        return {**kwargs, **extra, "_field_project": str(_field_project(target))}
     prefix = device + "."
     seen = {**kwargs, **{key[len(prefix):]: value for key, value in kwargs.items() if key.startswith(prefix)}}
     device_file = kwargs["_files"][device]["device"]
@@ -229,7 +223,7 @@ def _of(kwargs, device, name=None, *, application=None):
         **extra,
         "_files": {**kwargs["_files"], "device": device_file},
         "det_name": kwargs.get("det_name") if name is None else name,
-        "_field_project": str(_field_project(target, name, application=application)),
+        "_field_project": str(_field_project(target)),
     }
 
 
@@ -270,30 +264,50 @@ def _waveforms(kwargs, device=None, position=None, name=None):
     return readout.waveforms(_of(kwargs, device, name), position)
 
 
-def _digitized(kwargs, device=None, position=None, name=None, *, slot=None):
+def _digitized(
+    kwargs, device=None, position=None, name=None, *, slot=None, together=None
+):
     from . import digitizer
 
-    return digitizer.digitized(_of(kwargs, device, name), position, slot=slot)
+    return digitizer.digitized(
+        _of(kwargs, device, name), position, slot=slot, together=together
+    )
 
 
-def _triggered(kwargs, device=None, position=None, name=None):
-    """The oscilloscope's own trigger at each position. A trigger device of
-    its own judges an event over all the positions at once, in one node that
-    holds a file for each: the chain does not run that yet."""
+def _check_trigger_options(options, *, bare: bool = False) -> None:
+    """Refuse mixing a standalone trigger device with oscilloscope trigger keys."""
     from . import trigger
 
-    if kwargs["device"] is not None:
-        written = [key for key in trigger.SETTINGS if kwargs[key] is not None]
-        if written:
-            raise ValueError(
-                f"trigger.device {kwargs['device']} and trigger.{written[0]}: the trigger is either a "
-                "trigger device of its own or the oscilloscope's own, choose one"
-            )
+    prefix = "" if bare else "trigger."
+    device = options.get(f"{prefix}device")
+    if device is None:
+        return
+    written = [key for key in trigger.SETTINGS if options.get(f"{prefix}{key}") is not None]
+    if written:
         raise ValueError(
-            f"trigger.device {kwargs['device']}: a trigger device of its own is not run by the chain yet; "
-            "set trigger.device to null for the oscilloscope's own trigger"
+            f"trigger.device {device} and trigger.{written[0]}: the trigger is either a "
+            "trigger device of its own or the oscilloscope's own, choose one"
         )
-    return trigger.triggered(_of(kwargs, device, name), position)
+
+
+def _triggered(kwargs, device=None, position=None, name=None, *, together=None):
+    """The oscilloscope's own trigger at each position."""
+    from . import trigger
+
+    _check_trigger_options(kwargs, bare=True)
+    if kwargs["device"] is not None:
+        raise ValueError(
+            f"trigger.device {kwargs['device']}: a coincidence trigger device needs at least two signal positions"
+        )
+    return trigger.triggered(_of(kwargs, device, name), position, together=together)
+
+
+def _coincident(kwargs, positions):
+    """A standalone trigger device over all signal positions at once."""
+    from . import trigger
+
+    _check_trigger_options(kwargs, bare=True)
+    return trigger.coincident(kwargs, positions)
 
 
 def _reconstruction(kwargs, device=None, position=None, name=None, hits=None, detector=None):
@@ -358,6 +372,7 @@ def _shared_field(device, name=None, *, application=False, base=None):
         view=view,
         snapshot_of=snapshot,
         view_at_of=view_at,
+        cache=getattr(base, "cache", None),
     )
 
 
@@ -371,6 +386,8 @@ HITS = ("deposit", "charge", "signal")  # where the hits of the reconstruction c
 CHARGE_KEYS = ("reconstruction.charge_threshold_fC", "reconstruction.seed_charge_threshold_fC")
 # What the "signal" hits read; the others read no waveform.
 SIGNAL_RECONSTRUCTION_KEYS = tuple(key for key in KEYS if key.startswith("reconstruction."))
+TRIGGER_KEYS = tuple(key for key in KEYS if key.startswith("trigger."))
+RECONSTRUCTION_THRESHOLDS = ("threshold", "amplitude_threshold")
 
 
 def _positions(devices) -> tuple:
@@ -401,8 +418,8 @@ def _signal_positions(devices, direct_edep=()) -> tuple:
     return tuple(position for _, positions in _signal(devices, direct_edep).values() for position in positions)
 
 
-def digitizer_full_scale_keys(devices, direct_edep=()) -> tuple:
-    """Optional full-scale overrides for device slots in a multi-position run."""
+def _digitizer_slot_keys(devices, direct_edep, name) -> tuple:
+    """The optional digitizer.<slot>.<name> overrides of a multi-position run."""
     if len(_positions(devices)) < 2:
         return ()
     slots = _signal(devices, direct_edep)
@@ -411,7 +428,25 @@ def digitizer_full_scale_keys(devices, direct_edep=()) -> tuple:
             raise ValueError(
                 f"digitizer.{slot}: detector slot {slot!r} conflicts with a reserved digitizer name"
             )
-    return tuple(f"digitizer.{slot}.full_scale_V" for slot in slots)
+    return tuple(f"digitizer.{slot}.{name}" for slot in slots)
+
+
+def digitizer_full_scale_keys(devices, direct_edep=()) -> tuple:
+    """Optional full-scale overrides for device slots in a multi-position run."""
+    return _digitizer_slot_keys(devices, direct_edep, "full_scale_V")
+
+
+def digitizer_offset_keys(devices, direct_edep=()) -> tuple:
+    """Optional range-centre overrides for device slots in a multi-position run."""
+    return _digitizer_slot_keys(devices, direct_edep, "offset_V")
+
+
+def digitizer_slot_keys(devices, direct_edep=()) -> tuple:
+    """Every optional digitizer.<slot>.* override of a multi-position run."""
+    return (
+        *digitizer_full_scale_keys(devices, direct_edep),
+        *digitizer_offset_keys(devices, direct_edep),
+    )
 
 
 def hits_keys_of(devices, direct_edep=()) -> tuple:
@@ -423,21 +458,37 @@ def hits_keys_of(devices, direct_edep=()) -> tuple:
     return (*CHARGE_KEYS, *own)
 
 
+def _slot_reconstruction_thresholds(devices, direct_edep=()) -> tuple:
+    """The reconstruction thresholds each signal position of several may override."""
+    positions = _signal_positions(devices or {}, direct_edep)
+    if len(positions) < 2:
+        return ()
+    return tuple(
+        f"reconstruction.{position}.{key}"
+        for position in positions
+        for key in RECONSTRUCTION_THRESHOLDS
+    )
+
+
 def nullable_of(devices, direct_edep=(), hits=False) -> tuple:
     """NULLABLE, and with several devices the field settings of each slot
-    that has a field and the energy bounds of each slot under its name, as
-    keys_of builds those keys; with `hits` declared, hits_keys_of too."""
+    that has a field, the energy bounds and per-position reconstruction
+    thresholds of each slot under its name, as keys_of builds those keys;
+    with `hits` declared, hits_keys_of too."""
     declared = hits_keys_of(devices, direct_edep) if hits else ()
     bounds = _slot_bounds(devices)
-    full_scales = digitizer_full_scale_keys(devices, direct_edep)
+    full_scales = digitizer_slot_keys(devices, direct_edep)
+    thresholds = _slot_reconstruction_thresholds(devices, direct_edep)
     if len(devices) < 2:
-        return (*NULLABLE, *bounds, *full_scales, *declared)
+        return (*NULLABLE, RECORD_STEPS, *bounds, *full_scales, *thresholds, *declared)
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
+        RECORD_STEPS,
         *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
         *bounds,
         *full_scales,
+        *thresholds,
         *declared,
     )
 
@@ -460,12 +511,14 @@ def expand(
     application=False,
     direct_edep=(),
     *,
+    coincidence=False,
     deposit_keys=None,
     deposit_kinds=None,
     deposit_counts=None,
     currents=None,
     current_keys=None,
     current_counts=None,
+    together=False,
 ) -> tuple:
     """The slices of the chain for the devices of an experiment, the table of
     Workflow.devices: name -> (device, positions). None is one device in one
@@ -502,7 +555,14 @@ def expand(
     stage's, as tct puts its laser pulse, gives with it the keys, kinds of
     file and counts its slice reads: `deposit_keys`, `deposit_kinds`,
     `deposit_counts`, and `currents` with `current_keys`, `current_counts`.
-    Each that is None is the stage's own."""
+    Each that is None is the stage's own.
+
+    `together` makes the signal positions of a device one readout chain of
+    one job: a range left null is set once from the readouts of all of
+    them, and a trigger level left null once from all their digitized
+    waveforms. Each digitizer then reads every readout of its device and
+    each trigger every digitizer, and the slices run stage by stage: all
+    the readouts, then all the digitizers, then all the triggers."""
     devices = devices or {None: (None, [None])}
     several = len(devices) > 1
     slotted = several or any(named is not None for named, _ in devices.values())
@@ -521,6 +581,9 @@ def expand(
             deposit = partial(_deposits, slots=tuple(slot_to_device), slot_to_device=slot_to_device)
         else:
             deposit = _deposits
+    later: list[Slice] = []  # digitizers, triggers and reconstructions, after every readout
+    coinc_positions: list[str] = []
+    coinc_digitizers: list[str] = []
     pieces = [
         Slice(
             "deposit",
@@ -541,13 +604,25 @@ def expand(
     ]
     for device, (named, positions) in _signal(devices, direct_edep).items():
         full_scale_key = f"digitizer.{device}.full_scale_V"
+        offset_key = f"digitizer.{device}.offset_V"
         digitizer_slot = device if full_scale_key in full_scale_keys else None
-        digitizer_run = (
-            _digitized if digitizer_slot is None else partial(_digitized, slot=digitizer_slot)
+        signal_at = tuple(
+            position if places else None
+            for position in positions
+            if tiers[position] == "signal"
         )
+        joined = together and len(signal_at) > 1
+        digitizer_run = _digitized
+        trigger_run = _triggered
+        if digitizer_slot is not None or joined:
+            digitizer_run = partial(
+                _digitized, slot=digitizer_slot, together=signal_at if joined else None
+            )
+        if joined:
+            trigger_run = partial(_triggered, together=signal_at)
         prefix = f"field.{device}." if several else "field."
         name = f"field.{device}" if several else "field"
-        # The field is shared by the experiments of a device, in work/<device>/field;
+        # The field is shared by the experiments of a device, in ./<device>/field;
         # it and the deposits do not read each other. The device of the slot is
         # the one its row of the table names, None for the one the command tests.
         # A device all of whose positions take their hits from the deposits has none.
@@ -589,10 +664,12 @@ def expand(
                     Slice(
                         current,
                         current_slice,
-                        keys=("current.plots",) if current_keys is None else tuple(current_keys),
+                        keys=("current.plots", RECORD_STEPS) if current_keys is None else tuple(current_keys),
                         counts=("current.plots",) if current_counts is None else tuple(current_counts),
                         needs=("deposit", name),
-                        version=2 if currents is None else 0,
+                        # 2: split deposit steps at conductive edges;
+                        # 3: a position no event hit writes a file without events.
+                        version=3 if currents is None else 0,
                     )
                 )
                 last = (current,)
@@ -614,14 +691,17 @@ def expand(
                         kinds=("readout.amplifier", "readout.cable"),
                         new_events=False,
                         needs=(current, name),
-                        # Recompute noise with the temperature of the device resistors.
-                        version=2,
+                        # 2: noise with the temperature of the device resistors; 3: the
+                        # noise spectra in the file, for the digitizer's noise windows;
+                        # 4: event PWL current sources omit interior zero points
+                        # (ngspice adaptive transient steps change).
+                        version=4,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
                 # its own seed: the seed of the slice, which holds its position.
                 digitizer = f"digitizer.{at}" if at else "digitizer"
-                pieces.append(
+                later.append(
                     Slice(
                         digitizer,
                         at_of(digitizer_run),
@@ -631,37 +711,60 @@ def expand(
                             "digitizer.full_scale_V",
                             *((full_scale_key,) if digitizer_slot is not None else ()),
                             "digitizer.offset_V",
+                            *((offset_key,) if digitizer_slot is not None else ()),
                             "digitizer.plots",
                         ),
                         counts=("digitizer.plots",),
                         kinds=("digitizer.device",),
                         new_events=False,
                         needs=(readout,),
+                        # 1: noise_rms_V and noise_correlation of the noise windows.
+                        # 2: noise_correlation at the FFT frequencies, 1 without noise.
+                        # 3: noise_correlation of each window length, noise_count.
+                        # 4: noise_baseline_rms_V.
+                        # 5: automatic range from all sampled waveforms (including pure-noise windows).
+                        version=5,
                     )
                 )
-                trigger = f"trigger.{at}" if at else "trigger"
-                pieces.append(
-                    Slice(
-                        trigger,
-                        at_of(_triggered),
-                        keys=tuple(key for key in KEYS if key.startswith("trigger.")),
-                        kinds=("trigger.device",),
-                        new_events=False,
-                        needs=(digitizer,),
+                if coincidence and at is not None:
+                    coinc_positions.append(at)
+                    coinc_digitizers.append(digitizer)
+                    last = ("trigger", digitizer)
+                else:
+                    trigger = f"trigger.{at}" if at else "trigger"
+                    later.append(
+                        Slice(
+                            trigger,
+                            at_of(trigger_run),
+                            keys=TRIGGER_KEYS,
+                            kinds=("trigger.device",),
+                            new_events=False,
+                            needs=tuple(f"digitizer.{other}" for other in signal_at)
+                            if joined
+                            else (digitizer,),
+                            # 1: the attributes mode and source.
+                            version=1,
+                        )
                     )
-                )
-                last = (trigger, digitizer)
+                    last = (trigger, digitizer)
             read = {
                 "deposit": (),
                 "charge": CHARGE_KEYS,
-                "signal": SIGNAL_RECONSTRUCTION_KEYS,
+                "signal": (
+                    *SIGNAL_RECONSTRUCTION_KEYS,
+                    *(
+                        tuple(f"reconstruction.{at}.{key}" for key in RECONSTRUCTION_THRESHOLDS)
+                        if at is not None
+                        else ()
+                    ),
+                ),
             }[tier]
             reading_hits = (
                 ("reconstruction.hits", *((f"reconstruction.{position}.hits",) if own_hits else ()))
                 if hits is not None
                 else ()
             )
-            pieces.append(
+            later.append(
                 Slice(
                     f"reconstruction.{at}" if at else "reconstruction",
                     partial(_reconstruction, **of, hits=tier, detector=deposit_label)
@@ -675,7 +778,42 @@ def expand(
                     version=1 if tier == "deposit" or (hits is not None and tier == "signal") else 0,
                 )
             )
-    return tuple(pieces)
+    # The digitizer of each of several positions reads every readout: the events
+    # its position missed it fills with noise, in the windows the others have.
+    readouts = tuple(piece.name for piece in pieces if piece.name.startswith("readout."))
+    later = [
+        replace(piece, needs=readouts) if piece.name.startswith("digitizer.") else piece
+        for piece in later
+    ]
+    if coincidence and coinc_positions:
+        digitizers = [piece for piece in later if piece.name.startswith("digitizer.")]
+        others = [piece for piece in later if not piece.name.startswith("digitizer.")]
+        trigger_slice = Slice(
+            "trigger",
+            partial(_coincident, positions=tuple(coinc_positions)),
+            keys=TRIGGER_KEYS,
+            kinds=("trigger.device",),
+            new_events=False,
+            needs=tuple(coinc_digitizers),
+            # 1: the attributes mode, require, slope, level_V, coincidence_window_s, slots, and stage datasets.
+            version=1,
+        )
+        return (*pieces, *digitizers, trigger_slice, *others)
+    if together:
+        return tuple(sorted((*pieces, *later), key=lambda piece: _STAGE_ORDER.index(piece.name.split(".")[0])))
+    return (*pieces, *later)
+
+
+# The order of the stages of the chain, in which `together` runs its slices.
+_STAGE_ORDER = (
+    "deposit",
+    "field",
+    "current",
+    "readout",
+    "digitizer",
+    "trigger",
+    "reconstruction",
+)
 
 
 def _tiers(hits, positions) -> dict:
@@ -699,17 +837,20 @@ def keys_of(devices, direct_edep=()) -> tuple:
     the deposits only."""
     signal = _signal(devices, direct_edep)
     bounds = _slot_bounds(devices)
-    full_scales = digitizer_full_scale_keys(devices, direct_edep)
+    full_scales = digitizer_slot_keys(devices, direct_edep)
+    thresholds = _slot_reconstruction_thresholds(devices, direct_edep)
     if devices and not signal:
         return (*DEPOSIT_KEYS, *bounds)
     if len(devices) < 2:
-        return (*KEYS, *bounds, *full_scales)
+        return (*KEYS, RECORD_STEPS, *bounds, *full_scales, *thresholds)
     own = ("field.voltage", "field.irradiation_flux")
     return (
         *(key for key in KEYS if key not in own),
+        RECORD_STEPS,
         *(f"field.{device}.{key.split('.', 1)[1]}" for device in signal for key in own),
         *bounds,
         *full_scales,
+        *thresholds,
     )
 
 
@@ -734,6 +875,32 @@ def in_file_of(devices, direct_edep=()) -> dict:
 SLICES = expand()
 
 
+def _use_coincidence(options, signal_count: int) -> bool:
+    """Whether `options` selects a standalone trigger device over the signal positions."""
+    device = options.get("trigger.device")
+    if device is None:
+        return False
+    _check_trigger_options(options)
+    if signal_count < 2:
+        raise ValueError(
+            f"trigger.device {device}: a coincidence trigger device needs at least two signal positions"
+        )
+    return True
+
+
+def _by_trigger(devices, application=False, direct_edep=()):
+    """Switch multi-position trigger slices to a single `trigger` slice when
+    `trigger.device` is set; return None otherwise to keep the default slices."""
+    count = len(_signal_positions(devices or {}, direct_edep))
+
+    def reslice(options):
+        if not _use_coincidence(options, count):
+            return None
+        return expand(devices, application=application, direct_edep=direct_edep, coincidence=True)
+
+    return reslice
+
+
 def _by_hits(devices, application=False, direct_edep=()):
     """The slices of a run of an experiment that says where its hits come
     from, `reconstruction.hits`, and with several positions
@@ -746,7 +913,8 @@ def _by_hits(devices, application=False, direct_edep=()):
         # experiment that declares it writes it, and null there is a value of
         # none of the three; a position's own null takes it.
         if "reconstruction.hits" not in options:
-            return expand(devices, application=application, direct_edep=direct_edep)
+            coinc = _use_coincidence(options, len(positions))
+            return expand(devices, application=application, direct_edep=direct_edep, coincidence=coinc)
         default = options["reconstruction.hits"]
         if default not in HITS:
             raise _hits_error(default)
@@ -758,7 +926,11 @@ def _by_hits(devices, application=False, direct_edep=()):
             tiers[position] = default if own is None else own
         if "charge" in tiers.values():
             _check_charge_thresholds(options)
-        return expand(devices, hits=tiers, application=application, direct_edep=direct_edep)
+        signal_count = sum(tier == "signal" for tier in tiers.values())
+        coinc = _use_coincidence(options, signal_count)
+        return expand(
+            devices, hits=tiers, application=application, direct_edep=direct_edep, coincidence=coinc
+        )
 
     return reslice
 
@@ -836,17 +1008,32 @@ class Chain(Experiment):
             # the files the slices of the experiment read: none of the digitizer without one
             components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
             nullable=nullable_of(devices, direct_edep, hits=declared),
-            optional=(*_slot_bounds(devices), *digitizer_full_scale_keys(devices, direct_edep)),
+            optional=(
+                RECORD_STEPS,
+                *_slot_bounds(devices),
+                *digitizer_slot_keys(devices, direct_edep),
+                *_slot_reconstruction_thresholds(devices, direct_edep),
+            ),
             readers=READERS,
+            accessors=ACCESSORS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
+            whole_keys=WHOLE_KEYS,
             in_file=in_file_of(devices, direct_edep),
             device=bool(cls.tested()),
             slices=pieces,
             exclusive=EXCLUSIVE,
             command=job_command,
             analysis=cls.analysis,
-            reslice=_by_hits(devices, cls.application, direct_edep) if declared else None,
+            reslice=(
+                _by_hits(devices, cls.application, direct_edep)
+                if declared
+                else (
+                    _by_trigger(devices, cls.application, direct_edep)
+                    if len(_signal_positions(devices, direct_edep)) > 1
+                    else None
+                )
+            ),
             own_keys=cls.own_keys,
             devices=devices,
             direct_edep=direct_edep,

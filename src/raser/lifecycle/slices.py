@@ -14,7 +14,7 @@ from typing import Callable
 @dataclass
 class Shared:
     """What a slice reads that no experiment holds: several share it, such
-    as the field of a device in work/<device>/field. Whether it is done is
+    as the field of a device in ./<device>/field of the current folder. Whether it is done is
     asked of it, not of the marks of the experiment."""
 
     # (options, files) of a point -> the folder that holds it, or None when
@@ -37,6 +37,8 @@ class Shared:
     # (options, files, folder) of a point whose one is ready at `folder`: as
     # `view`, for that folder and not for another one found since
     view_at_of: Callable | None = None
+    # optional context manager factory indexing shared lookups for one planning pass
+    cache: Callable | None = None
 
     def snapshot(self, options, files):
         """The folder of a point and what stamps it, from one look."""
@@ -106,10 +108,30 @@ def notes(folder, index, name) -> dict:
 
 def upstream(slices, k) -> set[int]:
     """The slices the k-th reads the files of, directly or through others."""
-    index = {piece.name: j for j, piece in enumerate(slices)}
     needs = slices[k].needs
-    direct = {k - 1} if needs is None and k > 0 else {index[name] for name in needs or ()}
-    return direct.union(*(upstream(slices, j) for j in direct))
+    if (needs is None and k <= 0) or (needs is not None and not needs):
+        return set()
+    index = {piece.name: j for j, piece in enumerate(slices)}
+    direct = {k - 1} if needs is None else {index[name] for name in needs}
+    found: set[int] = set()
+    active: set[int] = {k if k >= 0 else len(slices) + k}
+    stack: list[tuple[int, bool]] = [(j, False) for j in direct]
+    while stack:
+        j, leaving = stack.pop()
+        if leaving:
+            active.remove(j)
+            found.add(j)
+            continue
+        if j in found:
+            continue
+        if j in active:
+            raise ValueError(f"cyclic slice dependency involving {slices[j].name!r}")
+        active.add(j)
+        stack.append((j, True))
+        piece_needs = slices[j].needs
+        parents = {j - 1} if piece_needs is None and j > 0 else {index[name] for name in piece_needs or ()}
+        stack.extend((parent, False) for parent in parents if parent not in found)
+    return found
 
 
 def owners(slices, key, idle=(), named_only=False) -> set[int]:
@@ -135,14 +157,15 @@ def reads(slices, key, k, idle=()) -> bool:
 
 
 def to_run_again(slices, old, record) -> set[int]:
-    """The slices that read something else in the run `old` than in `record`.
-    What a slice reads holds what the slices it reads read, so a slice that
-    reads the files of one of them is among them too."""
-    return {
+    """The slices that read something else in the run `old` than in `record`,
+    or read the files of one that did (for example after an upstream format
+    version bump)."""
+    changed = {
         k
         for k, piece in enumerate(slices)
         if old.get("slices", {}).get(piece.name) != record["slices"][piece.name]
     }
+    return {k for k in range(len(slices)) if k in changed or bool(upstream(slices, k) & changed)}
 
 
 def left(slices, folder, jobs, again) -> dict:

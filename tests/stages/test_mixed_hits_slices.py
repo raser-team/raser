@@ -17,6 +17,7 @@ from raser.core.current.currents import EventCurrents
 from raser.core.current.currents import append_currents
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import Waveforms
+from raser.core.reconstruction import event_table
 from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import read_event_table
 from raser.core.reconstruction.event_table import write_event_table
@@ -26,7 +27,7 @@ from raser.lifecycle.slices import Shared
 from raser.lifecycle import workflow as lifecycle
 from raser.stages import chain
 from raser.stages import reconstruction
-from raser.stages.analysis.timing import point_tables
+from raser.stages.analysis import point_tables
 from raser.stages.files import output
 
 DEVICES = {"A": ("devA", ["a1", "a2"]), "B": ("devB", ["b1"])}
@@ -47,8 +48,8 @@ def test_each_position_runs_the_slices_of_its_own_hits() -> None:
     assert list(pieces) == [
         "deposit",
         "field.A",
-        "current.a1", "readout.a1", "digitizer.a1", "trigger.a1", "reconstruction.a1",
-        "current.a2", "reconstruction.a2",
+        "current.a1", "readout.a1", "current.a2",
+        "digitizer.a1", "trigger.a1", "reconstruction.a1", "reconstruction.a2",
         "reconstruction.b1",
     ]  # fmt: skip
     assert pieces["reconstruction.a1"].needs == ("trigger.a1", "digitizer.a1")
@@ -188,8 +189,28 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     plain = Plain.workflow()
     assert all(piece.version == 0 for piece in plain.slices if piece.name == "reconstruction")
     assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
-        "current": 2,
-        "readout": 2,
+        "current": 3,
+        "readout": 4,
+        "digitizer": 5,
+        "trigger": 1,
+    }
+
+
+@pytest.mark.parametrize("stage", ["digitizer", "trigger"])
+def test_a_plain_digitizer_or_trigger_is_not_taken_from_a_node_of_the_former_format(stage) -> None:
+    flow = Plain.workflow()
+    before = replace(
+        flow,
+        slices=tuple(replace(piece, version=0) if piece.name == stage else piece for piece in flow.slices),
+    )
+    now, then = _nodes(flow), _nodes(before)
+
+    downstream = {"digitizer": ("digitizer", "trigger", "reconstruction"), "trigger": ("trigger", "reconstruction")}[stage]
+    for name in downstream:
+        assert now[name] != then[name], name
+    # The readout and every stage above it are taken again.
+    assert {name: node for name, node in now.items() if name not in downstream} == {
+        name: node for name, node in then.items() if name not in downstream
     }
 
 
@@ -243,7 +264,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     Stand-ins write the deposits, the currents and the waveforms."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(lifecycle, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.core.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    monkeypatch.setitem(sys.modules, "raser.supports.seeding", SimpleNamespace(seed_generators=lambda seed: None))
     (tmp_path / "Pixel").mkdir()
     (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel")))
     ran: list[str] = []
@@ -274,7 +295,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
         ran.append("trigger")
         Path(output(kwargs, "trigger")).write_bytes(b"")
 
-    def recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot=None, edge=None) -> Waveforms:
+    def recorded_waveforms(digitizer_path, trigger_path, amplitudes=(), slot=None, edge=None) -> tuple[Waveforms, bool]:
         from raser.core.current.currents import read_currents
 
         held = read_currents(digitizer_path)
@@ -283,40 +304,41 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
             EventWaveforms(r.event, 1e-9, np.outer(-r.charge / FC * 1e-3, triangle), list(held.electrodes))
             for r in held.events
         ]
-        return Waveforms(list(held.electrodes), 1e-10, events, ["rising"] * 16, 2e-10)
+        return Waveforms(list(held.electrodes), 1e-10, events, ["rising"] * 16, 2e-10), True
 
     monkeypatch.setattr(chain, "_deposits", deposits)
     monkeypatch.setattr(chain, "_currents", currents)
     monkeypatch.setattr(chain, "_waveforms", carry("readout", "current"))
     monkeypatch.setattr(chain, "_digitized", carry("digitizer", "readout"))
     monkeypatch.setattr(chain, "_triggered", triggered)
-    monkeypatch.setattr(reconstruction, "recorded_waveforms", recorded_waveforms)
-    tabulated = reconstruction.tabulate
+    monkeypatch.setattr(event_table, "recorded_waveforms", recorded_waveforms)
+    tabulated = event_table.tabulate
 
     def tabulate(*args, **kw):
         ran.append("reconstruction")
         return tabulated(*args, **kw)
 
-    monkeypatch.setattr(reconstruction, "tabulate", tabulate)
+    monkeypatch.setattr(event_table, "tabulate", tabulate)
     field = tmp_path / "fields" / "field" / "nodes" / "standin"
     field.mkdir(parents=True)
 
-    def held(piece, version):
+    def held(piece, versions):
         if piece.shared is not None:
             return replace(
                 piece,
                 run=lambda options: {"field": str(field)},
                 shared=Shared(ready=lambda o, f: field, start=lambda k, o, f: None, stamp=lambda o, f: "stand-in"),
             )
-        return replace(piece, version=version) if piece.name == "reconstruction" else piece
+        return replace(piece, version=versions[piece.name]) if piece.name in versions else piece
 
     real = Single.workflow()
 
-    def at(version):
+    def at(version, **extra):
+        versions = {"reconstruction": version, **extra}
         flow = replace(
             real,
-            slices=tuple(held(piece, version) for piece in real.slices),
-            reslice=lambda options: tuple(held(piece, version) for piece in real.reslice(options)),
+            slices=tuple(held(piece, versions) for piece in real.slices),
+            reslice=lambda options: tuple(held(piece, versions) for piece in real.reslice(options)),
         )
         monkeypatch.setitem(lifecycle.WORKFLOWS, flow.name, flow)
         return flow
@@ -360,6 +382,32 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     table = read_event_table(folder / "nodes" / "reconstruction" / planned["reconstruction"][1] / "reconstruction.h5")
     assert {"clusters", "cluster_x", "cluster_y", "cluster_pixels", "cluster_seed"} <= set(table.columns)
     assert table.columns["clusters"].tolist() == [1]
+    assert lifecycle.complete_points(folder) == ["default"]
+
+    # Raising only an upstream slice version must rerun downstream slices too.
+    ran.clear()
+    prev = {name: node for name, (_, node) in planned.items()}
+    bumped = at(1, trigger=2)
+    lifecycle.execute(bumped, dict(kwargs))
+    assert ran == ["trigger", "reconstruction"]
+    record2 = json.loads((folder / "runs" / "default" / "seed_1" / "run.json").read_text())
+    planned2 = lifecycle.job_nodes(replace(bumped, slices=bumped.reslice(record2["options"])), record2, 0)
+    assert {name: node for name, (_, node) in planned2.items() if name not in {"trigger", "reconstruction"}} == {
+        name: node for name, node in prev.items() if name not in {"trigger", "reconstruction"}
+    }
+    assert planned2["trigger"][1] != prev["trigger"]
+    assert planned2["reconstruction"][1] != prev["reconstruction"]
+    assert lifecycle.complete_points(folder) == ["default"]
+
+    # A stale done mark recording an older node ID must be invalidated on rerun.
+    ran.clear()
+    shutil.rmtree(folder / "nodes" / "reconstruction" / planned2["reconstruction"][1])
+    (folder / "runs" / "default" / "seed_1" / "batch" / "reconstruction_0.done").write_text(
+        json.dumps({"node": prev["reconstruction"]})
+    )
+    lifecycle.execute(bumped, dict(kwargs))
+    assert ran == ["reconstruction"]
+    assert (folder / "nodes" / "reconstruction" / planned2["reconstruction"][1] / "node.json").is_file()
     assert lifecycle.complete_points(folder) == ["default"]
 
 
@@ -427,7 +475,7 @@ def test_signal_hits_of_a_pixel_device_are_clusters_on_its_array(tmp_path: Path,
     ]
     waveforms = Waveforms(names, 1e-9, events, ["rising"] * 4, 2e-9)
 
-    table = reconstruction.tabulate(
+    table = event_table.tabulate(
         waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
         device=PIXELS_2X2, pixels=pixels,
     )
@@ -454,7 +502,7 @@ def test_signal_pixels_apart_are_two_clusters_with_no_one_position(tmp_path: Pat
     apart[0] = apart[2] = PULSE  # pixel 1 between them stays quiet
     waveforms = Waveforms(names, 1e-9, [EventWaveforms(1, 3e-9, apart, names)], ["rising"] * 3, 2e-9)
 
-    reconstruction.tabulate(
+    event_table.tabulate(
         waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
         device=PIXELS_3X1, pixels=True,
     )
@@ -472,7 +520,7 @@ def test_a_signal_pixel_table_without_events_keeps_its_cluster_columns(tmp_path:
     names = ["p0", "p1", "p2"]
     waveforms = Waveforms(names, 1e-9, [], ["rising"] * 3, 2e-9)
 
-    reconstruction.tabulate(
+    event_table.tabulate(
         waveforms, "digitizer.h5", tmp_path / "reconstruction.h5", 3.0, 5.0, (0.5,), None,
         device=PIXELS_3X1, pixels=True,
     )

@@ -6,7 +6,6 @@ import itertools
 import math
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import matplotlib
 import matplotlib.axes
@@ -15,8 +14,8 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker
 import numpy as np
 
-if TYPE_CHECKING:
-    import ROOT
+from raser.supports.paths import refuse_in_templates
+from raser.supports.root import ROOT
 
 WIDTH_INCHES = 6.0
 HEIGHT_INCHES = 4.0
@@ -123,11 +122,9 @@ def new(rows: int = 1, columns: int = 1):
 
 
 def canvas(columns: int = 1, rows: int = 1) -> ROOT.TCanvas:
-    """Set gStyle and return a ROOT canvas of 1200 x 800 pixels per pad."""
-    # ROOT is loaded only to draw with it: a command that only prints its
-    # help or draws with matplotlib does not start it
-    import ROOT
-
+    """Put ROOT in batch mode, set gStyle and return a canvas of 1200 x 800
+    pixels per pad."""
+    ROOT.gROOT.SetBatch(True)
     style = ROOT.gStyle
     style.SetOptStat(0)
     style.SetOptTitle(0)
@@ -303,32 +300,34 @@ def series(count: int, ordered: bool) -> list[str]:
 
 def root_color(color: str) -> int:
     """Return the ROOT colour index of a matplotlib colour."""
-    # ROOT is loaded only to draw with it: a command that only prints its
-    # help or draws with matplotlib does not start it
-    import ROOT
-
     return ROOT.TColor.GetColor(matplotlib.colors.to_hex(color))
 
 
 def save(figure, folder: str | Path, name: str, *suffixes) -> Path:
-    """Write `<file_name>.png` and `.pdf` into `folder`, close the figure, return the png."""
+    """Write `<file_name>.png` and `.pdf` into `folder`, close the figure, return the png.
+    A folder or file in the built-in templates, through any link, is refused."""
     stem = file_name(name, *suffixes)
     destination = Path(folder)
+    png, pdf = destination / f"{stem}.png", destination / f"{stem}.pdf"
+    for path in (destination, png, pdf):
+        refuse_in_templates(path)
     destination.mkdir(parents=True, exist_ok=True)
-    png = destination / f"{stem}.png"
     figure.savefig(png, dpi=DPI, bbox_inches="tight")
-    figure.savefig(destination / f"{stem}.pdf", bbox_inches="tight")
+    figure.savefig(pdf, bbox_inches="tight")
     plt.close(figure)
     return png
 
 
 def save_canvas(canvas: ROOT.TCanvas, folder: str | Path, name: str, *suffixes) -> Path:
-    """Write `<file_name>.png`, `.pdf` and `.root` into `folder`, return the png."""
+    """Write `<file_name>.png`, `.pdf` and `.root` into `folder`, return the png.
+    A folder or file in the built-in templates, through any link, is refused."""
     stem = file_name(name, *suffixes)
     destination = Path(folder)
+    written = [destination / f"{stem}.{suffix}" for suffix in ("png", "pdf", "root")]
+    for path in (destination, *written):
+        refuse_in_templates(path)
     destination.mkdir(parents=True, exist_ok=True)
-    png = destination / f"{stem}.png"
-    canvas.SaveAs(str(png))
-    canvas.SaveAs(str(destination / f"{stem}.pdf"))
-    canvas.SaveAs(str(destination / f"{stem}.root"))
+    for path in written:
+        canvas.SaveAs(str(path))
+    png = written[0]
     return png

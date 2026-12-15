@@ -1,16 +1,14 @@
 {
-  "workflow": "timeres",
+  "workflow": "signal",
   "device": "HPK-Si-PiN",
   "field": {
-    "ref.voltage": null,
-    "ref.irradiation_flux": null,
-    "dut.voltage": null,
-    "dut.irradiation_flux": null,
+    "voltage": null,
+    "irradiation_flux": null,
     "mode": "full"
   },
   "deposit": {
-    "g4setup": "time_resolution",
-    "events_per_job": 10000,
+    "g4setup": "device_alone",
+    "events_per_job": 200,
     "generated_per_job": null,
     "generated_limit": 10000000,
     "edep_min": null,
@@ -18,10 +16,10 @@
     "require": "any",
     "coincidence_window_ns": null,
     "fano": true,
-    "plots": 0
+    "plots": 100
   },
   "current": {
-    "plots": 0
+    "plots": 100
   },
   "readout": {
     "amplifier": "SantaCruz+Gali52+Termination50",
@@ -33,16 +31,16 @@
   "digitizer": {
     "device": "MXR608A",
     "sampling_rate_GSps": 16,
-    "full_scale_V": 0.04,
-    "offset_V": -0.01,
-    "plots": 0
+    "full_scale_V": null,
+    "offset_V": null,
+    "plots": 100
   },
   "trigger": {
     "device": null,
     "mode": "edge",
     "source": "CH1",
-    "slope": "falling",
-    "level_V": -0.002,
+    "slope": null,
+    "level_V": null,
     "channels": null
   },
   "reconstruction": {

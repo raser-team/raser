@@ -53,7 +53,7 @@ RASER 是半导体辐射探测器全链路仿真软件，用一套命令行连�
 
 ## 测试（bench）
 
-官方测试类都在 `raser_bench` 包里，每个测试是一个继承 `raser` 实验基类的 Python 类，输出放在 `work/<器件>/<测试>/`：
+官方测试类都在 `raser_bench` 包里，每个测试是一个继承 `raser` 实验基类的 Python 类，输出放在 `./<器件>/<测试>/`：
 
 - [bench/signal.md](bench/signal.md)：`raser signal`，单器件全链路信号测试，给出电荷收集效率。
 - [bench/timeres.md](bench/timeres.md)：`raser timeres`，时间分辨（Time Resolution）测试。
@@ -62,7 +62,7 @@ RASER 是半导体辐射探测器全链路仿真软件，用一套命令行连�
 
 ## 应用（apps）
 
-官方应用类都在 `raser_app` 包里，每个应用是一个继承 `raser` 实验基类的 Python 类，输出放在 `work/<应用>/`：
+官方应用类都在 `raser_app` 包里，每个应用是一个继承 `raser` 实验基类的 Python 类，输出放在 `./<应用>/`：
 
 - [apps/bmos.md](apps/bmos.md)：`raser bmos`，在线束流监测系统（Beam Monitor Online System）应用。
 - [apps/cflm.md](apps/cflm.md)：`raser cflm`，CEPC 快速亮度监测器（CEPC Fast Luminosity Monitor）应用。

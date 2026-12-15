@@ -10,7 +10,7 @@ from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import written_config
 from raser_bench.tct import WORKFLOW as TCT
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
 def test_dry_run_names_the_seed_folder_of_every_point_and_writes_nothing(
@@ -20,7 +20,8 @@ def test_dry_run_names_the_seed_folder_of_every_point_and_writes_nothing(
     signal_config,
 ) -> None:
     work_root = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    work_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work_root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     experiment = work_root / "HPK-Si-PiN" / "signal"
     signal_config(experiment, "HPK-Si-PiN", scan={"field.voltage": [200, 300]})
@@ -49,7 +50,8 @@ def test_tct_dry_run_names_the_point_folders_under_the_tct_experiment(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     work_root = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    work_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work_root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     experiment = work_root / "HPK-Si-PiN" / "tct"
     experiment.mkdir(parents=True)
@@ -84,7 +86,8 @@ def test_a_tct_run_with_a_trigger_device_is_refused_before_any_job(
     # a pulse that ends its job before the trigger would hide a trigger device
     # the chain does not run: the run is refused while its plan is read
     work_root = tmp_path / "work"
-    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    work_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(work_root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     experiment = work_root / "HPK-Si-PiN" / "tct"
     experiment.mkdir(parents=True)

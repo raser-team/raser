@@ -150,8 +150,8 @@ jobs:
         run: |
           source env/setup_cvmfs.sh conda
           make tests
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short examples/)"
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short examples/ src/raser/templates/)"
 
   marked-tests:
     needs: environment
@@ -173,8 +173,8 @@ jobs:
         run: |
           source env/setup_cvmfs.sh conda
           python -m pytest -m "(root or devsim or geant4 or ngspice or slow) and not hardware"
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short examples/)"
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short examples/ src/raser/templates/)"
 
   cli-and-package:
     needs: environment
@@ -200,5 +200,5 @@ jobs:
       - name: Run CLI end-to-end smoke check
         shell: bash -el {0}
         run: bash .github/scripts/check_cli_smoke.sh
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short --ignored=matching examples/)"
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short --ignored=matching examples/ src/raser/templates/)"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import sys
@@ -28,16 +29,44 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     process.close()
 
 
-@pytest.fixture(autouse=True)
-def examples_of_the_test(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """The examples a project name is looked up in: an empty folder of the
-    test, not examples/ of the source tree, which a test does not write."""
-    from raser.lifecycle import new
-    from raser.supports import paths
+@pytest.fixture(scope="session", autouse=True)
+def preserve_collection_callbacks():
+    """CLI calls close their own resources, not Geant4 loaded during collection.
 
-    examples = tmp_path_factory.mktemp("examples")
-    monkeypatch.setattr(paths, "examples_root", lambda: examples)
-    monkeypatch.setattr(new, "examples_root", lambda: examples)
+    Restore the collection callbacks for pytest_sessionfinish after releasing
+    any remaining resources registered while running tests.
+    """
+    from raser.supports import process
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(process, "_callbacks", [])
+        try:
+            yield
+        finally:
+            process.close()
+
+
+TEMPLATES_ROOT = SOURCE_ROOT / "raser" / "templates"
+
+
+def _digests(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture(autouse=True)
+def a_folder_of_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    """Each test runs in a new empty folder, the folder a command is given
+    in, with the built-in templates as they are installed; whatever a bare
+    name makes goes there. No test writes into the templates."""
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.chdir(tmp_path_factory.mktemp("here"))
+    before = _digests(TEMPLATES_ROOT)
+    yield
+    assert _digests(TEMPLATES_ROOT) == before, f"the test wrote into {TEMPLATES_ROOT}"
 
 
 @pytest.fixture
@@ -56,14 +85,14 @@ def write_config():
 @pytest.fixture
 def signal_config(write_config):
     """Writes config.json of a signal experiment in a folder: that of the
-    example examples/HPK-Si-PiN/signal, on `device`, with `settings`
+    built-in template HPK-Si-PiN/signal, on `device`, with `settings`
     (address -> value) in place of its own and `scan` (address -> values)."""
     from raser.lifecycle.workflow import read_config
     from raser.lifecycle.workflow import written_config
     from raser_bench.signal import WORKFLOW
 
     def write(folder: Path, device: str, scan: dict | None = None, **settings) -> Path:
-        example = read_config(WORKFLOW, REPOSITORY_ROOT / "examples" / "HPK-Si-PiN" / "signal")
+        example = read_config(WORKFLOW, TEMPLATES_ROOT / "HPK-Si-PiN" / "signal")
         held = {
             "workflow": "signal",
             "device": device,
@@ -100,7 +129,7 @@ def device_project(tmp_path: Path) -> Path:
         "l_z": 50.0,
         "bias": {"electrode": "readout", "voltage": -200.0},
         "temperature": 293.0,
-        "irradiation": {"fluence": 0.0, "unit": "cm^-2"},
+        "defect": {"irradiation_model": "Perugia", "irradiation_flux": 0.0},
         "field": {
             "source": "devsim",
             "dimension": 2,

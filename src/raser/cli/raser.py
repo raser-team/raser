@@ -17,12 +17,13 @@ from raser.supports import process
 from raser.supports.dependency import ROOT_MISSING
 from raser.supports.dependency import ROOT_MODULES
 from raser.supports.dependency import MissingDependency
+from raser.supports.paths import calling_folder
 from raser.supports.paths import infer_project_root
+from raser.supports.paths import named_project
 from raser.supports.paths import project_of
 from raser.supports.paths import REPO_ROOT
 from raser.supports.paths import project_root
 from raser.supports.paths import project_root_context
-from raser.supports.paths import work_root
 
 LIBRARY = {  # command of the library -> the module that registers it
     "analysis": "raser.stages.stage_commands",
@@ -98,47 +99,69 @@ def _application(command: str) -> bool:
     )
 
 
+def _here(command, device) -> bool:
+    """Whether the current folder is the experiment `command` runs on
+    `device`: its config.json is of that command and device. The command then
+    runs here and copies no template."""
+    config = Path.cwd() / "config.json"
+    if not config.is_file():
+        return False
+    experiment = json.loads(config.read_text(encoding="utf-8"))
+    return str(experiment.get("workflow", "")).split()[:1] == [command] and (
+        device is None or experiment.get("device") == device
+    )
+
+
 @contextmanager
 def _context(kwargs):
     if os.environ.get("RASER_PROJECT_PATH"):
         project = project_root().resolve()
     else:
         argument = kwargs.get("_project")
+        command = kwargs.get("_command")
         if argument is None:
-            # An application is one experiment folder: work/<application>, else
-            # examples/<application>, else ./<application>. Another command with
-            # no device runs in the work root, its experiment at
-            # <project>/<command>.
-            command = kwargs.get("_command")
+            # An application is one experiment folder, ./<application>, copied
+            # from its built-in template when it is not there. Another command
+            # with no device runs in the folder it is given in.
             if kwargs.get("_application"):
-                project = project_of(command)
+                project = project_of(command) if _here(command, None) else named_project(command)
             else:
-                project = project_of(command).parent if command in APPLICATIONS else work_root()
-        else:
+                project = calling_folder()
+        elif "_project_of" in kwargs:
             # A command that finds the project of its argument itself, as the field does.
-            project = kwargs.get("_project_of", infer_project_root)(kwargs[argument])
+            given = argument(kwargs) if callable(argument) else kwargs[argument]
+            project = kwargs["_project_of"](given)
+        else:
+            project = Path.cwd() if _here(command, kwargs[argument]) else infer_project_root(kwargs[argument])
         kwargs["_inferred_project_root"] = True
     with project_root_context(project, kwargs.get("_components", ())):
         yield
 
 
+def _tool(argv):
+    """The module of `raser <experiment> <word>` when <word> is one of the
+    tools of the experiment, else None."""
+    if len(argv) < 2 or argv[0] not in APPLICATIONS:
+        return None
+    module, _, name = APPLICATIONS[argv[0]].partition(":")
+    if not name:
+        return None
+    tools = getattr(importlib.import_module(module), name).tools
+    return importlib.import_module(tools[argv[1]]) if argv[1] in tools else None
+
+
 class _Parser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         argv = list(sys.argv[1:] if args is None else args)
-        if len(argv) >= 2 and argv[0] == "telescope" and argv[1] == "joint-strip":
-            parsed = _joint_strip_parser().parse_args(argv[2:], namespace)
-            parsed._command = "telescope"
+        tool = _tool(argv)
+        if tool is not None:
+            parsed = tool.parser().parse_args(argv[2:], namespace)
+            parsed._command = argv[0]
             parsed.global_batch = 0
             parsed.test = False
-            parsed._run = _run_joint_strip
+            parsed._run = tool.main
             return parsed
         return super().parse_args(args, namespace)
-
-
-def _run_joint_strip(kwargs):
-    from raser.apps.telescope import single_strip
-
-    return single_strip.main(kwargs)
 
 
 def build_parser():
@@ -208,49 +231,6 @@ def _experiment_arguments(argv):
     ):
         lead += 1
     return [*argv[:lead], *words, *device, *argv[lead:]]
-
-
-def _joint_strip_parser():
-    parser = argparse.ArgumentParser(prog="raser telescope joint-strip")
-    actions = parser.add_subparsers(dest="joint_action", required=True)
-    for action in ("features", "calibrate", "predict", "evaluate"):
-        command = actions.add_parser(action)
-        command.add_argument("--dataset", required=True, help="strip waveform manifest")
-        command.add_argument("--output", required=True, help="new output file")
-        if action in ("features", "calibrate"):
-            command.add_argument(
-                "--estimator",
-                choices=(
-                    "template",
-                    "difference-peak",
-                    "difference-waveform",
-                    "ridge",
-                    "mlp",
-                ),
-                default="template",
-            )
-            command.add_argument(
-                "--feature-config", help="feature windows and numerical settings"
-            )
-        if action in ("calibrate", "evaluate"):
-            command.add_argument(
-                "--labels", required=True, help="separate slope and entrance labels"
-            )
-        if action == "calibrate":
-            command.add_argument(
-                "--interval-dataset", help="independent template interval calibration"
-            )
-            command.add_argument(
-                "--interval-labels", help="independent interval labels"
-            )
-            command.add_argument(
-                "--representation", choices=("summary", "waveform"), default="waveform"
-            )
-            command.add_argument("--seed", type=int, default=20261120)
-            command.add_argument("--epochs", type=int, default=220)
-        if action in ("predict", "evaluate"):
-            command.add_argument("--model", required=True)
-    return parser
 
 
 def main(argv=None):

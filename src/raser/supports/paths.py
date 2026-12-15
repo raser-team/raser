@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import secrets
+import shutil
 from contextlib import contextmanager
+from importlib.resources import files
 from pathlib import Path
+from pathlib import PurePosixPath
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +30,8 @@ def source_tree(package_root=PACKAGE_ROOT):
 
 REPO_ROOT = source_tree()
 DEFAULT_COMPONENT_ROOT = PACKAGE_ROOT / "components"
+# The built-in templates, configured projects installed with raser; only read.
+TEMPLATES = files("raser") / "templates"
 
 
 def calling_folder():
@@ -33,44 +40,120 @@ def calling_folder():
     return Path(os.environ.get("RASER_CALL_PATH") or Path.cwd())
 
 
-def default_work_root(tree=REPO_ROOT, cwd=None):
-    """work/ of the source tree; installed as a package, work/ of the folder
-    the command was given in: never the folder the package is installed in."""
-    return tree / "work" if tree is not None else Path(cwd or calling_folder()) / "work"
+def template_names() -> list[str]:
+    """The names of the built-in templates, the folders of TEMPLATES."""
+    return sorted(entry.name for entry in TEMPLATES.iterdir() if entry.is_dir())
 
 
-def work_root():
-    """RASER_WORK_PATH, a relative one taken in the folder the command was
-    given in; default_work_root() when it is not set."""
-    given = os.environ.get("RASER_WORK_PATH")
-    return calling_folder() / given if given is not None else default_work_root()
+def _template_files(folder, relative=PurePosixPath()):
+    for entry in sorted(folder.iterdir(), key=lambda entry: entry.name):
+        if entry.is_dir():
+            yield from _template_files(entry, relative / entry.name)
+        elif entry.is_file():
+            yield entry, relative / entry.name
 
 
-def examples_root(tree=REPO_ROOT):
-    """examples/ of the source tree, the example projects; None when raser
-    is installed as a package, which carries no examples."""
-    return tree / "examples" if tree is not None else None
+def refuse_in_templates(path: Path) -> Path:
+    """The real path of `path`, every link followed, where raser then makes
+    folders and writes; called before it writes there: a run, a job, a lock,
+    a node, a figure, a copy. Exits when that is in the built-in templates,
+    which are only read; templates read from a zip file have no folder to
+    write into. A part of `path` that is there and no folder, with more after
+    it, is NotADirectoryError: resolve would drop it before a .., as the
+    system would not."""
+    parts = Path(path).absolute().parts
+    for end in range(1, len(parts)):
+        here = Path(*parts[:end])
+        if os.path.lexists(here) and not here.is_dir():
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
+    resolved = Path(path).resolve()
+    if isinstance(TEMPLATES, Path) and resolved.is_relative_to(TEMPLATES.resolve()):
+        raise SystemExit(
+            f"{path} is in the built-in templates ({TEMPLATES}), which are only read; "
+            "copy one to a folder of your own with raser new --from <template> <path>"
+        )
+    return resolved
 
 
-def named_projects(name: str) -> list[Path]:
-    """The places a project given by its name is looked up in, in order:
-    work/<name>, examples/<name>, ./<name> of the folder the command was
-    given in."""
-    examples = examples_root()
-    return [
-        work_root() / name,
-        *([examples / name] if examples is not None else []),
-        calling_folder() / name,
-    ]
+def copy_template(name: str, target: Path) -> list[PurePosixPath] | None:
+    """Copy every file of the built-in template `name` to `target`, at its
+    relative path; the template is only read. The files are written into a
+    temporary folder beside `target`, which is then renamed to `target` at
+    once: a copy broken off leaves no `target`. Returns the relative paths,
+    or None when `target` is a folder already, or was there at the rename,
+    made meanwhile by another run, which is then kept and this copy dropped;
+    any other thing there, a file or a dangling link, is FileExistsError. A
+    `target` in the templates, before or after the rename, is refused; the
+    folders above it are made where it resolves, not along a .. as written.
+    The folders are made with mkdir, their mode set by the umask."""
+    raw = Path(target)
+    target = refuse_in_templates(raw)
+    # what is at the place itself, a last link not followed: a dangling one
+    # resolves to a place that is not there
+    entry = raw.parent.resolve() / raw.name if raw.name not in ("", ".", "..") else target
+    if os.path.lexists(entry):
+        # os.rename would replace an empty folder there
+        if entry.is_dir():
+            return None
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(raw))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = target.parent / f".{target.name}.{secrets.token_hex(4)}"
+    staging.mkdir()
+    copied = []
+    try:
+        for entry, relative in _template_files(TEMPLATES / name):
+            destination = staging.joinpath(*relative.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(entry.read_bytes())
+            copied.append(relative)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    try:
+        # A folder with files or a file at `target` is not replaced.
+        os.rename(staging, target)
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        if target.is_dir():
+            refuse_in_templates(target)
+            return None
+        raise
+    return copied
 
 
 def project_of(name: str) -> Path:
-    """The project `name` names: the first of named_projects that is a
-    folder; work/<name>, where a first run makes it, when none is."""
-    for project in named_projects(str(name)):
-        if project.is_dir():
+    """The project `name` names: ./<name> of the folder the command was given
+    in; only looked up, nothing is made."""
+    return calling_folder() / str(name)
+
+
+def named_project(name: str, device: bool = False) -> Path:
+    """project_of(name), the project of every command given a bare name,
+    found before it reads anything; when it is no folder and `name` is a
+    built-in template, the template is copied there first. A name that is
+    neither is an error naming the templates; with `device`, for the commands
+    that take any device of the component library (field, field --draw,
+    device --draw, readout --draw network), it is ./<name>, made when they
+    write there."""
+    project = project_of(name)
+    if project.is_dir():
+        return project
+    known = template_names()
+    if str(name) not in known:
+        if device:
             return project
-    return work_root() / str(name)
+        raise SystemExit(
+            f"{project}: no such project, and {name} is no built-in template "
+            f"({', '.join(known)}); make one with raser new --from <template> {name}"
+        )
+    copied = copy_template(str(name), project)
+    if copied is None:
+        return project
+    print(
+        f"{project}: a new project, from the built-in template {name}: "
+        f"{', '.join(str(relative) for relative in copied)}"
+    )
+    return project
 
 
 def project_root():
@@ -124,7 +207,7 @@ def infer_project_root(input_value: str | os.PathLike | None):
         base = calling_folder()
         extracted = _project_root_from_path(raw, base=base)
         return (extracted if extracted.is_absolute() else base / extracted).resolve()
-    return project_of(str(input_value))
+    return named_project(str(input_value))
 
 
 @contextmanager
@@ -147,9 +230,8 @@ def _environment(name: str, value: str | None):
 @contextmanager
 def fixed_calling_folder():
     """Holds calling_folder() at the folder it is now, as RASER_CALL_PATH, so
-    that work_root() and the ./<name> of named_projects stay where they were
-    when the current folder changes inside, and in the processes and jobs
-    started there."""
+    that the ./<name> of project_of stays where it was when the current folder
+    changes inside, and in the processes and jobs started there."""
     with _environment("RASER_CALL_PATH", str(calling_folder().absolute())):
         yield
 

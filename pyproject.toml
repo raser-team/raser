@@ -73,7 +73,7 @@ version = {attr = "raser.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-raser = ["components/**/*"]
+raser = ["components/**/*", "templates/**/*"]
 raser_bench = ["*/components/**/*"]
 raser_app = ["*/components/**/*"]
 
@@ -159,7 +159,9 @@ modules = [
   "raser_bench.timeres",
   "raser_app.bmos",
   "raser_app.cflm",
+  "raser_app.hbf",
   "raser_app.hemt",
+  "raser_app.pimg",
 ]
 
 [tool.mypy]

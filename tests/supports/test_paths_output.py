@@ -27,7 +27,7 @@ def test_project_context_and_component_lookup_use_the_active_project(
     component = application / "components" / "afe" / "selected.json"
     component.parent.mkdir(parents=True)
     component.write_text("{}\n", encoding="utf-8")
-    monkeypatch.setenv("RASER_WORK_PATH", str(work_root))
+    monkeypatch.chdir(work_root)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
 
     assert infer_project_root("measurement") == application
@@ -69,8 +69,8 @@ def test_memory_diagnostic_preserves_the_wrapped_result(
     assert "Memory usage after calling measured" in diagnostic
 
 
-def test_work_is_in_the_source_tree_or_in_the_current_folder_never_where_the_package_is_installed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_source_tree_is_found_for_a_checkout_and_not_for_an_installed_package(
+    tmp_path: Path,
 ) -> None:
     from raser.supports import paths
 
@@ -79,19 +79,9 @@ def test_work_is_in_the_source_tree_or_in_the_current_folder_never_where_the_pac
     (tree / "pyproject.toml").write_text("")
     installed = tmp_path / "venv" / "lib" / "python3.11" / "site-packages" / "raser"
     installed.mkdir(parents=True)
-    here = tmp_path / "here"
 
     assert paths.source_tree(tree / "src" / "raser") == tree
     assert paths.source_tree(installed) is None
-    assert paths.default_work_root(tree, here) == tree / "work"
-    assert paths.default_work_root(None, here) == here / "work"
-    # this checkout, run as it is or after pip install -e
-    assert (
-        paths.REPO_ROOT is not None
-        and paths.default_work_root() == paths.REPO_ROOT / "work"
-    )
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "given"))
-    assert paths.work_root() == tmp_path / "given"
 
 
 def test_the_files_of_a_bench_or_an_app_are_found_beside_the_library() -> None:
@@ -128,7 +118,7 @@ def test_explicit_relative_path_resolves_against_cwd_while_project_env_wins(
     )
     for folder in (project_p / "field", project_q / "field"):
         shutil.copyfile(
-            repo_root / "examples" / "HPK-Si-PiN" / "field" / "config.json",
+            repo_root / "src" / "raser" / "templates" / "HPK-Si-PiN" / "field" / "config.json",
             folder / "config.json",
         )
 

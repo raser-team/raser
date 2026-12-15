@@ -1,6 +1,6 @@
 # 命令行接口（`raser`）
 
-`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。只写名字的实验命令（`raser signal HPK-Si-PiN`、`raser bmos`）在进入子命令前定下 project，按 `work/<名字>/`、`examples/<名字>/`、`./<名字>/` 的顺序找，见[实验、扫描点与种子](lifecycle/experiments.md)。`raser field <器件>` 的 project 由场环节自己定：优先使用 `RASER_PROJECT_PATH`，其次使用当前所在的该器件的 field 文件夹；示例里没有场的器件使用 `work/<器件>/`，见[场](stages/field.md)。`RASER_PROJECT_PATH`、`RASER_WORK_PATH`、`RASER_COMPONENT_PATH`、`RASER_SUBMIT_QUEUE` 及显式路径参数中的相对路径统一按命令所在目录解析（见[公共基础设施（`supports`）](supports/README.md)）。
+`raser` 是统一命令行入口，`cli` 只负责把命令和参数分发给对应的环节、测试、应用或生命周期模块；实验自带、不走工作流的命令（如 `raser telescope joint-strip`）按实验类的 `tools` 分发，见[实验、扫描点与种子](lifecycle/experiments.md)。环节名和它们的短命令、`status`、`new`、`model`、`device` 是保留字，实验文件夹不用这些名字。凡是只写名字的命令（实验命令 `raser signal HPK-Si-PiN`、`raser bmos`，环节命令 `raser current bmos`，`raser field`、`raser field --draw`、`raser device --draw`、`raser readout --draw network`），都在读实验设置、查任何器件之前定下 project；此前只为识别当前实验读当前文件夹 `config.json` 的 `workflow` 与 `device`。设了 `RASER_PROJECT_PATH` 时用它；否则先看当前文件夹是不是这条命令的实验：实验命令看当前文件夹的 `config.json`，`workflow` 的第一个词是这条命令、带器件时 `device` 也是这个名字，就在当前文件夹运行，不复制模板；`raser field <器件>` 看当前文件夹是不是这个器件的 `field` 文件夹。不是时按[实验、扫描点与种子](lifecycle/experiments.md)的同一条规则定下 project：命令所在目录下的 `./<名字>/`，没有而名字是内置模板时先复制模板，两样都不是时报错并列出模板。环节命令不看当前实验，只写名字时只用这条规则给的 project。其中 `raser field`、`field --draw`、`device --draw`、`readout --draw network` 收组件库里的任一器件：名字不是模板时不报错，用 `./<器件>/`，没有就在写入时建出。`raser field <器件>` 在该器件的 field 文件夹里运行时用它所在的 project，见[场](stages/field.md)。显式路径参数中的相对路径按命令所在目录解析（见[公共基础设施（`supports`）](supports/README.md)）。
 
 ## 命令
 
@@ -25,10 +25,10 @@
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |
 | `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
-| `raser new --from <示例> <路径>` | 把 `examples/<示例>` 的 `config.json` 和 `device.json` 原位复制成新 project，不带运行写出的结果，之后和示例互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
-| `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，存进 `work/model/<材料>/plots/` | [core/model.md](core/model.md) |
-| `raser device --draw <器件>` | 画几何、电极、掺杂，存进 `work/<器件>/plots/` | [core/device.md](core/device.md) |
-| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，存进 `work/<器件>/plots/`（`mesh.png`、`mesh_doping.png`），不求解；环节命令里只有 `field` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
+| `raser new --from <模板> <路径>` | 把内置模板 `<模板>` 的 `config.json` 原位复制成新 project `<路径>`，之后和模板互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
+| `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，存进 `./model/<材料>/plots/` | [core/model.md](core/model.md) |
+| `raser device --draw <器件>` | 画几何、电极、掺杂，存进 `./<器件>/plots/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
+| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，存进 `./<器件>/plots/`（`mesh.png`、`mesh_doping.png`），不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件时，图像保存在当前目录的 `./<det_name>/plots/`；环节命令里只有 `field` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
 
 ## 全局选项
 

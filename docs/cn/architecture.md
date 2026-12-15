@@ -6,12 +6,12 @@
 
 ```text
 src/
-├── raser/        # 库本体：core、stages、lifecycle、components、cli、supports，以及供继承的实验基类
+├── raser/        # 库本体：core、stages、lifecycle、components、templates、cli、supports，以及供继承的实验基类
 ├── raser_bench/  # 测试类：signal、timeres、tct、telescope
 └── raser_app/    # 应用类：bmos、cflm、hbf、pimg
-examples/         # 配好的示例 project，只在仓库里，和 work/ 平级
-work/             # 用户自己的 project
 ```
+
+`raser/templates/` 是内置模板：配好的 project，随包安装（见[实验、扫描点与种子](lifecycle/experiments.md)）。用户的 project 在运行命令的目录里，例如一个专门放结果的空目录 `work/`。
 
 ```mermaid
 flowchart TD
@@ -41,10 +41,10 @@ flowchart TD
 
 ## 实验是 Python 类
 
-- **继承实验基类**：每个测试或应用是一个继承 `raser` 实验基类的 Python 类。类里写明它由哪些环节组成、有哪些器件、各器件是什么角色（例如被测器件、参考器件）。类里不写设置的取值：取值只来自实验文件夹的 `config.json`，示例 project 里的 `config.json` 就是各实验的起点；代码不留默认值，`config.json` 缺了要用的键就报错，并指出缺的是哪个“段.键”。
+- **继承实验基类**：每个测试或应用是一个继承 `raser` 实验基类的 Python 类。类里写明它由哪些环节组成、有哪些器件、各器件是什么角色（例如被测器件、参考器件）。类里不写设置的取值：取值只来自实验文件夹的 `config.json`，内置模板里的 `config.json` 就是各实验的起点；代码不留默认值，`config.json` 缺了要用的键就报错，并指出缺的是哪个“段.键”。
 - **被测器件是主体**：命令行给的器件替换的是被测器件。例如 `telescope` 默认用 `TAICHU3` 做参考层，中间放两块被测器件，命令行给的器件把这两块都换掉。
-- **测试类的输出**：放在器件的 project 下，即 `work/<器件>/<测试>/`，同一块器件的各种测试结果放在一起。
-- **应用类的输出**：放在 `work/<应用>/` 下，器件可以是扫描轴（可以有多个器件轴），用来比较不同器件放上去的结果。全是参考槽位的应用，`config.json` 不写顶层 `device`，每个槽位读自己的器件文件。
+- **测试类的输出**：放在器件的 project 下，即 `./<器件>/<测试>/`，同一块器件的各种测试结果放在一起。
+- **应用类的输出**：放在 `./<应用>/` 下，器件可以是扫描轴（可以有多个器件轴），用来比较不同器件放上去的结果。全是参考槽位的应用，`config.json` 不写顶层 `device`，每个槽位读自己的器件文件。
 - **自定义实验注册**：用户自己的测试或应用就是写一个这样的类，按名字注册，与官方的 `raser_bench`、`raser_app` 一样放在自己的包里，在包的 `pyproject.toml` 里用入口点登记，每行一个实验，名字就是命令词：
 
   ```toml
@@ -56,11 +56,11 @@ flowchart TD
 
 ## project
 
-- **project**：`work/` 下的一个器件文件夹或一个应用文件夹。
-- **examples**：`examples/` 里的每个示例就是一个 project，例如 `examples/HPK-Si-PiN/`（下有 `signal/`、`timeres/` 等，每个带一份完整的 `config.json`）、`examples/bmos/`。
+- **project**：一个器件文件夹或一个应用文件夹。只写名字的命令用当前目录下的 `./<名字>/`。
+- **内置模板**：每个内置模板是一个配好的 project，例如 `HPK-Si-PiN`（下有 `signal/`、`timeres/` 等，每个带一份完整的 `config.json`）、`bmos`。模板随包安装；只写名字运行而当前目录下还没有这个 project 时，先把同名模板复制成 `./<名字>/` 再运行，之后一直用这份副本。
 - **分段配置文件**：每个实验文件夹里的 `config.json` 写全这次运行用的设置，按环节分段（`field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 各一段），命令只读这个文件，不改写它。环节段里，键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）；分析段（`digitizer`、`trigger`、`reconstruction`、`analysis` 等非扫描段）里的列表仍是参数自身值，不是扫描。运行用到的每个设置都来自配置文件，八段在文件里都写全；页面上的示例只摘和那一页有关的段。
-- **新建 project**：`raser new --from <示例> <路径>` 把示例 project 整个复制过去，配置是完整的，之后和示例互不影响。例如 `raser new --from HPK-Si-PiN work/my-PiN`。
-- **引用器件**：project 文件夹里有自己的器件文件就用自己的；只写名字时到组件库里找。
+- **新建 project**：`raser new --from <模板> <路径>` 把内置模板整个复制成另一个名字的 project，配置是完整的，之后和模板互不影响。例如 `raser new --from HPK-Si-PiN my-PiN`。
+- **引用器件与组件**：自己的器件写成 `<project>/components/device/<名字>.json`（格式见[器件定义](components/device.md)），其他组件也放在 `<project>/components/` 下；只写名字时先找这里，再到内置组件库里找，同名时 project 里的优先。
 - **组件槽位**：段里选组件的键是槽位，例如 `deposit.g4setup`、`deposit.laser`、`readout.amplifier`、`digitizer.device`。槽位写成组件名字符串，或写成带 `name` 的对象，对象里其余的键覆盖组件文件里的同名键：`"laser": {"name": "PIL037_top_SiC", "fz_rel": 0.5}`。在 `config.json` 里按“段.槽位.键”寻址，例如把 `deposit.laser` 下的 `fz_rel` 写成 `[0.1, 0.5]` 扫描，或把 `digitizer.device` 下的 `bits` 写成 `12`；`readout.amplifier` 由几级串成，地址再加一层级名，例如 `readout.amplifier.SantaCruz.R1`。
 - **换组件就是换整套**：把槽位写成组件名字符串（或组件名列表，如 `["SantaCruz+Gali52+Termination50", "BroadBandCividec+Termination50"]` 扫描多个组件）时，槽位整个换成那个组件文件；要同时覆盖内部键，就把该槽位写成带 `name` 的对象，例如 `"laser": {"name": "LA01IR_top_Si", "fz_rel": 0.3}`（扫描槽位组件名列表时不能同时在对象里写内部键覆盖）。要让换上的组件带着别的取值，就另写一个组件文件放进 project，或在 `config.json` 里给它写整套对象。
 
@@ -68,10 +68,10 @@ flowchart TD
 
 ## 结果
 
-一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、全是软链接的视图 `points/`（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点；只有 `-g4_vis` 离屏导出的几何图 `g4_geometry.png` 仅存在运行记录里，删前先挪走。示例在 `examples/` 里就地跑，结果存在示例自己的 project 里，和 SWB 的 project 一样；`work/` 下的 project 也是如此。
+一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、全是软链接的视图 `points/`（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点；只有 `-g4_vis` 离屏导出的几何图 `g4_geometry.png` 仅存在运行记录里，删前先挪走。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
 
 ```text
-work/HPK-Si-PiN/                      # 器件 project
+./HPK-Si-PiN/                      # 器件 project
 ├── field/                            # 这块器件的场，各实验共用
 │   ├── points.json                   # 参数表：点名 → 偏压、辐照注量、场模式，和节点号
 │   ├── points/                       # 视图，全是软链接
@@ -119,7 +119,7 @@ work/HPK-Si-PiN/                      # 器件 project
 - 上游各节点的节点号；`analysis` 的上游是这个点各作业的节点，所以它的指纹记下了它统计了哪些作业；
 - 测量环节（deposit、current）的种子，以及 readout（NGspice 噪声）、digitizer（时钟相位、孔径抖动）自己的种子。这些种子构成确定性参数树：由主种子（`--seed`）、作业号、环节名以及走到本环节为止实际读过的扫描参数共同派生，不用点名，规则见 [lifecycle/experiments.md](lifecycle/experiments.md#种子)。
 
-对这些输入取指纹，指纹就是节点号。节点文件夹里的 `node.json` 把输入原样记下来；代码版本和运行状态也记在里面，但不进指纹。器件的场同样是节点，存在 `work/<器件>/field/nodes/` 下，被这块器件的各个实验引用；`work/<器件>/field/points/` 是给人看的视图，按偏压、辐照注量和场模式起点名，规则见 [stages/field.md](stages/field.md)。
+对这些输入取指纹，指纹就是节点号。节点文件夹里的 `node.json` 把输入原样记下来；代码版本和运行状态也记在里面，但不进指纹。器件的场同样是节点，存在 `./<器件>/field/nodes/` 下，被这块器件的各个实验引用；`./<器件>/field/points/` 是给人看的视图，按偏压、辐照注量和场模式起点名，规则见 [stages/field.md](stages/field.md)。
 
 ### 参数表
 
@@ -194,7 +194,7 @@ flowchart LR
 8. `analysis`：统计效率、时间分辨。
 
 - **结果与图像归属**：`analysis` 对整个实验的结果负责，每个扫描点有自己的结果，并在跨点的 `across` 节点里出统计各点、看趋势的图，经 `<实验>/analysis` 查看。每个环节的图放在这个环节自己的输出里。
-- **共享场**：同一器件的场是这个器件的资产，放在 `work/<器件>/field/`，被它的各个实验共用。
+- **共享场**：同一器件的场是这个器件的资产，放在 `./<器件>/field/`，被它的各个实验共用。
 - **过期提示与节点指纹**：过期判断只提示，代码版本和节点记录的不一致时给一条提示，已有结果照常复用。每个环节节点的身份由它读到的输入指纹（`node.json`）确定，各扫描点用到的节点号记录在 `points.json` 中。
 
 各环节读写的数据文件与切片依赖规则见 [stages/README.md](stages/README.md) 和 [lifecycle/slices.md](lifecycle/slices.md)。
@@ -215,7 +215,7 @@ flowchart LR
 
 | 资产 | 谁算出来 | 取决于什么 | 放在哪 | 谁用 |
 | --- | --- | --- | --- | --- |
-| 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值 | field | 器件和偏压 | `work/<器件>/field/` | readout 接进器件电路 |
-| 前端电路图和冲击响应 | readout | 电路和它的参数 | `work/<电路名>/` | 各实验的 readout |
-| 阻性层器件网络的响应：冲击器件上一点时各读出电极的波形 | readout | 器件、方阻和放大器链 | `work/<器件>/network/<节点号>/` | 核对阻性层的电荷分配 |
-| 放射源的出射分布（规划中，现行代码尚未实现） | deposit | 源组件 | `work/<源名>/emission/<节点号>/emission.h5` | 各实验的 deposit 从准直孔出口接着发粒子（规划中，现行代码尚未实现） |
+| 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值 | field | 器件和偏压 | `./<器件>/field/` | readout 接进器件电路 |
+| 前端电路图和冲击响应 | readout | 电路和它的参数 | `./<电路名>/` | 各实验的 readout |
+| 阻性层器件网络的响应：冲击器件上一点时各读出电极的波形 | readout | 器件、方阻和放大器链 | `./<器件>/network/<节点号>/` | 核对阻性层的电荷分配 |
+| 放射源的出射分布（规划中，现行代码尚未实现） | deposit | 源组件 | `./<源名>/emission/<节点号>/emission.h5` | 各实验的 deposit 从准直孔出口接着发粒子（规划中，现行代码尚未实现） |

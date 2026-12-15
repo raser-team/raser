@@ -1,6 +1,6 @@
 {
   "workflow": "signal",
-  "device": "HPK-Si-PiN",
+  "device": "Virtual-HEPHY-SiC-AC-LGAD",
   "field": {
     "voltage": null,
     "irradiation_flux": null,
@@ -8,7 +8,7 @@
   },
   "deposit": {
     "g4setup": "device_alone",
-    "events_per_job": 200,
+    "events_per_job": 1,
     "generated_per_job": null,
     "generated_limit": 10000000,
     "edep_min": null,
@@ -31,16 +31,16 @@
   "digitizer": {
     "device": "MXR608A",
     "sampling_rate_GSps": 16,
-    "full_scale_V": 0.04,
-    "offset_V": -0.01,
+    "full_scale_V": null,
+    "offset_V": null,
     "plots": 100
   },
   "trigger": {
     "device": null,
     "mode": "edge",
-    "source": "CH1",
-    "slope": "falling",
-    "level_V": -0.002,
+    "source": "CH2",
+    "slope": null,
+    "level_V": null,
     "channels": null
   },
   "reconstruction": {

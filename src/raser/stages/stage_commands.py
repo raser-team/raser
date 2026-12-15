@@ -20,8 +20,10 @@ from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
 from raser.stages import chain
+from raser.supports.paths import calling_folder
 from raser.supports.paths import fixed_calling_folder
-from raser.supports.paths import project_of
+from raser.supports.paths import is_path_input
+from raser.supports.paths import named_project
 from raser.supports.paths import project_root_context
 
 # stage -> its short command and what it does; its settings are in config.json
@@ -35,41 +37,80 @@ STAGES = {
     "analysis": ("ana", "the results of the points, after all before them"),
 }
 
-# Run options that belong to the simulation chain and are not accepted by `--draw network`.
-_DISALLOWED_DRAW_OPTIONS = (
-    ("batch", "-b/--batch", lambda v: bool(v)),
-    ("dry_run", "--dry-run", lambda v: bool(v)),
-    ("test", "-t/--test", lambda v: bool(v)),
-    ("jobs", "-s/--jobs", lambda v: v is not None),
-    ("seed", "--seed", lambda v: v is not None),
-    ("mem", "-mem", lambda v: v is not None and v != 1),
-    ("g4_vis", "-g4_vis", lambda v: bool(v)),
-    ("run_job", "--run-job", lambda v: v is not None),
-)
+_BATCH = ("batch", "-b/--batch", bool)
+_TEST = ("test", "-t/--test", bool)
+_DRY_RUN = ("dry_run", "--dry-run", bool)
+_MEM = ("mem", "-mem", lambda value: value is not None and value != 1)
+_DISALLOWED_DRAW_OPTIONS = {
+    "field": (
+        _BATCH,
+        _TEST,
+        _DRY_RUN,
+        _MEM,
+        ("threads", "--threads", lambda value: value is not None),
+        ("iv", "-iv", bool),
+        ("cv", "-cv", lambda value: value is not None),
+        ("wf", "-wf", bool),
+        ("umf", "-umf", bool),
+        ("bias", "-bias", lambda value: value is not None),
+        ("irradiation_flux", "-irr/--irradiation_flux", lambda value: value is not None),
+        ("mode", "--mode", lambda value: value is not None),
+        ("input", "-ext/--extract", lambda value: value is not None),
+        ("flip", "-flip", bool),
+        ("tcad_trapping", "--tcad-trapping", lambda value: value is not None),
+        ("generation", "--generation", lambda value: value is not None),
+        ("run_id", "--run-id", lambda value: value is not None),
+        ("job_dir", "--job-dir", lambda value: value is not None),
+        ("job_index", "--job-index", lambda value: value is not None),
+    ),
+    "network": (
+        _BATCH,
+        _DRY_RUN,
+        _TEST,
+        ("jobs", "-s/--jobs", lambda v: v is not None),
+        ("seed", "--seed", lambda v: v is not None),
+        _MEM,
+        ("g4_vis", "-g4_vis", bool),
+        ("run_job", "--run-job", lambda v: v is not None),
+    ),
+}
+
+
+def disallowed_draw_flags(kwargs, draw):
+    """Active options that this draw command refuses, in diagnostic order."""
+    return [
+        flag for key, flag, active in _DISALLOWED_DRAW_OPTIONS[draw] if active(kwargs.get(key))
+    ]
 
 
 def _experiment(target):
-    """The folder, workflow words and device of the experiment `target` names."""
-    folder = Path(target).expanduser()
+    """The folder, workflow words and device of the experiment `target` names.
+    A bare name is first its project, ./<name>, copied from its built-in
+    template when it is not there: an application when the project holds a
+    config.json, else a device whose experiment is <project>/signal."""
+    bare = not is_path_input(target)
+    folder = named_project(target) if bare else calling_folder() / Path(target).expanduser()
     config = folder / "config.json"
     if config.is_file():
         record = json.loads(config.read_text())
         return folder.resolve(), record["workflow"].split(), record.get("device")
+    if bare:
+        return folder / "signal", ["signal"], target
     try:
         device_json(target)
     except FileNotFoundError:
         raise SystemExit(
             f"{target}: neither an experiment folder (a folder with a config.json) "
-            "nor a device; give one of them, e.g. work/<device>/signal or HPK-Si-PiN"
+            "nor a device; give one of them, e.g. HPK-Si-PiN/signal or HPK-Si-PiN"
         ) from None
-    return project_of(target) / "signal", ["signal"], target
+    return named_project(target) / "signal", ["signal"], target
 
 
 def _attach_stage_arguments(parser, stage: str) -> None:
     parser.add_argument(
         "target",
         nargs="?",
-        help="experiment folder, or a device for work/<device>/signal; defaults to "
+        help="experiment folder, or a device for ./<device>/signal; defaults to "
         "'.' when config.json is in the current folder",
     )
     chain.run_arguments(parser)
@@ -137,11 +178,7 @@ def _replace_stage_target(argv: list[str], stage: str, target: str | None, folde
 def _reject_chain_options(kwargs):
     """Refuse simulation-chain run options passed to `--draw network` instead
     of silently ignoring them."""
-    given = [
-        flag
-        for key, flag, active in _DISALLOWED_DRAW_OPTIONS
-        if active(kwargs.get(key))
-    ]
+    given = disallowed_draw_flags(kwargs, "network")
     if given:
         joined = ", ".join(given)
         raise SystemExit(

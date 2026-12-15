@@ -19,7 +19,6 @@ from raser.supports.paths import calling_folder
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root
 from raser.supports.paths import resolved_component_path_env
-from raser.supports.paths import work_root
 
 
 # hep_sub copies the login environment to the worker, which has no display.
@@ -92,7 +91,6 @@ def worker_script(worker_command: Sequence[str], route: str | None) -> str:
         # The folders the command was planned with: the host may run the job
         # later, from elsewhere, with none or relative values of them set.
         f"export RASER_CALL_PATH={shlex.quote(str(calling_folder().absolute()))}",
-        f"export RASER_WORK_PATH={shlex.quote(str(work_root().absolute()))}",
         *(
             [f"export RASER_PROJECT_PATH={shlex.quote(str(project_root().absolute()))}"]
             if project
