@@ -2,9 +2,64 @@ import h5py
 import numpy as np
 import pytest
 
+from raser.core.current.currents import CurrentsWriter, EventCurrents
+from raser.core.field.device_circuit import planar_circuit
+from raser.core.readout import job
+from raser.core.readout.circuit import named_chain
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.readout.waveforms import read_waveforms
+from raser.core.readout.waveforms import write_noise_spectra
+
+
+def test_job_opens_output_once_and_matches_individual_appends(tmp_path, monkeypatch):
+    path = tmp_path / "readout.h5"
+    source = tmp_path / "current.h5"
+    reference = tmp_path / "reference.h5"
+    dt = 5e-12
+    pulses = [np.array([[1e-6, 0.0]]), np.zeros((1, 3)), np.array([[-1e-6]])]
+    with CurrentsWriter(source, ["top"], dt) as writer:
+        for n, current in enumerate(pulses):
+            writer.append(EventCurrents(n, 0.0, current, current.sum(axis=1) * dt, 0))
+
+    spectra = (np.array([1e3, 0.5 / dt]), np.zeros((1, 2)))
+    monkeypatch.setattr(job, "noise_spectra", lambda *args: spectra)
+    monkeypatch.setattr(job, "solve", lambda *args, **kwargs: 50 * args[3])
+    opens = []
+    original = h5py.File.__init__
+
+    def counted(self, name, *args, **kwargs):
+        if str(name) == str(path):
+            opens.append(name)
+        original(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(h5py.File, "__init__", counted)
+    job.write_waveforms(
+        source,
+        path,
+        named_chain("Termination50"),
+        planar_circuit("top", 1e-12),
+        3,
+        None,
+        pulse_edge=["falling"],
+        pre_window_s=0.0,
+        post_window_s=0.0,
+    )
+    assert len(opens) == 1
+    for n, pulse in enumerate(pulses):
+        voltage = pulse * 50 if pulse.any() else np.empty((0, pulse.shape[1]))
+        record = EventWaveforms(n, 0.0, voltage, ["top"] if pulse.any() else [])
+        append_waveforms(reference, ["top"], dt, 0.0, record, pulse_edge=["falling"])
+    write_noise_spectra(reference, *spectra)
+    with h5py.File(path) as got, h5py.File(reference) as expected:
+        assert set(got.attrs) == set(expected.attrs)
+        for key in expected.attrs:
+            np.testing.assert_array_equal(got.attrs[key], expected.attrs[key])
+        assert set(got) == set(expected)
+        for key in expected:
+            assert got[key].dtype == expected[key].dtype
+            assert got[key].compression == expected[key].compression
+            assert got[key][()].tobytes() == expected[key][()].tobytes()
 
 
 def test_waveforms_file_returns_each_event_with_its_own_bins(tmp_path):

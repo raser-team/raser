@@ -3,6 +3,7 @@
 import dataclasses
 import math
 
+import h5py
 import numpy as np
 
 from raser.core.current.currents import read_currents
@@ -193,8 +194,8 @@ def write_waveforms(
                 for name in outputs
             ]
         )
-    create_waveforms(waveforms_path, outputs, currents.dt, before * currents.dt, circuit_values, pulse_edge)
-    for event in currents.events:
+
+    def calculate(event):
         bins = event.current.shape[1]
         hit = [
             name
@@ -248,16 +249,25 @@ def write_waveforms(
                     for name in names
                 ]
             )
-        append_waveforms(
-            waveforms_path,
-            outputs,
-            currents.dt,
-            before * currents.dt,
-            EventWaveforms(
-                event.event, event.t0 - before * currents.dt, voltage, names
-            ),
-            circuit_values,
-            pulse_edge,
+        return EventWaveforms(
+            event.event, event.t0 - before * currents.dt, voltage, names
         )
-    if noise_seed is not None:
-        write_noise_spectra(waveforms_path, frequencies, spectra)
+
+    # Keep the output locked throughout the job, including while ngspice starts.
+    pre_window = before * currents.dt
+    with h5py.File(str(waveforms_path), "w") as file:
+        create_waveforms(
+            file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
+        )
+        for record in map(calculate, currents.events):
+            append_waveforms(
+                file,
+                outputs,
+                currents.dt,
+                pre_window,
+                record,
+                circuit_values,
+                pulse_edge,
+            )
+        if noise_seed is not None:
+            write_noise_spectra(file, frequencies, spectra)

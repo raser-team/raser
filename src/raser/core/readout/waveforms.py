@@ -37,6 +37,7 @@ Datasets of the noise, there when the waveforms have noise:
 
 import json
 import os
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import h5py
@@ -76,10 +77,17 @@ def _check_layout(file, path):
         )
 
 
+def _output(path, mode):
+    """Borrow the job's open file, or open and close a standalone writer's path."""
+    if isinstance(path, h5py.File):
+        return nullcontext(path)
+    return h5py.File(str(path), mode)
+
+
 def create_waveforms(path, electrodes, dt, pre_window, circuit_values=None, pulse_edge=None):
     """Write a new file of no event yet: its electrodes, dt [s], pre_window
     [s], and what append_waveforms writes as circuit values and pulse_edge."""
-    with h5py.File(str(path), "w") as file:
+    with _output(path, "w") as file:
         file.attrs.create("electrodes", list(electrodes), dtype=h5py.string_dtype())
         file.attrs["dt"] = float(dt)
         file.attrs["pre_window"] = float(pre_window)
@@ -140,9 +148,9 @@ def append_waveforms(
             f"pulse_edge {list(pulse_edge)} is not one of rising and falling "
             f"for each of the electrodes {electrodes}"
         )
-    if not os.path.exists(path):
+    if not isinstance(path, h5py.File) and not os.path.exists(path):
         create_waveforms(path, electrodes, dt, pre_window, circuit_values, pulse_edge)
-    with h5py.File(str(path), "a") as file:
+    with _output(path, "a") as file:
         _check_layout(file, path)
         in_file = file.attrs["electrodes"].tolist()
         if (
@@ -292,7 +300,7 @@ def read_circuit_values(path):
 
 def write_noise_spectra(path, frequencies, densities):
     """Write the noise spectra of the electrodes to the waveforms file."""
-    with h5py.File(str(path), "a") as file:
+    with _output(path, "a") as file:
         file["noise_frequency"] = np.asarray(frequencies, dtype=np.float64)
         file["noise_density"] = np.asarray(densities, dtype=np.float64)
 
