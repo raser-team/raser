@@ -518,6 +518,8 @@ class DevsimField:
             self.conductive_cells = tetrahedra(stored, points, self._shared_locator())
         else:
             self.conductive_cells = Delaunay(points)
+        if points.shape[1] > 1:
+            self._cell_conducts = self.conductive_values[self.conductive_cells.simplices].all(axis=1)
 
     def _folded_axes(self, ranges=None):
         """The axes along which the device is wider than the mesh of its
@@ -1007,7 +1009,7 @@ class DevsimField:
             else:
                 cell = int(self.conductive_cells.find_simplex(place))
             if cell >= 0:
-                return bool(self.conductive_values[self.conductive_cells.simplices[cell]].all())
+                return bool(self._cell_conducts[cell])
         return bool(self.conductive_values[self.conductive_nodes.query(place)[1]])
 
     def _require_trapping(self, carrier: str) -> NoReturn:

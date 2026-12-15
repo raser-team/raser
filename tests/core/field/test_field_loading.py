@@ -193,6 +193,25 @@ def test_a_position_conducts_when_every_node_of_its_cell_does(
     assert not field.get_conductive(0.0, 0.0, 58.0)
 
 
+def test_reloading_conductivity_replaces_each_triangles_state(tmp_path: Path) -> None:
+    _solved(tmp_path, ["z", "x"])
+    for name in FILES:
+        _along_x(tmp_path, name, cells=1)
+    field = _field(tmp_path)
+    path = tmp_path / "Conductive_57V.pkl"
+    data = {
+        "points": [[0, 0], [0.005, 0], [0, 0.01], [0.005, 0.01]],
+        "metadata": {"dimension": 2, "triangles": [[0, 1, 2], [1, 2, 3]]},
+    }
+    for values in ([1, 1, 1, 0], [0, 1, 1, 1]):
+        path.write_bytes(pickle.dumps({**data, "values": values}))
+        field.set_conductive(path)
+        assert field.get_conductive(20, 0, 10) is bool(values[0])
+        assert field.get_conductive(80, 0, 40) is bool(values[3])
+        # Outside the mesh only the nearest node matters.
+        assert field.get_conductive(101, 0, 0)
+
+
 def _along_x(folder: Path, name: str, cells: int) -> None:
     """A stored quantity on a mesh of depth and x, 50 um deep and `cells`
     cells of 100 um wide, whose value is the place along x in um."""
