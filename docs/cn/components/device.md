@@ -52,7 +52,7 @@ flowchart LR
 
 ## 键的含义
 
-下表列出器件 JSON 文件的通用键；配置了自建求解网格的器件另在单一 `mesh` 段定义网格（详见 [`core/field`](../core/field.md#网格)；规划将网格拆出器件文件、由 `field` 段设置在多套网格间指定，尚未实现）。读入器件 JSON 时（`device_json` 与 `Detector` 两个入口），顶层与各固定结构嵌套段（含 `bias`、`doping`（`by_region` 及其区域名仅对 HEMT `drift_diffusion_v1` 放行）、`defect` 及 `defect.levels[]` 条目、`field` 及按默认 `SOLVER` 树逐层校验的 `field.solver`、`mesh` 及 `1D_mesh`/`2D_mesh`/`gmsh_mesh`/`tcad_mesh` 及其网格条目、`parameter`、`field_interpolation_bins`、`read_out_contact` 条目、`resistive_layer` 及 `coupling`、`hemt_physics` 及 `transport_v1`、`metal_layers` 及 `front`/`back` 条目、`trapping_model` 整棵子树）只接受代码读取的键。出现未知键时加载即抛 `ValueError` 并写出文件名、段路径与错键（`metal_layers` 的必填键与几何约束在构造 `Detector` 时校验，`trapping_model` 的取值与开关约束在电流阶段 `Trapping.from_device` 校验，说明键的处理见[器件文件加载规则](../core/device.md#器件文件查找与读取)）。
+下表列出器件 JSON 文件的通用键；配置了自建求解网格的器件另在单一 `mesh` 段定义网格（详见 [`core/field`](../core/field.md#网格)；规划将网格拆出器件文件、由 `field` 段设置在多套网格间指定，尚未实现）。读入器件 JSON 时（`device_json` 与 `Detector` 两个入口），顶层与各固定结构嵌套段（含 `bias`、`doping`（`by_region` 及其区域名仅对 HEMT `drift_diffusion_v1` 放行）、`defect` 及 `defect.levels[]` 条目、`field` 及按默认 `SOLVER` 树逐层校验的 `field.solver`、`mesh` 及 `1D_mesh`/`2D_mesh`/`gmsh_mesh`/`tcad_mesh` 及其网格条目、`parameter`、`read_out_contact` 条目、`resistive_layer` 及 `coupling`、`hemt_physics` 及 `transport_v1`、`metal_layers` 及 `front`/`back` 条目、`trapping_model` 整棵子树）只接受代码读取的键。出现未知键时加载即抛 `ValueError` 并写出文件名、段路径与错键（`metal_layers` 的必填键与几何约束在构造 `Detector` 时校验，`trapping_model` 的取值与开关约束在电流阶段 `Trapping.from_device` 校验，说明键的处理见[器件文件加载规则](../core/device.md#器件文件查找与读取)）。
 
 ### 几何、材料与电极
 
@@ -134,7 +134,6 @@ flowchart LR
 | `area_factor` | `1.0` | 1D 为 `cm^2`，2D 为 `cm`，3D 无量纲 | 将一维或二维求解的比电流、比电容与未耗尽层比阻抗换算为整块器件总值的面积或长度因子 |
 | `frequency` | `field.solver.ac.frequency`（`1000.0`） | `Hz` | 覆盖场求解中小信号交流电容的频率 |
 | `field.solver` | `SOLVER`（见 [`../core/field.md`](../core/field.md)） | 电压 `V`、频率 `Hz`、次数为次 | 深度合并覆盖 DEVSIM 默认求解器参数 `SOLVER` |
-| `field_interpolation_bins` | `None`（3D 插值默认 `{"x": 30, "y": 30, "z": 30}`） | 个 | `DevsimField` 将三维非结构化点云插值到规则网格时的各轴箱数 |
 | `hemt_physics` | 无（可选） | — | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 
 物理模型按名字注册，器件文件按名字选用；每种材料有缺省选用的模型（见 [`core/model`](../core/model.md)）。其余与器件物理和等效电路相关的参数（真空介电常数、导电区判定阈值、权重场导电边介电常数放大倍数、铝注入碳化硅阻性层拟合参数）均写死在代码里，器件文件中没有对应的键：

@@ -17,7 +17,6 @@ from raser.core.model.constants import ELEMENTARY_CHARGE_C
 def _field(tmp_path: Path, points, values, axes=("x", "z"), *, row=None) -> DevsimField:
     field = object.__new__(DevsimField)
     field.axes = axes
-    field.interpolation_bins = None
     field.read_out_contact = []
     if row is not None:  # the keys of a row of equal electrodes
         field.read_out_contact = [{"name": "strip"}]
@@ -42,14 +41,16 @@ def test_triangles_clip_a_segment_and_use_the_field_of_each_piece(
     # Both triangles share the vertical edge; potentials are affine within each.
     field = _field(tmp_path, [(0, 0), (0, 1), (-2, 0.5), (3, 0.5)], [0, 1, 2.5, 6.5])
     start, end = (-3, 0, 0.5), (4, 0, 0.5)
-    segments = np.array([(a, b, *e) for a, b, e in field.field_segments(start, end)])
+    segments = np.array([(a, b, *e) for a, b, e, _ in field.field_segments(start, end)])
     assert segments == pytest.approx(
         np.array([[1 / 7, 3 / 7, 1e4, 0, -1e4], [3 / 7, 6 / 7, -2e4, 0, -1e4]])
     )
     reverse = np.array(
-        [(1 - b, 1 - a, *e) for a, b, e in field.field_segments(end, start)]
+        [(1 - b, 1 - a, *e) for a, b, e, _ in field.field_segments(end, start)]
     )
     assert reverse[::-1] == pytest.approx(segments)
+    # a triangle has one field: both ends of each piece carry the same vector
+    assert all(first is last for _, _, first, last in field.field_segments(start, end))
 
 
 def test_interval_fields_at_a_knot_and_on_both_sides(tmp_path: Path) -> None:
@@ -57,9 +58,9 @@ def test_interval_fields_at_a_knot_and_on_both_sides(tmp_path: Path) -> None:
     for start, end in [(-1, 3), (3, -1)]:
         pieces = list(field.field_segments((0, 0, start), (0, 0, end)))
         assert len(pieces) == 2
-        integral = sum(e[2] * (b - a) * (end - start) / 1e4 for a, b, e in pieces)
+        integral = sum(e[2] * (b - a) * (end - start) / 1e4 for a, b, e, _ in pieces)
         assert integral == pytest.approx(-4 if end > start else 4)
-        for a, b, e in pieces:
+        for a, b, e, _ in pieces:
             for fraction in (0.01, 0.5, 0.99):
                 z = start + (end - start) * (a + fraction * (b - a))
                 assert field.get_e_field(0, 0, z) == tuple(e)
@@ -73,7 +74,7 @@ def test_interval_fields_at_a_knot_and_on_both_sides(tmp_path: Path) -> None:
 def test_triangle_fields_up_to_the_shared_edge_and_hull(tmp_path: Path) -> None:
     field = _field(tmp_path, [(0, 0), (0, 1), (-2, 0.5), (3, 0.5)], [0, 1, 2.5, 6.5])
     for x, expected in [(-0.01, 1e4), (0.01, -2e4), (0.75, -2e4)]:
-        ((_, _, e),) = field.field_segments((x, 0, 0.49), (x, 0, 0.51))
+        ((_, _, e, _),) = field.field_segments((x, 0, 0.49), (x, 0, 0.51))
         assert field.get_e_field(x, 0, 0.5) == tuple(e)
         assert e == pytest.approx((expected, 0, -1e4))
     for x, z in [(0, 0), (0, 0.5), (0, 1), (-2, 0.5), (1.5, 0.75)]:
@@ -97,7 +98,7 @@ def test_nonplanar_rectangle_uses_the_original_diagonal(tmp_path: Path) -> None:
     for x, z in [(0.49, 0.5), (0.51, 0.5), (0.8, 0.2 + 0.01)]:
         p = np.array([x, 0, z])
         step = np.array([0.001, 0, 0.002])
-        ((_, _, e),) = field.field_segments(p - step, p + step)
+        ((_, _, e, _),) = field.field_segments(p - step, p + step)
         assert field.get_e_field(*p) == tuple(e)
         assert np.dot(e, 2 * step / 1e4) == pytest.approx(
             field.get_potential(*(p - step)) - field.get_potential(*(p + step))
@@ -118,7 +119,7 @@ def test_3d_point_field_uses_the_trilinear_potential(tmp_path: Path) -> None:
             -1e4 * np.array([slope + y * z, x * z, x * y])
         )
     start, end = np.array([0.43, 0.31, 0.75]), np.array([0.44, 0.32, 0.76])
-    ((_, _, e),) = field.field_segments(start, end)
+    ((_, _, e, _),) = field.field_segments(start, end)
     assert not np.allclose(e, field.get_e_field(*((start + end) / 2)))
     mesh = field._simplex_field.mesh
     cell = mesh.find_simplex((start + end) / 2e4)
@@ -137,11 +138,28 @@ def test_periodic_segment_keeps_each_side_of_a_pitch_boundary(tmp_path: Path) ->
     )
 
     pieces = list(field.field_segments((9.9, 0, 1), (10.1, 0, 1)))
-    assert np.array([(a, b, *e) for a, b, e in pieces]) == pytest.approx(
+    assert np.array([(a, b, *e) for a, b, e, _ in pieces]) == pytest.approx(
         np.array([[0, 0.5, -2e4, 0, 0], [0.5, 1, -1e4, 0, 0]])
     )
     for x, piece in [(9.99, 0), (10.0, 1), (10.01, 1)]:
         assert field.get_e_field(x, 0, 1) == tuple(pieces[piece][2])
+
+
+def test_a_periodic_segment_moves_a_copy_of_its_given_start(tmp_path: Path) -> None:
+    # Backwards from 10.1 um, the first piece starts at the given start and is
+    # moved one pitch back into the stored cell; the second piece is still
+    # rebuilt from the start where it was given.
+    field = _field(
+        tmp_path,
+        [(x, z) for x in (0, 5, 10) for z in (0, 2)],
+        [0, 0, 5, 5, 15, 15],
+        row=({"x": (0, 20)}, {"x": 10}, {"x": 2}),
+    )
+    start, end = np.array((10.1, 0.0, 1.0)), np.array((9.9, 0.0, 1.0))
+    pieces = list(field.field_segments(start, end))
+    assert [(a, b) for a, b, _, _ in pieces] == [(0.0, 0.5), (0.5, 1.0)]
+    assert tuple(pieces[0][2]) == field.get_e_field(10.05, 0, 1) == (-1e4, 0.0, 0.0)
+    assert tuple(pieces[1][3]) == field.get_e_field(9.9, 0, 1) == (-2e4, 0.0, 0.0)
 
 
 def test_point_and_segment_queries_read_through_one_placement(tmp_path: Path) -> None:
@@ -155,7 +173,7 @@ def test_point_and_segment_queries_read_through_one_placement(tmp_path: Path) ->
     )
     # a short segment inside the right-hand triangle, 1.5 to 1.0 um in the section
     start, end = np.array((8.5, 0.0, 0.4)), np.array((9.0, 0.0, 0.6))
-    ((low, high, vector),) = field.field_segments(start, end)
+    ((low, high, vector, _),) = field.field_segments(start, end)
     assert (low, high) == (0.0, 1.0)
 
     at_the_middle = field.get_e_field(*(start + end) / 2)

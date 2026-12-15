@@ -45,6 +45,33 @@ def _region_elements(device, region, offset, dimension):
     return elements + offset
 
 
+def _shared_nodes(points, elements, materials, values):
+    """The nodes, tetrahedra and values of a potential collected region by
+    region, with the copies that regions of one material keep of a shared
+    point made one node: the field recovered there then averages the cells
+    on both sides, as inside a region. Regions of different materials, such
+    as silicon and its oxide, keep their own copies."""
+    key = np.column_stack([materials, points])
+    _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rows = first[order]
+    renumber = np.empty_like(order)
+    renumber[order] = np.arange(len(order))
+    renumber = renumber[inverse.ravel()]
+    # A solved interface holds the copies equal to the Newton tolerance only:
+    # all copies of one point, not each against the first, lie within it.
+    highest = np.full(len(rows), -np.inf)
+    lowest = np.full(len(rows), np.inf)
+    np.maximum.at(highest, renumber, values)
+    np.minimum.at(lowest, renumber, values)
+    differ = float(np.max(highest - lowest, initial=0.0))
+    if not differ <= 1e-9 * max(1.0, float(np.max(np.abs(values), initial=0.0))):
+        raise ValueError(
+            f"regions of one material store potentials {differ:.3g} V apart at a shared node"
+        )
+    return points[rows], renumber[elements], values[rows]
+
+
 def _electrode_points(device, contact_name, dimension, is_flip=False):
     """The positions [cm] of the nodes of an electrode, in the order of the
     collected coordinates, from whichever regions hold it."""
@@ -629,10 +656,16 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     mobility_n: list[float] = []
     mobility_p: list[float] = []
     volumes = []
+    materials: list[int] = []
+    material_codes: dict[str, int] = {}
 
     for region in regions:
         elements.append(_region_elements(device, region, len(x_nodes), 3))
         region_x = devsim.get_node_model_values(device=device, region=region, name="x")
+        material = devsim.get_material(device=device, region=region)
+        materials.extend(
+            [material_codes.setdefault(material, len(material_codes))] * len(region_x)
+        )
         x_nodes.extend(region_x)
         y_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="y"))
         z_nodes.extend(devsim.get_node_model_values(device=device, region=region, name="z"))
@@ -728,12 +761,16 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
         fields["NetDoping"] = NetDoping
 
     point_list = points.tolist()
+    shared_points, shared_elements, fields["Potential"] = _shared_nodes(
+        points, elements, materials, Potential
+    )
     for name, values in fields.items():
         save_path = field_pickle_path(path, name, v)
         with open(save_path, "wb") as file:
             data = {
                 "values": values,
-                "points": point_list,
+                "points": shared_points.tolist() if name == "Potential" else point_list,
+                "elements": shared_elements if name == "Potential" else elements,
                 "metadata": metadata,
             }
             pickle.dump(data, file)
@@ -790,6 +827,7 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=False, 
         data: dict[str, object] = {}
         data['values'] = Potential
         data['points'] = points.tolist()
+        data["elements"] = elements
         data['metadata'] = metadata
         pickle.dump(data, file)
 

@@ -184,6 +184,66 @@ def _material_of(my_d, *, avalanche_model=None):
     )
 
 
+# Gauss-Legendre nodes and weights on [0, 1] for the ionization along a piece
+# of a linear field: splitting the piece changes it by the quadrature error only.
+_GAUSS_NODES, _GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(8)
+_GAUSS_NODES = (_GAUSS_NODES + 1) / 2
+_GAUSS_WEIGHTS = _GAUSS_WEIGHTS / 2
+
+
+def _ionization(
+    cal_coefficient, charge_sign, temperature, at_first, at_last, move, where
+):
+    """The ionization coefficient [1/cm] that classes a piece, the
+    integral of alpha(|E|) max(0, q dr . E / |E|) over the piece [1] for the
+    whole move dr [um], per unit fraction of it, and the fractions (low,
+    high) of the piece between which q dr . E is positive: the pairs grow
+    there only.
+
+    A constant field takes its one value. A linear field E(t) between the
+    two ends is integrated by Gauss-Legendre over the part where q dr . E,
+    linear in t too, is positive, so its kink at zero is a cut, not a node.
+    """
+    if not (math.isfinite(math.fsum(at_first)) and math.isfinite(math.fsum(at_last))):
+        raise ValueError(f"non-finite field on local gain step starting at {where} um")
+
+    def coefficient(field):
+        alpha = cal_coefficient(field, charge_sign, temperature)
+        if not math.isfinite(alpha) or alpha < 0:
+            raise ValueError(
+                f"invalid impact ionization coefficient {alpha} at {where} um"
+            )
+        return alpha
+
+    if at_last is at_first or np.array_equal(at_first, at_last):
+        field = math.hypot(*at_first)
+        if not field:
+            return 0.0, 0.0, 0.0, 1.0
+        alpha = coefficient(field)
+        distance = max(0.0, charge_sign * float(np.dot(at_first, move)) / field)
+        return alpha, alpha * distance * 1e-4, 0.0, 1.0
+    start, end = np.asarray(at_first, dtype=float), np.asarray(at_last, dtype=float)
+    along = (
+        charge_sign * float(np.dot(start, move)),
+        charge_sign * float(np.dot(end, move)),
+    )
+    if along[0] <= 0 and along[1] <= 0:
+        return 0.0, 0.0, 0.0, 1.0
+    low, high = 0.0, 1.0
+    if along[0] <= 0:
+        low = along[0] / (along[0] - along[1])
+    elif along[1] <= 0:
+        high = along[0] / (along[0] - along[1])
+    t = low + (high - low) * _GAUSS_NODES
+    fields = np.linalg.norm(np.outer(1 - t, start) + np.outer(t, end), axis=1)
+    alphas = [coefficient(field) for field in fields.tolist()]
+    projected = (1 - t) * along[0] + t * along[1]
+    integral = (high - low) * float(
+        np.dot(_GAUSS_WEIGHTS, np.multiply(alphas, projected) / fields)
+    )
+    return max(alphas), integral * 1e-4, low, high
+
+
 def _first_planar_crossing(path, depth):
     # Consecutive nonzero offsets must have opposite signs. If the path
     # passes through one or more zero offsets, it crosses at the first zero.
@@ -920,18 +980,19 @@ class CalCurrentGain(CalCurrent):
                         raise ValueError(f"local gain step duration must be finite, got {move[3]} s")
                     if move[3] <= 0:
                         continue
-                    for first, last, vector in my_f.field_segments(point0[:3], point1[:3]):
-                        field = math.hypot(*vector)
-                        if not math.isfinite(field):
-                            raise ValueError(f"non-finite field on local gain step starting at {point0[:3]} um")
-                        alpha = 0.0
-                        exponent = 0.0
-                        if field:
-                            alpha = cal_coefficient(field, charge_sign, my_d.temperature)
-                            if not math.isfinite(alpha) or alpha < 0:
-                                raise ValueError(f"invalid impact ionization coefficient {alpha} at {point0[:3]} um")
-                            distance = max(0.0, charge_sign * float(np.dot(vector, move[:3])) / field)
-                            exponent = alpha * distance * (last - first) * 1e-4
+                    for first, last, at_first, at_last in my_f.field_segments(
+                        point0[:3], point1[:3]
+                    ):
+                        alpha, ionization, low, high = _ionization(
+                            cal_coefficient,
+                            charge_sign,
+                            my_d.temperature,
+                            at_first,
+                            at_last,
+                            move[:3],
+                            point0[:3],
+                        )
+                        exponent = ionization * (last - first)
 
                         growth = active_pairs * math.expm1(exponent)
                         new_pairs = growth * share
@@ -945,13 +1006,22 @@ class CalCurrentGain(CalCurrent):
                         ):
                             close_pending(tail_candidate=True)
                         if new_pairs > 0:
+                            # The pairs grow on the part of the piece where the
+                            # field drives the carrier forward: a part without
+                            # growth before or after it bounds the gain zone.
+                            if low > 0:
+                                close_pending(tail_candidate=True)
                             active_pairs += growth
                             pending_pairs += new_pairs
                             pending_peak_alpha = max(pending_peak_alpha, alpha)
-                            segment = (*(point0 + first * move), *(point0 + last * move))
+                            begin = first + low * (last - first)
+                            finish = first + high * (last - first)
+                            segment = (*(point0 + begin * move), *(point0 + finish * move))
                             pending.append((segment, new_pairs))
                             if pending_pairs >= min_pairs:
                                 close_pending(tail_candidate=False)
+                            elif high < 1:
+                                close_pending(tail_candidate=True)
 
                 close_pending(tail_candidate=True)
                 path_total = sum(pairs for _, pairs, _ in path_groups)

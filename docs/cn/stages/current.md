@@ -127,7 +127,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
    ```
 
    场的就绪条件、节点命名与补算见 [场求解环节（`stages/field`）](field.md)。
-2. **构造插值场**：调用 `devfield.DevsimField`，传入器件、偏压、读出电极、器件范围、场目录、插值网格设置、节距与电极数。普通器件传入读出接触、节距和电极数。器件有 `resistive_layer` 时使用该层的 `contact`，以器件横向尺寸和每轴一个电极检查整面权重势的网格。感应电荷仍按原有 RC 格点的节距和数量分配。
+2. **构造插值场**：调用 `devfield.DevsimField`，传入器件、偏压、读出电极、器件范围、场目录、节距与电极数。普通器件传入读出接触、节距和电极数。器件有 `resistive_layer` 时使用该层的 `contact`，以器件横向尺寸和每轴一个电极检查整面权重势的网格。感应电荷仍按原有 RC 格点的节距和数量分配。
 
 ### 感应电流计算（`current.currents`）
 
@@ -173,7 +173,6 @@ ValueError: <deposits_path> holds no event: there is no current to write
 | `current.record_steps` | 不写（可选设置，只能写 `true` 或 `null`） | 无 | 写 `true` 时每个作业另写逐步漂移记录 `drift_steps.h5`：每个团簇的路径、出发时的载流子数与各步末存活数（见[载流子漂移与感应电流](../core/current.md#drift_stepsh5-文件格式)）；文件大小随“团簇数 × 步数”增长。写 `null` 也不记录，但 `null` 是节点的一个输入值，与不写这个键不是同一个节点；写 `false` 或别的值报 `ValueError`，不要记录就不写这个键。`tct` 与 `cflm` 的 `config.json` 没有这个键 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 器件偏压，属于 `field` 段；决定取哪一档偏压的场，改它会让场、`current` 及下游重算 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量），属于 `field` 段；决定取哪一个注量的场，改它会让场、`current` 及下游重算 |
-| 器件文件键 `field_interpolation_bins` | 不写（`DevsimField` 取 `{"x": 30, "y": 30, "z": 30}`） | 箱（个） | 构造 `DevsimField` 时三维非结构化场反距离加权插值网格各轴的箱数 |
 
 ### 读写的文件
 

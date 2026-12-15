@@ -127,7 +127,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
    ```
 
    The conditions a field is ready under, its node naming, and its completion are in [Field Solving Stage (`stages/field`)](field.md).
-2. **Construct interpolated field**: Call `devfield.DevsimField` with the device, bias, readout contacts, device bounds, field folder, interpolation settings, pitches, and electrode counts. Pass the readout contacts, pitches, and electrode counts for a device without a resistive layer. With `resistive_layer`, use its `contact`, the lateral device dimensions, and one electrode per axis to validate the full-width weighting-potential mesh. Induced charge is distributed over the original RC grid using its pitch and node counts.
+2. **Construct interpolated field**: Call `devfield.DevsimField` with the device, bias, readout contacts, device bounds, field folder, pitches, and electrode counts. Pass the readout contacts, pitches, and electrode counts for a device without a resistive layer. With `resistive_layer`, use its `contact`, the lateral device dimensions, and one electrode per axis to validate the full-width weighting-potential mesh. Induced charge is distributed over the original RC grid using its pitch and node counts.
 
 ### Induced Current Calculation (`current.currents`)
 
@@ -173,7 +173,6 @@ Only the options and keys listed below are configurable in this stage; the cutof
 | `current.record_steps` | left out (an optional setting, only `true` or `null` is taken) | None | With `true` each job also writes the step-by-step drift record `drift_steps.h5`: the path of every cluster, its carriers as it sets off and the survivors at the end of each step (see [Carrier Drift and Induced Current](../core/current.md#drift_stepsh5-file-format)); the file grows with clusters times steps. `null` writes no record either, but `null` is an input value of the node, which is then not the node of a config.json that leaves the key out; `false` or any other value raises `ValueError`: leave the key out for no record. The `config.json` of `tct` and of `cflm` has no such key |
 | `field.voltage` | `200.0` (uses bias voltage from the device file when `null`) | $\text{V}$ | Device bias voltage, belonging to the `field` section; determines which bias field is used, and changing it triggers recomputation of `field`, `current`, and downstream stages |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Device irradiation fluence ($1\ \text{MeV}$ neutron-equivalent fluence), belonging to the `field` section; determines which fluence field is used, and changing it triggers recomputation of `field`, `current`, and downstream stages |
-| Device file key `field_interpolation_bins` | Omitted (`DevsimField` uses `{"x": 30, "y": 30, "z": 30}`) | bins | Number of bins along each axis of the 3D unstructured inverse-distance-weighted field interpolation grid when constructing `DevsimField` |
 
 ### Files Read and Written
 

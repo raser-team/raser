@@ -380,7 +380,8 @@ class _LocalGainField(_Field):
         cuts = [0.0, *([cut] if cut is not None and 0.0 < cut < 1.0 else []), 1.0]
         for first, last in zip(cuts, cuts[1:]):
             middle = [a + (first + last) / 2 * (b - a) for a, b in zip(start, end)]
-            yield first, last, self.get_e_field(*middle)
+            field = self.get_e_field(*middle)
+            yield first, last, field, field
 
     def check_breakdown(self, my_d):
         return 0.0
