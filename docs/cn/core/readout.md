@@ -324,7 +324,10 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 2. **事例循环、通道摆幅筛选与叠加噪声（`write_waveforms`）**：
    - 调用 `read_currents(currents_path)` 读取整批感应电流。进入事例循环前，程序先按设置计算噪声谱、检查各通道的线缆长度并计算时间窗箱数。换算箱数前，`write_waveforms` 会检查 `pre_window_s` 和 `post_window_s`，任一时长为负或非有限值时抛出 `ValueError`，即使所有事例都没有信号。检查通过后，`write_waveforms` 打开 `waveforms_path`，替换原文件并写入文件头和空数据集。主线程在整个作业中复用同一个 HDF5 文件句柄，即使没有事例也会创建文件。
    - 对本作业的放大器链算一次回落时间 $T_{\text{settle}}$，按式 (20)、(21) 得后段长度 $T_{\text{post}}$ 与时间箱数 $n_{\text{pre}}$、$n_{\text{post}}$（见“读出的时间窗”）；链对 $1\ \text{fC}$ 没有响应时沿用 `chain_sign` 的报错，后段被 `readout.max_post_window_ns` 截断时打印 INFO。
-   - 遍历 `currents.events` 中的每个事例 `event`：
+   - 令 `events = currents.events`。每个作业进程最多同时计算 `min(len(events), available_cpus() // RASER_LOCAL_WORKERS, 4)` 个事例。这里的 `RASER_LOCAL_WORKERS` 是[本地作业](../lifecycle/jobs.md)的并发进程数，未设置或不是正整数时按 1 计算，超过可用核数时按可用核数计算。并发上限不超过 1 时直接串行执行，无需创建线程池。
+   - 不同事例可以同时运行独立的 `ngspice` 进程并合成噪声。以约 95 ns 的时间窗和 5 ps 的采样间隔为例，噪声 FFT 每个并发事例可能需要约 1 GiB 内存。安排多个作业时，应考虑所有作业同时计算的事例总数。
+   - 主线程严格按 `currents.events` 的原始顺序写入结果。某个事例计算失败时，主线程保留此前写入的事例并抛出异常，失败事例及后续事例均不写入。
+   - 每个事例 `event` 的处理步骤如下。
      - 找出存在非零电流的电极列表 `hit = [name for name, current in zip(currents.electrodes, event.current, strict=True) if np.any(current)]`；
      - 补长求解窗口：在 `current` 的窗前补 $n_{\text{pre}}$ 个时间箱、窗后补 $n_{\text{post}}$ 个时间箱，感应电流在这两段为零；若配置了读出线缆，取本事例存储通道的最大延迟 $\tau_{\max}$，再在最后加 $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$ 个时间箱，感应电流同样置零。次序为前段、`current` 的窗、后段，线缆的 $n_{\text{extra}}$ 加在最后，总箱数为式 (22) 的 $n_{\text{tot}}$；
      - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；

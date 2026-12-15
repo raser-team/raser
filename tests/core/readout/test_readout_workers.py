@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, current_thread
+from unittest.mock import patch
 
 import h5py
 import numpy as np
@@ -88,6 +89,20 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
         assert set(old) == set(new)
         for key in old:
             assert old[key][()].tobytes() == new[key][()].tobytes()
+
+
+def test_readout_caps_concurrent_events_at_four_on_large_hosts(tmp_path, monkeypatch):
+    monkeypatch.setattr(process, "available_cpus", lambda: 64)
+    monkeypatch.delenv(process.LOCAL_WORKERS_ENV, raising=False)
+    monkeypatch.setattr(job, "solve", lambda *args, **kwargs: 50 * args[3])
+    events = [(i, (i + 1) * 1e-6) for i in range(6)]
+    with patch.object(job, "ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool:
+        path = _write(tmp_path, "large", events)
+    pool.assert_called_once_with(max_workers=4)
+    records = read_waveforms(path).events
+    assert [r.voltage.max() for r in records] == pytest.approx(
+        [50 * amps for _, amps in events]
+    )
 
 
 def test_failed_solve_stops_writing_at_its_event(tmp_path, monkeypatch):
