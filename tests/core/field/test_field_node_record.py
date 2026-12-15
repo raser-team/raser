@@ -54,6 +54,9 @@ def test_the_weighting_field_is_listed_when_every_electrode_is_written_and_leave
     from raser.core.field import save_milestone, solver_section
 
     device = device_json("HPK-Si-PiN")
+    device["electrodes"] = "strip"
+    device["read_ele_num"] = 2
+    device["p_x"] = 650
     device["read_out_contact"] = [{**device["read_out_contact"][0], "name": name} for name in ("top", "bot")]
     kwargs = {
         "target": "HPK-Si-PiN", "cv": False, "wf": False, "irradiation_flux": None,
