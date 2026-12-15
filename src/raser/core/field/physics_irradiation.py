@@ -145,7 +145,7 @@ def register_hurkx_assembly(device, region):
             dimension = len(nodes) - 1
             read = devsim.get_edge_model_values if dimension == 1 else devsim.get_element_model_values
             suffix = "n" if dimension == 1 else "en"
-            potential = equations["Potential"]
+            columns = tuple(equations["Potential"][neighbour].tolist() for neighbour in nodes)
             field_derivatives = tuple(
                 np.asarray(read(**mesh, name=f"{HURKX_PROJECTION}:Potential@{suffix}{i}"))
                 for i in range(len(nodes))
@@ -159,11 +159,15 @@ def register_hurkx_assembly(device, region):
                     ))
                 values = volume * devsim.get_node_model_values(**mesh, name=f"{model}:{HURKX_FIELD_SQUARED}")
                 for index, weight in zip(nodes[:2], weights):
-                    for neighbour, derivative in zip(nodes, field_derivatives):
-                        entries = values[index] * weight * derivative
-                        matrix.extend(chain.from_iterable(
-                            zip(rows[index].tolist(), potential[neighbour].tolist(), entries.tolist())
-                        ))
+                    # DEVSIM takes flat (row, column, value) triples in assembly
+                    # order. Only the column and derivative vary by neighbour.
+                    block = [0.0] * (3 * len(index))
+                    block[::3] = rows[index].tolist()
+                    weighted = values[index] * weight
+                    for column, derivative in zip(columns, field_derivatives):
+                        block[1::3] = column
+                        block[2::3] = (weighted * derivative).tolist()
+                        matrix.extend(block)
         # DEVSIM applies its contact/interface row permutations to bulk entries.
         return matrix, residual, True
 
