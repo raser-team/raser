@@ -18,7 +18,7 @@
 
   原因是对应作业的子进程返回了非零退出码。打开括号里的作业日志看完整回溯，排除故障后原样重跑原命令（带同一个 `--seed`），已算完的节点按指纹复用。
 
-- **传入 `-s <数量>`**：无论扫描点是一个还是多个，每个扫描点都用本地进程池（`ProcessPoolExecutor`）并行运行待执行的作业（作业号 `0` 到 `<数量> - 1`；仅 1 个待跑作业时直接运行，不建进程池）。最大并发进程数为 $\min(\text{待运行作业数},\, \text{可用核数})$，其中可用核数由 `raser.supports.process.available_cpus(fallback=4)` 计算：取进程 CPU 亲和性允许的核数（不可用或为空时取 `os.cpu_count()`，仍取不到时回退 `4`）与批作业分配核数上限（正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS`，以及 `_CONDOR_JOB_AD` 指向的不超过 64 KiB 的常规文件内的数值字面量 `CpusProvisioned`/`RequestCpus`——超限时忽略整份文件，不求值 ClassAd 表达式）中的最小值，不受 `OMP_NUM_THREADS` 等库内线程数变量裁剪。进程池通过子进程的环境变量 `RASER_LOCAL_WORKERS` 传递并发进程数，父进程环境保持不变。嵌套进程池将各层的并发数相乘。并行求场时，各子进程按这个总数均分可用核数，计算默认装配线程数。池中某个作业退出码非零时，其余作业继续运行到结束，全部结束后主命令报错退出，附上失败作业的异常摘要与日志路径：
+- **传入 `-s <数量>`**：无论扫描点是一个还是多个，每个扫描点都用本地进程池（`ProcessPoolExecutor`）并行运行待执行的作业（作业号 `0` 到 `<数量> - 1`；仅 1 个待跑作业时直接运行，不建进程池）。最大并发进程数为 $\min(\text{待运行作业数},\, \text{可用核数})$，其中可用核数由 `raser.supports.process.available_cpus(fallback=4)` 计算：取进程 CPU 亲和性允许的核数（不可用或为空时取 `os.cpu_count()`，仍取不到时回退 `4`）与批作业分配核数上限（正整数环境变量 `PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS`，以及 `_CONDOR_JOB_AD` 指向的不超过 64 KiB 的常规文件内的数值字面量 `CpusProvisioned`/`RequestCpus`——超限时忽略整份文件，不求值 ClassAd 表达式）中的最小值，不受 `OMP_NUM_THREADS` 等库内线程数变量裁剪。进程池通过子进程的环境变量 `RASER_LOCAL_WORKERS` 传递并发进程数，父进程环境保持不变。嵌套进程池将各层的并发数相乘。各子进程按这个总数均分可用核数。求场时，程序据此计算默认装配线程数。[读出](../core/readout.md)时，程序据此限制每个作业同时计算的事例数，最多为 4 个。池中某个作业退出码非零时，其余作业继续运行到结束，全部结束后主命令报错退出，附上失败作业的异常摘要与日志路径：
 
   ```text
   RuntimeError: Local jobs failed for indices [1]

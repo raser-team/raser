@@ -2,19 +2,25 @@
 
 import dataclasses
 import math
+import os
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 
+import h5py
 import numpy as np
 
 from raser.core.current.currents import read_currents
+from raser.supports import process
 
 from .cable import through_cable
 from .spectral_noise import noise_from_spectrum
 from .spice import output_noise_spectrum
 from .spice import solve
 from .waveforms import EventWaveforms
-from .waveforms import append_waveforms
-from .waveforms import create_waveforms
-from .waveforms import write_noise_spectra
+from .waveforms import _append_waveforms_to_file
+from .waveforms import _create_waveforms_in_file
+from .waveforms import _validated_traces
+from .waveforms import _write_noise_spectra_to_file
 
 # the noise of the circuit is taken from here up to half the sampling
 # frequency of the waveforms; what is slower is not in them
@@ -25,6 +31,27 @@ LOWEST_NOISE_HZ = 1e3
 # event is not stored; and a part of the circuit is wide enough when
 # widening it moves no stored output by as much as this of that largest
 PART_EDGE = 1e-3
+
+
+def _in_order(events, calculate):
+    """Overlap independent ngspice processes and noise FFTs, retaining at
+    most one event per worker. Only the caller writes the waveforms."""
+    cpus = process.available_cpus()
+    inherited = os.environ.get(process.LOCAL_WORKERS_ENV)
+    jobs = process.positive_env_int(inherited, cap=cpus) or 1
+    # Each 256-fold noise record can take close to 1 GiB for a 95 ns window at 5 ps.
+    workers = min(len(events), cpus // jobs, 4)
+    if workers <= 1:
+        yield from map(calculate, events)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending: deque[Future[EventWaveforms]] = deque()
+        for event in events:
+            pending.append(pool.submit(calculate, event))
+            if len(pending) == workers:
+                yield pending.popleft().result()
+        for future in pending:
+            yield future.result()
 
 
 def _solve(chain, currents, event, circuit, cable=None):
@@ -193,8 +220,8 @@ def write_waveforms(
                 for name in outputs
             ]
         )
-    create_waveforms(waveforms_path, outputs, currents.dt, before * currents.dt, circuit_values, pulse_edge)
-    for event in currents.events:
+
+    def calculate(event):
         bins = event.current.shape[1]
         hit = [
             name
@@ -248,16 +275,20 @@ def write_waveforms(
                     for name in names
                 ]
             )
-        append_waveforms(
-            waveforms_path,
-            outputs,
-            currents.dt,
-            before * currents.dt,
-            EventWaveforms(
-                event.event, event.t0 - before * currents.dt, voltage, names
-            ),
-            circuit_values,
-            pulse_edge,
+        return EventWaveforms(
+            event.event, event.t0 - before * currents.dt, voltage, names
         )
-    if noise_seed is not None:
-        write_noise_spectra(waveforms_path, frequencies, spectra)
+
+    # Keep the output locked throughout the job, including while ngspice starts.
+    pre_window = before * currents.dt
+    with h5py.File(str(waveforms_path), "w") as file:
+        _create_waveforms_in_file(
+            file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
+        )
+        for record in _in_order(currents.events, calculate):
+            traces = _validated_traces(outputs, record, pulse_edge)
+            _append_waveforms_to_file(
+                file, outputs, currents.dt, pre_window, record, traces
+            )
+        if noise_seed is not None:
+            _write_noise_spectra_to_file(file, frequencies, spectra)

@@ -79,29 +79,33 @@ def _check_layout(file, path):
 def create_waveforms(path, electrodes, dt, pre_window, circuit_values=None, pulse_edge=None):
     """Write a new file of no event yet: its electrodes, dt [s], pre_window
     [s], and what append_waveforms writes as circuit values and pulse_edge."""
-    with h5py.File(str(path), "w") as file:
-        file.attrs.create("electrodes", list(electrodes), dtype=h5py.string_dtype())
-        file.attrs["dt"] = float(dt)
-        file.attrs["pre_window"] = float(pre_window)
-        if circuit_values is not None:
-            file.attrs["device_circuit"] = json.dumps(circuit_values)
-        if pulse_edge is not None:
-            file.attrs.create("pulse_edge", list(pulse_edge), dtype=h5py.string_dtype())
-        for name, kind in (
-            ("event", "int64"),
-            ("t0", "float64"),
-            ("count", "int64"),
-            ("stored", "int64"),
-            ("index", "int64"),
-        ):
-            file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=kind)
-        file.create_dataset(
-            "voltage",
-            shape=(0,),
-            maxshape=(None,),
-            dtype="float64",
-            compression="gzip",
-        )
+    with h5py.File(os.fspath(path), "w") as file:
+        _create_waveforms_in_file(file, electrodes, dt, pre_window, circuit_values, pulse_edge)
+
+
+def _create_waveforms_in_file(file, electrodes, dt, pre_window, circuit_values, pulse_edge):
+    file.attrs.create("electrodes", list(electrodes), dtype=h5py.string_dtype())
+    file.attrs["dt"] = float(dt)
+    file.attrs["pre_window"] = float(pre_window)
+    if circuit_values is not None:
+        file.attrs["device_circuit"] = json.dumps(circuit_values)
+    if pulse_edge is not None:
+        file.attrs.create("pulse_edge", list(pulse_edge), dtype=h5py.string_dtype())
+    for name, kind in (
+        ("event", "int64"),
+        ("t0", "float64"),
+        ("count", "int64"),
+        ("stored", "int64"),
+        ("index", "int64"),
+    ):
+        file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=kind)
+    file.create_dataset(
+        "voltage",
+        shape=(0,),
+        maxshape=(None,),
+        dtype="float64",
+        compression="gzip",
+    )
 
 
 def append_waveforms(
@@ -118,7 +122,16 @@ def append_waveforms(
     circuit_values : what is written as ``device_circuit`` when the file is
         created; None writes none.
     """
+    path = os.fspath(path)
     electrodes = list(electrodes)
+    traces = _validated_traces(electrodes, record, pulse_edge)
+    if not os.path.exists(path):
+        create_waveforms(path, electrodes, dt, pre_window, circuit_values, pulse_edge)
+    with h5py.File(path, "a") as file:
+        _append_waveforms_to_file(file, electrodes, dt, pre_window, record, traces)
+
+
+def _validated_traces(electrodes, record, pulse_edge):
     names = electrodes if record.electrodes is None else list(record.electrodes)
     unknown = sorted(set(names) - set(electrodes))
     if unknown or len(set(names)) != len(names):
@@ -140,38 +153,41 @@ def append_waveforms(
             f"pulse_edge {list(pulse_edge)} is not one of rising and falling "
             f"for each of the electrodes {electrodes}"
         )
-    if not os.path.exists(path):
-        create_waveforms(path, electrodes, dt, pre_window, circuit_values, pulse_edge)
-    with h5py.File(str(path), "a") as file:
-        _check_layout(file, path)
-        in_file = file.attrs["electrodes"].tolist()
-        if (
-            in_file != electrodes
-            or float(file.attrs["dt"]) != float(dt)
-            or "pre_window" not in file.attrs
-            or float(file.attrs["pre_window"]) != float(pre_window)
-        ):
-            raise ValueError(
-                f"{path} holds waveforms of electrodes {in_file} with dt "
-                f"{float(file.attrs['dt'])} s and pre_window "
-                f"{float(file.attrs.get('pre_window', float('nan')))} s, not of "
-                f"{electrodes} with dt {dt} s and pre_window {pre_window} s"
-            )
-        rows = {
-            "event": np.array([int(record.event)]),
-            "t0": np.array([float(record.t0)]),
-            "count": np.array([voltage.shape[1]]),
-            "stored": np.array([len(names)]),
-            "index": np.array(
-                [electrodes.index(name) for name in names], dtype="int64"
-            ),
-            "voltage": voltage.reshape(-1),
-        }
-        for name, values in rows.items():
-            dataset = file[name]
-            first = dataset.shape[0]
-            dataset.resize(first + len(values), axis=0)
-            dataset[first:] = values
+    return names, voltage
+
+
+def _append_waveforms_to_file(file, electrodes, dt, pre_window, record, traces):
+    names, voltage = traces
+    path = file.filename
+    _check_layout(file, path)
+    in_file = file.attrs["electrodes"].tolist()
+    if (
+        in_file != electrodes
+        or float(file.attrs["dt"]) != float(dt)
+        or "pre_window" not in file.attrs
+        or float(file.attrs["pre_window"]) != float(pre_window)
+    ):
+        raise ValueError(
+            f"{path} holds waveforms of electrodes {in_file} with dt "
+            f"{float(file.attrs['dt'])} s and pre_window "
+            f"{float(file.attrs.get('pre_window', float('nan')))} s, not of "
+            f"{electrodes} with dt {dt} s and pre_window {pre_window} s"
+        )
+    rows = {
+        "event": np.array([int(record.event)]),
+        "t0": np.array([float(record.t0)]),
+        "count": np.array([voltage.shape[1]]),
+        "stored": np.array([len(names)]),
+        "index": np.array(
+            [electrodes.index(name) for name in names], dtype="int64"
+        ),
+        "voltage": voltage.reshape(-1),
+    }
+    for name, values in rows.items():
+        dataset = file[name]
+        first = dataset.shape[0]
+        dataset.resize(first + len(values), axis=0)
+        dataset[first:] = values
 
 
 def read_waveforms(path):
@@ -292,9 +308,13 @@ def read_circuit_values(path):
 
 def write_noise_spectra(path, frequencies, densities):
     """Write the noise spectra of the electrodes to the waveforms file."""
-    with h5py.File(str(path), "a") as file:
-        file["noise_frequency"] = np.asarray(frequencies, dtype=np.float64)
-        file["noise_density"] = np.asarray(densities, dtype=np.float64)
+    with h5py.File(os.fspath(path), "a") as file:
+        _write_noise_spectra_to_file(file, frequencies, densities)
+
+
+def _write_noise_spectra_to_file(file, frequencies, densities):
+    file["noise_frequency"] = np.asarray(frequencies, dtype=np.float64)
+    file["noise_density"] = np.asarray(densities, dtype=np.float64)
 
 
 def read_noise_spectra(path):
