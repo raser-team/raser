@@ -353,11 +353,35 @@ def test_watched_energy_of_a_slot_is_the_energy_recorded_in_it():
         assert values["ref"] == pytest.approx(recorded[event], rel=1e-12, abs=0)
 
 
+@pytest.fixture(scope="module")
+def refused_move_primary():
+    """The same refused primary-observer run for every order of the observers."""
+    setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
+    source = _beam(
+        "pi-",
+        1000.0,
+        particles=[
+            {"offset": [-200.0, 0.0, 0.0]},
+            {"offset": [200.0, 0.0, 0.0]},
+            {"offset": [0.0, 200.0, 0.0]},
+        ],
+    )
+    case = _case(
+        5,
+        source,
+        setup,
+        {"ref": [None, None]},
+        10,
+        [["move_primary"]],
+    )
+    return _refused(case)
+
+
 @pytest.mark.parametrize(
     "order",
     [["keep_first", "primary_start"], ["primary_start", "keep_first"]],
 )
-def test_a_primary_observer_drops_particles_and_they_are_counted(order):
+def test_a_primary_observer_drops_particles_and_they_are_counted(order, refused_move_primary):
     setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
     source = _beam(
         "pi-",
@@ -392,9 +416,8 @@ def test_a_primary_observer_drops_particles_and_they_are_counted(order):
         assert len(starts[event["event"]]) == 1
         assert starts[event["event"]][0][1] == pytest.approx(-200.0, abs=0)
 
-    refused = _refused({**case, "observers": [["move_primary"]]})
     # an observer may drop a particle, not hand back one it was not given
-    assert "observer returned a primary that it was not given" in refused
+    assert "observer returned a primary that it was not given" in refused_move_primary
 
 
 def test_watched_energy_times_the_first_step_that_deposited_energy():
