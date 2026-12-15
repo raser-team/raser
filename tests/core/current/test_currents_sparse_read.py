@@ -13,6 +13,8 @@ from raser.core.current.currents import (
     read_sparse_currents,
 )
 
+from raser.supports.seeding import event_seed as _event_seed
+
 from test_currents_layout import write_legacy_currents
 
 DT = 5e-12
@@ -199,6 +201,36 @@ def test_sparse_readers_check_the_waveform_layout(current_file):
         lambda p: list(iter_sparse_charges(p)),
     ):
         with pytest.raises(ValueError, match="'current' has shape"):
+            read(path)
+
+
+@pytest.mark.parametrize(
+    ("seed", "event_seed", "message"),
+    [
+        (None, None, None),
+        (7, np.array([_event_seed(7, ev) for ev in (17, 23, 42)], dtype=np.int64), None),
+        (7, None, "must be present together"),
+        (None, np.array([1, 2, 3], dtype=np.int64), "must be present together"),
+        (7, np.array([1, 2], dtype=np.int64), r"'event_seed' has shape \(2,\), expected \(3,\)"),
+        (7, np.array([1.0, 2.0, 3.0]), "'event_seed' must have integer dtype"),
+    ],
+    ids=["unseeded", "seeded", "seed-only", "event-seed-only", "short", "float"],
+)
+def test_sparse_charges_check_the_seed_layout_as_the_dense_reader(current_file, seed, event_seed, message):
+    path, _, _ = current_file
+    with h5py.File(path, "r+") as file:
+        if seed is not None:
+            file.attrs["seed"] = seed
+        if event_seed is not None:
+            file["event_seed"] = event_seed
+    if message is None:
+        for include_electrodes in (True, False):
+            charges = read_sparse_charges(path, include_electrodes=include_electrodes)
+            assert [event.event for event in charges.events] == [17, 23, 42]
+        assert read_currents(path).seed == seed
+        return
+    for read in (read_currents, read_sparse_charges, lambda path: read_sparse_charges(path, include_electrodes=False)):
+        with pytest.raises(ValueError, match=message):
             read(path)
 
 

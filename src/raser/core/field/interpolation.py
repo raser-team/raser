@@ -9,10 +9,13 @@ from numbers import Integral, Real
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+from matplotlib.tri import LinearTriInterpolator, Triangulation
 from scipy.interpolate import LinearNDInterpolator
 from scipy.interpolate import RegularGridInterpolator
 from scipy.interpolate import interp1d
 from scipy.spatial import ConvexHull, Delaunay, cKDTree
+
+_DELAUNAY_TYPE = Delaunay
 
 
 class _Linear1D(interp1d):
@@ -122,6 +125,59 @@ def _simplex_gradients(mesh, values):
     )
 
 
+def strip_triangles(points, copies=1):
+    """Two triangles per rectangle, reflecting the diagonal at each pitch midline."""
+    z, x = points.T
+    depths, columns = np.unique(z), np.unique(x)
+    steps, remainder = divmod(len(columns) - 1, copies)
+    if (remainder or steps % 2 or steps < 2 or len(depths) < 2
+            or len(z) != len(depths) * len(columns)):
+        raise ValueError("symmetric triangles require a full grid with a pitch midline")
+    order = np.lexsort((x, z)).reshape(len(depths), len(columns))
+    if not (np.all(x[order] == columns) and np.all(z[order] == depths[:, None])):
+        raise ValueError("symmetric triangles require paired nodes at every depth")
+    for i in range(copies):
+        cell = columns[i * steps:(i + 1) * steps + 1]
+        if not np.allclose(cell + cell[::-1], cell[0] + cell[-1], rtol=0, atol=1e-14):
+            raise ValueError("symmetric triangles require reflected transverse coordinates")
+    reflected = np.arange(len(columns) - 1) % steps >= steps // 2
+    left = np.where(reflected, order[:, 1:], order[:, :-1])
+    right = np.where(reflected, order[:, :-1], order[:, 1:])
+    vertices = np.stack((left[1:], right[:-1], left[:-1], right[1:]), axis=-1)
+    return vertices.reshape(-1, 4)[:, [[0, 1, 2], [0, 1, 3]]].reshape(-1, 3)
+
+
+class SolverTriangles:
+    """Use the solver's diagonals for barycentric reads and segment clipping."""
+
+    def __init__(self, points, triangles):
+        nodes = np.asarray(triangles)
+        if (nodes.ndim != 2 or nodes.shape[1] != 3 or not len(nodes)
+                or nodes.dtype.kind not in "iu" or nodes.min() < 0 or nodes.max() >= len(points)
+                or len(np.unique(nodes)) != len(points)):
+            raise ValueError("solver triangles require three integer indices per cell covering all nodes")
+        self.points = points
+        self.nodes = nodes
+        # Matplotlib may reverse clockwise triangles in place.
+        self.grid = Triangulation(points[:, 0], points[:, 1], triangles=nodes.copy())
+        self._locate = self.grid.get_trifinder()
+        self.simplices = self.grid.triangles
+        # The walker uses the neighbour opposite vertex i. Matplotlib indexes
+        # neighbours by the initial vertex of the shared edge.
+        self.neighbors = np.roll(self.grid.neighbors, -1, axis=1)
+        vertices = points[self.simplices]
+        origin = vertices[:, -1:]
+        inverse = np.linalg.inv((vertices[:, :2] - origin).transpose(0, 2, 1))
+        self.transform = np.concatenate((inverse, origin), axis=1)
+        self.low, self.high = points.min(axis=0), points.max(axis=0)
+
+    def find_simplex(self, point, tol=0.0):
+        position = np.asarray(point)
+        clipped = np.clip(position, self.low, self.high)
+        close = np.all(abs(position - clipped) <= tol * (self.high - self.low), axis=-1)
+        return np.where(close, self._locate(clipped[..., 0], clipped[..., 1]), -1)
+
+
 def _walk_2d(tri, values, hint):
     transforms = tri.transform.reshape(-1, 6).tolist()
     vertex_values = values[tri.simplices].tolist()
@@ -175,16 +231,57 @@ def _walk_2d(tri, values, hint):
 
 
 def interpolate_2d(
-    data: Mapping[str, Any], *, triangles: Delaunay | None = None, simplex_hint=None
+    data: Mapping[str, Any], *, triangles: Delaunay | SolverTriangles | None = None, simplex_hint=None
 ):
     return _interpolate_2d(data, triangles=triangles, simplex_hint=simplex_hint)
+
+
+def _has_well_conditioned_2d_area(tri: Delaunay) -> bool:
+    if tri.ndim != 2 or len(tri.simplices) == 0:
+        return False
+    pts = tri.points
+    scale = float(np.max(np.abs(pts)))
+    if not (1e-100 < scale < 1e100):
+        return False
+    # Scale by absolute coordinate magnitude (matching Qhull's coordinate
+    # roundoff scale) so both near-collinear and heavily translated QJ
+    # triangulations fall back to SciPy's eager Qhull check.
+    scaled = (pts - pts[0]) / scale
+    a = scaled[tri.simplices[:, 0]]
+    b = scaled[tri.simplices[:, 1]] - a
+    c = scaled[tri.simplices[:, 2]] - a
+    areas = np.abs(b[:, 0] * c[:, 1] - b[:, 1] * c[:, 0])
+    return bool(np.any(np.isfinite(areas) & (areas > 1e-8)))
 
 
 def _interpolate_2d(data, *, triangles=None, on_hull=False, simplex_hint=None):
     points = np.asarray(data["points"], dtype=np.float64)
     values = np.asarray(data["values"], dtype=np.float64)
     tri = Delaunay(points) if triangles is None else triangles
-    array = LinearNDInterpolator(tri, values)
+    if isinstance(tri, SolverTriangles):
+        native = LinearTriInterpolator(tri.grid, values)
+
+        def array(x, y):
+            return native(*np.broadcast_arrays(x, y)).filled(np.nan)
+    elif (
+        values.ndim != 1
+        or not isinstance(tri, _DELAUNAY_TYPE)
+        or getattr(tri, "_qhull", None) is not None
+        or getattr(tri, "furthest_site", False)
+        or (triangles is not None and not _has_well_conditioned_2d_area(tri))
+    ):
+        array = LinearNDInterpolator(tri, values)
+    else:
+        if len(values) != len(tri.points):
+            raise ValueError("different number of values and points")
+        array_values = np.ascontiguousarray(values).view()
+        cached = None
+
+        def array(x, y):
+            nonlocal cached
+            if cached is None:
+                cached = LinearNDInterpolator(tri, array_values)
+            return cached(x, y)
 
     def read_array(x, y):
         result = array(x, y)
@@ -193,7 +290,9 @@ def _interpolate_2d(data, *, triangles=None, on_hull=False, simplex_hint=None):
     if values.ndim != 1:
         return read_array
     walk = _walk_2d(tri, values, [0] if simplex_hint is None else simplex_hint)
-    rectangle = _rectangular_lookup(points, values) if len(tri.coplanar) == 0 else None
+    rectangle = None
+    if not isinstance(tri, SolverTriangles) and len(tri.coplanar) == 0:
+        rectangle = _rectangular_lookup(points, values)
     hull = _hull_reader(tri, points, values) if on_hull else None
 
     def at(x, y):
@@ -246,7 +345,7 @@ def _exact_squared_distance(start, end, point) -> Fraction:
 
 
 def interpolate_2d_on_hull(
-    data: Mapping[str, Any], *, triangles: Delaunay | None = None, simplex_hint=None
+    data: Mapping[str, Any], *, triangles: Delaunay | SolverTriangles | None = None, simplex_hint=None
 ):
     """`interpolate_2d` that also reads a position rounded just off the hull.
 
@@ -330,7 +429,7 @@ def _hull_reader(tri, points, values):
 class SimplexField:
     """Piecewise-constant negative gradient on a triangulated potential mesh."""
 
-    def __init__(self, mesh: Delaunay, values: np.ndarray):
+    def __init__(self, mesh: Delaunay | SolverTriangles, values: np.ndarray):
         self.mesh = mesh
         self.hull: np.ndarray | None = None
         self.field = -_simplex_gradients(mesh, values)

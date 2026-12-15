@@ -88,7 +88,7 @@ def test_a_device_whose_mesh_is_a_tdr_file_does_not_place_its_strips(tmp_path) -
 
 
 def test_the_command_draws_the_geometry_and_the_doping(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
     assert main(["device", "--draw", "HPK-Si-PiN"]) == 0
@@ -124,7 +124,7 @@ def _spatial_scales(monkeypatch):
 
 @pytest.mark.parametrize("device", ["HPK-Si-PiN", "ITk-Si-strip", "SCIPP-DJ-LGAD-3x3-pixel"])
 def test_every_length_axis_of_the_device_figures_is_linear(device, tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
     scales = _spatial_scales(monkeypatch)
 

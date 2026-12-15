@@ -310,9 +310,7 @@ def test_charge_on_the_contact_and_flux_out_of_the_conductor_give_one_capacitanc
     # contact, through the edges of the undepleted bulk made 1e10 times
     # stiffer; tcad.capacitances integrates the flux out of the conductor that
     # the contact and that bulk make.
-    import devsim
-
-    from raser.core.field import tcad
+    from raser.core.field import solver_section, tcad
 
     try:
         is_conductive = _in_micrometres(diode[voltage].folder, voltage)
@@ -320,7 +318,7 @@ def test_charge_on_the_contact_and_flux_out_of_the_conductor_give_one_capacitanc
         tcad.solve_weighting("tcad", held_by, "top")
         out_of_conductor = tcad.capacitances("tcad", 1, held_by, "top")
     finally:
-        devsim.reset_devsim()
+        solver_section._empty_devsim()
 
     on_contact = diode[voltage].weighting["to"]
     assert set(out_of_conductor) == set(on_contact) == {"bot"}

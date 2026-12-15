@@ -8,22 +8,29 @@ import h5py
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current import cal_current as cal_current_module
 from raser.core.current import drift as drift_module
 from raser.core.current import trapping as trapping_module
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.cal_current import write_induced_currents
 from raser.core.current.cal_current import write_laser_currents
+from raser.core.current.currents import CurrentsWriter
 from raser.core.current.currents import EventCurrents
+from raser.core.current.currents import SparseEventCurrents
 from raser.core.current.currents import append_currents
+from raser.core.current.currents import append_sparse_currents
+from raser.core.current.currents import iter_sparse_charges
 from raser.core.current.currents import read_currents
+from raser.core.current.currents import read_sparse_charges
+from raser.core.current.currents import read_sparse_currents
 from raser.core.current.diffusion import collect_by_diffusion
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
 from raser.core.device.geometry import Placement
-from raser.core.seeding import event_seed
+from raser.supports.seeding import MAX_INT64
+from raser.supports.seeding import event_seed
 from raser.stages import current as current_stage
 
 
@@ -420,6 +427,42 @@ def test_cal_current_without_diffusion_does_not_ask_a_generator(monkeypatch: pyt
     assert current.charge[0] != 0.0
 
 
+@pytest.mark.parametrize("keep_drift_paths", [True, False])
+def test_zero_pairs_start_no_cluster_and_leave_the_seeded_replay_of_the_others(keep_drift_paths) -> None:
+    device = _device(has_avalanche=False)
+    seed = event_seed(29, 3)
+    zero_first = [[30.0, 50.0, 10.0, 0.0], *POSITIONS]
+    mixed = CalCurrent(
+        device, _Field(), [0.0, *PAIRS], zero_first, keep_drift_paths=keep_drift_paths, seed=seed
+    )
+    alone = CalCurrent(device, _Field(), PAIRS, POSITIONS, keep_drift_paths=keep_drift_paths, seed=seed)
+
+    assert mixed.pairs == alone.pairs == 120.0
+    assert mixed.t_start == alone.t_start
+    for system in (mixed.electron_system, mixed.hole_system):
+        assert [abs(carriers) for carriers in system.carriers] == [120.0]
+    assert mixed.ends == alone.ends
+    assert sum(clusters for clusters, _ in mixed.ends.values()) == 2
+    np.testing.assert_array_equal(mixed.sparse_current, alone.sparse_current)
+    np.testing.assert_array_equal(mixed.sparse_charge, alone.sparse_charge)
+
+
+@pytest.mark.parametrize("keep_drift_paths", [True, False])
+def test_an_event_of_zero_pairs_drifts_nothing_but_keeps_its_time(keep_drift_paths) -> None:
+    current = CalCurrent(
+        _device(has_avalanche=False), _Field(), [0.0, 0.0],
+        [[30.0, 50.0, 10.0, 2e-9], [60.0, 50.0, 20.0, 3e-9]],
+        keep_drift_paths=keep_drift_paths, seed=event_seed(29, 4),
+    )
+
+    assert current.electron_system is None and current.hole_system is None
+    assert current.ends == {}
+    assert current.pairs == current.sensitive_pairs == 0.0
+    assert current.t_start == 2e-9
+    assert current.n_bin == 1
+    assert current.sparse_index.size == 0 and current.sparse_charge.size == 0
+
+
 def test_write_laser_currents_keeps_plain_seeds_and_repeats(tmp_path) -> None:
     laser = SimpleNamespace(
         ionized_pairs=[120.0],
@@ -520,3 +563,134 @@ def test_current_stage_forwards_seed_to_write_induced_currents(
 
     current_stage.currents(kwargs)
     assert seen == [77]
+
+
+def _seeded(event, charge, seed=123, label=None):
+    """One electrode, one bin; `label` relabels the row and keeps its seed."""
+    return EventCurrents(
+        event if label is None else label,
+        0.0,
+        np.full((1, 1), charge / 1.0e-10),
+        np.array([charge]),
+        1.0,
+        event_seed=event_seed(seed, event),
+    )
+
+
+def _rows(path) -> int:
+    with h5py.File(path, "r") as file:
+        return int(file["event"].shape[0])
+
+
+def test_a_relabelled_seeded_row_is_refused_before_it_is_written(tmp_path) -> None:
+    good = tmp_path / "good.h5"
+    for event in (0, 1):
+        append_currents(
+            good, ["a"], 1.0e-10, _seeded(event, (event + 1) * 1.0e-16), seed=123
+        )
+    wrong = _seeded(1, 2.0e-16, label=2)
+    with pytest.raises(ValueError, match=r"not event_seed\(123, 2\)"):
+        append_currents(good, ["a"], 1.0e-10, wrong, seed=123)
+    sparse = SparseEventCurrents(
+        2,
+        0.0,
+        1,
+        np.array([0]),
+        wrong.current,
+        wrong.charge,
+        1.0,
+        event_seed=event_seed(123, 1),
+    )
+    with pytest.raises(ValueError, match=r"not event_seed\(123, 2\)"):
+        append_sparse_currents(good, ["a"], 1.0e-10, sparse, seed=123)
+    assert _rows(good) == 2
+
+    # one writer, both rows relabelled: neither reaches the file, none is created
+    fresh = tmp_path / "fresh.h5"
+    with CurrentsWriter(fresh, ["a"], 1.0e-10, seed=123) as writer:
+        for event, label in ((0, 1), (1, 0)):
+            with pytest.raises(ValueError, match="has event_seed"):
+                writer.append(_seeded(event, 1.0e-16, label=label))
+    assert not fresh.exists()
+
+    # whole rows in reverse order keep their seeds and are kept
+    reverse = tmp_path / "reverse.h5"
+    for event in (1, 0, 2):
+        append_currents(
+            reverse, ["a"], 1.0e-10, _seeded(event, (event + 1) * 1.0e-16), seed=123
+        )
+    charges = [
+        (one.event, float(one.charge[0])) for one in read_sparse_charges(reverse).events
+    ]
+    assert charges == pytest.approx([(1, 2.0e-16), (0, 1.0e-16), (2, 3.0e-16)])
+
+
+def test_net_charges_of_relabelled_seeded_rows_are_refused(tmp_path) -> None:
+    path = tmp_path / "relabelled.h5"
+    for event in (0, 1):
+        append_currents(
+            path, ["a"], 1.0e-10, _seeded(event, (event + 1) * 1.0e-16), seed=123
+        )
+    with h5py.File(path, "a") as file:
+        file["event"][...] = [1, 0]
+    with pytest.raises(
+        ValueError, match=r"event 1 has event_seed .* not event_seed\(123, 1\)"
+    ):
+        read_sparse_charges(path)
+    charges = iter_sparse_charges(path)
+    with pytest.raises(ValueError, match=r"not event_seed\(123, 1\)"):
+        next(charges)
+    # the rows already in the file are checked before a correct row is appended
+    with pytest.raises(ValueError, match=r"not event_seed\(123, 1\)"):
+        append_currents(path, ["a"], 1.0e-10, _seeded(2, 3.0e-16), seed=123)
+    with pytest.raises(ValueError, match=r"not event_seed\(123, 1\)"):
+        read_currents(path)
+    assert _rows(path) == 2
+
+
+
+@pytest.mark.parametrize(
+    "written",
+    [7.875, "7", True, 0, -1, MAX_INT64 + 1, [7]],
+    ids=["float", "string", "bool", "zero", "negative", "above_int64", "array"],
+)
+def test_a_seed_attribute_that_is_not_a_positive_int64_is_refused(
+    tmp_path, written
+) -> None:
+    """A seed attribute that is not a positive integer up to 2**63 - 1 is not
+    truncated to one: every reader refuses it, and no append touches the file."""
+    path = tmp_path / "current.h5"
+    with CurrentsWriter(path, ["a"], 1.0e-10, seed=7) as writer:
+        for event in (0, 1, 2):
+            writer.append(_seeded(event, (event + 1) * 1.0e-16, seed=7))
+    with h5py.File(path, "a") as file:
+        file.attrs["seed"] = written
+    before = path.read_bytes()
+
+    refused = r"current\.h5: 'seed' attribute: seed must be"
+    for read in (read_currents, read_sparse_currents, read_sparse_charges):
+        with pytest.raises(ValueError, match=refused):
+            read(path)
+    with pytest.raises(ValueError, match=refused):
+        next(iter_sparse_charges(path))
+
+    late = _seeded(99, 1.0e-16, seed=7)
+    sparse = SparseEventCurrents(
+        99,
+        0.0,
+        1,
+        np.array([0]),
+        late.current,
+        late.charge,
+        1.0,
+        event_seed=late.event_seed,
+    )
+    with pytest.raises(ValueError, match=refused):
+        append_currents(path, ["a"], 1.0e-10, late, seed=7)
+    with pytest.raises(ValueError, match=refused):
+        append_sparse_currents(path, ["a"], 1.0e-10, sparse, seed=7)
+    with CurrentsWriter(path, ["a"], 1.0e-10, seed=7) as writer:
+        with pytest.raises(ValueError, match=refused):
+            writer.append(late)
+    assert path.read_bytes() == before
+    assert _rows(path) == 3

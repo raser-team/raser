@@ -19,7 +19,7 @@ def test_the_drift_velocity_is_linear_at_low_field_and_saturates() -> None:
 
 
 def test_the_command_draws_what_each_material_has(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
     paths = draw("Diamond")

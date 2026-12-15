@@ -6,210 +6,117 @@
 @Author     : Yuhang Tan
 @version    : 1.0
 '''
-from array import array
 
-import ROOT
+import itertools
+
+from matplotlib.collections import LineCollection
+from matplotlib.lines import Line2D
+from matplotlib.ticker import MaxNLocator
+from mpl_toolkits.mplot3d.art3d import Line3DCollection
+import numpy as np
 
 from raser.supports import figures
 
-ROOT.gROOT.SetBatch(True)
+
+def _paths(system):
+    """The (x, y, z) [um] of every drift path of `system` that has a step."""
+    if not system:
+        return []
+    return [
+        np.asarray(path, dtype=float)[:, :3] for path in system.paths if len(path) > 0
+    ]
 
 
-def _legend_above_frame(pad, columns):
-    """A legend in the top margin of `pad`, above its plot frame, as wide as
-    the frame, its entries in `columns` columns: the paths may fill the
-    whole frame, and a legend inside it would cover some of them."""
-    top = 1 - pad.GetTopMargin()
-    legend = ROOT.TLegend(pad.GetLeftMargin(), top + 0.01, 1 - pad.GetRightMargin(), 0.99)
-    legend.SetNColumns(columns)
-    legend.SetFillStyle(0)
-    legend.SetBorderSize(0)
-    return legend
+def _box_edges(l_x, l_y, l_z):
+    """The twelve edges of the box of the device, as pairs of corners."""
+    corners = np.array(
+        list(itertools.product((0, l_x), (0, l_y), (0, l_z))), dtype=float
+    )
+    return [
+        (corners[i], corners[j])
+        for i, j in itertools.combinations(range(8), 2)
+        if np.count_nonzero(corners[i] != corners[j]) == 1
+    ]
 
 
 def draw_drift_path(my_d, deposits, my_f, my_current, path, event):
-    c1 = figures.canvas(columns=1, rows=2)
-    hole_color = figures.root_color(figures.HOLE)
-    electron_color = figures.root_color(figures.ELECTRON)
-    gain_hole_color = figures.root_color(figures.GAIN_HOLE)
-    gain_electron_color = figures.root_color(figures.GAIN_ELECTRON)
-    deposit_color = figures.root_color(figures.DEPOSIT)
+    """Draw the drift paths of every carrier and the deposits as
+    `drift_path_<event>`: in 3D inside the box of the device above, and
+    projected on x-z below."""
+    gain = getattr(my_current, "gain_current", None)
+    species = [
+        (_paths(getattr(my_current, "hole_system", None)), figures.HOLE, "holes"),
+        (
+            _paths(getattr(my_current, "electron_system", None)),
+            figures.ELECTRON,
+            "electrons",
+        ),
+    ]
+    if gain:
+        species += [
+            (
+                _paths(getattr(gain, "hole_system", None)),
+                figures.GAIN_HOLE,
+                "gain holes",
+            ),
+            (
+                _paths(getattr(gain, "electron_system", None)),
+                figures.GAIN_ELECTRON,
+                "gain electrons",
+            ),
+        ]
 
-    c1.cd(1)
-    ROOT.gPad.SetMargin(0.15, 0.1, 0.15, 0.05)
-    # an empty histogram that only draws the box of the device: one bin
-    # each way, since a bin of every 50 um of a row of strips 10 cm wide
-    # makes it too large for ROOT to write
-    structure = ROOT.TH3D("","",1,0,my_d.l_x,
-                                1,0,my_d.l_y,
-                                1,0,my_d.l_z)
-        
-    structure.SetFillColor(1)
-    structure.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-    structure.GetYaxis().SetTitle(figures.label("y", "um", root=True))
-    structure.GetZaxis().SetTitle(figures.label("z", "um", root=True))
-    structure.GetXaxis().SetNdivisions(5)
-    structure.GetYaxis().SetNdivisions(5)
-    structure.GetZaxis().SetNdivisions(5)
-    # the titles of the 3D box stand off its tick labels
-    structure.GetXaxis().SetTitleOffset(1.6)
-    structure.GetYaxis().SetTitleOffset(1.8)
-    structure.GetZaxis().SetTitleOffset(1.4)
-    structure.Draw("ISO")
-
-    c1.Update()
-    x_array=array('f')
-    y_array=array('f')
-    z_array=array('f')
-
-    mg = ROOT.TMultiGraph("mg","") # graph for page 2
-    
-    # 绘制空穴漂移路径
-    if hasattr(my_current, 'hole_system') and my_current.hole_system:
-        for carrier_idx in range(len(my_current.hole_system.paths)):
-            path_data = my_current.hole_system.paths[carrier_idx]
-            if len(path_data) > 0:
-                x_array.extend([step[0] for step in path_data])
-                y_array.extend([step[1] for step in path_data]) 
-                z_array.extend([step[2] for step in path_data])              
-                gr_p = ROOT.TPolyLine3D(len(path_data), x_array, y_array, z_array)
-                gr_p.SetLineColor(hole_color)
-                gr_p.SetLineStyle(1)
-                gr_p.Draw("SAME")
-                gr_2D_p = ROOT.TGraph(len(path_data), x_array, z_array)
-                gr_2D_p.SetMarkerColor(hole_color)
-                gr_2D_p.SetLineColor(hole_color)
-                gr_2D_p.SetLineStyle(1)
-                mg.Add(gr_2D_p)
-                del x_array[:]
-                del y_array[:]
-                del z_array[:]
-    
-    # 绘制电子漂移路径
-    if hasattr(my_current, 'electron_system') and my_current.electron_system:
-        for carrier_idx in range(len(my_current.electron_system.paths)):
-            path_data = my_current.electron_system.paths[carrier_idx]
-            if len(path_data) > 0:
-                x_array.extend([step[0] for step in path_data])
-                y_array.extend([step[1] for step in path_data])
-                z_array.extend([step[2] for step in path_data])                
-                gr_n = ROOT.TPolyLine3D(len(path_data), x_array, y_array, z_array)
-                gr_n.SetLineColor(electron_color)
-                gr_n.SetLineStyle(1)
-                gr_n.Draw("SAME")
-                gr_2D_n = ROOT.TGraph(len(path_data), x_array, z_array)
-                gr_2D_n.SetMarkerColor(electron_color)
-                gr_2D_n.SetLineColor(electron_color)
-                gr_2D_n.SetLineStyle(1)
-                mg.Add(gr_2D_n)
-                del x_array[:]
-                del y_array[:]
-                del z_array[:]
-    
-    # 绘制增益载流子路径（如果存在）
-    if hasattr(my_current, 'gain_current') and my_current.gain_current:
-        # 增益空穴
-        if hasattr(my_current.gain_current, 'hole_system') and my_current.gain_current.hole_system:
-            for carrier_idx in range(len(my_current.gain_current.hole_system.paths)):
-                path_data = my_current.gain_current.hole_system.paths[carrier_idx]
-                if len(path_data) > 0:
-                    x_array.extend([step[0] for step in path_data])
-                    y_array.extend([step[1] for step in path_data]) 
-                    z_array.extend([step[2] for step in path_data])              
-                    gr_p = ROOT.TPolyLine3D(len(path_data), x_array, y_array, z_array)
-                    gr_p.SetLineColor(gain_hole_color)
-                    gr_p.SetLineStyle(1)
-                    gr_p.Draw("SAME")
-                    gr_2D_p = ROOT.TGraph(len(path_data), x_array, z_array)
-                    gr_2D_p.SetMarkerColor(gain_hole_color)
-                    gr_2D_p.SetLineColor(gain_hole_color)
-                    gr_2D_p.SetLineStyle(1)
-                    mg.Add(gr_2D_p)
-                    del x_array[:]
-                    del y_array[:]
-                    del z_array[:]
-        
-        # 增益电子
-        if hasattr(my_current.gain_current, 'electron_system') and my_current.gain_current.electron_system:
-            for carrier_idx in range(len(my_current.gain_current.electron_system.paths)):
-                path_data = my_current.gain_current.electron_system.paths[carrier_idx]
-                if len(path_data) > 0:
-                    x_array.extend([step[0] for step in path_data])
-                    y_array.extend([step[1] for step in path_data])
-                    z_array.extend([step[2] for step in path_data])                
-                    gr_n = ROOT.TPolyLine3D(len(path_data), x_array, y_array, z_array)
-                    gr_n.SetLineColor(gain_electron_color)
-                    gr_n.SetLineStyle(1)
-                    gr_n.Draw("SAME")
-                    gr_2D_n = ROOT.TGraph(len(path_data), x_array, z_array)
-                    gr_2D_n.SetMarkerColor(gain_electron_color)
-                    gr_2D_n.SetLineColor(gain_electron_color)
-                    gr_2D_n.SetLineStyle(1)
-                    mg.Add(gr_2D_n)
-                    del x_array[:]
-                    del y_array[:]
-                    del z_array[:]
-    
+    figure, (top, bottom) = figures.new(rows=2)
+    top.remove()
+    space = figure.add_subplot(2, 1, 1, projection="3d")
+    space.add_collection3d(
+        Line3DCollection(
+            _box_edges(my_d.l_x, my_d.l_y, my_d.l_z), colors="black", linewidths=0.5
+        )
+    )
+    for paths, color, _ in species:
+        if paths:
+            # The device sets the limits. Autoscaling assumes equal path lengths.
+            space.add_collection3d(
+                Line3DCollection(paths, colors=color, linewidths=0.8), autolim=False
+            )
+            bottom.add_collection(
+                LineCollection(
+                    [p[:, [0, 2]] for p in paths], colors=color, linewidths=0.8
+                )
+            )
     # the deposits, as points: the deposits do not tell which particle made
     # each, so a line through them would join different particles
-    n = len(deposits)
-    if n > 0:
-        x_array.extend([step[0] for step in deposits])
-        y_array.extend([step[1] for step in deposits])
-        z_array.extend([step[2] for step in deposits])
-        gr = ROOT.TPolyMarker3D(n)
-        for index, (x, y, z) in enumerate(zip(x_array, y_array, z_array)):
-            gr.SetPoint(index, x, y, z)
-        gr.SetMarkerColor(deposit_color)
-        gr.SetMarkerStyle(20)
-        gr.SetMarkerSize(0.6)
-        gr.Draw("SAME")
-        gr_2D = ROOT.TGraph(n, x_array, z_array)
-        gr_2D.SetMarkerColor(deposit_color)
-        gr_2D.SetMarkerStyle(20)
-        gr_2D.SetMarkerSize(0.6)
-        mg.Add(gr_2D, "P")
-        del x_array[:]
-        del y_array[:]
-        del z_array[:]
-    
-    c1.cd(2)
-    ROOT.gPad.SetMargin(0.15, 0.1, 0.15, 0.14)
-    mg.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-    mg.GetYaxis().SetTitle(figures.label("z", "um", root=True))
-    mg.GetXaxis().SetNdivisions(5)
-    mg.GetYaxis().SetNdivisions(5)
-    mg.Draw("APL")
-    c1.Update()
-    
-    # 创建临时图形用于图例
-    dummy_hole = ROOT.TGraph()
-    dummy_hole.SetLineColor(hole_color)
-    dummy_electron = ROOT.TGraph()
-    dummy_electron.SetLineColor(electron_color)
-    dummy_particle = ROOT.TGraph()
-    dummy_particle.SetMarkerColor(deposit_color)
-    dummy_particle.SetMarkerStyle(20)
+    points = np.asarray([step[:3] for step in deposits], dtype=float).reshape(-1, 3)
+    if len(points):
+        space.scatter(
+            points[:, 0],
+            points[:, 1],
+            points[:, 2],
+            color=figures.DEPOSIT,
+            s=6,
+            depthshade=False,
+        )
+        bottom.scatter(points[:, 0], points[:, 2], color=figures.DEPOSIT, s=6)
+    space.set_xlim(0, my_d.l_x)
+    space.set_ylim(0, my_d.l_y)
+    space.set_zlim(0, my_d.l_z)
+    for name, axis in (("x", space.xaxis), ("y", space.yaxis), ("z", space.zaxis)):
+        axis.set_major_locator(MaxNLocator(5))
+        axis.set_label_text(figures.label(name, "um"))
+    bottom.autoscale()
+    bottom.set_xlabel(figures.label("x", "um"))
+    bottom.set_ylabel(figures.label("z", "um"))
 
-    # 添加图例
-    legend = _legend_above_frame(
-        ROOT.gPad, 5 if hasattr(my_current, 'gain_current') and my_current.gain_current else 3
+    # the legend lies above the frame of the projection, which the paths may fill
+    handles = [Line2D([], [], color=figures.DEPOSIT, marker="o", linestyle="none")]
+    handles += [Line2D([], [], color=color) for _, color, _ in species]
+    names = ["deposits"] + [name for _, _, name in species]
+    bottom.legend(
+        handles,
+        names,
+        ncol=min(len(names), 3),
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
     )
-
-    legend.AddEntry(dummy_particle, "deposits", "p")
-    legend.AddEntry(dummy_hole, "holes", "l")
-    legend.AddEntry(dummy_electron, "electrons", "l")
-    
-    if hasattr(my_current, 'gain_current') and my_current.gain_current:
-        dummy_gain_hole = ROOT.TGraph()
-        dummy_gain_hole.SetLineColor(gain_hole_color)
-        dummy_gain_electron = ROOT.TGraph()
-        dummy_gain_electron.SetLineColor(gain_electron_color)
-        legend.AddEntry(dummy_gain_hole, "gain holes", "l")
-        legend.AddEntry(dummy_gain_electron, "gain electrons", "l")
-    
-    legend.Draw()
-    c1.Update()
-    
-    figures.save_canvas(c1, path, "drift_path", event)
-    del c1
+    figures.save(figure, path, "drift_path", event)

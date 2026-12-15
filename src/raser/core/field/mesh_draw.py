@@ -5,6 +5,7 @@ The mesh is the one the ``mesh`` section of the device file describes and
 ``DevsimMesh`` builds; the doping is the ``NetDoping`` model on its nodes.
 """
 
+from pathlib import Path
 from typing import cast
 
 import devsim
@@ -14,11 +15,11 @@ import numpy as np
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
-from raser.core.device.build_device import Detector
-from raser.core.field.create_mesh import DevsimMesh
 from raser.core.device.geometry import mesh_axes
+from raser.core.field.create_mesh import DevsimMesh
+from raser.core.field.devsim_draw import _axis_label
 from raser.supports import figures
-from raser.supports.paths import work_root
+
 
 # The four triangular faces of a tetrahedron, by the indices of its nodes.
 _TETRAHEDRON_FACES = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]])
@@ -28,11 +29,8 @@ RASTER_SAMPLES_PER_SPACING = 2
 # The most pixels a doping image may take; a mesh with a triangle so small
 # that the image would need more is an error rather than a coarser image.
 RASTER_PIXEL_LIMIT = 5e7
-
-
-def _axis_label(physical):
-    """The axis title [um] of a physical axis, "Depth" for the depth "z"."""
-    return figures.label("Depth" if physical == "z" else physical, "um")
+# Target pixels interpolated per row block (at least one full row; wide grids bound to one row).
+_RASTER_BLOCK_PIXELS = 262_144
 
 
 def _planar_axes(axes):
@@ -71,14 +69,15 @@ def _limits(axis, points):
         setter(low, high)
 
 
-def mesh_of(device_name):
+def mesh_of(my_d):
     """The mesh of a device and the net doping on its nodes, built as the
     field stage builds them, without solving.
 
     Parameters
     ----------
-    device_name : str
-        Name or path of the device, as ``Detector`` takes it.
+    my_d : Detector
+        The device, with the files it names made ready for this run as
+        ``Detector`` takes them: the Gmsh mesh the field stage made or found.
 
     Returns
     -------
@@ -100,7 +99,6 @@ def mesh_of(device_name):
         When the device reads its mesh from a Sentaurus TDR file, or its mesh
         section has no mesh kind that RASER builds for its dimension.
     """
-    my_d = Detector(device_name)
     mesh_section = my_d.device_dict.get("mesh")
     if not isinstance(mesh_section, dict):
         mesh_section = {}
@@ -282,23 +280,21 @@ def _draw_regions_on_grid(axis, regions, limit, *, invert_vertical=True):
         )
     lateral_grid, depth_grid = np.linspace(x0, x1, columns), np.linspace(d0, d1, rows)
     dx, dd = lateral_grid[1] - lateral_grid[0], depth_grid[1] - depth_grid[0]
-    if len(prepared) == 1:
-        h, v, tris, vals = prepared[0]
-        grid = matplotlib.tri.LinearTriInterpolator(
+    grid = np.ma.masked_all((rows, columns), dtype=float)
+    for h, v, tris, vals in prepared:
+        c0 = max(0, int(np.searchsorted(lateral_grid, h.min(), side="left")) - 1)
+        c1 = min(columns, int(np.searchsorted(lateral_grid, h.max(), side="right")) + 1)
+        r0 = max(0, int(np.searchsorted(depth_grid, v.min(), side="left")) - 1)
+        r1 = min(rows, int(np.searchsorted(depth_grid, v.max(), side="right")) + 1)
+        interpolator = matplotlib.tri.LinearTriInterpolator(
             matplotlib.tri.Triangulation(h, v, tris), vals
-        )(*np.meshgrid(lateral_grid, depth_grid))
-    else:
-        grid = np.ma.masked_all((rows, columns), dtype=float)
-        for h, v, tris, vals in prepared:
-            c0 = max(0, int(np.searchsorted(lateral_grid, h.min(), side="left")) - 1)
-            c1 = min(columns, int(np.searchsorted(lateral_grid, h.max(), side="right")) + 1)
-            r0 = max(0, int(np.searchsorted(depth_grid, v.min(), side="left")) - 1)
-            r1 = min(rows, int(np.searchsorted(depth_grid, v.max(), side="right")) + 1)
-            part = matplotlib.tri.LinearTriInterpolator(
-                matplotlib.tri.Triangulation(h, v, tris), vals
-            )(*np.meshgrid(lateral_grid[c0:c1], depth_grid[r0:r1]))
+        )
+        block = max(1, _RASTER_BLOCK_PIXELS // max(c1 - c0, 1))
+        for start in range(r0, r1, block):
+            stop = min(r1, start + block)
+            part = interpolator(*np.meshgrid(lateral_grid[c0:c1], depth_grid[start:stop]))
             valid = ~np.ma.getmaskarray(part)
-            grid[r0:r1, c0:c1][valid] = np.ma.getdata(part)[valid]
+            grid[start:stop, c0:c1][valid] = np.ma.getdata(part)[valid]
     extent = (
         (x0 - dx / 2, x1 + dx / 2, d1 + dd / 2, d0 - dd / 2)
         if invert_vertical
@@ -313,14 +309,6 @@ def _draw_regions_on_grid(axis, regions, limit, *, invert_vertical=True):
         cmap="RdBu_r",
         vmin=-limit,
         vmax=limit,
-    )
-
-
-def _draw_on_grid(axis, lateral, depth, triangles, values, limit, *, invert_vertical=True):
-    """Draw values on the nodes of triangles onto axis as an image on a regular
-    grid finer than the smallest triangle; return the image."""
-    return _draw_regions_on_grid(
-        axis, [(lateral, depth, triangles, values)], limit, invert_vertical=invert_vertical
     )
 
 
@@ -500,8 +488,8 @@ def mesh_doping(mesh_data, folder, name):
         depth = points[node_indices, axes.index("z")]
         figure, axis = figures.new()
         try:
-            drawn = _draw_on_grid(
-                axis, lateral, depth, triangles, signed[node_indices], limit
+            drawn = _draw_regions_on_grid(
+                axis, [(lateral, depth, triangles, signed[node_indices])], limit
             )
             _section_axes(axis, lateral, depth)
             axis.set_title(title)
@@ -513,12 +501,11 @@ def mesh_doping(mesh_data, folder, name):
     return figures.save(figure, folder, "mesh_doping")
 
 
-def draw(device_name):
-    """Draw the mesh and the net doping of a device into
-    work/<device>/plots/, and return the two paths."""
-    my_d = Detector(device_name)
-    mesh_data = mesh_of(device_name)
-    folder = work_root() / my_d.det_name / "plots"
+def draw(my_d, folder):
+    """Draw the mesh and the net doping of the device `my_d`, as mesh_of
+    takes it, into `folder`, and return the two paths."""
+    mesh_data = mesh_of(my_d)
+    folder = Path(folder)
     return [
         mesh(mesh_data, folder, my_d.det_name),
         mesh_doping(mesh_data, folder, my_d.det_name),

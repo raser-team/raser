@@ -5,9 +5,19 @@ import json
 import math
 from pathlib import Path
 
+from .assets import bias_file_name
 from .assets import voltage_label
 
 NODE_RECORD = "node.json"
+TCAD_TRAPPING_MODES = ("tdr", "lifetime")
+
+
+def validate_tcad_trapping_mode(mode: str, *, option: str = "TCAD trapping") -> str:
+    """Validate a TCAD trapping-rate import mode and return it."""
+    if mode not in TCAD_TRAPPING_MODES:
+        choices = " or ".join(repr(choice) for choice in TCAD_TRAPPING_MODES)
+        raise ValueError(f"unsupported {option} mode {mode!r}: choose {choices}")
+    return mode
 
 
 def _object_without_repeated_keys(pairs, path):
@@ -104,7 +114,7 @@ def trapping_records(record, path):
                 "expected true or false"
             )
         source = entry.get("source")
-        expected = ("tdr", "lifetime") if available else ("none",)
+        expected = TCAD_TRAPPING_MODES if available else ("none",)
         if source not in expected:
             raise ValueError(
                 f"{path}: the trapping record at {label} V has available={available} and "
@@ -160,7 +170,7 @@ def solved_capacitance(folder, voltage):
             f"the field in {folder} has no capacitance at {voltage} V "
             f"(solved at: {solved}); solve it with `raser field {name} -cv {voltage}`"
         )
-    point = json.loads((folder / f"{float(voltage)}V.cv.json").read_text())
+    point = json.loads((folder / bias_file_name(voltage, ".cv.json")).read_text())
     return float(point["specific_capacitance_pF"]) * float(point["area_factor"]) * 1e-12
 
 
@@ -168,15 +178,35 @@ def solved_undepleted(folder, voltage, area_cm2):
     """The undepleted bulk of a device at this bias, as the field in `folder`
     gives it: (resistance [Ohm], capacitance [F]) of that layer for the area
     `area_cm2` [cm^2] the caller gives, or None when the device is fully
-    depleted. An error says what is missing."""
+    depleted. A bulk that is not recorded, or recorded without its file,
+    raises FileNotFoundError saying what is missing and the two ways to it:
+    the pair undepleted_resistance_ohm and undepleted_capacitance_pF of the
+    device file, or the field made again in a fresh node, this one moved out of
+    field/nodes/."""
     record = record_of(folder)
+    name = _device_name(record)
     solved = record.get("solved", {}).get("undepleted", [])
+    remedy = (
+        f"give {name} both undepleted_resistance_ohm and undepleted_capacitance_pF, "
+        "or make the field again in a fresh node: while this node holds the potential at "
+        "this bias, the original command does not make its undepleted bulk again (it prints "
+        "already solved once every requested subtask is done; a TCAD node takes its original "
+        "import arguments), so first move this folder out of field/nodes/ to keep it (renamed "
+        "in place, it can still be matched as the old node), "
+        f"then run `raser field {name} -bias {voltage}` for a DEVSIM field, or import the "
+        "original TDR file again for a TCAD field (a field made before the undepleted bulk "
+        "was written lacks it)"
+    )
     if float(voltage) not in solved:
         raise FileNotFoundError(
-            f"the field in {folder} has no undepleted bulk at {voltage} V (solved at: {solved}): "
-            f"solve it with `raser field {_device_name(record)} -bias {voltage}`"
+            f"the field in {folder} has no undepleted bulk at {voltage} V (solved at: {solved}): {remedy}"
         )
-    layer = json.loads((folder / f"{float(voltage)}V.undepleted.json").read_text())
+    path = folder / bias_file_name(voltage, ".undepleted.json")
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"the field in {folder} records an undepleted bulk at {voltage} V, but {path.name} is missing: {remedy}"
+        )
+    layer = json.loads(path.read_text())
     if not layer["undepleted_width_um"]:
         return None
     return (

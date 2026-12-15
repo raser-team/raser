@@ -14,6 +14,8 @@ import devsim
 import numpy as np
 
 from .assets import field_pickle_path
+from .assets import bias_file_name
+from .assets import written_whole
 from . import devsim_draw
 from .conductive import conductive
 from .conductive import undepleted_bulk
@@ -253,8 +255,8 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
             "specific_capacitance_pF": 1e12 * permittivity / width if width else None,
             "per": "cm^2",
         }
-        with open(os.path.join(path, f"{float(v)}V.undepleted.json"), "w") as file:
-            json.dump(layer, file, indent=2)
+        with written_whole(os.path.join(path, bias_file_name(v, ".undepleted.json"))) as file:
+            json.dump(layer, file, indent=2, allow_nan=False)
         save_solved(path, "undepleted", float(v))
 
     boundaries = devsim_draw.doping_boundaries(_depth_um(x), NetDoping)
@@ -460,8 +462,8 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
             "specific_capacitance_pF": 1e12 * permittivity / width if width else None,
             "per": "cm^2",
         }
-        with open(os.path.join(path, f"{float(v)}V.undepleted.json"), "w") as file:
-            json.dump(layer, file, indent=2)
+        with written_whole(os.path.join(path, bias_file_name(v, ".undepleted.json"))) as file:
+            json.dump(layer, file, indent=2, allow_nan=False)
         save_solved(path, "undepleted", float(v))
 
     x = geometry_scale * np.array(x_nodes)  # get x-node values
@@ -499,6 +501,8 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 2
+    if not is_tcad and len(regions) == 1:
+        metadata['triangles'] = elements
 
     fields: dict[str, np.ndarray | list[float]] = {
         "Potential": Potential,
@@ -568,6 +572,8 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 2
+    if not is_tcad and len(regions) == 1:
+        metadata['triangles'] = elements
     if cells_either_side is not None:
         # the potential is on a row of cells, the electrode in the middle one
         metadata['cells_either_side'] = cells_either_side
@@ -665,8 +671,8 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
             "specific_capacitance_pF": 1e12 * permittivity / width if width else None,
             "per": "cm^2",
         }
-        with open(os.path.join(path, f"{float(v)}V.undepleted.json"), "w") as file:
-            json.dump(layer, file, indent=2)
+        with written_whole(os.path.join(path, bias_file_name(v, ".undepleted.json"))) as file:
+            json.dump(layer, file, indent=2, allow_nan=False)
         save_solved(path, "undepleted", float(v))
 
     x = geometry_scale * np.array(x_nodes)

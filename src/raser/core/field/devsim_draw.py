@@ -8,38 +8,34 @@ Description:  This module is for drawing IV, CV and field plots.
 @version    : 2.0
 """
 
-from array import array
+import csv
 import os
 
 import matplotlib.tri
 import numpy as np
-import ROOT
 from raser.supports import figures
 
-ROOT.gROOT.SetBatch(True)
 
 OUTLIER_DECADES = 6  # a point this far below the median of its curve is not drawn
+# the column of the capacitance for each power of cm it is per
+CAPACITANCE_COLUMN = {0: "capacitance_pF", 1: "capacitance_pF_per_cm", 2: "capacitance_pF_per_cm2"}
+
+
+def _write_curve(file, header, voltages, values):
+    """Write one row per point, in the order given, as `header`; a float is
+    written in the shortest form that reads back as the same double."""
+    with open(file, "w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(header)
+        writer.writerows((repr(float(voltage)), repr(float(value))) for voltage, value in zip(voltages, values, strict=True))
 
 
 def draw_iv(V, I, path):  # noqa: E741
-    """Write the IV points as `simIV<min>to<max>.root` and draw `iv` into `<path>/plots`.
+    """Write the IV points as `iv.csv` and draw `iv` into `<path>/plots`.
 
     V [V] and I [A] are lists of the same length; the figure shows |V| and |I|.
     """
-    file = ROOT.TFile(os.path.join(path, "simIV{}to{}.root".format(min(V),max(V))), "RECREATE")
-    tree = ROOT.TTree("SicarTestIV", "SicarTest with impactgen")
-    x = array('d', [0])
-    y = array('d', [0])
-
-    tree.Branch("voltage", x, "x/D")
-    tree.Branch("Current", y, "y/D")
-
-    for point in zip(V,I):
-        x[0], y[0] = point
-        tree.Fill()
-
-    file.Write()
-    file.Close()
+    _write_curve(os.path.join(path, "iv.csv"), ("voltage_V", "current_A"), V, I)
 
     figure, axis = figures.new()
     # a point far below the rest of its curve, as the one at 0 V beside
@@ -56,25 +52,12 @@ def draw_iv(V, I, path):  # noqa: E741
 
 
 def draw_cv(V, C, path, *, per_cm_power=0):
-    """Write the CV points as `simCV<min>to<max>.root` and draw `cv` into `<path>/plots`.
+    """Write the CV points as `cv.csv` and draw `cv` into `<path>/plots`.
 
     V [V] and C [pF/cm^per_cm_power] are lists of the same length; the figure
     shows C and 1/C^2 against |V|.
     """
-    file = ROOT.TFile(os.path.join(path, "simCV{}to{}.root".format(min(V),max(V))), "RECREATE")
-    tree = ROOT.TTree("SicarTestCV", "SicarTest with impactgen")
-    x = array('d', [0])
-    y = array('d', [0])
-
-    tree.Branch("voltage", x, "x/D")
-    tree.Branch("CAP", y, "y/D")
-
-    for point in zip(V,C):
-        x[0], y[0] = point
-        tree.Fill()
-
-    file.Write()
-    file.Close()
+    _write_curve(os.path.join(path, "cv.csv"), ("voltage_V", CAPACITANCE_COLUMN[per_cm_power]), V, C)
 
     bias = np.abs(V)
     capacitance = np.asarray(C, dtype=float)

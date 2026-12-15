@@ -22,6 +22,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
+from .assets import bias_file_name
 from .assets import voltage_label
 from .assets import weighting_contacts
 from .assets import written_whole
@@ -30,6 +31,8 @@ from ..model.material import RELATIVE_PERMITTIVITY
 from .circuit_parameters import VACUUM_PERMITTIVITY_F_CM
 from .circuit_parameters import WEIGHTING_CAPACITANCE_UNIT
 from .conductive import conductive
+from .conductive import undepleted_bulk
+from .conductive import undepleted_layer_of_mesh
 from ..device.geometry import mesh_axes
 from .reading import Reading
 from .saved_point import configure_assembly
@@ -39,15 +42,30 @@ from .save_milestone import tcad_semiconductor_regions
 from .solved import record_of
 from .solved import trapping_by_bias
 from .solved import trapping_records
+from .solved import validate_tcad_trapping_mode
 from .tdr_import import import_tdr
 from .tdr_reader import read_dataset_metadata
 from .weighting import CONDUCTOR_PERMITTIVITY
 from raser.supports import figures
 
 MICROMETRE = 1e-4  # cm: a TDR file is in micrometres, a field folder in cm
+# How far the node volumes of a 3D region may add up away from the volume of
+# its tetrahedra, relative: beyond it the undepleted bulk is refused.
+NODE_VOLUME_TOLERANCE = 1e-3
 # What the conductive part is judged from, as a TDR file names them.
 CARRIERS = ("eDensity", "hDensity", "DopingConcentration", "eMobility", "hMobility")
+# The unit:name each of them may carry; a dataset without one is taken as in it.
+CARRIER_UNITS = {
+    "eDensity": "cm^-3",
+    "hDensity": "cm^-3",
+    "DopingConcentration": "cm^-3",
+    "eMobility": "cm^2*V^-1*s^-1",
+    "hMobility": "cm^2*V^-1*s^-1",
+}
 METALS = ("Aluminum", "Tungsten")
+# The semiconductors of PERMITTIVITY: a region of one of them holds carriers,
+# whatever datasets the file gives it.
+SEMICONDUCTORS = ("Silicon", "SiliconCarbide")
 TRAPPING_MODES = ("tdr", "lifetime")
 TRAPPING_RATE_FIELDS = ("TrappingRate_n", "TrappingRate_p")
 TRAPPING_RATE_UNITS = ("s^-1", "1/s")
@@ -113,6 +131,21 @@ def _restore_solver(parameters):
     devsim.set_parameter(name="direct_solver", value=parameters["direct_solver"])
 
 
+def _keep_solver(my_d):
+    """The solver to put back after reset_devsim(), set in devsim before
+    anything is solved or written. Without a usable one, neither held now nor
+    loaded, a RuntimeError that names the device."""
+    kept_solver = _solver_snapshot()
+    if kept_solver is None:
+        raise RuntimeError(
+            f"{my_d.det_name}: DEVSIM holds no usable linear solver to put back after "
+            "reset_devsim(), and did not load one either; solve the weighting field on a "
+            "build of DEVSIM that provides a direct solver"
+        )
+    _restore_solver(kept_solver)
+    return kept_solver
+
+
 # What devsim loaded on this platform, whichever solver that is: "mkl_pardiso"
 # where it is built in, "custom" with its callback where it is not.
 _INITIAL_SOLVER_PARAMETERS = _solver_parameters()
@@ -164,28 +197,73 @@ def _nodes(device, region, dimension):
     )
 
 
-def conductive_nodes(device, region):
-    """Which nodes of a region of a TCAD solution are conductive, 1.0 or 0.0
-    each: a semiconductor by its carriers, its doping and the mobilities of
-    the solution, a metal everywhere, another material nowhere."""
-    material = devsim.get_material(device=device, region=region)
-    stored = devsim.get_node_model_list(device=device, region=region)
-    if material in METALS:
-        return np.ones(len(devsim.get_node_model_values(device=device, region=region, name="x")))
-    if "eDensity" not in stored and "hDensity" not in stored:
-        return np.zeros(len(devsim.get_node_model_values(device=device, region=region, name="x")))
-    missing = [name for name in CARRIERS if name not in stored]
-    if missing:
-        raise ValueError(
-            f"the region {region} of the TCAD file holds no {', '.join(missing)}: "
-            "its conductive part cannot be judged; plot eDensity, hDensity, Doping, "
-            "eMobility and hMobility in the TCAD solve"
+def carriers_of(tdr, device):
+    """The CARRIERS of every region of `device`, imported from `tdr`, that
+    holds carriers: {region: (eDensity, hDensity, DopingConcentration
+    [cm^-3], eMobility, hMobility [cm^2/(V s)])}, one array of node values
+    each, in the order of the regions. A region holds carriers when its
+    material is one of SEMICONDUCTORS, or when it is not a metal or air and
+    has any of CARRIERS; it must then have all of them,
+    finite, in the unit of CARRIER_UNITS when its unit:name is given, the
+    densities and mobilities not negative (the net doping keeps its sign).
+    Anything else raises ValueError naming the region and the dataset. The
+    conductive part, the saved field and the undepleted bulk are all taken
+    from what this returns."""
+    skipped = {material.lower() for material in (*METALS, "Air")}
+    semiconductors = {material.lower() for material in SEMICONDUCTORS}
+    regions = [
+        region
+        for region in devsim.get_region_list(device=device)
+        if devsim.get_material(device=device, region=region).lower() in semiconductors
+        or (
+            devsim.get_material(device=device, region=region).lower() not in skipped
+            and any(name in CARRIERS for name in devsim.get_node_model_list(device=device, region=region))
         )
-    values = [
-        np.array(devsim.get_node_model_values(device=device, region=region, name=name))
-        for name in CARRIERS
     ]
-    return conductive(*values).astype(float)
+    metadata = read_dataset_metadata(tdr, names=CARRIERS, regions=regions)
+    carriers = {}
+    for region in regions:
+        stored = devsim.get_node_model_list(device=device, region=region)
+        missing = [name for name in CARRIERS if name not in stored]
+        if missing:
+            raise ValueError(
+                f"the region {region} of {tdr} holds no {', '.join(missing)}: its conductive "
+                "part, its saved field and its undepleted bulk cannot be taken; plot eDensity, "
+                "hDensity, DopingConcentration, eMobility and hMobility in the TCAD solve. The "
+                "pair undepleted_resistance_ohm and undepleted_capacitance_pF of a device "
+                "replaces only the undepleted bulk of its readout, not these data"
+            )
+        values = []
+        for name in CARRIERS:
+            unit = metadata.get((region, name), {}).get("unit")
+            if unit is not None and unit != CARRIER_UNITS[name]:
+                raise ValueError(
+                    f"dataset {name} in region {region} of {tdr} has unit {unit!r}: "
+                    f"expected {CARRIER_UNITS[name]!r}"
+                )
+            value = np.asarray(devsim.get_node_model_values(device=device, region=region, name=name), dtype=float)
+            if not np.all(np.isfinite(value)):
+                raise ValueError(f"dataset {name} in region {region} of {tdr} contains non-finite values")
+            if name != "DopingConcentration" and not np.all(value >= 0.0):
+                raise ValueError(
+                    f"dataset {name} in region {region} of {tdr} must be non-negative "
+                    f"(min={float(np.min(value)):.6g})"
+                )
+            values.append(value)
+        carriers[region] = tuple(values)
+    return carriers
+
+
+def conductive_nodes(device, region, carriers):
+    """Which nodes of a region of a TCAD solution are conductive, 1.0 or 0.0
+    each: a region of `carriers` (as carriers_of gives them) by its carriers,
+    its doping and its mobilities, a metal everywhere, another region
+    nowhere."""
+    if devsim.get_material(device=device, region=region) in METALS:
+        return np.ones(len(devsim.get_node_model_values(device=device, region=region, name="x")))
+    if region not in carriers:
+        return np.zeros(len(devsim.get_node_model_values(device=device, region=region, name="x")))
+    return conductive(*carriers[region]).astype(float)
 
 
 def set_up_weighting(device, dimension, is_conductive):
@@ -464,6 +542,71 @@ def _points(device, dimension, flip):
     ]
 
 
+def _check_node_volume(device, region):
+    """Refuse a 3D region whose NodeVolume does not add up to the volume of
+    its tetrahedra (|det| / 6 of three of their edges), both in um^3, within
+    NODE_VOLUME_TOLERANCE: the undepleted bulk is a sum of node volumes, and
+    a mesh whose node volumes do not cover the region would give it a width
+    that is wrong. Nothing is rescaled."""
+    nodes = _nodes(device, region, 3)
+    corners = nodes[np.array(devsim.get_element_node_list(device=device, region=region), dtype=int)]
+    geometric = float(np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1])).sum() / 6.0)
+    summed = float(np.sum(devsim.get_node_model_values(device=device, region=region, name="NodeVolume")))
+    if not math.isclose(summed, geometric, rel_tol=NODE_VOLUME_TOLERANCE):
+        raise ValueError(
+            f"the node volumes of the region {region} add up to {summed:.6g} um^3, its "
+            f"tetrahedra to {geometric:.6g} um^3: its undepleted bulk cannot be taken from them"
+        )
+
+
+def _write_undepleted(device, dimension, axes, flip, folder, bias, carriers):
+    """<bias>V.undepleted.json of the imported field in `folder`: the
+    undepleted bulk of the semiconductor regions by Eq. (19a), as a DEVSIM
+    field writes it. Lengths in cm, volumes in cm^dimension (NodeVolume of
+    the micrometre mesh times MICROMETRE**dimension), densities in cm^-3,
+    mobilities in cm^2/(V s) and the permittivity in F/cm, that of the last
+    semiconductor region as for a DEVSIM field. The regions and their data
+    are those of `carriers`, as carriers_of has checked them, and in 3D their
+    node volumes as _check_node_volume has checked them. A width or a
+    resistance that is not finite raises ValueError, and nothing is written."""
+    regions = list(carriers)
+    if dimension == 3:
+        for region in regions:
+            _check_node_volume(device, region)
+
+    def values(name):
+        return np.concatenate(
+            [devsim.get_node_model_values(device=device, region=region, name=name) for region in regions]
+        )
+
+    data = [np.concatenate([carriers[region][index] for region in regions]) for index in range(len(CARRIERS))]
+    nodes = np.concatenate(
+        [MICROMETRE * _nodes(device, region, dimension)[:, ::-1 if flip else 1] for region in regions]
+    )
+    if dimension == 1:
+        width, resistance = undepleted_bulk(nodes[:, 0], *data)
+    else:
+        span = float(np.prod([np.ptp(nodes[:, axes.index(axis)]) for axis in axes if axis != "z"]))
+        width, resistance = undepleted_layer_of_mesh(
+            values("NodeVolume") * MICROMETRE**dimension, span, *data
+        )
+    if not (math.isfinite(width) and math.isfinite(resistance)):
+        raise ValueError(
+            f"the undepleted bulk at {bias} V is {width} cm wide with {resistance} Ohm cm^2: "
+            "not finite, and not written"
+        )
+    permittivity = PERMITTIVITY[devsim.get_material(device=device, region=regions[-1])] * VACUUM_PERMITTIVITY_F_CM
+    layer = {
+        "voltage_V": float(bias),
+        "undepleted_width_um": width * 1e4,
+        "specific_resistance_ohm_cm2": resistance,
+        "specific_capacitance_pF": 1e12 * permittivity / width if width else None,
+        "per": "cm^2",
+    }
+    with written_whole(Path(folder) / bias_file_name(bias, ".undepleted.json")) as stream:
+        json.dump(layer, stream, indent=2, allow_nan=False)
+
+
 def _weighting_files(folder, contact, bias):
     """Potential_<V>V.pkl and Capacitance_<V>V.json of `contact` at `bias` in
     the field folder."""
@@ -581,10 +724,7 @@ def _resolve_tcad_trapping(tdr, device, trapping):
 
     Returns (trapping_rates_by_region_or_None, node_record_trapping_dict).
     """
-    if trapping not in TRAPPING_MODES:
-        raise ValueError(
-            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
-        )
+    validate_tcad_trapping_mode(trapping)
 
     semiconductor_regions = tcad_semiconductor_regions(device)
     if trapping == "tdr":
@@ -770,10 +910,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
     the node as it was instead of with a new .pkl and an old node.json. Each
     bias keeps its own trapping record in node.json, so importing one bias
     with trapping rates and another without leaves both readable."""
-    if trapping not in TRAPPING_MODES:
-        raise ValueError(
-            f"unsupported TCAD trapping mode {trapping!r}: choose one of {TRAPPING_MODES}"
-        )
+    validate_tcad_trapping_mode(trapping)
     my_d = Reading(my_d)
     electrode, dimension, read_out, axes = _reads(my_d)
     read_first = json.loads(json.dumps(my_d.read))
@@ -783,19 +920,13 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
     # anything is written: a damaged record stops the import it would extend.
     record = record_of(folder)
     entries = trapping_records(record, folder / "node.json")
-    kept_solver = _solver_snapshot()
-    if kept_solver is None:
-        raise RuntimeError(
-            f"{my_d.det_name}: DEVSIM holds no usable linear solver to put back after "
-            "reset_devsim(), and did not load one either; solve the weighting field on a "
-            "build of DEVSIM that provides a direct solver"
-        )
-    _restore_solver(kept_solver)
+    kept_solver = _keep_solver(my_d)
     staging = folder / f".import-{uuid.uuid4().hex}"
     try:
         staging.mkdir(parents=True)
         try:
             device = import_tdr(tdr, str(staging / "converted.devsim"))
+            carriers = carriers_of(tdr, device)
             trapping_rates, trapping_entry = _resolve_tcad_trapping(tdr, device, trapping)
             save_milestone(
                 device,
@@ -810,7 +941,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
                 trapping_rates=trapping_rates,
             )
             regions = devsim.get_region_list(device=device)
-            is_conductive = {region: conductive_nodes(device, region) for region in regions}
+            is_conductive = {region: conductive_nodes(device, region, carriers) for region in regions}
             points = _points(device, dimension, flip)
             _store(
                 field_pickle_path(staging, "Conductive", bias),
@@ -821,6 +952,8 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
             )
             configure_assembly(threads)
             _write_weighting(device, dimension, is_conductive, points, read_out, staging, bias)
+            if "z" in axes:
+                _write_undepleted(device, dimension, axes, flip, staging, bias, carriers)
         finally:
             devsim.reset_devsim()
             _restore_solver(kept_solver)
@@ -844,7 +977,7 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
         record["read"] = my_d.read
         record["trapping"] = trapping_by_bias(entries)
         solved = record.setdefault("solved", {})
-        for asset in ("potential", "weighting"):
+        for asset in ("potential", "weighting") + (("undepleted",) if "z" in axes else ()):
             if bias not in solved.setdefault(asset, []):
                 solved[asset].append(bias)
         removals = [] if trapping_entry["available"] else _trapping_files(folder, bias)
@@ -859,14 +992,19 @@ def complete_weighting(tdr, my_d, folder, asked=None, flip=False, *, threads: in
     potentials and capacitances (Capacitance_<V>V.json) of its read-out
     electrodes that it lacks, and list the weighting field in node.json as
     solved. A field imported before the capacitances were written has none.
-    The files the folder holds are left as they are. Returns the bias."""
+    The files the folder holds are left as they are. Returns the bias.
+
+    devsim is left empty with the linear solver the caller held, as
+    import_field leaves it, whether the weighting field was solved or not."""
     electrode, dimension, read_out, _ = _reads(my_d)
     bias = bias_of(tdr, electrode, asked)
+    kept_solver = _keep_solver(my_d)
     try:
         with tempfile.TemporaryDirectory() as scratch:
             device = import_tdr(tdr, os.path.join(scratch, "converted.devsim"))
+        carriers = carriers_of(tdr, device)
         is_conductive = {
-            region: conductive_nodes(device, region)
+            region: conductive_nodes(device, region, carriers)
             for region in devsim.get_region_list(device=device)
         }
         configure_assembly(threads)
@@ -882,5 +1020,6 @@ def complete_weighting(tdr, my_d, folder, asked=None, flip=False, *, threads: in
         )
     finally:
         devsim.reset_devsim()
+        _restore_solver(kept_solver)
     save_solved(str(folder), "weighting", bias)
     return bias

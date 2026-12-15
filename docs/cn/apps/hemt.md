@@ -55,15 +55,15 @@
 
 ## 运行与配置
 
-从源码仓库根目录执行 `raser hemt` 时，命令依次查找 `work/hemt/`、[`examples/hemt/`](../../../examples/hemt/config.json) 和当前目录下的 `./hemt/`。命令也可直接在已有 `hemt` 配置的工程目录中运行。要创建独立工程，在仓库根目录执行下面两条命令。第二条优先使用刚创建的 `work/hemt/`。
+`raser hemt` 用命令所在目录下的 `./hemt/`；它不存在时，命令先把内置模板 `hemt` 复制成 `./hemt/`。命令也可直接在已有 `hemt` 配置的工程目录中运行。建议在独立目录（如 `work/`）下运行：
 
 ```bash
-raser new --from hemt work/hemt
+mkdir -p work && cd work
 raser hemt
-raser status work/hemt
+raser status hemt
 ```
 
-在 `work/hemt/config.json` 修改扫描电压。修改材料参数或掺杂时，可将[内置器件 JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) 复制到 `work/my-hemt/device.json`，将其 `det_name` 和应用配置的 `device` 都改为 `"my-hemt"`，然后编辑该器件文件。选用的器件须由 HEMT 分支求解。
+在 `./hemt/config.json` 修改扫描电压。修改材料参数或掺杂时，可将[内置器件 JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) 复制到 `./my-hemt/device.json`，将其 `det_name` 和应用配置的 `device` 都改为 `"my-hemt"`，然后编辑该器件文件。选用的器件须由 HEMT 分支求解。
 
 `config.json` 包含八个环节段。示例的 `field` 段包含设置，其余七段为 `{}`。四个扫描电压均为必填的有限数字，单位为 V。栅压序列取 `gate_start + i·gate_step`（i = 0, 1, 2, …）中低于 `gate_stop` 且距它大于步长 10⁻⁶ 的各点，最后总加上 `gate_stop` 本身；距终点不超过步长 10⁻⁶ 的点算作终点、不重复取，所以序列严格递增、不出 `[gate_start, gate_stop]`，起点距终点也不超过这个容差时序列只有终点一点。距 0 V 不超过步长 10⁻⁶ 的点取 0 V。是否含 0 V 按最终序列判断：序列须含 0 V，最多 10001 点。例如 `gate_start = -0.5`、`gate_stop = 1e-7`、`gate_step = 0.5` 时 0 V 这一点距终点不超过步长 10⁻⁶，算作终点，序列为 `[-0.5, 1e-7]`，因不含 0 V 而报错。
 
@@ -79,7 +79,7 @@ raser status work/hemt
 
 ## 输出
 
-应用的点在未扫描时是 `points/latest/default/field`，扫描时是各点的 `points/latest/<点名>/field`，指向 `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`。器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值，数值经 `nodes.number_text` 保留完整有效数字（见[实验、扫描点与种子](../lifecycle/experiments.md#分段配置与参数扫描)）：只要两场扫描的任一电压取值不同，就在 `field/points/<视图名>` 下各自拥有独立的视图软链接与 `field/points.json` 记录，互不覆盖。数值文件和图片直接保存在场节点目录。
+应用的点在未扫描时是 `points/latest/default/field`，扫描时是各点的 `points/latest/<点名>/field`，指向 `./AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<节点号>/`。器件的场点视图名按键名字母序写出 `drain_bias`、`gate_start`、`gate_step`、`gate_stop` 和 `voltage` 的值，数值经 `nodes.number_text` 保留完整有效数字（见[实验、扫描点与种子](../lifecycle/experiments.md#分段配置与参数扫描)）：只要两场扫描的任一电压取值不同，就在 `field/points/<视图名>` 下各自拥有独立的视图软链接与 `field/points.json` 记录，互不覆盖。数值文件和图片直接保存在场节点目录。
 
 阈值电压采用 1 mA/mm 定电流法，在相邻栅压点间线性插值。电流未达到该阈值或整段高于阈值时，摘要记录 `null`。跨导由漏极电流对栅压的差分得到，内部点用两侧相邻点，端点用单侧相邻点。相对电流平衡误差用源、漏电流幅值之差的绝对值除以较大幅值，两者均小于 10⁻¹⁸ A/cm 时记为 0。
 

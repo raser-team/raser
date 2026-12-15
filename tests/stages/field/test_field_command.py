@@ -252,6 +252,15 @@ def test_tcad_trapping_option_without_ext_is_refused(mode: str) -> None:
         field.run(parsed)
 
 
+def test_tcad_trapping_rejects_unsupported_mode_with_ext() -> None:
+    parsed = {**_parsed("-ext", "device.tdr"), "tcad_trapping": "bogus"}
+    with pytest.raises(
+        ValueError,
+        match=r"unsupported --tcad-trapping mode 'bogus': choose 'tdr' or 'lifetime'",
+    ):
+        field.settings(parsed)
+
+
 def test_tcad_trapping_mode_and_flip_change_the_node_fingerprint(
     tmp_path: Path,
 ) -> None:

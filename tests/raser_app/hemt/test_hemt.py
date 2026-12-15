@@ -12,7 +12,7 @@ from raser.cli.raser import main
 pytestmark = [pytest.mark.devsim, pytest.mark.slow]
 
 DEVICE = "AlGaN_GaN_HEMT_TRANSPORT_V1"
-EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "hemt" / "config.json"
+EXAMPLE = Path(__file__).resolve().parents[3] / "src" / "raser" / "templates" / "hemt" / "config.json"
 
 
 def _nodes(work: Path) -> set[str]:
@@ -25,8 +25,8 @@ def _nodes(work: Path) -> set[str]:
 
 def test_example_sweep_crosses_the_constant_current_threshold(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("RASER_WORK_PATH", str(tmp_path / "work"))
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
     (tmp_path / "config.json").write_text(EXAMPLE.read_text())
     assert main(["hemt"]) == 0
 
@@ -46,14 +46,13 @@ def test_example_sweep_crosses_the_constant_current_threshold(tmp_path, monkeypa
 def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
     tmp_path, monkeypatch, capsys
 ):
-    work = tmp_path / "work"
     config = json.loads(EXAMPLE.read_text())
     config["field"].update(gate_start=-0.5, gate_stop=0.5, gate_step=0.25)
     location = tmp_path / "app"
     location.mkdir()
     monkeypatch.chdir(location)
-    monkeypatch.setenv("RASER_WORK_PATH", str(work))
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
 
     def run(gate_start):
         config["field"]["gate_start"] = gate_start
@@ -68,10 +67,10 @@ def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
     assert "1/1 done" in status and "not started" not in status
     with_more = run(-0.75)
     assert with_more != first
-    assert _nodes(work) == {first, with_more}
+    assert _nodes(location) == {first, with_more}
     # The two sweeps have point views of their own in the device's field.
-    views = json.loads((work / DEVICE / "field" / "points.json").read_text())
+    views = json.loads((location / DEVICE / "field" / "points.json").read_text())
     assert {row["node"] for row in views.values()} >= {first, with_more}
     # The first sweep again takes its field as it is.
     assert run(-0.5) == first
-    assert _nodes(work) == {first, with_more}
+    assert _nodes(location) == {first, with_more}

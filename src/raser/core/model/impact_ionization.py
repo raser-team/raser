@@ -81,10 +81,14 @@ _THORNBER = "ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / (E * mfp * (E_R +
 _THORNBER_HIGH_FIELD = "ifelse(E > 1e-100, E / eps_i * exp(-eps_i * E_R / pow(E * mfp, 2)), 0)"
 
 # The 4H-SiC parameters of Konstantinov, Wahab, Nordell and Lindefelt, Appl.
-# Phys. Lett. 71 (1997) 90, as tabulated by Burin et al., arXiv:2410.06798
-# (Kons97): ionization energies eps_i of 10 eV for electrons and 7 eV for
-# holes, mean free paths 29.9 and 32.5 Angstrom, E_R = 3 x 120 meV, E_kT = 0;
-# electrons take only the high-field asymptote.
+# Phys. Lett. 71 (1997) 90, doi:10.1063/1.119478, checked against the original:
+# the parameter sentence on p. 92 (below Fig. 3) gives ionization energies eps_i
+# of 10 eV for electrons and 7 eV for holes, mean free paths 29.9 and 32.5
+# Angstrom, and E_r = 0.12 eV; E_kT = 0. Electrons take only the high-field
+# asymptote, Eq. (3) on p. 91, whose printed numerator is 3 eps_i E_r, so
+# E_R = 3 x 0.12 eV. In the printed hole Eq. (2) the divisor after the division
+# sign is missing, so no E_R can be read from it; Burin et al., arXiv:2410.06798,
+# infer that the missing divisor is 3 E_r, and holes take E_R = 3 x 0.12 = 0.36 eV.
 THORNBER_PARAMETERS = {
     "Konstantinov": {
         "electron": {"eps_i": 10.0, "mfp": 2.99e-7, "E_R": 0.36, "high_field_only": True},

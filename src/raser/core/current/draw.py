@@ -1,27 +1,18 @@
 """Plots of induced currents and collected charges."""
 
-from array import array
 import logging
 from numbers import Integral
 
+from matplotlib.collections import PolyCollection
 import numpy as np
-import ROOT
 
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.supports import figures
 
-ROOT.gROOT.SetBatch(True)
 
 logger = logging.getLogger(__name__)
 
 ELECTRON_CHARGE = ELEMENTARY_CHARGE_C  # C
-
-
-def _histogram(name, values, t0, dt):
-    histogram = ROOT.TH1F(name, "", len(values), t0, t0 + len(values) * dt)
-    for index, value in enumerate(values, start=1):
-        histogram.SetBinContent(index, float(value))
-    return histogram
 
 
 def _positive_count(value, name):
@@ -61,6 +52,7 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
     where given. An electrode without current, as most strips of a row are
     for one particle, is not drawn. Sparse rows use zero-based
     `electrode_indices` and require the device's total `n_electrodes`.
+    Return the png of every electrode drawn, each saved with its pdf.
     """
     parts = [current, hole_current, electron_current, gain_hole_current, gain_electron_current]
     t0 = t0 / figures.UNIT["ns"]
@@ -80,139 +72,66 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
         if len(shape) != 2 or not shape[1] or any(part.shape != shape for part in parts if part is not None):
             raise ValueError("waveform arrays must have matching (rows, bins) shapes and at least one bin")
         indices = _checked_indices(electrode_indices, shape[0], total_electrodes)
+    pngs = []
     for row, electrode in enumerate(indices):
         if not any(part[row].any() for part in parts if part is not None):
             continue
-        canvas = figures.canvas()
-        canvas.SetLeftMargin(0.12)
-        canvas.SetBottomMargin(0.13)
-
-        def scaled(part):
-            return part[row] / figures.UNIT["uA"]
-
-        sum_cu = _histogram("charge"+str(electrode+1), scaled(current), t0, dt)
-        positive_cu = _histogram("charge+"+str(electrode+1), scaled(hole_current), t0, dt)
-        negative_cu = _histogram("charge-"+str(electrode+1), scaled(electron_current), t0, dt)
-
-        sum_cu.GetXaxis().SetTitle(figures.label("Time", "ns", root=True))
-        sum_cu.GetYaxis().SetTitle(figures.label("Current", "uA", root=True))
-        # the axis holds every curve, the ones of the parts included: on a
-        # neighbouring electrode they can be larger than the total
-        values = [scaled(part) for part in parts if part is not None]
-        low = min(float(min(part)) for part in values)
-        high = max(float(max(part)) for part in values)
-        margin = 0.05 * (high - low)
-        if margin > 0:
-            sum_cu.SetMinimum(low - margin)
-            sum_cu.SetMaximum(high + margin)
-        time = t0 + (np.arange(len(current[row])) + 0.5) * dt
-        start, stop = figures.signal_window(time, np.array(values))
-        sum_cu.GetXaxis().SetRangeUser(start, stop)
+        figure, axis = figures.new()
+        bins = len(current[row])
+        edges = t0 + np.arange(bins + 1) * dt
+        scaled = [
+            None
+            if part is None
+            else np.asarray(part[row], dtype=float) / figures.UNIT["uA"]
+            for part in parts
+        ]
         # the total first and wide, the parts over it: where a part is the
         # whole current, as the holes after the electrons are collected,
         # both stay in sight
-        sum_cu.SetLineColor(figures.root_color(figures.TOTAL))
-        sum_cu.SetLineWidth(3)
-        sum_cu.Draw("HIST")
-        positive_cu.SetLineColor(figures.root_color(figures.HOLE))
-        negative_cu.SetLineColor(figures.root_color(figures.ELECTRON))
-        positive_cu.SetLineWidth(2)
-        negative_cu.SetLineWidth(2)
-        positive_cu.Draw("SAME HIST")
-        negative_cu.Draw("SAME HIST")
-
-        gain_curves = []
-        if electrode_indices is not None or gain_hole_current is not None:
-            for part, sign, color, label in (
-                (gain_hole_current, "+", figures.GAIN_HOLE, "gain holes"),
-                (gain_electron_current, "-", figures.GAIN_ELECTRON, "gain electrons"),
-            ):
-                if part is not None:
-                    curve = _histogram(f"gain_charge{sign}{electrode + 1}", scaled(part), t0, dt)
-                    curve.SetLineColor(figures.root_color(color))
-                    curve.SetLineWidth(2)
-                    curve.Draw("SAME HIST")
-                    gain_curves.append((curve, label))
-
-        entries = 3 + len(gain_curves)
-        drawn = [negative_cu, positive_cu, sum_cu] + [curve for curve, _ in gain_curves]
-        legend = _place_legend(canvas, drawn, 0.22, 0.06 * entries)
-        legend.AddEntry(negative_cu, "electrons", "l")
-        legend.AddEntry(positive_cu, "holes", "l")
-        for curve, label in reversed(gain_curves):
-            legend.AddEntry(curve, label, "l")
-        legend.AddEntry(sum_cu, "total", "l")
-        legend.Draw("same")
-        canvas.Update()
-
-        if total_electrodes == 1:
-            figures.save_canvas(canvas, path, "current", event)
+        lines = {}
+        for values, color, width, name in zip(
+            scaled,
+            (
+                figures.TOTAL,
+                figures.HOLE,
+                figures.ELECTRON,
+                figures.GAIN_HOLE,
+                figures.GAIN_ELECTRON,
+            ),
+            (3, 2, 2, 2, 2),
+            ("total", "holes", "electrons", "gain holes", "gain electrons"),
+        ):
+            if values is not None:
+                lines[name] = axis.stairs(
+                    values, edges, color=color, linewidth=width, baseline=None
+                )
+        # the axis holds every curve, the ones of the parts included: on a
+        # neighbouring electrode they can be larger than the total
+        drawn = np.array([values for values in scaled if values is not None])
+        low, high = float(drawn.min()), float(drawn.max())
+        margin = 0.05 * (high - low)
+        if margin > 0:
+            axis.set_ylim(low - margin, high + margin)
+        if bins == 1:
+            axis.set_xlim(edges[0], edges[-1])
         else:
-            figures.save_canvas(canvas, path, "current", event, "electrode", electrode + 1)
-        del canvas
-
-
-def _curve_points(curve):
-    """The (x, y_low, y_high) points of a drawn curve, in user coordinates.
-
-    A histogram gives each bin centre with the span from the previous bin's
-    content to its own, so a vertical jump counts; a graph gives its points.
-    """
-    if isinstance(curve, ROOT.TMultiGraph):
-        for graph in curve.GetListOfGraphs():
-            yield from _curve_points(graph)
-    elif isinstance(curve, ROOT.TH1):
-        previous = None
-        for i in range(1, curve.GetNbinsX() + 1):
-            content = curve.GetBinContent(i)
-            yield (curve.GetBinCenter(i), min(content, content if previous is None else previous),
-                   max(content, content if previous is None else previous))
-            previous = content
-    else:
-        for x, y in zip(curve.GetX(), curve.GetY()):
-            yield (x, y, y)
-
-
-def _place_legend(pad, curves, width, height):
-    """A legend of `width` x `height` (NDC) inside the plot frame of `pad`,
-    at the corner or edge middle where the fewest points of `curves` lie."""
-    pad.Update()
-    frame_left = pad.GetLeftMargin() + 0.02
-    frame_right = 1 - pad.GetRightMargin() - 0.02
-    frame_bottom = pad.GetBottomMargin() + 0.02
-    frame_top = 1 - pad.GetTopMargin() - 0.02
-    middle_x = (frame_left + frame_right - width) / 2
-    candidates = [
-        (frame_right - width, frame_top - height),
-        (frame_left, frame_top - height),
-        (frame_right - width, frame_bottom),
-        (frame_left, frame_bottom),
-        (middle_x, frame_top - height),
-        (middle_x, frame_bottom),
-    ]
-    x_min, x_max = pad.GetUxmin(), pad.GetUxmax()
-    y_min, y_max = pad.GetUymin(), pad.GetUymax()
-    points = [point for curve in curves for point in _curve_points(curve)]
-
-    def user_x(ndc):
-        return x_min + (ndc - pad.GetLeftMargin()) / (1 - pad.GetLeftMargin() - pad.GetRightMargin()) * (x_max - x_min)
-
-    def user_y(ndc):
-        return y_min + (ndc - pad.GetBottomMargin()) / (1 - pad.GetBottomMargin() - pad.GetTopMargin()) * (y_max - y_min)
-
-    def inside(x1, y1):
-        low_x, high_x = user_x(x1), user_x(x1 + width)
-        low_y, high_y = user_y(y1), user_y(y1 + height)
-        return sum(
-            low_x <= x <= high_x and y_low <= high_y and y_high >= low_y
-            for x, y_low, y_high in points
+            # signal_window uses bin centres. Show the full width of the steps.
+            start, stop = figures.signal_window(t0 + (np.arange(bins) + 0.5) * dt, drawn)
+            axis.set_xlim(
+                max(edges[0], start - 0.5 * dt), min(edges[-1], stop + 0.5 * dt)
+            )
+        order = ("electrons", "holes", "gain electrons", "gain holes", "total")
+        axis.legend(
+            [lines[name] for name in order if name in lines],
+            [name for name in order if name in lines],
         )
-
-    x1, y1 = min(candidates, key=lambda corner: inside(*corner))
-    legend = ROOT.TLegend(x1, y1, x1 + width, y1 + height)
-    legend.SetFillColor(0)
-    legend.SetBorderSize(0)
-    return legend
+        axis.set_xlabel(figures.label("Time", "ns"))
+        axis.set_ylabel(figures.label("Current", "uA"))
+        if total_electrodes == 1:
+            pngs.append(figures.save(figure, path, "current", event))
+        else:
+            pngs.append(figures.save(figure, path, "current", event, "electrode", electrode + 1))
+    return pngs
 
 
 def electrode_edges(length, number, pitch):
@@ -265,47 +184,71 @@ def charge_collection_strip(path, event, charge, l_x, x_ele_num, p_x, electrode_
     )
     first = (l_x - x_ele_num * p_x) / 2
     if electrode_indices is None:
-        femtocoulombs = array('d', (value / figures.UNIT["fC"] for value in charge))
-        x = array('d', electrode_centers(l_x, x_ele_num, p_x))
+        femtocoulombs = np.asarray(charge, dtype=float) / figures.UNIT["fC"]
+        x = np.asarray(electrode_centers(l_x, x_ele_num, p_x))
     else:
-        femtocoulombs = array('d', (value / figures.UNIT["fC"] for value in items.values()))
-        x = array('d', (first + (idx + 0.5) * p_x for idx in items))
-    canvas = figures.canvas()
-    canvas.SetLeftMargin(0.12)
-    canvas.SetBottomMargin(0.13)
-    if femtocoulombs or electrode_indices is None:
-        graph = ROOT.TGraph(len(femtocoulombs), x, femtocoulombs)
-        graph.SetMarkerStyle(20)
-        graph.SetMarkerColor(figures.root_color(figures.TOTAL))
-        graph.Draw("AP")
-    else:
-        graph = canvas.DrawFrame(first, -0.5, first + x_ele_num * p_x, 0.5)
+        femtocoulombs = (
+            np.fromiter(items.values(), dtype=float, count=len(items))
+            / figures.UNIT["fC"]
+        )
+        x = first + (np.fromiter(items, dtype=float, count=len(items)) + 0.5) * p_x
+    figure, axis = figures.new()
+    axis.plot(x, femtocoulombs, "o", color=figures.TOTAL)
     if electrode_indices is not None:
-        graph.GetXaxis().SetLimits(first, first + x_ele_num * p_x)
-    graph.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-    graph.GetYaxis().SetTitle(figures.label("Charge", "fC", root=True))
-    figures.save_canvas(canvas, path, "charge_per_electrode", event)
+        # the sparse strips are shown on the whole row of strips
+        axis.set_xlim(first, first + x_ele_num * p_x)
+        if not len(femtocoulombs):
+            axis.set_ylim(-0.5, 0.5)
+    axis.set_xlabel(figures.label("x", "um"))
+    axis.set_ylabel(figures.label("Charge", "fC"))
+    figures.save(figure, path, "charge_per_electrode", event)
 
 
-def pixel_histogram(charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices=None):
-    """The charge [C] of every pixel in fC, on the pixels' x, y [um] edges."""
-    cells = pixel_cells(charge, x_ele_num, y_ele_num, electrode_indices)
-    histogram = ROOT.TH2D(
-        "cce", "",
-        x_ele_num, array('d', electrode_edges(l_x, x_ele_num, p_x)),
-        y_ele_num, array('d', electrode_edges(l_y, y_ele_num, p_y)),
+def pixel_map(charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices=None):
+    """The pixels that have charge: an array (pixels, 5) of the x low, x high,
+    y low, y high [um] of each and its charge [fC]. A sparse map of a large
+    array holds the pixels given, not the whole grid."""
+    cells = [
+        (ix, jy, value)
+        for ix, jy, value in pixel_cells(
+            charge, x_ele_num, y_ele_num, electrode_indices
+        )
+        if value
+    ]
+    x_first = (l_x - x_ele_num * p_x) / 2
+    y_first = (l_y - y_ele_num * p_y) / 2
+    return np.array(
+        [
+            (
+                x_first + ix * p_x,
+                x_first + (ix + 1) * p_x,
+                y_first + jy * p_y,
+                y_first + (jy + 1) * p_y,
+                float(value) / figures.UNIT["fC"],
+            )
+            for ix, jy, value in cells
+        ],
+        dtype=float,
+    ).reshape(-1, 5)
+
+
+def charge_collection_pixel(
+    path,
+    event,
+    charge,
+    l_x,
+    l_y,
+    x_ele_num,
+    y_ele_num,
+    p_x,
+    p_y,
+    electrode_indices=None,
+):
+    """Draw the net charge [C] of every pixel, in fC, as a map over x, y [um];
+    a pixel without charge stays blank."""
+    cells = pixel_map(
+        charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices
     )
-    for ix, jy, value in cells:
-        if value:
-            histogram.SetBinContent(ix + 1, jy + 1, float(value) / figures.UNIT["fC"])
-    # Keep the ROOT entry count of the fully populated grid.
-    histogram.SetEntries(x_ele_num * y_ele_num)
-    return histogram
-
-
-def charge_collection_pixel(path, event, charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices=None):
-    """Draw the net charge [C] of every pixel, in fC, as a map over x, y [um]."""
-    histogram = pixel_histogram(charge, l_x, l_y, x_ele_num, y_ele_num, p_x, p_y, electrode_indices)
     logger.info(
         "Collected charge of the pixels that have any (number from 1: e): %s",
         {
@@ -314,12 +257,26 @@ def charge_collection_pixel(path, event, charge, l_x, l_y, x_ele_num, y_ele_num,
             if value
         },
     )
-    canvas = figures.canvas()
-    canvas.SetLeftMargin(0.12)
-    canvas.SetRightMargin(0.15)
-    canvas.SetBottomMargin(0.13)
-    histogram.Draw("COLZ")
-    histogram.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-    histogram.GetYaxis().SetTitle(figures.label("y", "um", root=True))
-    histogram.GetZaxis().SetTitle(figures.label("Charge", "fC", root=True))
-    figures.save_canvas(canvas, path, "charge_per_electrode", event)
+    figure, axis = figures.new()
+    x_low, x_high, y_low, y_high, femtocoulombs = cells.T
+    boxes = np.stack(
+        [
+            np.column_stack([x_low, y_low]),
+            np.column_stack([x_high, y_low]),
+            np.column_stack([x_high, y_high]),
+            np.column_stack([x_low, y_high]),
+        ],
+        axis=1,
+    )
+    shown = PolyCollection(
+        boxes, array=femtocoulombs, cmap="viridis", edgecolors="face"
+    )
+    axis.add_collection(shown)
+    x_edges = electrode_edges(l_x, x_ele_num, p_x)
+    y_edges = electrode_edges(l_y, y_ele_num, p_y)
+    axis.set_xlim(x_edges[0], x_edges[-1])
+    axis.set_ylim(y_edges[0], y_edges[-1])
+    figure.colorbar(shown, ax=axis).set_label(figures.label("Charge", "fC"))
+    axis.set_xlabel(figures.label("x", "um"))
+    axis.set_ylabel(figures.label("y", "um"))
+    figures.save(figure, path, "charge_per_electrode", event)

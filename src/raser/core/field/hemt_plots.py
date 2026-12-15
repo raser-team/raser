@@ -8,6 +8,8 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from raser.supports.paths import refuse_in_templates
+
 
 def _gan_columns(profile):
     """Group GaN samples within the 1e-8 µm lateral mesh tolerance."""
@@ -65,8 +67,11 @@ def plot_transport(folder, transfer, profile, interface_nm, sheet):
         return fig, fig.subplots()
 
     def save(fig, name):
-        for ext in ("png", "pdf"):
-            fig.savefig(folder / f"HEMT_TRANSPORT_{name}.{ext}", dpi=180)
+        written = [folder / f"HEMT_TRANSPORT_{name}.{ext}" for ext in ("png", "pdf")]
+        for out in written:
+            refuse_in_templates(out)
+        for out in written:
+            fig.savefig(out, dpi=180)
         fig.clear()
 
     fig, ax = figure()

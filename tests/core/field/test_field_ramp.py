@@ -496,6 +496,188 @@ def test_a_fluence_that_never_solves_stops_with_the_fluence_it_reached() -> None
     assert 15 <= len(tried) <= 20
 
 
+@pytest.mark.parametrize(
+    ("initial", "increase", "decrease", "refused"),
+    [
+        (0.0, 2.0, 0.5, "initial must be a finite number above 0"),
+        (-1.0, 2.0, 0.5, "initial must be a finite number above 0"),
+        (math.inf, 2.0, 0.5, "initial must be a finite number above 0"),
+        (0.01, 1.0, 0.5, "increase_factor must be a finite number above 1"),
+        (0.01, math.nan, 0.5, "increase_factor must be a finite number above 1"),
+        (0.01, 2.0, 1.0, "decrease_factor must lie strictly between 0 and 1"),
+        (0.01, 2.0, 0.0, "decrease_factor must lie strictly between 0 and 1"),
+        (0.01, 2.0, math.nan, "decrease_factor must lie strictly between 0 and 1"),
+    ],
+)
+def test_a_fluence_ramp_that_would_not_end_is_refused_before_any_solve(
+    initial: float, increase: float, decrease: float, refused: str
+) -> None:
+    tried, _, _, solve, restore, _ = _fluence_ramp(1e15, lambda trial, reached: True)
+    with pytest.raises(ValueError, match=f"flux_step.{refused}"):
+        loop_section.raise_fluence(1e15, initial, increase, decrease, solve, restore)
+    assert tried == []
+
+
+@pytest.mark.parametrize("section", ["voltage_step", "flux_step"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("initial", 0.0), ("increase_factor", 1.0), ("decrease_factor", 1.0), ("decrease_factor", 0.0)],
+)
+def test_the_solver_settings_of_a_ramp_that_would_not_end_are_refused(
+    section: str, key: str, value: float
+) -> None:
+    import copy
+
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field.solver_section import _legacy_solver_parameters
+
+    solver = copy.deepcopy(SOLVER)
+    assert _legacy_solver_parameters({"solver": solver, "area_factor": 1.0}, weightfield=False)
+    solver[section][key] = value
+    with pytest.raises(ValueError, match=f"field.solver.{section}.{key}"):
+        _legacy_solver_parameters({"solver": solver, "area_factor": 1.0}, weightfield=False)
+
+
+def _ramp(
+    tmp_path: Path, goal: float, monkeypatch: pytest.MonkeyPatch, fails=(), limit=20, tried=None, solves=True, **solver
+):
+    """Run a 1D ramp of HPK-Si-PiN with 1 V curve and saved intervals; the
+    biases in `fails` do not converge and, with `solves` false, no other bias
+    is solved either, so that whether a step converges depends on `fails`
+    alone. Returns the biases tried, also appended to `tried` if given."""
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field import solver_section
+
+    tried = [] if tried is None else tried
+    solve = loop_section.loop_section.loop_solver
+
+    def counted(self, *args, **kwargs):
+        tried.append(kwargs["v_trial"])
+        assert len(tried) <= limit, f"too many solves: {tried}"
+        if kwargs["v_trial"] in fails:
+            raise solver_section.devsim.error("Convergence failure")
+        if solves:
+            return solve(self, *args, **kwargs)
+
+    monkeypatch.setattr(loop_section.loop_section, "loop_solver", counted)
+    settings = {**SOLVER, "curve_voltage_interval": 1.0, "saved_voltage_interval": 1.0, **solver}
+    try:
+        solver_section.main(
+            {
+                "target": "HPK-Si-PiN",
+                "solver": settings,
+                "bias": goal,
+                "cv": False,
+                "wf": False,
+                "irradiation_flux": None,
+                "_field_directory": str(tmp_path),
+            }
+        )
+    finally:
+        solver_section._forget_devices()
+    return tried
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("goal", [0.0, -0.0, -2.0])
+def test_a_ramp_to_its_goal_records_each_bias_once(
+    tmp_path: Path, goal: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A goal of 0 V, of either sign, is solved once, by the first solve,
+    and saved as 0.0V where a single-point capacitance at either zero reads
+    it; every bias of a curve is recorded and saved once, whatever retries
+    the ramp needs on the way."""
+    import json
+
+    from raser.core.device.build_device import SOLVER
+    from raser.core.device.build_device import Detector
+    from raser.core.field import solver_section
+
+    tried = _ramp(tmp_path, goal, monkeypatch)
+    expected = [0.0] if goal == 0 else [0.0, -1.0, -2.0]
+    if goal == 0:
+        assert tried == [0]
+    assert tried[0] == 0 and tried[-1] == goal
+    record = json.loads((tmp_path / "node.json").read_text())
+    assert record["solved"]["potential"] == expected
+    curve = json.loads((tmp_path / "contact_currents.json").read_text())
+    assert [row["voltage_V"] for row in curve] == expected
+    assert sorted(path.name for path in tmp_path.glob("*V.devsim")) == sorted(
+        f"{bias}V.devsim" for bias in expected
+    )
+    specifics = []
+    for zero in (0.0, -0.0):
+        try:
+            specifics.append(saved_point.capacitance(Detector("HPK-Si-PiN"), tmp_path, zero, SOLVER)[0])
+        finally:
+            solver_section._forget_devices()
+    assert math.isfinite(specifics[0]) and specifics[0] > 0.0
+    assert specifics[1] == pytest.approx(specifics[0], rel=1e-9)
+
+
+@pytest.mark.devsim
+def test_a_voltage_retry_that_rounds_back_to_the_failed_bias_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the step to -2 V fails, and no bias is solved: whether a real step
+    converges differs between platforms, and a retry that keeps almost all
+    of a failed step does not recover from any other failure."""
+    decrease = math.nextafter(1.0, 0.0)
+    assert -1.0 + -1.0 * decrease == -2.0
+    voltage_step = {"initial": 1.0, "increase_factor": 2.0, "decrease_factor": decrease}
+    tried: list[float] = []
+    with pytest.raises(RuntimeError, match=r"lands on -2.0 V, not strictly between -1.0 V and -2.0 V"):
+        _ramp(
+            tmp_path,
+            -2.0,
+            monkeypatch,
+            fails=(-2.0,),
+            tried=tried,
+            solves=False,
+            voltage_step={**_solver_step(), **voltage_step},
+        )
+    assert tried == [0, -1.0, -2.0]
+
+
+def _solver_step() -> dict:
+    from raser.core.device.build_device import SOLVER
+
+    return dict(SOLVER["voltage_step"])
+
+
+def test_a_fluence_retry_that_rounds_back_to_the_failed_trial_is_refused() -> None:
+    target = 1e15
+    tried, _, restored, solve, restore, _ = _fluence_ramp(
+        target, lambda trial, reached: trial <= 5e14, limit=5
+    )
+    with pytest.raises(RuntimeError, match=r"lands on 1000000000000000.0, not strictly between 500000000000000.0 and 1000000000000000.0"):
+        loop_section.raise_fluence(target, 0.5, 2.0, math.nextafter(1.0, 0.0), solve, restore)
+    assert tried == [5e14, 1e15]
+    assert len(restored) == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "refused"),
+    [
+        (True, "field.solver.voltage_step.initial must be a number, not True"),
+        (None, "field.solver.voltage_step.initial must be a number, not None"),
+        ("bad", "field.solver.voltage_step.initial must be a number, not 'bad'"),
+        ("1.0", "field.solver.voltage_step.initial must be a number, not '1.0'"),
+        ("2", "field.solver.voltage_step.initial must be a number, not '2'"),
+        (b"0.5", "field.solver.voltage_step.initial must be a number, not b'0.5'"),
+        (10**400, "field.solver.voltage_step.initial must be a number, not 1000"),
+        pytest.param(10**5000, "field.solver.voltage_step.initial must be a number, not an int too long to show", id="int-of-5001-digits"),
+    ],
+)
+def test_a_step_setting_that_is_not_a_number_is_refused_with_its_key(value: Any, refused: str) -> None:
+    with pytest.raises(ValueError, match=refused):
+        loop_section.step_settings("voltage_step", value, 2.0, 0.5)
+    with pytest.raises(ValueError, match=refused.replace("initial", "decrease_factor")):
+        loop_section.step_settings("voltage_step", 1.0, 2.0, value)
+    with pytest.raises(ValueError, match=refused.replace("voltage_step.initial", "flux_step.increase_factor")):
+        loop_section.step_settings("flux_step", 1.0, value, 0.5)
+
+
 def _clear_batch_cpu_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in (
         "PYTHON_CPU_COUNT",
@@ -726,3 +908,55 @@ def test_assembly_threads_respects_batch_cpu_env_and_condor_job_ad(
     monkeypatch.setenv("_CONDOR_JOB_AD", str(ad_prov_only))
     monkeypatch.setattr(os_mod, "open", _deny_open)
     assert saved_point.assembly_threads() == 2
+
+
+def test_current_record_needs_both_carriers_and_an_explicit_scale(
+    solved: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paras = {
+        "absolute_error_VoltageSteps": 1.0,
+        "relative_error_VoltageSteps": 1.0,
+        "maximum_iterations_VoltageSteps": 1,
+        "has_current_scale": False,
+    }
+    ramp = loop_section.loop_section(paras, "d", "r", None, False, "folder")
+    ramp.loop_solver("top", 1.0, area_factor=1.0)
+    entry = ramp.get_contact_currents()[0]
+    assert entry["unit"] == "A/cm^2"
+    assert entry["contacts"]["top"]["total"] == 2.0
+    assert entry["contacts"]["top"]["scaled_total_A"] is None
+    monkeypatch.setattr(
+        loop_section.devsim,
+        "get_contact_equation_list",
+        lambda **_: ("HoleContinuityEquation",),
+    )
+    with pytest.raises(loop_section.Unbalanced, match="incomplete"):
+        loop_section.check_balance("d", 1.0)
+    monkeypatch.setattr(
+        loop_section.devsim, "get_contact_equation_list", lambda **_: ()
+    )
+    with pytest.raises(loop_section.Unbalanced):
+        loop_section.check_balance("d", 1.0)
+
+
+@pytest.mark.devsim
+def test_an_undepleted_bulk_that_cannot_be_written_leaves_the_file_there_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A specific resistance that is not finite is refused by the JSON of the
+    undepleted bulk part way through the file: what was there stays whole,
+    and no <name>.part is left beside it."""
+    import json
+
+    from raser.core.field import save_milestone
+
+    _ramp(tmp_path, 0.0, monkeypatch)
+    written = tmp_path / "0.0V.undepleted.json"
+    before = written.read_bytes()
+    assert json.loads(before)["voltage_V"] == 0.0
+
+    monkeypatch.setattr(save_milestone, "undepleted_bulk", lambda *args: (1.0e-4, float("inf")))
+    with pytest.raises(ValueError, match="Out of range float values are not JSON compliant"):
+        _ramp(tmp_path, 0.0, monkeypatch)
+    assert written.read_bytes() == before
+    assert not list(tmp_path.glob("*.part"))

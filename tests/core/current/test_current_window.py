@@ -34,6 +34,12 @@ def _no_gain_device(**keys):
     )
 
 
+def _assert_no_underflow_or_overflow(current: CalCurrent) -> None:
+    for rows in (current._sum_rows, current._hole_rows, current._electron_rows):
+        assert (rows[:, 0] == 0.0).all()
+        assert (rows[:, -1] == 0.0).all()
+
+
 def test_the_window_opens_at_the_first_creation_and_reaches_the_last_stop(
     monkeypatch,
 ) -> None:
@@ -53,14 +59,8 @@ def test_the_window_opens_at_the_first_creation_and_reaches_the_last_stop(
     assert _last_stop(current) == pytest.approx(stop, rel=1e-9, abs=0)
     assert current.t_start == 1.0e-6
     assert 0.0 <= current.t_end - _last_stop(current) < current.t_bin
-    # nothing falls before or after the window, and the window holds the charge
-    for histogram in (
-        current.sum_cu[0],
-        current.positive_cu[0],
-        current.negative_cu[0],
-    ):
-        assert histogram.GetBinContent(0) == 0.0
-        assert histogram.GetBinContent(current.n_bin + 1) == 0.0
+    # nothing falls before or after the window: the window holds the charge
+    _assert_no_underflow_or_overflow(current)
     assert current.current[0].sum() * current.t_bin == pytest.approx(
         current.charge[0], rel=1e-9, abs=0
     )
@@ -87,7 +87,10 @@ def test_the_window_covers_the_stops_of_the_gain_clusters_too() -> None:
     ]
     assert gain_stops
     assert current.t_end >= max(gain_stops)
-    assert current.sum_cu[0].GetBinContent(current.n_bin + 1) == 0.0
+    _assert_no_underflow_or_overflow(current)
+    assert current.current[0].sum() * current.t_bin == pytest.approx(
+        current.charge[0], rel=1e-9, abs=0
+    )
 
 
 def _depth_device(**keys):

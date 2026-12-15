@@ -433,6 +433,36 @@ def test_field_gives_a_planar_device_its_undepleted_bulk_for_its_area(tmp_path):
     )
 
 
+def test_a_paired_undepleted_layer_of_the_device_needs_no_bulk_of_the_field(tmp_path):
+    # a field with a depth axis that stores no undepleted bulk, as a TCAD
+    # import before its bulk was written: the pair of the device file is taken
+    # without looking for it, one key alone is refused first, and without the
+    # pair the error names both the solve and the pair
+    (tmp_path / "node.json").write_text(
+        json.dumps({"files": {"device": {"det_name": "HPK-Si-PiN"}}, "solved": {}})
+    )
+    paired = _device(
+        bias={"electrode": "top", "voltage": 100.0},
+        capacitance_pF=20.0,
+        undepleted_resistance_ohm=2e3,
+        undepleted_capacitance_pF=60.0,
+    )
+    assert field_circuit(tmp_path, paired)[2] is None
+    _, values = device_circuit(paired, ["top"], None)
+    assert values["undepleted_layer"] == {"ohm": 2e3, "farad": 60e-12, "from": "device file"}
+
+    alone = _device(
+        bias={"electrode": "top", "voltage": 100.0}, undepleted_resistance_ohm=2e3
+    )
+    with pytest.raises(ValueError, match="undepleted_resistance_ohm alone"):
+        field_circuit(tmp_path, alone)
+    with pytest.raises(
+        FileNotFoundError,
+        match="no undepleted bulk at 100.0 V.*undepleted_resistance_ohm and undepleted_capacitance_pF",
+    ):
+        field_circuit(tmp_path, _device(bias={"electrode": "top", "voltage": 100.0}))
+
+
 def test_field_gives_a_row_of_strips_the_capacitances_it_stored(tmp_path):
     device = _strips()
     stored = field_pickle_path(

@@ -18,13 +18,11 @@ from typing import cast
 import devsim 
 import numpy as np
 
-if __name__ == "__main__":
-    __package__ = "raser.core.field"
-
 from ..device.build_device import Detector
 from ..device.build_device import SOLVER
 from .create_mesh import DevsimMesh
 from . import saved_point
+from . import terminals
 from . import tcad
 from ..device.geometry import mesh_axes
 from .reading import Reading, generation_term
@@ -34,6 +32,8 @@ from . import loop_section
 from . import hemt_solver_2d_transport_v1
 from .hemt_sweep import sweep_settings
 from . import physics_drift_diffusion
+from .physics_irradiation import custom_levels
+from .assets import bias_file_name
 from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .assets import written_whole
@@ -75,6 +75,12 @@ def _legacy_solver_parameters(configuration, *, weightfield):
     voltage_step = solver["voltage_step"]
     flux_step = solver["flux_step"]
     ac = solver["ac"]
+    voltage = loop_section.step_settings(
+        "voltage_step", voltage_step["initial"], voltage_step["increase_factor"], voltage_step["decrease_factor"]
+    )
+    flux = loop_section.step_settings(
+        "flux_step", flux_step["initial"], flux_step["increase_factor"], flux_step["decrease_factor"]
+    )
     maximum = voltage_step.get("maximum")
     if maximum is not None:
         maximum = float(maximum)
@@ -92,13 +98,13 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "milestone_mode": True,
         "milestone_step": float(solver["saved_voltage_interval"]),
         "curve_step": float(solver["curve_voltage_interval"]),
-        "increase_factor": float(voltage_step["increase_factor"]),
-        "decrease_factor": float(voltage_step["decrease_factor"]),
-        "voltage_step": float(voltage_step["initial"]),
+        "increase_factor": voltage[1],
+        "decrease_factor": voltage[2],
+        "voltage_step": voltage[0],
         "voltage_step_maximum": math.inf if maximum is None else maximum,
-        "flux_step_initial": float(flux_step["initial"]),
-        "flux_step_increase": float(flux_step["increase_factor"]),
-        "flux_step_decrease": float(flux_step["decrease_factor"]),
+        "flux_step_initial": flux[0],
+        "flux_step_increase": flux[1],
+        "flux_step_decrease": flux[2],
         "acreal": float(ac["real"]),
         "acimag": float(ac["imaginary"]),
         "frequency": float(ac["frequency"]),
@@ -149,10 +155,14 @@ def capacitances(device, electrode):
 def neighbours_coupled(to_others, tolerance):
     """How far along the row an electrode carries a signal over: the number
     of "neighbour<n>" electrodes, from the nearest, each of which holds at
-    least `tolerance` of the capacitance `to_others` adds up to."""
+    least `tolerance` of the capacitance `to_others` adds up to. The count
+    stops at the first neighbour that is not there. A total that is not a
+    finite number above 0 is refused."""
     total = sum(to_others.values())
+    if not (math.isfinite(total) and total > 0):
+        raise ValueError(f"the capacitances to the other electrodes add up to {total}, not to a finite number above 0")
     coupled = 0
-    while to_others.get("neighbour{}".format(coupled + 1), 0.0) >= tolerance * total:
+    while (to_next := to_others.get(f"neighbour{coupled + 1}")) is not None and to_next >= tolerance * total:
         coupled += 1
     return coupled
 
@@ -186,7 +196,7 @@ def build(kwargs, write=True):
     paras = _legacy_solver_parameters(configuration, weightfield=is_wf)
 
     # Everything the solve takes from the device goes through this, and is noted.
-    MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))
+    MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device"), kwargs.get("_mesh_files")))
     # What the device file says about the solve is read here, so that it is noted:
     # the settings of the solver, which kwargs["solver"] holds laid over SOLVER.
     MyDetector.device_dict.get("field", {}).get("solver")
@@ -234,7 +244,6 @@ def build(kwargs, write=True):
     listed = MyDetector.device_dict["read_out_contact"]
     cells_either_side = 0
     weighting_tolerance = float(configuration["solver"]["weighting_tolerance"])
-    crosstalk_tolerance = float(configuration["solver"]["crosstalk_tolerance"])
     if (
         is_wf
         and len(listed) == 1
@@ -244,6 +253,24 @@ def build(kwargs, write=True):
         cells_either_side = kwargs.get("_cells_either_side") or cells_to_fall_off(
             MyDetector.l_z, MyDetector.p_x, weighting_tolerance
         )
+        # a tolerance so large that the cells, rounded up, are still negative: no row
+        if cells_either_side < 0:
+            raise ValueError(
+                f"field.solver.weighting_tolerance = {weighting_tolerance} gives "
+                f"s = {cells_either_side} cells on either side of {MyDetector.det_name}; "
+                "it must leave s >= 0"
+            )
+    # read only for a row that is widened, s > 0: no other device counts its
+    # neighbours; the row is widened until the coupling falls below it
+    crosstalk_tolerance = None
+    if cells_either_side:
+        crosstalk_tolerance = loop_section.number(
+            "field.solver.crosstalk_tolerance", configuration["solver"]["crosstalk_tolerance"]
+        )
+        if not (math.isfinite(crosstalk_tolerance) and crosstalk_tolerance > 0):
+            raise ValueError(
+                f"field.solver.crosstalk_tolerance must be a finite number above 0, not {crosstalk_tolerance}"
+            )
     MyDevsimMesh = DevsimMesh(
         cast(Detector, MyDetector),
         devsim_solve_paras=paras,
@@ -253,21 +280,31 @@ def build(kwargs, write=True):
     MyDevsimMesh.mesh_define(write=write)
 
     default_dimension = MyDetector.dimension
+    floating = terminals.outer_floating(MyDetector.device_dict)
+    if floating:
+        paras["floating_contacts"] = floating
+    if "outer_edge_section" in MyDetector.device_dict:
+        paras["measurement_mode"] = MyDetector.device_dict["boundary_conditions"]["measurement_mode"]
+        paras["current_contacts"] = {
+            c["name"] for c in MyDetector.device_dict["mesh"]["gmsh_mesh"]["contact"]
+        }
+        if v_goal is not None and (not math.isfinite(v_goal) or v_goal > 0):
+            raise ValueError("outer-edge bias must be finite and nonpositive")
+        if is_cv and paras["measurement_mode"] != "cv":
+            raise ValueError("a CV sweep requires CV wiring")
     cv_per_cm_power = 0 if "area_factor" in MyDetector.device_dict else 3 - default_dimension
-    if "irradiation" in MyDetector.device_dict and not is_wf:
-        irradiation = True
-    else:
-        irradiation = False
-
+    paras["has_current_scale"] = cv_per_cm_power == 0
+    irradiation = "defect" in MyDetector.device_dict and not is_wf
     create_parameter(MyDetector, device, region)
 
-    if "irradiation" in MyDetector.device_dict:
-        irradiation_model=MyDetector.device_dict['irradiation']['irradiation_model']
-        if irradiation_flux is None:
-            irradiation_flux=MyDetector.device_dict['irradiation']['irradiation_flux']
-    else:
-        irradiation_model=None
-        irradiation_flux=0
+    irradiation_model = MyDetector.irradiation_model
+    if irradiation_flux is None:
+        irradiation_flux = MyDetector.irradiation_flux
+    custom_defect = None
+    if irradiation and irradiation_model == "custom":
+        custom_defect = custom_levels(
+            device, region, MyDetector.device_dict["defect"], irradiation_flux
+        )
     impact_model = _resolve_impact_model(MyDetector)
     mobility_model = MyDetector.mobility_model
     MyDetector.bandgap_narrowing
@@ -349,7 +386,7 @@ def read_of(kwargs):
     built: what the import reads is that of tcad.read_of."""
     if kwargs.get("input") is not None:
         simname = kwargs["target"]
-        MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device")))
+        MyDetector = Reading(Detector(simname, kwargs.get("_files", {}).get("device"), kwargs.get("_mesh_files")))
         return tcad.read_of(MyDetector)
     built = build({**kwargs, "wf": False}, write=False)
     read = _merged({"attributes": {}, "keys": {}, "files": {}}, built.MyDetector.read)
@@ -443,7 +480,16 @@ def main(kwargs):
                 device, region, conductive_file, bias=v_goal,
                 cell_width=float(MyDetector.p_x) * 1e-4 if cells_either_side else None,
             )
-            loop.loop_solver(circuit_contact=contact,v_trial=v_trial,area_factor=paras["area_factor"],)
+            terminal_charges = None
+            aliases = paras.get("contact_aliases", {})
+            floating = paras.get("floating_contacts", {})
+            if aliases or floating:
+                terminal_charges, floating_report = terminals.weighting_solution(
+                    device, contact, aliases, floating,
+                    lambda voltage: loop.loop_solver(contact, voltage, paras["area_factor"], on_curve=False),
+                )
+            else:
+                loop.loop_solver(circuit_contact=contact,v_trial=v_trial,area_factor=paras["area_factor"],)
 
             if cells_either_side:
                 left = left_at_the_ends(device, region, float(MyDetector.p_x) * 1e-4)
@@ -470,7 +516,12 @@ def main(kwargs):
                 devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             if has_capacitance:
                 continue
-            if not cells_either_side:
+            if terminal_charges is not None:
+                to_others = {
+                    name: abs(charge) for name, charge in terminal_charges.items()
+                    if name != contact and name not in floating
+                }
+            elif not cells_either_side:
                 to_others = capacitances(device, contact)
             stored = {
                 "unit": CAPACITANCE_UNIT[default_dimension],
@@ -480,11 +531,22 @@ def main(kwargs):
             }
             if cells_either_side:
                 stored["neighbours_coupled"] = neighbours_coupled(to_others, crosstalk_tolerance)
+            if terminal_charges is not None:
+                stored["total"] = abs(terminal_charges[contact])
+                stored["floating"] = floating_report
             with written_whole(capacitance_file) as stream:
                 json.dump(stored, stream, indent=1)
             
     elif is_wf is False:
-        loop.initial_solver(contact=bias_contact, set_contact_type=None, impact_model=impact_model, irradiation_model=irradiation_model, irradiation_flux=irradiation_flux, mobility_model=mobility_model,)
+        loop.initial_solver(
+            contact=bias_contact,
+            set_contact_type=None,
+            impact_model=impact_model,
+            irradiation_model=irradiation_model,
+            irradiation_flux=irradiation_flux,
+            mobility_model=mobility_model,
+            custom_defect=built.custom_defect,
+        )
         v_current = 0
         try:
             loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
@@ -495,8 +557,8 @@ def main(kwargs):
             ) from error
         save_milestone.save_milestone(device=device, v=0, path=path, dimension=default_dimension, contact_name=bias_contact, is_wf=is_wf, axes=mesh_axes(MyDetector),)
         save_milestone.save_solved(path, "potential", 0.0)
-        dd = os.path.join(path, '0V.dd')
-        devsim_device = os.path.join(path, '0V.devsim')
+        dd = os.path.join(path, bias_file_name(0.0, ".dd"))
+        devsim_device = os.path.join(path, bias_file_name(0.0, ".devsim"))
         devsim.write_devices(file=dd, type="tecplot")
         saved_point.save_point(device, devsim_device)
         # solve and save at 0V
@@ -513,12 +575,17 @@ def main(kwargs):
         goal_flag = False
         voltage_milestones = _voltage_milestones(v_goal, milestone_step)
         curve_points = _voltage_milestones(v_goal, paras['curve_step'] if v_goal > 0 else -paras['curve_step'])
-        while abs(v_current) <= abs(v_goal):
+        # a goal of 0 V is reached by the solve above
+        while v_goal != 0 and abs(v_current) <= abs(v_goal):
             v_trial = v_current + voltage_step
             # The step ends at the nearest bias it has to stop at, if it would pass it.
             next_stop = min([v_goal] + voltage_milestones[:1] + curve_points[:1], key=abs)
             if abs(v_trial) > abs(next_stop):
                 v_trial = next_stop
+            if v_trial == v_current != v_goal:
+                raise RuntimeError(
+                    f"{MyDetector.det_name}: a step of {voltage_step:.6g} V from {v_current} V does not go towards {v_goal} V"
+                )
             goal_flag = v_trial == v_goal
             milestone_flag = bool(voltage_milestones) and v_trial == voltage_milestones[0]
             on_curve = bool(curve_points) and v_trial == curve_points[0]
@@ -531,8 +598,8 @@ def main(kwargs):
                 if (paras['milestone_mode']) and (milestone_flag or goal_flag):
                     save_milestone.save_milestone(device=device, v=v_trial, path=path, dimension=default_dimension, contact_name=bias_contact, is_wf=is_wf, axes=mesh_axes(MyDetector),)
                     save_milestone.save_solved(path, "potential", float(v_trial))
-                    dd = os.path.join(path, str(v_trial) + 'V.dd')
-                    devsim_device = os.path.join(path, str(v_trial) + 'V.devsim')
+                    dd = os.path.join(path, bias_file_name(v_trial, ".dd"))
+                    devsim_device = os.path.join(path, bias_file_name(v_trial, ".devsim"))
                     devsim.write_devices(file=dd, type="tecplot")
                     saved_point.save_point(device, devsim_device)
                     if goal_flag:
@@ -555,6 +622,12 @@ def main(kwargs):
                 if abs(voltage_step) < 1e-7:
                     step_too_small = True
                     break  
+                low, high = sorted((v_current, v_trial))
+                if not low < v_current + voltage_step < high:
+                    raise RuntimeError(
+                        f"{MyDetector.det_name}: the retry after the failed step to {v_trial!r} V lands on "
+                        f"{v_current + voltage_step!r} V, not strictly between {v_current!r} V and {v_trial!r} V"
+                    )
                 continue  
 
             v_current = v_trial 
@@ -580,6 +653,10 @@ def main(kwargs):
         save_milestone.save_record(path, read=MyDetector.read)
 
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
+        per_contact = loop.get_contact_currents()
+        if per_contact:
+            with written_whole(os.path.join(path, "contact_currents.json")) as stream:
+                json.dump(per_contact, stream, indent=2, allow_nan=False)
         if is_cv is True:
             draw_cv(
                 V=loop.get_voltage_values(),
@@ -589,9 +666,3 @@ def main(kwargs):
             )
     T2 =time.time()
     print("=========RASER info===========\nSimulation finish ,total used time: {}s !^w^!\n================".format(T2-T1))
-
-if __name__ == "__main__":
-    import sys
-    args = sys.argv[1] # str(kwargs)
-    print(args)
-    main(eval(args))

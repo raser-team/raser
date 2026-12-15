@@ -419,13 +419,13 @@ def test_a_pad_on_a_thin_oxide_is_not_a_short_to_a_conductive_semiconductor(
         solver_section._empty_devsim()
 
 
-def test_missing_oxide_interface_fails_before_mesh_creation_and_allows_retry(
+def test_missing_oxide_interface_is_refused_and_allows_retry(
     tmp_path: Path,
 ) -> None:
-    """An oxide mesh that omits mesh.2D_mesh.interface is refused before any
-    DEVSIM mesh or device is created, so fixing the interface lets the same
-    device name solve in the same process without resetting DEVSIM, and
-    pre-existing output files cannot bypass the check."""
+    """An oxide mesh that omits mesh.2D_mesh.interface is refused on the final
+    mesh, which then deletes the DEVSIM mesh and device it built, so fixing the
+    interface lets the same device name solve in the same process without
+    resetting DEVSIM, and pre-existing output files cannot bypass the check."""
     broken = _oxide_on_sic(-OXIDE_CM)
     del broken["mesh"]["2D_mesh"]["interface"]
     fixed = _oxide_on_sic(-OXIDE_CM)

@@ -1,7 +1,10 @@
 """The currents slice of a signal job, and the solved field it drifts in."""
 
 from raser.core.current.cal_current import write_induced_currents
+from raser.core.deposit.deposits import drifted
+from raser.core.deposit.deposits import hits_slot
 from raser.core.deposit.deposits import read_deposits
+from raser.core.device.geometry import layout_rows
 from raser.core.field import devsim_field as devfield
 from raser.lifecycle.experiment import ONE
 from raser.stages.field import folder_of
@@ -25,6 +28,10 @@ def solved(my_d, kwargs):
         electrode_counts = {"x": 1, "y": 1}
     with field_project(kwargs):
         directory = folder_of(kwargs)
+    if layout_rows(my_d):
+        return devfield.AssembledField.from_central_section(
+            my_d, directory, kwargs.get("bias"), irradiation_flux=kwargs.get("irradiation_flux")
+        )
     return devfield.DevsimField(
         my_d.device,
         my_d.voltage,
@@ -43,7 +50,17 @@ def currents(kwargs, position=None, *, detector=None):
 
     With a position, the deposits of that position of the device: the slice
     current.<position>, its file and pictures named so. Use the slot's
-    energy window before loading the field, even for a single device."""
+    energy window before loading the field, even for a single device. A
+    position no event hit writes a file without events, without loading the
+    field, and {"events": 0}: its readout still writes the noise spectra.
+
+    With the setting record_steps (current.record_steps of config.json, true,
+    or null or left out) the step record drift_steps.h5 is written beside it."""
+    record_steps = kwargs.get("record_steps")
+    if record_steps is not None and record_steps is not True:
+        raise ValueError(
+            f"current.record_steps is {record_steps!r}: write true for the step record, or leave the key out (null) for none"
+        )
     name = "current" if position is None else f"current.{position}"
     label = position if detector is None else detector
     device = kwargs.get("_files", {}).get("device")
@@ -54,31 +71,23 @@ def currents(kwargs, position=None, *, detector=None):
     if label is None and not events:
         raise ValueError(f"{deposits_path} holds no event: there is no current to write")
     if label is not None:
-        events = [record for record in events if label in record.detector]
-    slot = ONE if label is None else label
-    if slot in deposits.windows:
-        low, high = deposits.windows[slot]
-        events = [record for record in events if _in_window(record, slot, low, high)]
-    if not events:
-        return {"events": 0, "ended": True} if position is None else {"events": 0}
+        events = drifted(deposits, label)
+    elif ONE in deposits.windows:
+        events = [record for record in events if hits_slot(deposits, record, ONE)]
+    if not events and position is None:
+        return {"events": 0, "ended": True}
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     write_induced_currents(
         deposits_path,
         output(kwargs, name),
         my_d,
-        solved(my_d, kwargs),
+        solved(my_d, kwargs) if events else None,
         int(kwargs["plots"]),
         plots(kwargs, name),
         detector=label,
         seed=kwargs.get("seed"),
         events=events,
+        record_steps=record_steps is True,
     )
-    return None
-
-
-def _in_window(record, slot, low, high):
-    energy = sum(
-        energy for label, energy in zip(record.detector, record.e, strict=True) if label == slot
-    )
-    return energy > 0 and (low is None or low <= energy) and (high is None or energy <= high)
+    return None if events else {"events": 0}

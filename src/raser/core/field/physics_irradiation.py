@@ -13,6 +13,7 @@ from itertools import chain
 import devsim
 import numpy as np
 
+from raser.core.device.build_device import DEFECT_HOSTS
 from raser.core.model.band_structure import silicon_thermal_velocities
 from raser.core.model.constants import ELECTRON_MASS_KG, ELEMENTARY_CHARGE_C, PLANCK_J_S
 
@@ -27,6 +28,7 @@ HURKX_FIELD_SQUARED = "HurkxFieldSquared"
 HURKX_PROJECTION = "HurkxFieldProjection"
 HPTM_TUNNEL_MASS = 0.25  # electron rest masses, Schwandt et al. (2018)
 CARRIERS = ("Electrons", "Holes")
+RASER_MATERIAL = {"Silicon": "Si", "SiliconCarbide": "SiC", "Diamond": "Diamond"}
 
 
 def hptm_thermal_velocities(temperature: float) -> tuple[float, float]:
@@ -222,12 +224,53 @@ def create_hurkx_gamma(device, region, name, carrier, level, dos=None):
     return add("", f"{cutoff}^2 * (3 - 2 * {cutoff}) * ((1 - {blend}) * ({gamma_left}) + {blend} * ({gamma_right}))")
 
 
+def custom_levels(device, region, block, flux):
+    """Convert validated device levels to the shared trap parameters."""
+    mesh = {"device": device, "region": region}
+    if "E_g" in devsim.get_node_model_list(**mesh):
+        gap = min(devsim.get_node_model_values(**mesh, name="E_g"))
+    else:
+        gap = devsim.get_parameter(**mesh, name="E_g")
+    scale = float(block.get("density_scale", 1))
+    defects = []
+    for index, level in enumerate(block["levels"]):
+        depth = level["energy_from_band_ev"]
+        if not 0 < depth * ELEMENTARY_CHARGE_C < gap:
+            raise ValueError(
+                f"defect.levels[{index}].energy_from_band_ev must be inside the "
+                f"effective band gap (0, {gap / ELEMENTARY_CHARGE_C:g}) eV"
+            )
+        background = scale * level["density_cm3"]
+        introduction = scale * level.get("g_int_cm1", 0)
+        if not np.isfinite(background + introduction * flux):
+            raise ValueError(
+                f"defect.levels[{index}] concentration overflows at fluence {flux:g}"
+            )
+        defects.append(
+            {
+                "name": level["name"],
+                "type": level["kind"],
+                "band_edge": level["band_edge"],
+                "depth_ev": depth,
+                "N_t0": background,
+                "g_int": introduction,
+                "sigma_n_irr": level["sigma_n_cm2"],
+                "sigma_p_irr": level["sigma_p_cm2"],
+            }
+        )
+    return defects
+
+
 def irradiation_defects(device, region, label, custom_defect=None):
     """The defects of the irradiation model `label`, as a list of dicts.
 
     A label that names no built-in model takes a non-empty `custom_defect`
     list; otherwise a ValueError is raised.
     """
+    if label == "custom":
+        material = devsim.get_material(device=device, region=region)
+        if RASER_MATERIAL.get(material) not in DEFECT_HOSTS[label]:
+            raise ValueError(f"{label} is not available for material {material!r}")
     if label == "CommonDefect":
         material = devsim.get_material(device=device, region=region)
         table = _COMMON_DEFECT_TABLES.get(material)

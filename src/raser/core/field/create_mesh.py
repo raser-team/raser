@@ -14,12 +14,14 @@ import numpy as np
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
+from ..device.outer_edge import audit_msh
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.supports import figures
 from raser.supports.output import create_path
 from raser.supports.output import output
 from . import devsim_draw
 from . import model_create
+from .interpolation import strip_triangles
 
 
 # The keys each built-in mesh block of a device json needs.
@@ -30,6 +32,11 @@ _MESH_KEYS = {
 }
 
 
+# The bounds of a declared interface (cm) and how far devsim grows them.
+_INTERFACE_BOUNDS = ("xl", "xh", "yl", "yh", "bloat")
+_INTERFACE_BLOAT = 1e-10
+
+
 def _solved_regions(mesh, region):
     """The regions a weighting field solves: the semiconductor and every oxide region."""
     return {
@@ -37,6 +44,62 @@ def _solved_regions(mesh, region):
         for entry in mesh["region"]
         if entry["material"] in OXIDE_RELATIVE_PERMITTIVITY
     } | {region}
+
+
+def check_weighting_interfaces(mesh, region, det_name):
+    """The interface declarations a weighting field mesh must satisfy before
+    devsim registers anything.
+
+    Each entry needs `name`, `region0` and `region1`, each a non-empty
+    string, and may give `xl`, `xh`, `yl`, `yh` and `bloat`, each a finite
+    number of cm that is not a boolean; every end must name a region of the
+    mesh and no interface may join a region to itself. Anything else is a
+    `ValueError` that names the entry by its index, the field and its value,
+    or the interface and the regions it names. The checks that need the
+    final mesh -- that every pair of regions with shared edges is fully
+    covered and tied, and that every oxide is reached -- run in
+    `check_weighting_mesh` once devsim has built it. Here nothing is
+    registered with devsim yet, so an error leaves no mesh to collide with a
+    retry.
+    """
+    regions = {entry["region"] for entry in mesh["region"]}
+    for number, interface in enumerate(mesh.get("interface", [])):
+        entry = f"{det_name}: mesh.2D_mesh.interface[{number}]"
+        missing = [key for key in ("name", "region0", "region1") if key not in interface]
+        if missing:
+            raise ValueError(f"{entry} lacks {', '.join(missing)}")
+        for key in ("name", "region0", "region1"):
+            if not isinstance(interface[key], str) or not interface[key]:
+                raise ValueError(
+                    f"{entry} has {key} = {interface[key]!r}, which is not a non-empty string"
+                )
+        for key in _INTERFACE_BOUNDS:
+            value = interface.get(key, 0.0)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise ValueError(
+                    f"{entry} ({interface['name']}) has {key} = {value!r}, "
+                    "which is not a finite number of cm"
+                )
+        unknown = [
+            end
+            for end in (interface["region0"], interface["region1"])
+            if end not in regions
+        ]
+        if unknown:
+            raise ValueError(
+                f"{det_name}: the interface {interface['name']} names "
+                f"{', '.join(unknown)}, which the mesh does not have; "
+                f"its regions are {', '.join(sorted(regions))}"
+            )
+        if interface["region0"] == interface["region1"]:
+            raise ValueError(
+                f"{det_name}: the interface {interface['name']} joins the region "
+                f"{interface['region0']} to itself"
+            )
 
 
 def _coordinate_index(device, region):
@@ -79,16 +142,256 @@ def check_weighting_contacts(device, region, det_name, mesh):
             )
 
 
-def _delete_device_and_mesh(name):
-    """Delete the devsim device and mesh `name`, ignoring each one that was not registered."""
+def _interface_box(interface):
+    """The rectangle (xl, xh, yl, yh) in cm whose nodes devsim puts on a
+    declared interface, or None when it holds none: on each axis the two
+    bounds in order, unbounded where it omits one, grown by its `bloat`; a
+    negative `bloat` that shrinks an axis past empty leaves no rectangle."""
+    bloat = interface.get("bloat", _INTERFACE_BLOAT)
+    box = []
+    for low, high in (("xl", "xh"), ("yl", "yh")):
+        ends = (interface.get(low, -math.inf), interface.get(high, math.inf))
+        box += [min(ends) - bloat, max(ends) + bloat]
+    if box[0] > box[1] or box[2] > box[3]:
+        return None
+    return tuple(box)
+
+
+def _inside(start, end, box):
+    """The part (t0, t1) of the segment start + t (end - start), 0 <= t <= 1,
+    that lies in `box`, or None."""
+    low, high = 0.0, 1.0
+    for axis, (lower, upper) in enumerate((box[:2], box[2:])):
+        step = end[axis] - start[axis]
+        if step == 0:
+            if not lower <= start[axis] <= upper:
+                return None
+            continue
+        one, other = sorted(((lower - start[axis]) / step, (upper - start[axis]) / step))
+        low, high = max(low, one), min(high, other)
+    return (low, high) if low <= high else None
+
+
+def _covered(start, end, boxes):
+    """Whether the declared boxes together cover the segment from start to end."""
+    reach = 0.0
+    for low, high in sorted(filter(None, (_inside(start, end, box) for box in boxes))):
+        if low > reach:
+            return False
+        reach = max(reach, high)
+    return reach >= 1.0
+
+
+class _Joined:
+    """Union-find over (region, coordinate index) nodes."""
+
+    def __init__(self):
+        self.parent = {}
+
+    def find(self, node):
+        self.parent.setdefault(node, node)
+        while self.parent[node] != node:
+            self.parent[node] = self.parent[self.parent[node]]
+            node = self.parent[node]
+        return node
+
+    def join(self, one, other):
+        self.parent[self.find(one)] = self.find(other)
+
+
+def _interface_pairs(device, interface):
+    """The coordinate indices of the node pairs devsim ties by the equations of
+    an interface, read from the interface itself: the nodes of its elements
+    are not always all of them."""
+    devsim.interface_model(
+        device=device, interface=interface, name="weighting_check_coordinate",
+        equation="coordinate_index@r0",
+    )  # fmt: skip
+    try:
+        pairs = devsim.get_interface_model_values(
+            device=device, interface=interface, name="weighting_check_coordinate"
+        )
+    except devsim.error:
+        # devsim refuses to read a model of an interface that got no node
+        # pair, every one of its nodes being held by an earlier interface
+        pairs = []
+    devsim.delete_interface_model(
+        device=device, interface=interface, name="weighting_check_coordinate"
+    )
+    return {int(node) for node in pairs}
+
+
+def check_weighting_mesh(device, region, det_name, mesh):
+    """Check the built weighting-field mesh against the edges it really shares
+    and the node pairs devsim really ties.
+
+    devsim lets a later declared region take precedence over an earlier one,
+    so the rectangles of the device json do not say which regions end up
+    sharing an edge: a background semiconductor, an `air` slot, and an
+    interface limited to part of an edge all read differently on the final
+    mesh. Two solved regions share an edge when both hold its two coordinate
+    indices as an edge of their triangles. Three checks follow, each a
+    `ValueError`:
+
+    - every shared edge lies in the boxes (bounds grown by `bloat`) of the
+      interfaces declared for that pair of regions, one or several that meet;
+      the error names the pairs and the first edge left out;
+    - at both ends of every shared edge, the equations devsim built tie the
+      nodes of the two regions, through one interface or through others at the
+      same place. Where only the two meet, the node is on no interface devsim
+      built -- it builds the first declaration of a name only, and of it the
+      nodes inside its grown bounds -- and the error names the place and the
+      two regions. devsim puts a node where three solved regions meet on one
+      interface only, so the third region keeps a potential of its own there:
+      the error names the place and the regions apart; oxides of one
+      permittivity that meet there are one region;
+    - every node of every oxide is reached from `region` along the edges of
+      the regions and the pairs devsim ties, so no part of an oxide floats:
+      the error names the oxide and a place of the part left out.
+    """
+    solved = _solved_regions(mesh, region)
+    if len(solved) == 1:
+        return
+    joined, tied = _Joined(), _Joined()
+    edges: dict[str, set[tuple[int, int]]] = {}
+    places: dict[int, tuple[float, float]] = {}
+    holders: dict[int, set[str]] = {}
+    for name in solved:
+        index = _coordinate_index(device, name)
+        x, y = (
+            devsim.get_node_model_values(device=device, region=name, name=axis)
+            for axis in ("x", "y")
+        )
+        places.update({int(node): (x[k], y[k]) for k, node in enumerate(index)})
+        for node in index.tolist():
+            holders.setdefault(node, set()).add(name)
+        edges[name] = set()
+        for element in devsim.get_element_node_list(device=device, region=name):
+            for one, other in zip(element, element[1:] + element[:1]):
+                ends = sorted((int(index[one]), int(index[other])))
+                edges[name].add((ends[0], ends[1]))
+                joined.join((name, ends[0]), (name, ends[1]))
+    boxes: dict[frozenset, list] = {}
+    # every declaration counts, two of one name too: devsim is given them all
+    for entry in mesh.get("interface", []):
+        box = _interface_box(entry)
+        if box is not None:
+            pair = frozenset((entry["region0"], entry["region1"]))
+            boxes.setdefault(pair, []).append(box)
+    for name in devsim.get_interface_list(device=device):
+        first, second = devsim.get_region_list(device=device, interface=name)
+        if not {first, second} <= solved:
+            continue
+        for node in _interface_pairs(device, name):
+            joined.join((first, node), (second, node))
+            tied.join((first, node), (second, node))
+
+    def where(node):
+        return "({:.6g}, {:.6g}) cm".format(*places[node])
+
+    names = sorted(solved)
+    pairs = [
+        (one, other, sorted(edges[one] & edges[other]))
+        for number, one in enumerate(names)
+        for other in names[number + 1 :]
+        if edges[one] & edges[other]
+    ]
+    uncovered = [
+        (one, other, gaps[0])
+        for one, other, shared in pairs
+        if (
+            gaps := [
+                edge
+                for edge in shared
+                if not _covered(
+                    places[edge[0]], places[edge[1]], boxes.get(frozenset((one, other)), [])
+                )
+            ]
+        )
+    ]
+    if uncovered:
+        listed = ", ".join(f"({one}, {other})" for one, other, _ in uncovered)
+        one, other, edge = uncovered[0]
+        raise ValueError(
+            f"{det_name}: the solved regions {listed} share mesh edges that no interface "
+            "covers, or that an interface covers only in part (the first from "
+            f"{where(edge[0])} to {where(edge[1])} between {one} and {other}); write the "
+            "interfaces of each pair into mesh.2D_mesh.interface, spanning every shared edge"
+        )
+    for one, other, shared in pairs:
+        for node in sorted({end for edge in shared for end in edge}):
+            if tied.find((one, node)) == tied.find((other, node)):
+                continue
+            meeting = sorted(holders[node])
+            if len(meeting) == 2:
+                raise ValueError(
+                    f"{det_name}: at {where(node)} the solved regions {one} and {other} "
+                    "meet, but no interface devsim built ties their nodes there, so the "
+                    "potential is not continuous there: devsim builds only the first "
+                    "declaration of a name, and of it only the nodes inside its bounds "
+                    "grown by bloat; give each declaration a name of its own and let one "
+                    "reach that node"
+                )
+            groups: dict = {}
+            for name in meeting:
+                groups.setdefault(tied.find((name, node)), []).append(name)
+            apart = " apart from ".join(", ".join(group) for group in groups.values())
+            raise ValueError(
+                f"{det_name}: at {where(node)} the solved regions {', '.join(meeting)} meet, "
+                f"but the interfaces devsim built there leave {apart}: devsim puts a node "
+                "where three solved regions meet on one interface only, so the potential "
+                "is not continuous there; make oxides of one permittivity that meet there "
+                "one region, or keep three solved regions from meeting at a node"
+            )
+    roots = {joined.find(node) for node in joined.parent if node[0] == region}
+    for name in names:
+        if name == region:
+            continue
+        for node in sorted(node for (owner, node) in joined.parent if owner == name):
+            if joined.find((name, node)) not in roots:
+                raise ValueError(
+                    f"{det_name}: no interface joins the part of {name} at {where(node)} "
+                    f"to {region}; write every interface between the regions the "
+                    "weighting field solves into mesh.2D_mesh.interface, and keep no part "
+                    "of an oxide apart from them"
+                )
+
+
+def _delete_device_and_mesh(name, devices=()):
+    """Delete the devsim device and mesh `name`, ignoring each one that was not
+    registered; a device of that name in `devices`, there before this build,
+    is kept."""
     for delete, named in (
         (devsim.delete_device, {"device": name}),
         (devsim.delete_mesh, {"mesh": name}),
     ):
+        if named.get("device") in devices:
+            continue
         try:
             delete(**named)
         except devsim.error:
             pass
+
+
+def _name_lost_regions(device, regions, interfaces, det_name, error=None):
+    """Raise a `ValueError` naming each of `regions` that the final mesh of
+    `device` no longer has -- a region declared after it, an `air` slot say,
+    covers all of it -- with the declared `interfaces` that name it."""
+    lost = sorted(set(regions) - set(devsim.get_region_list(device=device)))
+    if not lost:
+        return
+    named = [
+        interface["name"]
+        for interface in interfaces
+        if {interface["region0"], interface["region1"]} & set(lost)
+    ]
+    on = f" (the interfaces {', '.join(named)} name it)" if named else ""
+    raise ValueError(
+        f"{det_name}: the final mesh has no region {', '.join(lost)} left{on}: a "
+        "region declared after it covers all of it; shrink or move the region that "
+        "covers it, or remove the covered region from mesh.2D_mesh.region together "
+        "with its interfaces"
+    ) from error
 
 
 def _declared(mesh):
@@ -193,6 +496,8 @@ class DevsimMesh:
         elif self.dimension == 2:
             if self.device_dict["mesh"].get("gmsh_mesh"):
                 self.createGmshMesh()
+            elif self.device_dict["mesh"]["2D_mesh"].get("symmetric_triangles", False) is not False:
+                self.createRowOfCells()
             else:
                 self.create2DMesh()
         elif self.dimension == 3:
@@ -201,6 +506,8 @@ class DevsimMesh:
             raise ValueError(self.dimension)
 
         self.setDoping()
+        if "outer_edge_section" in self.device_dict and not self.solve_paras["weightfield"]:
+            self._outer_surfaces()
         if not write:
             return
         if self.output_directory is None:
@@ -214,6 +521,45 @@ class DevsimMesh:
             self.drawDoping(path)
 
         devsim.write_devices(file=os.path.join(path, self.det_name+".dat"),type="tecplot")
+
+    def _outer_surfaces(self):
+        """Lump exposed line segments onto their two silicon control volumes."""
+        bc = self.device_dict["boundary_conditions"]
+        density = bc["front_passivation"]["fixed_interface_charge_cm2"]
+        speed = bc["cut_edge"].get("surface_recombination_velocity_cm_s", 0.0)
+        self.solve_paras["front_sheet"] = bool(density)
+        self.solve_paras["cut_recombination"] = bool(speed)
+        if not density and not speed:
+            return
+        region = dict(device=self.device, region=self.region)
+        depth, lateral, area = (
+            np.array(devsim.get_node_model_values(**region, name=name))
+            for name in ("x", "y", "NodeVolume")
+        )
+
+        def install(name, select, coordinate, value, exclude=()):
+            ids = np.flatnonzero(select)
+            ids = ids[np.argsort(coordinate[ids])]
+            length = np.zeros_like(area)
+            mid = (coordinate[ids[:-1]] + coordinate[ids[1:]]) / 2
+            half = np.diff(coordinate[ids]) / 2
+            for low, high in exclude:
+                half[(low * 1e-4 < mid) & (mid < high * 1e-4)] = 0
+            length[ids[:-1]] += half
+            length[ids[1:]] += half
+            devsim.node_solution(**region, name=name)
+            devsim.set_node_values(**region, name=name, values=(value * length / area).tolist())
+
+        if density:
+            section = self.device_dict["outer_edge_section"]
+            covered = [
+                section[f"{port}_contact_um"]
+                for port in ("bias_ring", "guard_ring", "channel_stop")
+                if bc["ports"][port]["dc"] != "unconnected"
+            ]
+            install("FrontSheetDensity", depth == 0, lateral, density, covered)
+        if speed:
+            install("CutSurfaceRate", lateral == lateral.max(), depth, speed)
 
     def _check_mesh(self):
         """A ValueError, before devsim is called, when the device json has not
@@ -282,56 +628,77 @@ class DevsimMesh:
     def create2DMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
         mesh = self.device_dict["mesh"]["2D_mesh"]
-        oxide_interfaces = []
         if self.solve_paras["weightfield"]:
-            # the interfaces that join the oxides to the semiconductor and to each other
-            oxides = {r["region"] for r in mesh["region"] if r["material"] in OXIDE_RELATIVE_PERMITTIVITY}
-            solved = oxides | {self.region}
-            oxide_interfaces = [
-                interface
-                for interface in mesh.get("interface", [])
-                if (ends := {interface["region0"], interface["region1"]}) & oxides and ends <= solved
-            ]
-            if oxides and not oxide_interfaces:
-                raise ValueError(
-                    f"{mesh_name}: the mesh has the oxide regions {', '.join(sorted(oxides))} but no interface "
-                    f"joins them to {self.region}: write it into mesh.2D_mesh.interface of the device json"
-                )
+            # Pure declarations before devsim registers the mesh: an error
+            # here leaves no mesh to collide with a retry.
+            check_weighting_interfaces(mesh, self.region, self.det_name)
+        devices = set(devsim.get_device_list())
         devsim.create_2d_mesh(mesh=mesh_name)
-        for mesh_line in mesh["mesh_line"]:
-            devsim.add_2d_mesh_line(mesh=mesh_name, **mesh_line)
-        for region in self._regions(mesh):
-            # Must define material regions before air regions when material borders not clarified!
-            devsim.add_2d_region   (mesh=mesh_name, **region)
-        
-        for contact in mesh["contact"] :
-            devsim.add_2d_contact  (mesh=mesh_name, **contact)
-        for interface in oxide_interfaces:
-            devsim.add_2d_interface(mesh=mesh_name, **interface)
-        # HEMT_TRANSPORT_V1_INTERFACE
-        if (
-            self.device_dict.get("hemt_physics", {}).get("transport_model")
-            == "drift_diffusion_v1"
-        ):
-            interfaces = mesh.get("interface", [])
-            if not interfaces:
-                raise ValueError("HEMT transport requires a configured mesh interface")
-            for interface in interfaces:
+        # From here on a failure deletes what this build registered, so that
+        # the same name can be built again after the input is fixed.
+        registered = []
+        try:
+            for mesh_line in mesh["mesh_line"]:
+                devsim.add_2d_mesh_line(mesh=mesh_name, **mesh_line)
+            for region in self._regions(mesh):
+                # Must define material regions before air regions when material borders not clarified!
+                devsim.add_2d_region(mesh=mesh_name, **region)
+            for contact in mesh["contact"]:
+                devsim.add_2d_contact(mesh=mesh_name, **contact)
+            if self.solve_paras["weightfield"]:
+                # the interfaces that join the oxides to the semiconductor and to
+                # each other, all of them checked before devsim is given any
+                solved = _solved_regions(mesh, self.region)
+                registered = [
+                    interface
+                    for interface in mesh.get("interface", [])
+                    if {interface["region0"], interface["region1"]} <= solved
+                ]
+            # HEMT_TRANSPORT_V1_INTERFACE
+            if (
+                self.device_dict.get("hemt_physics", {}).get("transport_model")
+                == "drift_diffusion_v1"
+            ):
+                registered = mesh.get("interface", [])
+                if not registered:
+                    raise ValueError("HEMT transport requires a configured mesh interface")
+            for interface in registered:
                 devsim.add_2d_interface(mesh=mesh_name, **interface)
-
-        devsim.finalize_mesh(mesh=mesh_name)
-        devsim.create_device(mesh=mesh_name, device=mesh_name)
-        if self.solve_paras["weightfield"]:
+            devsim.finalize_mesh(mesh=mesh_name)
             try:
-                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
-            except Exception:
-                _delete_device_and_mesh(mesh_name)
+                devsim.create_device(mesh=mesh_name, device=mesh_name)
+            except devsim.error as error:
+                # devsim refuses an interface or a contact whose region is gone;
+                # the device it leaves half made says which
+                if mesh_name not in devices and mesh_name in devsim.get_device_list():
+                    ends = {i[e] for i in registered for e in ("region0", "region1")}
+                    if self.solve_paras["weightfield"]:
+                        ends |= _solved_regions(mesh, self.region)
+                    _name_lost_regions(
+                        mesh_name, ends, mesh.get("interface", []), self.det_name, error
+                    )
                 raise
+            if self.solve_paras["weightfield"]:
+                # a solved region covered entirely, with no interface naming it
+                _name_lost_regions(
+                    mesh_name,
+                    _solved_regions(mesh, self.region),
+                    mesh.get("interface", []),
+                    self.det_name,
+                )
+                check_weighting_contacts(mesh_name, self.region, self.det_name, mesh)
+                # What the final mesh shares and ties, not what its rectangles say.
+                check_weighting_mesh(mesh_name, self.region, self.det_name, mesh)
+        except Exception:
+            _delete_device_and_mesh(mesh_name, devices)
+            raise
 
     def createGmshMesh(self, mesh_name=None):
         mesh_name = mesh_name or self.device
         mesh = self.device_dict["mesh"]["gmsh_mesh"]
         mesh_file = self.file(mesh["file"])
+        if "outer_edge_section" in self.device_dict:
+            audit_msh(mesh_file, self.device_dict)
         devsim.create_gmsh_mesh (mesh=mesh_name, file=str(mesh_file))
         for region in self._regions(mesh, keep_air=False):
             devsim.add_gmsh_region   (mesh=mesh_name ,**region)
@@ -367,6 +734,17 @@ class DevsimMesh:
             self.device_dict["mesh"].get("gmsh_mesh")
             or self.device_dict["mesh"]["2D_mesh"]
         )
+        symmetric = mesh.get("symmetric_triangles", False)
+        if not isinstance(symmetric, bool):
+            raise ValueError("symmetric_triangles must be a boolean")
+        material = "gas"
+        if symmetric:
+            regions = [r for r in mesh["region"] if r["material"] != "air"]
+            if (len(regions) != 1 or regions[0]["region"] != self.region
+                    or any(c["material"] != "metal" or c["region"] != self.region for c in mesh["contact"])):
+                raise ValueError("symmetric triangles require one solved region with metal contacts")
+            if not self.solve_paras["weightfield"]:
+                material = regions[0]["material"]
         oxides = [
             entry["region"]
             for entry in mesh["region"]
@@ -425,10 +803,13 @@ class DevsimMesh:
         names = [self.region] + list(edges) + [
             "neighbour{}".format(apart) for apart in range(1, self.cells_either_side + 1)
         ]
+        # Split the joined grid so each weighting pitch uses the same
+        # reflected diagonals as the DC cell, including the shared faces.
+        cells = strip_triangles(places[first], copies) if symmetric else node[:, triangles].reshape(-1, 3)
         elements = []
+        for triangle in cells:
+            elements += [2, 0, *triangle]
         for number in range(copies):
-            for triangle in node[number][triangles]:
-                elements += [2, 0, *triangle]
             for contact, of_contact in edges.items():
                 apart = abs(number - self.cells_either_side) if contact in read_out else 0
                 name = names.index("neighbour{}".format(apart) if apart else contact)
@@ -443,8 +824,7 @@ class DevsimMesh:
             elements=[int(entry) for entry in elements],
             physical_names=names,
         )
-        # the row is for the weighting field, whose regions are dielectric
-        devsim.add_gmsh_region(mesh=self.device, gmsh_name=self.region, region=self.region, material="gas")
+        devsim.add_gmsh_region(mesh=self.device, gmsh_name=self.region, region=self.region, material=material)
         for contact in names[1:]:
             devsim.add_gmsh_contact(
                 mesh=self.device, gmsh_name=contact, name=contact, region=self.region, material="metal"
@@ -491,6 +871,15 @@ class DevsimMesh:
         if self.solve_paras["weightfield"]:
             # The weighting field is solved without the doping of the device.
             doping = {**doping, "Acceptors": "0", "Donors": "1"}
+        elif "outer_edge_section" in self.device_dict:
+            for term, expression in doping["profiles_cm3"].items():
+                name = f"Activated_{term}"
+                model_create.CreateNodeModel(self.device, self.region, name, expression)
+                values = np.asarray(devsim.get_node_model_values(
+                    device=self.device, region=self.region, name=name
+                ))
+                if not np.isfinite(values).all() or np.any(values < 0):
+                    raise ValueError(f"profiles_cm3.{term} must be finite and nonnegative")
         if 'Acceptors_ir' in doping:
             model_create.CreateNodeModel(self.device, self.region, "Acceptors", doping['Acceptors']+"+"+doping['Acceptors_ir'],)
         else:

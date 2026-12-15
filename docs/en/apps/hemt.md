@@ -55,15 +55,15 @@ A device whose `hemt_physics.transport_model` is `"drift_diffusion_v1"` is hande
 
 ## Usage and Configuration
 
-From the source checkout root, `raser hemt` searches `work/hemt/`, [`examples/hemt/`](../../../examples/hemt/config.json), and `./hemt/` in that order. The command can also be run directly inside a project with a `hemt` configuration. To create an independent project, run these commands from the checkout root. The second command selects the new `work/hemt/` first.
+`raser hemt` uses `./hemt/` in the folder the command is run in; when it does not exist, the command first copies the built-in template `hemt` into `./hemt/`. The command can also be run directly inside a project with a `hemt` configuration. Running in a separate folder (such as `work/`) is recommended:
 
 ```bash
-raser new --from hemt work/hemt
+mkdir -p work && cd work
 raser hemt
-raser status work/hemt
+raser status hemt
 ```
 
-Edit the sweep voltages in `work/hemt/config.json`. To change material settings or doping, copy the [built-in device JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) to `work/my-hemt/device.json`, set both its `det_name` and the app configuration's `device` to `"my-hemt"`, then edit that device file. The chosen device must be solved by the HEMT branch.
+Edit the sweep voltages in `./hemt/config.json`. To change material settings or doping, copy the [built-in device JSON](../../../src/raser/components/device/AlGaN_GaN_HEMT_TRANSPORT_V1.json) to `./my-hemt/device.json`, set both its `det_name` and the app configuration's `device` to `"my-hemt"`, then edit that device file. The chosen device must be solved by the HEMT branch.
 
 `config.json` contains eight stage sections. The example sets values in `field` and uses `{}` for the other seven sections. All four sweep voltages are required finite numbers in V. The gate grid takes the points `gate_start + i·gate_step` (i = 0, 1, 2, …) that lie below `gate_stop` by more than 10⁻⁶ of a step, and always ends with `gate_stop` itself; a point within 10⁻⁶ of a step of the stop counts as the stop and is not taken twice, so the grid rises strictly and stays within `[gate_start, gate_stop]`, and a start that close to the stop leaves the stop as the only point. A point within 10⁻⁶ of a step of 0 V is set to 0 V. Whether 0 V is in the grid is judged on the final grid: it must contain 0 V and at most 10001 points. For example, with `gate_start = -0.5`, `gate_stop = 1e-7` and `gate_step = 0.5`, the 0 V point lies within 10⁻⁶ of a step of the stop and counts as the stop, so the grid is `[-0.5, 1e-7]` and is refused for lacking 0 V.
 
@@ -79,7 +79,7 @@ Edit the sweep voltages in `work/hemt/config.json`. To change material settings 
 
 ## Outputs
 
-The app's point is `points/latest/default/field` when nothing is scanned and `points/latest/<point>/field` for each point of a scan; it links to `work/AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<node_id>/`. The name of the device's field point view writes the values of `drain_bias`, `gate_start`, `gate_step`, `gate_stop` and `voltage` in the alphabetical order of their keys, with numbers formatted at full precision via `nodes.number_text` (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md#sectioned-configuration-and-parameter-scans)): any two sweeps that differ in any voltage value keep distinct view symlinks under `field/points/<view name>` and separate rows in `field/points.json` without overwriting each other. Numerical files and plots are saved directly in the field node.
+The app's point is `points/latest/default/field` when nothing is scanned and `points/latest/<point>/field` for each point of a scan; it links to `./AlGaN_GaN_HEMT_TRANSPORT_V1/field/nodes/<node_id>/`. The name of the device's field point view writes the values of `drain_bias`, `gate_start`, `gate_step`, `gate_stop` and `voltage` in the alphabetical order of their keys, with numbers formatted at full precision via `nodes.number_text` (see [Experiments, Scan Points, and Seeds](../lifecycle/experiments.md#sectioned-configuration-and-parameter-scans)): any two sweeps that differ in any voltage value keep distinct view symlinks under `field/points/<view name>` and separate rows in `field/points.json` without overwriting each other. Numerical files and plots are saved directly in the field node.
 
 The constant-current threshold at 1 mA/mm is found by linear interpolation between adjacent gate points. The summary records `null` if the curve stays below or above the criterion. Transconductance uses drain-current differences across neighboring gate voltages, with centered differences inside the sweep and one-sided differences at the endpoints. Relative current balance error is the absolute difference between the source and drain current magnitudes divided by the larger magnitude, or zero if both magnitudes are below 10⁻¹⁸ A/cm.
 

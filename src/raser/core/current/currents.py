@@ -46,7 +46,8 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 
-from raser.core.seeding import MAX_INT64, as_positive_seed
+from raser.supports.seeding import MAX_INT64, as_positive_seed
+from raser.supports.seeding import event_seed as seed_of_event
 
 
 @dataclass
@@ -221,7 +222,7 @@ class CurrentsWriter:
                 for name in (*_OF_A_DRIFT, *_OPTIONAL_DRIFT):
                     if name in file:
                         _column(file, name, len(numbers))
-                file_seed, _ = _read_seeds(file, len(numbers))
+                file_seed, _ = _read_seeds(file, numbers)
                 if (file_seed is None) != (self._seed is None):
                     raise ValueError(
                         f"{self._path} {'does not hold' if file_seed is None else 'holds'} "
@@ -236,6 +237,11 @@ class CurrentsWriter:
             raise
         self._file = file
         return file
+
+    def create(self) -> None:
+        """Write the file with its electrodes and dt, and no event yet."""
+        if self._file is None:
+            self._open()
 
     def append(self, record: EventCurrents) -> None:
         """Append a record with one input row per electrode."""
@@ -293,6 +299,11 @@ class CurrentsWriter:
         if (self._seed is None) != (event_seed is None):
             raise ValueError(
                 "seed and record.event_seed must be given together or both omitted"
+            )
+        if self._seed is not None and event_seed != seed_of_event(self._seed, event):
+            raise ValueError(
+                f"{self._path}: event {event} has event_seed {event_seed}, "
+                f"not event_seed({self._seed}, {event})"
             )
         index = record.index
         _validate_event_index(self._path, event, index, n_electrodes)
@@ -574,17 +585,32 @@ def _optional_float(value) -> float | None:
     return None if math.isnan(value) else value
 
 
-def _read_seeds(file: h5py.File, n_events: int) -> tuple[int | None, list[int | None]]:
-    """The job seed and the seed of every event; None where the job was not seeded."""
+def _read_seeds(
+    file: h5py.File, numbers: np.ndarray
+) -> tuple[int | None, list[int | None]]:
+    """The job seed and the seed of every event; None where the job was not
+    seeded. The seed of each row is event_seed(seed, event) of its event."""
     if ("seed" in file.attrs) != ("event_seed" in file):
         raise ValueError(
             f"{file.filename}: the 'seed' attribute and the 'event_seed' dataset "
             "must be present together"
         )
     if "seed" not in file.attrs:
-        return None, [None] * n_events
-    seeds = _column(file, "event_seed", n_events, integer=True)[()]
-    return int(file.attrs["seed"]), [int(one) for one in seeds]
+        return None, [None] * len(numbers)
+    try:
+        seed = as_positive_seed(file.attrs["seed"], max_value=MAX_INT64)
+    except ValueError as error:
+        raise ValueError(f"{file.filename}: 'seed' attribute: {error}") from error
+    seeds: list[int | None] = [
+        int(one) for one in _column(file, "event_seed", len(numbers), integer=True)[()]
+    ]
+    for number, one in zip(numbers.tolist(), seeds, strict=True):
+        if one != seed_of_event(seed, number):
+            raise ValueError(
+                f"{file.filename}: event {number} has event_seed {one}, "
+                f"not event_seed({seed}, {number})"
+            )
+    return seed, seeds
 
 
 def _read_dt(file: h5py.File) -> float:
@@ -645,7 +671,7 @@ def read_sparse_currents(path) -> SparseCurrents:
             _validate_waveform_layout(file, n_electrodes)
         )
         drift = _read_drift_columns(file, len(numbers))
-        seed, event_seeds = _read_seeds(file, len(numbers))
+        seed, event_seeds = _read_seeds(file, numbers)
         events = []
         first_value = 0
         for row, event, selection, index in _iter_event_indices(
@@ -696,6 +722,7 @@ def _iter_sparse_charges_from_file(
         file, n_electrodes
     )
     drift = _read_drift_columns(file, len(numbers))
+    _read_seeds(file, numbers)
     for row, event, selection, index in _iter_event_indices(
         file, n_electrodes, numbers, stored, index_ds
     ):
@@ -746,7 +773,7 @@ def read_currents(path) -> Currents:
             _validate_waveform_layout(file, n_electrodes)
         )
         drift_columns = _read_drift_columns(file, len(numbers))
-        seed, event_seeds = _read_seeds(file, len(numbers))
+        seed, event_seeds = _read_seeds(file, numbers)
         index = index_ds[()]
         values = current_ds[()]
         sparse_charge = charge_ds[()] if charge_ds.ndim == 1 else None

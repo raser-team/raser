@@ -188,3 +188,119 @@ def test_neighbours_are_coupled_as_far_as_they_hold_the_tolerance_of_the_capacit
     assert neighbours_coupled(to_others, 0.4 * tolerance) == 4
     # a pair further away that holds more again is past the first that does not
     assert neighbours_coupled({**to_others, "neighbour5": 2 * edge, "bot": 25.0 - 3.4 * edge}, tolerance) == 3
+
+
+def test_neighbours_are_counted_no_further_than_the_neighbours_stored() -> None:
+    from raser.core.field.solver_section import neighbours_coupled
+
+    to_others = {"bot": 1.0, "neighbour1": 0.5, "neighbour2": 0.2}
+    # every stored neighbour holds the tolerance: the count ends with the row
+    assert neighbours_coupled(to_others, 0.01) == 2
+    # a tolerance of 0 keeps all couplings and still ends at the last one stored
+    assert neighbours_coupled(to_others, 0.0) == 2
+    for total in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="not to a finite number above 0"):
+            neighbours_coupled({"bot": total, "neighbour1": 0.0}, 0.05)
+
+
+@pytest.mark.parametrize("tolerance", [0.0, -0.05, float("nan"), float("inf"), None, True, "bad"])
+def test_a_row_is_not_built_with_a_crosstalk_tolerance_it_cannot_fall_below(
+    tolerance: float,
+) -> None:
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field import solver_section
+
+    with pytest.raises(ValueError, match="field.solver.crosstalk_tolerance must be a"):
+        solver_section.build(
+            {
+                "target": "ITk-Si-strip",
+                "solver": {**SOLVER, "crosstalk_tolerance": tolerance},
+                "cv": False,
+                "wf": True,
+                "irradiation_flux": None,
+                "bias": None,
+            },
+            write=False,
+        )
+
+
+@pytest.mark.devsim
+def test_a_device_without_a_row_to_widen_does_not_read_the_crosstalk_tolerance() -> None:
+    # HPK-Si-PiN has one electrode: its weighting field counts no neighbours,
+    # and builds with a crosstalk tolerance that a row would refuse
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field import solver_section
+
+    built = solver_section.build(
+        {
+            "target": "HPK-Si-PiN",
+            "solver": {**SOLVER, "crosstalk_tolerance": None},
+            "cv": False,
+            "wf": True,
+            "irradiation_flux": None,
+            "bias": None,
+        },
+        write=False,
+    )
+    try:
+        assert built.cells_either_side == 0
+        assert built.crosstalk_tolerance is None
+    finally:
+        solver_section._empty_devsim()
+
+
+@pytest.mark.devsim
+def test_a_row_whose_weighting_tolerance_widens_it_by_no_cell_does_not_read_the_crosstalk_tolerance() -> None:
+    # A weighting tolerance of 2 leaves s = ceil(d / (pi p) * ln(2 / 2)) = 0
+    # cells on either side of the ITk strip: no neighbour is counted, and a
+    # crosstalk tolerance that a widened row would refuse is not read.
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field import solver_section
+
+    built = solver_section.build(
+        {
+            "target": "ITk-Si-strip",
+            "solver": {**SOLVER, "weighting_tolerance": 2.0, "crosstalk_tolerance": None},
+            "cv": False,
+            "wf": True,
+            "irradiation_flux": None,
+            "bias": None,
+        },
+        write=False,
+    )
+    try:
+        assert built.cells_either_side == 0
+        assert built.crosstalk_tolerance is None
+    finally:
+        solver_section._empty_devsim()
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("crosstalk_tolerance", [None, 0.05])
+def test_a_weighting_tolerance_that_leaves_fewer_than_no_cells_is_refused(
+    crosstalk_tolerance,
+) -> None:
+    # ITk strip: s = ceil(305 / (pi 75.5) * ln(2 / 5)) = -1, which is no row;
+    # it is refused before the crosstalk tolerance is read or a mesh is built.
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field import solver_section
+
+    configuration = {
+        "target": "ITk-Si-strip",
+        "solver": {
+            **SOLVER,
+            "weighting_tolerance": 5.0,
+            "crosstalk_tolerance": crosstalk_tolerance,
+        },
+        "cv": False,
+        "wf": True,
+        "irradiation_flux": None,
+        "bias": None,
+    }
+    try:
+        with pytest.raises(
+            ValueError, match=r"field\.solver\.weighting_tolerance = 5\.0 gives s = -1"
+        ):
+            solver_section.build(configuration, write=False)
+    finally:
+        solver_section._empty_devsim()

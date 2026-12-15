@@ -1,0 +1,55 @@
+{
+    "det_name" : "SICAR-1.4-PiN",
+    "det_model" : "planar",
+    "material" : "SiC",
+
+    "comment" : "C. Fu et al., doi:10.1109/TNS.2026.3745348, Fig. 1 and Sec. II: 0.3 um p++ anode, 50 um epitaxy, 2 um n+ buffer, 300 um n++ substrate. Depletion grows from the buffer side in the depth scans. The uniform p-type epitaxy uses the 1 MHz C-V net doping of 4.24e13 cm^-3. The 880 um circular opening sets the lateral spans and the area factor pi*(0.044 cm)^2. Sample 1 was scanned down to -300 V. The anode, buffer and substrate doping of 1e19, 1e18 and 1e20 cm^-3 has no source yet and awaits the source paper.",
+
+    "l_x" : 880,
+    "l_y" : 880,
+    "l_z" : 50.3,
+
+    "doping":{
+        "Acceptors" : "ifelse(x<0.3e-4,1e19,ifelse(x<50.3e-4,4.24e13,0))",
+        "Donors" : "ifelse(x<50.3e-4,0,ifelse(x<52.3e-4,1e18,1e20))"
+    },
+
+    "G_const": 5e10,
+    "avalanche_model" : "Hatakeyama",
+
+    "bias" : {
+        "electrode" : "top",
+        "voltage" : -300
+    },
+
+    "temperature" : 300.0,
+
+    "frequency" : 1e6,
+    "area_factor" : 0.006082123377349839,
+    "default_dimension" : 1,
+    "read_out_contact" : [{"x_span":0, "y_span":0, "name":"top"}],
+
+    "mesh" : {
+        "1D_mesh" : {
+            "mesh_line" : [
+                {"pos" : 0.0,       "ps" : 1e-6,   "tag" : "top"},
+                {"pos" : 0.3e-4,  "ps" : 1e-6,   "tag" : "bulk"},
+                {"pos" : 50.3e-4,  "ps" : 1e-6,   "tag" : "buffer"},
+                {"pos" : 52.3e-4, "ps" : 1e-6, "tag" : "substrate"},
+                {"pos" : 352.3e-4, "ps" : 1e-4, "tag" : "bot"}
+            ],
+            "region" : [
+                {
+                    "material" : "SiliconCarbide",
+                    "region" : "SICAR-1.4-PiN",
+                    "tag1" : "top",
+                    "tag2" : "bot"
+                }
+            ],
+            "contact" : [
+                {"name" : "top", "tag" : "top", "material" : "metal"},
+                {"name" : "bot", "tag" : "bot", "material" : "metal"}
+            ]
+        }
+    }
+}

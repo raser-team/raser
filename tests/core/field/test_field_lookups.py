@@ -5,15 +5,20 @@ import pickle
 import re
 from itertools import permutations, product
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import pytest
 from scipy.interpolate import LinearNDInterpolator, RegularGridInterpolator, interp1d
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, QhullError
 
+from raser.core.field import devsim_field as devsim_field_module
+from raser.core.field import interpolation as interpolation_module
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.gradient import OutOfMeshError, gradient
 from raser.core.field.interpolation import (
+    SolverTriangles,
     interpolate_1d,
     interpolate_2d,
     interpolate_2d_on_hull,
@@ -649,3 +654,198 @@ def test_gradient_accepts_ulp_rounding_at_periodic_boundary_consistently():
 def test_gradient_rejects_nan_coordinate():
     with pytest.raises(OutOfMeshError, match="outside the mesh"):
         gradient(lambda z: -200.0 * z, [float("nan")], [(0.0, 0.005)])
+
+
+def test_2d_interpolation_defers_and_reuses_array_interpolator():
+    points = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.4, 0.6]])
+    values_a = np.array([1.0, 2.0, 4.0, 5.0, 3.2])
+    values_b = 3.0 * values_a + 1.0
+    tri = Delaunay(points)
+    ref_a = LinearNDInterpolator(tri, values_a)
+    ref_b = LinearNDInterpolator(tri, values_b)
+
+    built = []
+
+    def counting_nd(mesh, vals):
+        obj = LinearNDInterpolator(mesh, vals)
+        built.append(obj)
+        return obj
+
+    with mock.patch.object(interpolation_module, "LinearNDInterpolator", counting_nd):
+        interp_a = interpolate_2d({"points": points, "values": values_a}, triangles=tri)
+        interp_b = interpolate_2d_on_hull(
+            {"points": points, "values": values_b}, triangles=tri
+        )
+        assert len(built) == 0
+
+        # Scalar lookups (node, interior, out-of-bounds, NaN) and cell_gradient do not build it.
+        for x, y in [(0.0, 0.0), (0.25, 0.25), (2.0, 2.0), (float("nan"), 0.5)]:
+            scalar = interp_a(x, y)
+            expected = float(ref_a(x, y))
+            if np.isnan(expected):
+                assert np.isnan(scalar)
+            else:
+                assert scalar == pytest.approx(expected, rel=0.0, abs=1e-12)
+        _ = interp_a.cell_gradient(0.25, 0.25)
+        _ = interp_b(0.25, 0.25)
+        assert len(built) == 0
+
+        # First array query builds once and matches bit-for-bit (including out-of-bounds NaN).
+        qx = np.array([0.0, 0.25, 0.4, 2.0, float("nan")])
+        qy = np.array([0.0, 0.25, 0.6, 2.0, 0.5])
+        first = interp_a(qx, qy)
+        np.testing.assert_array_equal(first, ref_a(qx, qy))
+        assert len(built) == 1
+
+        # Second array query reuses the instance-local interpolator.
+        second = interp_a(qx[:3], qy[:3])
+        np.testing.assert_array_equal(second, ref_a(qx[:3], qy[:3]))
+        assert len(built) == 1
+
+        # A distinct interpolator instance builds its own LinearNDInterpolator without cross-talk.
+        other = interp_b(qx, qy)
+        np.testing.assert_array_equal(other, ref_b(qx, qy))
+        assert len(built) == 2
+
+        # Mismatched length still fails eagerly at construction time.
+        with pytest.raises(ValueError, match="different number of values and points"):
+            interpolate_2d({"points": points, "values": values_a[:-1]}, triangles=tri)
+        with pytest.raises(ValueError, match="different number of values and points"):
+            interpolate_2d(
+                {"points": points, "values": np.append(values_a, 9.0)}, triangles=tri
+            )
+        # Non-1D values preserve eager construction and validation.
+        vec = np.column_stack([values_a, values_b])
+        vec_interp = interpolate_2d({"points": points, "values": vec}, triangles=tri)
+        assert len(built) == 3
+        np.testing.assert_array_equal(
+            vec_interp(0.25, 0.25), LinearNDInterpolator(tri, vec)(0.25, 0.25)
+        )
+        with pytest.raises(ValueError, match="different number of values and points"):
+            interpolate_2d({"points": points, "values": vec[:-1]}, triangles=tri)
+
+        # SolverTriangles path stays independent of LinearNDInterpolator.
+        solver_tri = SolverTriangles(points, tri.simplices)
+        solver_interp = interpolate_2d(
+            {"points": points, "values": values_a}, triangles=solver_tri
+        )
+        np.testing.assert_allclose(
+            solver_interp(qx[:3], qy[:3]), ref_a(qx[:3], qy[:3]), atol=1e-12
+        )
+        assert len(built) == 3
+
+        # Non-contiguous 1D views snapshot at construction (matching SciPy),
+        # while contiguous views keep SciPy's shared-buffer behavior.
+        strided = np.arange(10.0)[::2]
+        interp_strided = interpolate_2d(
+            {"points": points, "values": strided}, triangles=tri
+        )
+        strided += 10.0
+        assert interp_strided(0.25, 0.25) == pytest.approx(
+            float(interp_strided(np.array([0.25]), np.array([0.25])))
+        )
+        contig = np.arange(5.0)
+        interp_contig = interpolate_2d(
+            {"points": points, "values": contig}, triangles=tri
+        )
+        contig += 10.0
+        assert float(
+            interp_contig(np.array([0.25]), np.array([0.25]))
+        ) == pytest.approx(float(LinearNDInterpolator(tri, contig)(0.25, 0.25)))
+
+        # In-place reshape of a contiguous source array does not break lazy array queries.
+        reshaped = np.arange(4.0)
+        inc_pts = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.2, 0.2]])
+        interp_reshaped = interpolate_2d({"points": inc_pts, "values": reshaped})
+        reshaped.shape = (2, 2)
+        assert float(interp_reshaped([0.25], [0.25])) == pytest.approx(2.75)
+
+        # Joggled collinear or near-collinear (including large-offset) external Delaunay
+        # still raises QhullError at construction.
+        for collinear in (
+            np.column_stack((np.arange(4.0), [0.0, 1.0, 2.0, 3.0])),
+            np.column_stack((np.arange(4.0), [0.0, 1.0, 2.0, 3.0 + 1e-15])),
+            np.column_stack((np.arange(4.0), [0.0, 0.1, 0.2, 0.3])),
+            1e7 + np.array([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.00000006]]),
+        ):
+            joggled = Delaunay(collinear, qhull_options="QJ")
+            with pytest.raises(QhullError):
+                interpolate_2d(
+                    {"points": collinear, "values": np.arange(4.0)}, triangles=joggled
+                )
+            with pytest.raises(QhullError):
+                interpolate_2d_on_hull(
+                    {"points": collinear, "values": np.arange(4.0)}, triangles=joggled
+                )
+
+        # Incremental Delaunay preserves eager construction so later add_points matches baseline.
+        inc_tri = Delaunay(inc_pts, incremental=True)
+        interp_inc = interpolate_2d(
+            {"points": inc_pts, "values": np.arange(4.0)}, triangles=inc_tri
+        )
+        inc_tri.add_points([[0.7, 0.1]])
+        assert float(interp_inc([0.25], [0.25])) == pytest.approx(2.75)
+
+        # Unsupported triangle objects still fail through SciPy's original validation.
+        with pytest.raises(TypeError):
+            interpolate_2d({"points": points, "values": values_a}, triangles=object())
+        with pytest.raises(TypeError):
+            interpolate_2d(
+                {"points": points, "values": values_a},
+                triangles=SimpleNamespace(points=points),
+            )
+
+
+def test_2d_devsim_field_load_avoids_eager_array_triangulations(tmp_path: Path):
+    same_dir = tmp_path / "same_mesh"
+    same_dir.mkdir()
+    _solved_2d_triangle(same_dir)
+
+    diff_dir = tmp_path / "diff_mesh"
+    diff_dir.mkdir()
+    _solved_2d_triangle(diff_dir)
+    alt_points = np.array([(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (25.0, 25.0)]) * 1e-4
+    (diff_dir / "NetDoping_0V.pkl").write_bytes(
+        pickle.dumps(
+            {
+                "points": alt_points,
+                "values": np.full(len(alt_points), 1e12),
+                "metadata": {"dimension": 2},
+            }
+        )
+    )
+
+    nd_calls = []
+    tri_calls = []
+
+    def count_nd(mesh, vals):
+        obj = LinearNDInterpolator(mesh, vals)
+        nd_calls.append(obj)
+        return obj
+
+    def count_delaunay(pts):
+        tri = Delaunay(pts)
+        tri_calls.append(tri)
+        return tri
+
+    with (
+        mock.patch.object(devsim_field_module, "Delaunay", count_delaunay),
+        mock.patch.object(interpolation_module, "Delaunay", count_delaunay),
+        mock.patch.object(interpolation_module, "LinearNDInterpolator", count_nd),
+    ):
+        same = _field(same_dir)
+        assert len(tri_calls) == 1
+        assert len(nd_calls) == 0
+        _ = same.get_e_field(10.0, 0.0, 10.0)
+        _ = same.get_doping(10.0, 0.0, 10.0)
+        _ = same.get_trap_e(10.0, 0.0, 10.0)
+        _ = same.get_trap_h(10.0, 0.0, 10.0)
+        _ = same.get_w_p(10.0, 0.0, 10.0, 0)
+        assert len(nd_calls) == 0
+
+        # Different doping mesh still builds its own independent Delaunay triangulation.
+        tri_calls.clear()
+        diff = _field(diff_dir)
+        assert len(tri_calls) == 2
+        assert len(nd_calls) == 0
+        assert diff.get_doping(10.0, 0.0, 10.0) == pytest.approx(1e12)

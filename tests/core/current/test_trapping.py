@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.device.build_device import Detector, device_json
 from raser.core.current.cal_current import CalCurrent
 from raser.core.current.drift import surviving

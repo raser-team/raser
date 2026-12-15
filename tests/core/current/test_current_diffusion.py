@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current.diffusion import ELEMENTARY_CHARGE, collect_by_diffusion, time_bin
 
 

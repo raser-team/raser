@@ -11,7 +11,9 @@ from scipy.special import erf
 from scipy.special import erfc
 
 from raser.supports import figures
-from raser.supports.paths import work_root
+from raser.supports.paths import is_path_input
+from raser.supports.paths import named_project
+from raser.supports.paths import project_of
 
 from .build_device import Detector
 
@@ -387,9 +389,12 @@ def doping(my_d, folder):
 
 def draw(device_name):
     """Draw the geometry and the doping of a device into
-    work/<device>/plots/, and return the two paths."""
+    ./<device>/plots/, and return the two paths. A bare name is first the
+    project of its name, copied from its built-in template when there is one;
+    a device file draws into the project of its det_name."""
+    named = None if is_path_input(device_name) else named_project(device_name, device=True)
     my_d = Detector(device_name)
-    folder = work_root() / my_d.det_name / "plots"
+    folder = (named or project_of(my_d.det_name)) / "plots"
     return [geometry(my_d, folder), doping(my_d, folder)]
 
 
@@ -406,6 +411,7 @@ def register(subparsers):
         "--draw",
         metavar="DEVICE",
         required=True,
-        help="draw the geometry, electrodes and doping of DEVICE into work/<device>/plots/",
+        help="draw the geometry, electrodes and doping of DEVICE into ./<device>/plots/ "
+        "of the current folder (a built-in template is copied to ./<device>/ first)",
     )
     parser.set_defaults(_run=run)

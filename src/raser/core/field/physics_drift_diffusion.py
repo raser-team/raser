@@ -36,15 +36,22 @@ from .model_create import (
     InNodeModelList,
 )
 from .physics_avalanche import CreateImpactGeneration
-from .physics_irradiation import CreateIrradiation, register_hurkx_assembly
+from .physics_irradiation import (
+    RASER_MATERIAL,
+    CreateIrradiation,
+    register_hurkx_assembly,
+)
 
 contactcharge_edge="contactcharge_edge"
 ece_name="ElectronContinuityEquation"
 hce_name="HoleContinuityEquation"
-RASER_MATERIAL = {"Silicon": "Si", "SiliconCarbide": "SiC", "Diamond": "Diamond"}
 
 celec_model = "(1e-10 + 0.5*abs(NetDoping+(NetDoping^2 + 4 * n_i^2)^(0.5)))"
 chole_model = "(1e-10 + 0.5*abs(-NetDoping+(NetDoping^2 + 4 * n_i^2)^(0.5)))"
+
+OHMIC_BUILTIN_POTENTIAL = (
+    f"ifelse(NetDoping > 0, Volt_thermal*log({celec_model}/n_i), -Volt_thermal*log({chole_model}/n_i))"
+)
 
 def GetContactBiasName(contact):
     return "{0}_bias".format(contact)
@@ -52,7 +59,7 @@ def GetContactBiasName(contact):
 def GetContactNodeModelName(contact):
     return "{0}nodemodel".format(contact)
 
-def CreateSiliconPotentialOnly(device, region):
+def CreateSiliconPotentialOnly(device, region, *, front_sheet=False):
     """
     Creates the physical models for a Silicon region
     """
@@ -63,6 +70,8 @@ def CreateSiliconPotentialOnly(device, region):
     hole_i = "n_i^2/IntrinsicElectrons"
     charge_i = "kahan3(IntrinsicHoles, -IntrinsicElectrons, NetDoping)"
     pcharge_i = "-ElectronCharge * IntrinsicCharge"
+    if front_sheet:
+        pcharge_i += " - ElectronCharge * FrontSheetDensity"
 
     # require NetDoping
     for i in (
@@ -91,7 +100,7 @@ def CreateSiliconPotentialOnly(device, region):
 
 
 
-def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_circuit=False):
+def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_circuit=False, *, circuit_node=None):
     """
     Creates the potential equation at the contact
     if is_circuit is true, than use node given by GetContactBiasName
@@ -103,6 +112,7 @@ def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_
         CreateEdgeModel(device, region, "contactcharge_edge", "Permittivity*ElectricField")
         CreateEdgeModelDerivatives(device, region, "contactcharge_edge", "Permittivity*ElectricField", "Potential",)
 
+    bias_name = circuit_node or GetContactBiasName(contact)
     if contact_type["type"] == "Schottky":
         workfun = contact_type["workfun"]
         affinity = contact_type["affinity"]
@@ -115,15 +125,13 @@ def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_
             else:
                 gamma = 1
         phi_0 = "E_g/(3*ElectronCharge)"
-        contact_model = "Potential - {0} + {3}*({1} - {2}) - {3}*E_g/ElectronCharge + ({3}-1)*{4} + Volt_thermal*log(N_v/n_i)".format(GetContactBiasName(contact), workfun, affinity, gamma, phi_0)
+        contact_model = "Potential - {0} + {3}*({1} - {2}) - {3}*E_g/ElectronCharge + ({3}-1)*{4} + Volt_thermal*log(N_v/n_i)".format(bias_name, workfun, affinity, gamma, phi_0)
         # The units of affinity and workfun are eV, assume q=1e to get the V
     elif get_material(device=device, region=region) == "Diamond":
         # peiyao: the potential of an ohmic contact on diamond is its bias
-        contact_model = "Potential - {0}".format(GetContactBiasName(contact))
+        contact_model = "Potential - {0}".format(bias_name)
     else:
-        contact_model = "Potential -{0} + ifelse(NetDoping >0, \
-                        -Volt_thermal*log({1}/n_i), \
-                        Volt_thermal*log({2}/n_i))".format(GetContactBiasName(contact), celec_model, chole_model)
+        contact_model = f"Potential - {bias_name} - ({OHMIC_BUILTIN_POTENTIAL})"
 
     contact_model_name = GetContactNodeModelName(contact)
     CreateContactNodeModel(device, contact, contact_model_name, contact_model)
@@ -131,13 +139,13 @@ def CreateSiliconPotentialOnlyContact(device, region, contact, contact_type, is_
     CreateContactNodeModel(device, contact, "{0}:{1}".format(contact_model_name,"Potential"), "1")
     if is_circuit:
        # add_circuit_node(name=str(GetContactBiasName(contact)),value=0)
-        CreateContactNodeModel(device, contact, "{0}:{1}".format(contact_model_name,GetContactBiasName(contact)), "-1",)
+        CreateContactNodeModel(device, contact, "{0}:{1}".format(contact_model_name,bias_name), "-1",)
 
     if is_circuit:
         contact_equation(device=device, contact=contact, name="PotentialEquation",
                          node_model=contact_model_name, edge_model="",
                          node_charge_model="", edge_charge_model="contactcharge_edge",
-                         node_current_model="", edge_current_model="", circuit_node=GetContactBiasName(contact),)
+                         node_current_model="", edge_current_model="", circuit_node=bias_name,)
     else:
         contact_equation(device=device, contact=contact, name="PotentialEquation",
                          node_model=contact_model_name, edge_model="",
@@ -233,8 +241,10 @@ def PrintCurrents(device, contact):
     print("{0}\t{1}\t{2}\t{3}\t{4}".format(contact, voltage, electron_current, hole_current, total_current))
 
 
-def CreateSRH(device, region, irradiation_model):
+def CreateSRH(device, region, irradiation_model, *, cut_recombination=False):
     USRH = SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")
+    if cut_recombination:
+        USRH = f"({USRH}) + CutSurfaceRate*(Electrons*Holes-n_i^2)/(Electrons+Holes+2*n_i)"
     Gn = "-ElectronCharge * (USRH+U_const)"
     Gp = "+ElectronCharge * (USRH+U_const)"
 
@@ -291,11 +301,13 @@ def CreateHCE(device, region, mu_p, impact_ionization):
                 edge_model="HoleCurrent", variable_update="positive", node_model="HoleGeneration",)
     
 
-def CreatePE(device, region, irradiation_model):
+def CreatePE(device, region, irradiation_model, *, front_sheet=False):
     pne = "-ElectronCharge*kahan3(Holes, -Electrons, NetDoping)"
     if irradiation_model is not None:
         pne = "-ElectronCharge*kahan3(Holes, -Electrons, kahan3(NetDoping, TrappedHoles, -TrappedElectrons))"
 
+    if front_sheet:
+        pne += " - ElectronCharge * FrontSheetDensity"
     CreateNodeModel(device, region, "PotentialNodeCharge", pne)
     CreateNodeModelDerivative(device, region, "PotentialNodeCharge", pne, "Electrons")
     CreateNodeModelDerivative(device, region, "PotentialNodeCharge", pne, "Holes")
@@ -305,7 +317,7 @@ def CreatePE(device, region, irradiation_model):
              time_node_model="", variable_update="log_damp",)
 
 
-def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation_model=None, irradiation_flux=1e15, impact_model=None, *, custom_defect=None):
+def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation_model=None, irradiation_flux=1e15, impact_model=None, *, custom_defect=None, front_sheet=False, cut_recombination=False):
     material = Material(
         RASER_MATERIAL[get_material(device=device, region=region)],
         mobility_model=mobility_model,
@@ -321,17 +333,17 @@ def CreateSiliconDriftDiffusion(device, region, mobility_model=None, irradiation
     # HPTM contributes its trap charge and recombination through the bulk
     # callback, which can include the off-node derivatives of the projected field.
     node_irradiation = None if irradiation_model == "Schwandt" else irradiation_model
-    CreatePE(device, region, node_irradiation)
+    CreatePE(device, region, node_irradiation, front_sheet=front_sheet)
     CreateMobility(device, region, material.mobility)
     CreateBernoulli(device, region)
-    CreateSRH(device, region, node_irradiation)
+    CreateSRH(device, region, node_irradiation, cut_recombination=cut_recombination)
     CreateECE(device, region, "ElectronMobility", material.impact_ionization if impact_model is not None else None)
     CreateHCE(device, region, "HoleMobility", material.impact_ionization if impact_model is not None else None)
     if irradiation_model == "Schwandt":
         register_hurkx_assembly(device, region)
 
 
-def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, is_circuit=False):
+def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, is_circuit=False, *, circuit_node=None):
     """
     Restrict electrons and holes to their equilibrium values
     Integrates current into circuit
@@ -376,13 +388,14 @@ def CreateSiliconDriftDiffusionAtContact(device, region, contact, contact_type, 
 
     #TODO: keyword args
     if is_circuit:
+        bias_name = circuit_node or GetContactBiasName(contact)
         contact_equation(device=device, contact=contact, name="ElectronContinuityEquation",
                          node_model=contact_electrons_name,
-                         edge_current_model="ElectronCurrent", circuit_node=GetContactBiasName(contact),)
+                         edge_current_model="ElectronCurrent", circuit_node=bias_name,)
 
         contact_equation(device=device, contact=contact, name="HoleContinuityEquation",
                          node_model=contact_holes_name,
-                         edge_current_model="HoleCurrent", circuit_node=GetContactBiasName(contact),)
+                         edge_current_model="HoleCurrent", circuit_node=bias_name,)
 
     else:
         contact_equation(device=device, contact=contact, name="ElectronContinuityEquation",

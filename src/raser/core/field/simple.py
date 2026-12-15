@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import field
 import math
+import numbers
 
 import numpy as np
 
+from raser.core.device.geometry import first_edge
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from raser.core.model.material import RELATIVE_PERMITTIVITY
@@ -42,9 +44,11 @@ class LinearDepletionField1D:
 
     def get_e_field_z_many(self, z_values):
         z_values = np.asarray(z_values, dtype=np.float64)
+        bias = abs(float(self.bias_voltage))
+        if bias == 0.0:
+            return np.zeros_like(z_values)
         thickness = float(self.thickness_um)
         effective = self.effective_thickness_um
-        bias = abs(float(self.bias_voltage))
         depletion = min(abs(float(self.depletion_voltage)), bias)
 
         distance = thickness - z_values if self.deplete_from_implants else z_values
@@ -133,6 +137,8 @@ class AnalyticStripPixelField:
     deplete_from_implants: bool = True
     central_electrode: bool = True
     weighting_series_terms: int = 100
+    electrodes_x: int | None = field(default=None, kw_only=True)
+    electrodes_y: int | None = field(default=None, kw_only=True)
     _drift_field: LinearDepletionField1D = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -148,6 +154,19 @@ class AnalyticStripPixelField:
             raise ValueError("sensor_y_um must be positive")
         if self.weighting_series_terms < 1:
             raise ValueError("weighting_series_terms must be positive")
+        # A count that is given is a positive integer whether or not it is
+        # used; one that is used must be given.
+        required = set() if self.central_electrode else {"electrodes_x"}
+        if self.dimension == 3 and not self.central_electrode:
+            required.add("electrodes_y")
+        for name in ("electrodes_x", "electrodes_y"):
+            count = getattr(self, name)
+            if count is None and name not in required:
+                continue
+            if isinstance(count, bool) or not isinstance(count, numbers.Integral) or count < 1:
+                raise ValueError(f"{name} must be a positive integer count of electrodes, not {count!r}")
+        if self.dimension == 2 and self.electrodes_y not in (None, 1):
+            raise ValueError("an analytic strip field has one row of strips")
         object.__setattr__(
             self,
             "_drift_field",
@@ -172,8 +191,9 @@ class AnalyticStripPixelField:
         return float(self.doping_cm3)
 
     def get_w_p(self, x, y, z, electrode_idx, offset=(0.0, 0.0)):
-        x_local = float(x) - offset[0] - self._electrode_center_x(electrode_idx)
-        y_local = float(y) - offset[1] - self._electrode_center_y(electrode_idx)
+        center_x, center_y = self._electrode_center(electrode_idx)
+        x_local = float(x) - offset[0] - center_x
+        y_local = float(y) - offset[1] - center_y
         z_clamped = min(float(self.thickness_um), max(0.0, float(z)))
         z_from_implant = float(self.thickness_um) - z_clamped
         potential = self._pad_weighting_potential(x_local, y_local, z_from_implant)
@@ -221,28 +241,30 @@ class AnalyticStripPixelField:
             return float(self.pitch_y_um)
         return float(self.pitch_x_um)
 
-    def _electrode_center_x(self, electrode_idx):
-        if self.sensor_x_um is None:
-            return 0.5 * float(self.pitch_x_um)
+    def _electrode_center(self, electrode_idx):
+        """Centre of electrode `electrode_idx` in um, numbered `i * electrodes_y + j`
+        over cells centred on the sensor like the device table. A single central
+        electrode is the centre of the sensor whatever its index."""
         if self.central_electrode:
-            return 0.5 * float(self.sensor_x_um)
-        columns = max(1, round(float(self.sensor_x_um) / float(self.pitch_x_um)))
-        return (int(electrode_idx) % columns + 0.5) * float(self.pitch_x_um)
-
-    def _electrode_center_y(self, electrode_idx):
+            cells_x, cells_y, i, j = 1, 1, 0, 0
+        else:
+            cells_x, cells_y = self.electrodes_x or 1, self.electrodes_y or 1
+            i, j = divmod(int(electrode_idx), cells_y)
+        pitch_x = float(self.pitch_x_um)
+        center_x = (
+            first_edge(float(self.sensor_x_um or pitch_x), pitch_x, cells_x)
+            + (i + 0.5) * pitch_x
+        )
         if self.dimension == 2:
-            return 0.0 if self.sensor_y_um is None else 0.5 * float(self.sensor_y_um)
-        if self.sensor_y_um is None:
-            return 0.0
-        if self.central_electrode:
-            return 0.5 * float(self.sensor_y_um)
+            return center_x, 0.5 * float(self.sensor_y_um or 0.0)
         if self.pitch_y_um is None:
             raise ValueError("pitch_y_um is required for pixel weighting fields")
-        columns = max(
-            1,
-            round(float(self.sensor_x_um or self.pitch_x_um) / float(self.pitch_x_um)),
+        pitch_y = float(self.pitch_y_um)
+        center_y = (
+            first_edge(float(self.sensor_y_um or pitch_y), pitch_y, cells_y)
+            + (j + 0.5) * pitch_y
         )
-        return (int(electrode_idx) // columns + 0.5) * float(self.pitch_y_um)
+        return center_x, center_y
 
 
 @dataclass(frozen=True)
@@ -368,8 +390,9 @@ class AnalyticColumn3DField:
 
     def get_e_field(self, x, y, z):
         local_x, local_y = self._local_cell_xy(x, y, 0)
-        _, weighting_x, weighting_y = self._weighting(local_x, local_y)
-        _, poisson_x, poisson_y = self._poisson(local_x, local_y)
+        weighting, poisson = self._solutions(local_x, local_y)
+        _, weighting_x, weighting_y = weighting
+        _, poisson_x, poisson_y = poisson
         poisson_scale = self._poisson_voltage_scale()
         return (
             (float(self.bias_voltage) * weighting_x - poisson_scale * poisson_x) * 1e4,
@@ -379,9 +402,10 @@ class AnalyticColumn3DField:
 
     def get_potential(self, x, y, z):
         local_x, local_y = self._local_cell_xy(x, y, 0)
+        weighting, poisson = self._solutions(local_x, local_y)
         return (
-            -float(self.bias_voltage) * self._weighting(local_x, local_y)[0]
-            + self._poisson_voltage_scale() * self._poisson(local_x, local_y)[0]
+            -float(self.bias_voltage) * weighting[0]
+            + self._poisson_voltage_scale() * poisson[0]
         )
 
     def get_doping(self, x, y, z):
@@ -440,13 +464,16 @@ class AnalyticColumn3DField:
         value = self._series.evaluate_modes(x, y, self._readout_modes)
         return tuple(component / self._green_norm for component in value)
 
-    def _poisson(self, x, y):
-        poisson = self._series.poisson_unit(x, y)
+    def _solutions(self, x, y):
+        """Weighting and corrected space-charge terms of Eq. (29) at one point,
+        from one evaluation of the readout series."""
         readout = self._series.evaluate_modes(x, y, self._readout_modes)
-        return tuple(
+        weighting = tuple(component / self._green_norm for component in readout)
+        poisson = tuple(
             base - self._poisson_readout_scale * correction
-            for base, correction in zip(poisson, readout)
+            for base, correction in zip(self._series.poisson_unit(x, y), readout)
         )
+        return weighting, poisson
 
     def _configured_readout_x(self):
         return (
@@ -523,9 +550,12 @@ def strip_pixel_field_from_detector(detector):
             raise ValueError("3D analytic column field requires column_radius_um")
         cell_x_um = getattr(detector, "column_cell_x_um", None)
         cell_y_um = getattr(detector, "column_cell_y_um", None)
+        # Eq. (29) puts the readout column at -V against the ground columns.
+        readout = {contact["name"] for contact in detector.read_out_contact}
+        voltage = float(detector.voltage)
         return AnalyticColumn3DField(
             thickness_um=float(detector.l_z),
-            bias_voltage=float(detector.voltage),
+            bias_voltage=-voltage if detector.bias["electrode"] in readout else voltage,
             cell_x_um=float(
                 cell_x_um if cell_x_um is not None else 2.0 * detector.p_x
             ),
@@ -572,5 +602,7 @@ def strip_pixel_field_from_detector(detector):
         dimension=dimension,
         doping_cm3=float(getattr(detector, "input_doping", 1.0e12)),
         central_electrode=len(getattr(detector, "read_out_contact", [])) == 1,
+        electrodes_x=detector.x_ele_num,
+        electrodes_y=detector.y_ele_num,
         weighting_series_terms=int(getattr(detector, "weighting_series_terms", 100)),
     )

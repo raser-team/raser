@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current import drift as drift_module
 from raser.core.current.cal_current import CalCurrent, spread_over_bins
 from raser.core.current.drift import Cluster, advance, drift, e0

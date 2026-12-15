@@ -2,6 +2,8 @@
 
 `src/raser/core/current/` 承接 [能量沉积](deposit.md) 给出的电子-空穴对及产生坐标、时刻，以及 [器件场](field.md) 提供的电场、掺杂、导电标志、俘获率与权重电势。该包模拟载流子团簇的漂移、扩散、俘获与雪崩倍增，计算各读出电极上的时域感应电流与净感应电荷，并写出 `current.h5` 文件（多位置实验为 `current.<位置>.h5`；另提供激光脉冲卷积与无场像素纯扩散收集接口）。输出的电流波形交给 [电子学读出](readout.md)，净感应电荷与初始对数交给 [统计分析](analysis.md)。
 
+多排器件的 `channel_names` 按排、再按条编号命名，索引为排号乘以每排条数再加条号（均从零开始）。中央漂移的时间估计在排中点采样，深度以场域为准。沉积总对数保留整片记录，`sensitive_pairs` 只计入场域内参与漂移的对数。对数恰为 `0` 的沉积不拆分、不建团簇，不占漂移的场查询与随机数，但仍计入总对数，其产生时刻仍参与定窗；全部为 `0` 对的事例照常输出，波形为空。 多排条区按截面边界划分粒子步，再在各个覆盖段内检查导电性。每段按长度分配电子空穴对。场区外的沉积仍计入事例总数。漂移或扩散离开当前排的横向或纵向覆盖范围时，该团簇在边界内侧停止，保留到此为止的感应电荷。程序在 `carriers_without_field` 中记录缺少场解的载流子数，出生时就缺少场解的每对计两个，漂移途中离开的团簇按当时剩余数量计算。其他沉积和后续事例继续处理。
+
 ## 物理
 
 ### 漂移
@@ -168,7 +170,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
 
-`write_induced_currents`、`write_laser_currents`（命令行流程不调用，供只算电流、不落 `deposit.h5` 的脚本与测试直接使用）与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在移除已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
+`write_induced_currents`、`write_laser_currents`（命令行流程不调用，供只算电流、不落 `deposit.h5` 的脚本与测试直接使用）与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在改动已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
 
 ### 内置常数
 
@@ -197,7 +199,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 1. **选取档位**：若器件 `mesh` 段的二维网格位于横向 $x$-$y$ 平面（即 `mesh.plugin` 为真，`my_d.is_plugin()` 返回 `True`），取 `t_bin[1]`、`delta_t[1]`；否则按 `my_d.dimension` 取对应档位。
 2. **窗在漂移之后确定**：此时不定时间窗。全部团簇漂移到停止之后，再按“感应电荷分箱”一节开头的式 (10)、(11) 定 $t_{\text{start}}$、$n_{\text{bin}}$ 与 $t_{\text{end}}$。
-3. **确定读出电极名**：电流文件的通道名由 `electrode_names(read_out_contact, read_ele_num)` 给出（带 `resistive_layer` 的器件，通道是 RC 格点，与[金属焊盘](device.md#物理电极与输出)是两张表）。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
+3. **确定读出电极名**：电流文件的通道名由 `channel_names(my_d)` 给出（带 `resistive_layer` 的器件，通道是 RC 格点，与[金属焊盘](device.md#物理电极与输出)是两张表）。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
    - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
@@ -205,9 +207,9 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 对于横跨导电区与耗尽区边界的粒子步，辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)` 先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
 
-`CalCurrent` 接受可选关键字参数 `step_starts`：与 `track_position` 等长的列表，元素为每一步的起点 `(x, y, z)` [$\mu\text{m}$] 或 `None`。长度不一致时抛出 `ValueError`；元素为 `None` 的步保持原样，整步按其中点判断是否导电。提供了起点时，`CalCurrent` 在筛选与建簇之前对每一步调用 `split_at_conductor_edges(start, (x, y, z), n_pairs, my_f.get_conductive)`，每个子段沿用原步的产生时刻 $t$，分别做器件边界与电极阵列投影筛选，并按子段中点统计 `sensitive_pairs`；`pairs` 仍为输入总对数，各子段对数之和等于原步对数。起点与中点重合的零长步不切分，返回原来的单段并保留全部对数，不做除零运算。`write_induced_currents` 在事例同时带 `x_start`、`y_start`、`z_start` 时按步传 `list(zip(x_start, y_start, z_start))`；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列，不静默退回按中点判断。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。
+`CalCurrent` 按位置逐一配对 `track_position` 与 `ionized_pairs`，两者长度不同时抛 `ValueError`；在任何几何比较之前，位置不是四个有限值 $(x, y, z, t)$ 时抛 `ValueError`（`not at a finite (x, y, z, t)`），对数为布尔、复数、`np.timedelta64`、`None` 等非实数，或为非有限、负值时抛 `ValueError`（`pairs must be finite and not negative`；坐标为 `None` 等非实数时同样抛 `not at a finite (x, y, z, t)`），通过后坐标与对数统一转为 `float64` 再求和、切分并以 `-n_pairs` 构造电子团簇，无符号整数对数因此不会取负回绕，不让 `NaN` 坐标像器件外的点一样被筛掉而其对数仍计入 `pairs`；有限而越出器件的位置仍按下述几何筛选计入 `pairs`、不参与漂移。`CalCurrent` 接受可选关键字参数 `step_starts`：与 `track_position` 等长的列表，元素为每一步的起点 `(x, y, z)` [$\mu\text{m}$] 或 `None`。长度不一致时抛出 `ValueError`；非 `None` 的起点不是三个有限实数（含布尔、复数、`np.timedelta64`、`None` 分量、`NaN`、`inf` 或分量个数不为 3）时同样抛 `ValueError`（`does not start at a finite (x, y, z)`），通过后与中点一样转为 `float64` 再切分，低精度起点因此不会把切分点舍入到边界上；元素为 `None` 的步保持原样，整步按其中点判断是否导电。提供了起点时，`CalCurrent` 在筛选与建簇之前对每一步（多排条形器件为每个有场的子段）调用 `split_at_conductor_edges(start, (x, y, z), n_pairs, my_f.get_conductive)`，每个子段沿用原步的产生时刻 $t$，分别做器件边界与电极阵列投影筛选，并按子段中点统计 `sensitive_pairs`；`pairs` 仍为输入总对数，各子段对数之和等于原步对数。起点与中点重合的零长步不切分，返回原来的单段并保留全部对数，不做除零运算。`write_induced_currents` 在事例同时带 `x_start`、`y_start`、`z_start` 时按步传 `list(zip(x_start, y_start, z_start))`；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列，不静默退回按中点判断。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。
 
-`deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。
+`deposits_in(record, detector)` 只保留 `record.detector` 等于给定名的沉积步，并按保留索引一并保留可选列 `pairs`、`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`（原记录中为 `None` 的列仍为 `None`），不静默丢列。`write_induced_currents` 把直接传入的 `events` 先物化为列表，检查、筛选与写出共用这一份，迭代器与同内容的列表写出相同结果，空迭代器与空列表同样抛 `ValueError`；在按 `detector` 调用 `deposits_in` 之前，先对每个事例（含直接传入的 `events`）调用 `deposit/deposits.py` 的 `check_event`，与 `write_deposits` 同样检查各列长度、`x`、`y`、`z`、`t`、`e`、`pairs` 的有限性与 `pairs` 非负，失败时抛 `ValueError` 且不写 `currents_path`，筛选因此不会掩盖原始事例中长度不符的列。
 
 ### 单步推进与停止条件
 
@@ -270,7 +272,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
    - 将 $v_k w_m$ 累加到该电极的 `bins[clamp(m + 1, 0, n_bin + 1)]`。首尾箱只分到实际重叠时长对应的电荷。$m < 0$ 的份额计入欠流箱 `0`，$m \ge n_{\text{bin}}$ 的份额计入溢流箱 `n_bin + 1`。
 4. **合成总电流与净电荷**：按电极下标升序生成 `sparse_index`，取空穴与电子电极的并集（启用雪崩时也包含增益分量的非零电极）。逐箱先合成原生空穴和电子，再加上两个增益分量之和。`sparse_current` 取时间窗内各箱，形状为 `(len(sparse_index), n_bin)`，单位为 A。`sparse_charge` 将含欠流和溢流在内的各箱电流求和再乘以 $t_{\text{bin}}$，形状为 `(len(sparse_index),)`，单位为 C。空事例的下标和净电荷形状均为 `(0,)`，波形形状为 `(0, n_bin)`。
 
-访问 `current`、`hole_current`、`electron_current` 或 `charge` 时，`CalCurrent` 展开并缓存对应的稠密数组；增益的 `gain_current.hole_bins`、`gain_current.electron_bins` 同样在首次读取时才展开。传入 `build_histograms=False` 时不建任何 ROOT 直方图，初级的三组和增益的两组都不建。默认仍创建直方图，供既有调用方读取。
+访问 `current`、`hole_current`、`electron_current` 或 `charge` 时，`CalCurrent` 展开并缓存对应的稠密数组；增益的 `gain_current.hole_bins`、`gain_current.electron_bins` 同样在首次读取时才展开。电流只存在这些 NumPy 数组里，不建 ROOT 直方图。
 
 ### 雪崩倍增算法
 
@@ -322,18 +324,18 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
    - 确定单箱中点采样数 $S = \max\!\left(1,\, \lceil 20\,\Delta t_{\text{bin}} / \text{FWHM} \rceil\right)$（采样间距不大于 $\text{FWHM}/20$）；
    - 按中点矩形法则积分得：
      $$p_k = \frac{\Delta t_{\text{bin}}}{S} \sum_{s=0}^{S-1} P\!\left(\left(k + \frac{s + 0.5}{S} - 0.5\right)\Delta t_{\text{bin}}\right)$$
-3. 构造 $n_{\text{bin}} \times n_{\text{bin}}$ 矩阵 $M_{a,b} = p_{a - b}$，对稀疏行的时间窗部分（原生空穴、原生电子、合计 `sparse_current`，开启雪崩时含增益空穴与增益电子各行）依次执行矩阵右乘；稠密的 `current`、`hole_current`、`electron_current` 和增益的 `hole_bins`、`electron_bins` 都由卷积后的行展开，与稀疏行一致：
+3. 对稀疏行的时间窗部分（原生空穴、原生电子、合计 `sparse_current`，开启雪崩时含增益空穴与增益电子各行）逐行用 `scipy.ndimage.correlate1d(row, p, mode="constant")` 沿时间轴与权重 $p_k$（以偏移 $k = 0$ 为中心）做相关，结果与右乘 $n_{\text{bin}} \times n_{\text{bin}}$ 矩阵 $M_{a,b} = p_{a - b}$ 相同，但不构造该矩阵，内存与 $n_{\text{bin}}$ 成正比；时间窗内全为零的行跳过；稠密的 `current`、`hole_current`、`electron_current` 和增益的 `hole_bins`、`electron_bins` 都由卷积后的行展开，与稀疏行一致：
    $$I^{\text{conv}}_{e, b} = \sum_{a=0}^{n_{\text{bin}}-1} I_{e, a}\,p_{a - b}$$
-4. `sparse_charge` 与 `charge` 不变：卷积核之和与 1 相差不超过 `PULSE_LEFT_OUT` 量级，卷积后各箱之和乘 $t_{\text{bin}}$ 仍等于它。`build_histograms=True` 时用卷积后的行（欠流/溢流箱为零）重新填充 ROOT 直方图。
+4. `sparse_charge` 与 `charge` 不变：卷积核之和与 1 相差不超过 `PULSE_LEFT_OUT` 量级，卷积后各箱之和乘 $t_{\text{bin}}$ 仍等于它。
 
 `write_laser_deposit_currents(deposits_path, currents_path, my_d, my_f, plot_path=None, *, seed=None)` 从激光的沉积文件（见 [能量沉积](deposit.md)）算电流，写成 `currents_path` 的事例 `0`：
 
-`seed` 是作业种子；未指定时取 `current_seed()`。事例 0 的种子为 `event_seed(seed, 0)`；按宽度升序排列后，第 0 组用事例种子，第 `k >= 1` 组用 `subprocess_seed(ev_seed, "width", k)`，各组的 `spatial_seed` 均为作业种子。有种子时文件写入 `seed` 属性和 `event_seed` 数据集。
+`seed` 是作业种子；未指定时取 `current_seed()`。事例 0 的种子为 `event_seed(seed, 0)`；按宽度升序排列后，第 0 组用事例种子，第 `k >= 1` 组用 `subprocess_seed(ev_seed, "width", k)`，各组的 `spatial_seed` 均为作业种子。有种子时文件写入 `seed` 属性和 `event_seed` 数据集。`write_laser_currents` 收到 `LaserInjection` 时取其 `deposits()` 的事例 `0`，同样按下列第 2–4 步分宽度漂移卷积、叠加并写出，同一种子下与先写 `deposit.h5` 再调用本函数的结果逐位相同；该脉冲在器件内不产生载流子对时抛出 `ValueError`，不动目标文件；其他脉冲对象须带对数 `ionized_pairs`、位置 `track_position`、脉冲函数 `timePulse` 与脉宽 `temporal_FWHM`，仍按单一宽度卷积，不画图时不需要 PyROOT（`deposit/laser.py` 只在画沉积图时导入 ROOT）。
 
 1. **校验输入**：漂移之前直接检查文件里存的数据集。`event`、`count` 各是只含一个整数的一维列（布尔、浮点都不算），分别为 `0` 和正数 $n$；`detector` 与 `x`、`y`、`z`、`t`、`e`、`pairs`、`t_fwhm` 都是长恰为 $n$ 的一维列，后七列是有限的实数（布尔、字符串不算），`pairs` 不为负，`t_fwhm`（s）为正。读不出、缺列、事例号不对（如 `42` 或 `0.5`）、多事例或空事例、列偏长或偏短、含 NaN 或 Inf 时抛出 `ValueError`，信息含文件路径、列名和原因，不漂移也不动目标文件。某列是 HDF5 组时报 `<列名> is not a dataset`，是指向不存在对象的链接时按缺列报。这些检查通过后再用 `read_deposits` 按普通沉积文件读一遍：缺 `generated_events`、`require` 等文件头属性，`detector` 不是字符串列或不是合法 UTF-8 时，同样在漂移前抛出带文件路径的 `ValueError`。
-2. **按宽度分组卷积**：`t_fwhm` 相同的沉积为一组，各组用 `CalCurrentLaser`（`diffusion=False`、`build_histograms=False`）以宽度为该组 `t_fwhm` 的高斯脉冲 `gaussian_pulse(t_fwhm)` 漂移并卷积。单光子群宽度为 $\tau$、双光子群为 $\tau/\sqrt{2}$ 时，两组各用自己的宽度，不用激光组件的名义宽度。各组以 `keep_drift_paths=False` 构造，不留漂移路径（`"local_path"` 增益仍强制保留）。`"local_path"` 增益的 `gain_max_carriers` 管整个事例：后一组接着前面各组已生成的团簇数计数，超出时抛出与单组相同的 `ValueError`，不写目标文件。
+2. **按宽度分组卷积**：`t_fwhm` 相同的沉积为一组，各组用 `CalCurrentLaser`（`diffusion=False`）以宽度为该组 `t_fwhm` 的高斯脉冲 `gaussian_pulse(t_fwhm)` 漂移并卷积。单光子群宽度为 $\tau$、双光子群为 $\tau/\sqrt{2}$ 时，两组各用自己的宽度，不用激光组件的名义宽度。各组以 `keep_drift_paths=False` 构造，不留漂移路径（`"local_path"` 增益仍强制保留）。`"local_path"` 增益的 `gain_max_carriers` 管整个事例：后一组接着前面各组已生成的团簇数计数，超出时抛出与单组相同的 `ValueError`，不写目标文件。
 3. **叠加**：各组的窗前沿相差整数个 $t_{\text{bin}}$（相差不是整数箱，即各组产生时刻相差不是整数箱时抛出 `ValueError`），以最早的前沿为 `t0` 把各组的行按电极下标并到一条时间轴上相加，净电荷、`pairs`、`sensitive_pairs`、`carriers_without_field` 各组相加。
-4. **写出**：在 `currents_path` 同目录新建一个只属于本次的临时文件夹，在里面写出事例；给了 `plot_path` 时接着画图。两步都成功后才用它替换 `currents_path`。任一步失败时删掉这个临时文件夹，原有的目标文件不变，原来没有就仍然没有；以前的运行留在旁边的文件不会被续写。
+4. **写出**：在 `currents_path` 同目录新建一个只属于本次的临时文件夹，在里面写出事例；给了 `plot_path` 时接着在 `plot_path` 里另建一个空的临时文件夹画图（ROOT 存图失败可能只打印错误而不抛异常），逐张核实 `draw_currents` 返回的每张图的 PNG、PDF、ROOT 三个文件都存在且非空，`plot_path` 里的同名目标都不是目录等非文件，再把图移入 `plot_path`；输出缺失抛 `OSError`（`<名> was not drawn`），目标冲突抛 `IsADirectoryError`（`<路径> is not a file to replace`），移动失败照常抛错，画图的临时文件夹无论成败都删掉。这些都成功后才用写出的文件替换 `currents_path`。任一步失败时删掉这个临时文件夹，原有的目标文件不变，原来没有就仍然没有；以前的运行留在旁边的文件不会被续写。
 
 ### 纯扩散收集
 
@@ -356,10 +358,11 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 - `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止（命令行流程由 `CalCurrent` 逐簇调用 `advance`，`drift` 留作脚本与测试接口）；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数（命令行流程用 `surviving_and_ends`/`surviving_at`，`surviving` 留作脚本与测试接口），`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
 - `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`（随机模式分派到内部 `_stochastic_survivors`），`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数（命令行流程由 `survivors_and_ends` 分派；`survivors` 与 `stochastic_survivors` 命令行不调用，留作脚本与测试接口），`spatial_factor` 给空间涨落因子。
-- `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`fill_histogram`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 负责将事例结果写出到 HDF5 文件并触发绘图（命令行 TCT 流程走 `write_laser_deposit_currents`，`write_laser_currents` 留作只算电流、不落 `deposit.h5` 的脚本与测试接口）；`write_induced_currents` 以 `build_histograms=False` 逐事例构造 `CalCurrent`，只在画图的事例保留漂移路径（`"local_path"` 增益强制保留），经 `CurrentsWriter.append_sparse` 直接写出稀疏行，写出时不展开全电极数组，`plots > 0` 时画图仍展开。事例先写进同目录的临时文件夹，全部事例写完、画完才替换 `currents_path`，中途失败时原有的目标文件不变。
+- `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 负责将事例结果写出到 HDF5 文件并触发绘图（命令行 TCT 流程走 `write_laser_deposit_currents`，`write_laser_currents` 留作只算电流、不落 `deposit.h5` 的脚本与测试接口）；`write_induced_currents` 逐事例构造 `CalCurrent`，只在画图的事例保留漂移路径（`"local_path"` 增益强制保留），经 `CurrentsWriter.append_sparse` 直接写出稀疏行（给了 `detector` 而没有一个事例在其中有沉积时，仍写出只有电极与 `dt`、没有事例的文件，不读 `my_f`，供 `digitizer` 为该位置补纯噪声窗），写出时不展开全电极数组；`plots > 0` 时电流波形图与像素收集电荷图也按 `sparse_index` 直接从稀疏行画出（`draw_currents` 收 `electrode_indices` 与 `n_electrodes`），图与全电极数组画出的逐像素相同，只有条形收集电荷图仍展开全部条带。事例先写进同目录的临时文件夹，全部事例写完、画完才替换 `currents_path`，中途失败时原有的目标文件不变。
 - `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集（现行命令行链不调用，留作脚本与测试接口）。
 - `currents.py` 负责 `current.h5` 的逐事例追加写入，以及全电极、稀疏和时间箱宽度的读取接口。
-- `draw.py` 与 `draw_drift_path.py`：使用 PyROOT 并经[出图（`supports/figures`）](../supports/figures.md)取样式、存图，绘制感应电流波形（`draw_currents`）、条形/像素收集电荷（`charge_collection_strip`、`charge_collection_pixel`）与三维/$x$-$z$ 漂移路径（`draw_drift_path`）。
+- `drift_steps.py`：可选的逐步漂移记录 `drift_steps.h5`。`DriftStepsWriter` 逐事例追加，`drift_steps_path` 由 `current.h5` 的路径给出它的路径，`loss_kind` 由器件的俘获设置给出属性 `loss`，`read_drift_steps` 读回，`step_losses` 给各步损失数与步中点。
+- `draw.py` 与 `draw_drift_path.py`：用 matplotlib 并经[出图（`supports/figures`）](../supports/figures.md)取样式、存图，绘制感应电流波形（`draw_currents`）、条形/像素收集电荷（`charge_collection_strip`、`charge_collection_pixel`）与三维/$x$-$z$ 漂移路径（`draw_drift_path`）。
 
 ### 核心数据结构
 
@@ -384,7 +387,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `det_name`, `det_model` | `det_name` 默认文件名词干；`det_model` 无（绘图必选） | 无 | 器件名称（用于报错信息）与模型标识（用于 `<det_model>_drift_path` 文件名） |
 | `max_drift_time_ns` | 无（缺省时按器件估计，见 [单步推进与停止条件](#单步推进与停止条件) 第 1 步） | $\text{ns}$ | 单团簇最大漂移时长，正的有限数 |
 | `material`, `temperature` | 无（必选） | 无, $\text{K}$ | 材料名称（传入 [model.md](model.md) 的 `Material`）与器件温度 $T$ |
-| `irradiation.irradiation_model` | 无 `irradiation` 块时为 `None` | 无 | 映射为 `irradiation_model`；未写 `enable_trapping` 时，非 `None` 即开启载流子俘获 |
+| `defect.irradiation_model` | 无 `defect` 块时为 `None` | 无 | 映射为 `irradiation_model`；未写 `enable_trapping` 时，非 `None` 即开启载流子俘获 |
 | `enable_trapping` | 未写时为 `irradiation_model` 是否非 `None` | 无 | 为真时按场的俘获率俘获；写了就与 `irradiation_model` 无关 |
 | `enable_lifetime_decay` | `False` | 无 | 为真时加有限寿命衰减，须同时写 `electron_lifetime`、`hole_lifetime` |
 | `electron_lifetime`, `hole_lifetime` | 无（`enable_lifetime_decay` 为真时必选） | $\text{s}$ | 电子、空穴的寿命 $\tau$，大于 $0$ |
@@ -405,11 +408,11 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### `current.h5` 文件格式
 
-`append_currents(path, electrodes, dt, record)` 追加一个 `EventCurrents`，`append_sparse_currents(path, electrodes, dt, record)` 追加一个 `SparseEventCurrents`（字段见下节）。批量写入时，用 `with CurrentsWriter(path, electrodes, dt) as writer`，逐事例调用 `writer.append(record)`（稠密输入）或 `writer.append_sparse(record)`（稀疏输入）。命令行流程由 `CurrentsWriter` 或 `append_sparse_currents` 写出，`append_currents` 命令行不调用，留作单次追加稠密记录的脚本与测试接口。同一个写入器只在首次追加时检查或创建文件头，并在后续事例中复用打开的文件。写入器关闭后再次写入或重入上下文会抛出带文件路径的 `ValueError`。
+`append_currents(path, electrodes, dt, record)` 追加一个 `EventCurrents`，`append_sparse_currents(path, electrodes, dt, record)` 追加一个 `SparseEventCurrents`（字段见下节）。批量写入时，用 `with CurrentsWriter(path, electrodes, dt) as writer`，逐事例调用 `writer.append(record)`（稠密输入）或 `writer.append_sparse(record)`（稀疏输入）。命令行流程由 `CurrentsWriter` 或 `append_sparse_currents` 写出，`append_currents` 命令行不调用，留作单次追加稠密记录的脚本与测试接口。同一个写入器只在首次追加时检查或创建文件头（`writer.create()` 在没有事例时也写出文件头），并在后续事例中复用打开的文件。写入器关闭后再次写入或重入上下文会抛出带文件路径的 `ValueError`。
 
 新文件在首次追加时创建，电极名称按顺序写入 UTF-8 的 `electrodes` 数据集。每个事例只存储至少一个时间箱的电流非零或净电荷非零的电极。一维 `charge` 和各电极的 `current` 波形均按 `index` 的顺序写入。全零事例仍写入事例记录，`stored` 为零，对应的下标、波形和电荷为空。
 
-兼容追加使用旧 `electrodes` 属性和二维 `charge` 的文件，也支持使用新版稀疏布局的既有文件。追加保留原布局，电极名称、数量、顺序和 `dt` 必须与文件一致。`dt` 与 `read_currents_dt` 采用相同的正有限实数标量规则。稀疏输入的下标须为严格递增且在范围内的一维 NumPy 整数数组。写入的电流与净电荷须为有限值。读取时，`read_currents` 将未存储的波形和一维电荷按电极补零，二维电荷保留每个电极的原值。
+兼容追加使用旧 `electrodes` 属性和二维 `charge` 的文件，也支持使用新版稀疏布局的既有文件。追加保留原布局，电极名称、数量、顺序和 `dt` 必须与文件一致。`dt` 与 `read_currents_dt` 采用相同的正有限实数标量规则。稀疏输入的下标须为严格递增且在范围内的一维 NumPy 整数数组。写入的电流与净电荷须为有限值。读取时，`read_currents` 将未存储的波形和一维电荷按电极补零，二维电荷保留每个电极的原值。带种子的文件中，文件属性 `seed` 须为不超过 `2**63 - 1` 的正整数（浮点、字符串、布尔或数组不截断取整），否则读取与追加均抛出 `ValueError: <path>: 'seed' attribute: seed must be ...`；每行 `event_seed` 须等于 `event_seed(seed, event)`。读取波形（`read_currents`、`read_sparse_currents`）和只读净电荷（`read_sparse_charges`、`iter_sparse_charges`）在返回首行前核对全部行，追加时打开已有文件核对已有行，并在创建文件或改动任何列之前核对待追加的行。不符时抛出 `ValueError: <path>: event <事例号> has event_seed <值>, not event_seed(<seed>, <事例号>)`，因此只改事例号而不改种子的行会被拒绝；行序不作要求。
 
 追加时，`sensitive_pairs` 和 `carriers_without_field` 各自沿用文件已有的列设置。`carriers_low_field` 和 `carriers_born` 可按事例省略。首次提供某一可选列时，写入器为此前的事例回填 `NaN`。后续事例缺少已有的可选列值时也写入 `NaN`，读回为 `None`。
 
@@ -443,28 +446,51 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | `index` | `(sum(stored),)`, `int64` | 无 | 每个被存储电极在 `electrodes` 中的下标（从 `0` 起），按 `stored` 切分到各事例 |
 | `current` | `(sum(stored * count),)`, `float64`（gzip） | $\text{A}$ | 各被存储电极在 `count` 个时间箱内的平均感应电流，按事例与存储电极顺序首尾拼接 |
 
+### `drift_steps.h5` 文件格式
+
+`current.record_steps` 为 `true` 时，`write_induced_currents(..., record_steps=True)` 在 `current.h5` 旁另写 `drift_steps.h5`（多位置为 `drift_steps.<位置>.h5`），记下每个事例每个团簇的漂移路径和各步末的存活数；不设这个键时不写这个文件，`current.h5`、`Drifted.end_remaining` 与全部计算都和没有这个键时一样。文件与 `current.h5` 同样先写进临时文件夹，全部事例写完才换成正式文件。由 `drift_steps.py` 读写。
+
+| 数据集或属性 | 形状与类型 | 单位 | 含义 |
+| --- | --- | --- | --- |
+| 属性 `format` | `int64` | 无 | 格式号，现为 `1` |
+| 属性 `loss` | `str` | 无 | 这个文件里的损失是哪一种：`"none"`（俘获与寿命衰减都没开，步末存活数恒等于初始数）、`"trapping"`（只开俘获）、`"lifetime"`（只开寿命衰减）、`"trapping_and_lifetime"`（两者都开） |
+| 属性 `mode` | `str` | 无 | `trapping_model.mode`：`"deterministic"` 或 `"stochastic"` |
+| `event` | `(clusters,)`, `int64` | 无 | 团簇所属事例的编号；同一事例的团簇相邻，事例顺序同 `current.h5` |
+| `carriers` | `(clusters,)`, `float64` | 个 | 团簇出发时的带符号载流子数：电子为负，空穴为正 |
+| `gain` | `(clusters,)`, `bool` | 无 | 是否雪崩倍增产生的团簇（`CalCurrentGain` 漂移的） |
+| `reason` | `(clusters,)`, 变长字符串 | 无 | 停止原因，同 `Drifted.reasons` |
+| `points` | `(clusters,)`, `int64` | 个 | 团簇路径的点数，至少 `1`；步数为 `points - 1` |
+| `path` | `(sum(points), 4)`, `float64`（gzip） | $\mu\text{m}$, $\text{s}$ | 各团簇路径点 $x$、$y$、$z$、$t$ 首尾拼接，出发点在先 |
+| `step_end` | `(sum(points - 1),)`, `float64`（gzip） | 个 | 各团簇每一步结束时的带符号存活数首尾拼接，即 `survivors_and_ends` 的第二个返回值 |
+
+第 $m$ 步的损失是 $|N_{m-1}| - |N_m|$，其中 $N_0$ 为 `carriers`、$N_m$ 为 `step_end`。文件能区分的只有属性 `loss` 给出的那几种情形：两者都开时每一步只有俘获率与 $1/\tau$ 之和的损失，文件里不分开，不能当作纯俘获。损失发生在这一步的路径上，文件不记具体位置；`step_losses` 给出的步中点只是这一步两端点的平均，是估计的位置，不是俘获坐标。只有一个点的团簇（出发即停）没有步，`step_end` 里没有它的项。
+
+`read_drift_steps(path)` 读回 `DriftSteps`（上表各列，另有 `cluster(k)` 取第 $k$ 个团簇的 `ClusterSteps`）；文件不存在时抛 `FileNotFoundError`，写明这个节点没有开 `current.record_steps`，格式号不是 `1` 时抛 `ValueError`。`step_losses(cluster)` 返回 `(lost, middle)`：各步损失数（无符号）与步中点（$\mu\text{m}$）。
+
 ### 稀疏读取接口
 
-本节稀疏读取接口（`read_sparse_currents`、`SparseCurrents`、`read_sparse_charges`、`iter_sparse_charges`、`SparseCharges`、`SparseEventCharges`）命令行流程不调用（环节仍通过 `read_currents` 读入），留作脚本与测试读取大 `current.h5` 文件的接口。
+本节稀疏读取接口（`read_sparse_currents`、`SparseCurrents`、`read_sparse_charges`、`iter_sparse_charges`、`SparseCharges`、`SparseEventCharges`）中，`read_sparse_charges` 供分析环节读收集效率与收集电荷，`read_sparse_currents` 供跨点平均电流读取；读出等其余环节仍通过 `read_currents` 读入，其余接口留作脚本与测试读取大 `current.h5` 文件。
 
 - `read_sparse_currents(path)` 返回 `SparseCurrents(electrodes, n_electrodes, dt, events, seed)`，`seed` 为作业种子。每个 `SparseEventCurrents` 含事例号、`t0`、时间箱数 `count`、严格递增的零起始电极下标 `index`、形状为 `(len(index), count)` 的波形（A）、与下标一一对应的净电荷（C）、`pairs`、可选漂移字段和明文事例种子 `event_seed`（文件未带种子时为 `None`）。二维电荷布局还保留净电荷非零但没有存储波形的电极，该行波形填零；一维布局沿用文件中的电极下标。
-- `read_sparse_charges(path, *, include_electrodes=True)` 返回 `SparseCharges(electrodes, n_electrodes, dt, events)`。`iter_sparse_charges(path)` 逐事例返回相同的 `SparseEventCharges`，记录包含事例号、`index`、`charge`、`pairs` 和可选漂移字段。二维布局逐事例读取电荷，只保留非零值；一维布局保留与 `index` 对应的所有电荷。迭代器和 `include_electrodes=False` 都跳过电极名称数据集的解码，后者将 `electrodes` 返回为空列表。
+- `read_sparse_charges(path, *, include_electrodes=True)` 返回 `SparseCharges(electrodes, n_electrodes, dt, events)`。`iter_sparse_charges(path)` 逐事例返回相同的 `SparseEventCharges`，记录包含事例号、`index`、`charge`、`pairs` 和可选漂移字段。二维布局逐事例读取电荷，只保留非零值；一维布局保留与 `index` 对应的所有电荷。迭代器和 `include_electrodes=False` 都跳过电极名称数据集的解码，后者将 `electrodes` 返回为空列表。`read_sparse_charges` 不解码波形，但与 `read_currents` 一样校验种子布局：`seed` 属性与 `event_seed` 数据集须同时存在，`event_seed` 须为长度等于事例数的整数数组，否则抛出 `ValueError`。
 - 两类稀疏读取器都检查文件布局及每个事例的电极下标。空事例仍返回一条记录，下标和电荷为空，波形形状为 `(0, count)`。仅电荷的接口检查波形数据集的形状，跳过波形值的读取。
 - `read_currents_dt(path)` 以只读模式打开文件，只读取 `dt` 属性（s）。`dt` 须为正有限实数标量；缺失、非标量（含单元素与多元素数组）、布尔、字符串、复数、`timedelta64`、非正、`NaN` 或 `±Inf` 时统一抛出含文件路径与 `'dt'` 字段名的 `ValueError`。
 
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`；两者都先在 `currents_path` 同目录的临时文件夹里写出、在 `plot_path` 里的空临时文件夹里画图，核实每张图的 PNG、PDF 均为非空文件并移入 `plot_path` 后才替换 `currents_path`，增益超限、写出、画图、图缺失、目标冲突或移动任一步失败时原有目标文件逐字节不变。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `drift_path_<event>.png`, `.pdf`, `.root` | 上半图为三维器件边界框与沉积点（灰）、空穴（红）、电子（蓝）、增益空穴（橙）、增益电子（浅蓝）路径；下半图为 $x$-$z$ 平面投影，图例横排在下半图坐标框上方，不遮挡路径 | 空间轴 $\mu\text{m}$ |
-| `current_<event>.png`, `.pdf`, `.root`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；时间轴只画信号所在的一段（见[出图](../supports/figures.md#坐标轴与单位)） |
-| `charge_per_electrode_<event>.png`, `.pdf`, `.root` | `is_strip` 为真时绘各条收集电荷折线图（`TGraph`）；`is_pixel` 为真时绘二维像素分布（`TH2D`）；数值为各电极的净电荷，纵轴（二维像素图为色轴）标题为 `Charge [fC]`；条形图横轴为各条中心的 `x [μm]`，像素图两轴为 `x [μm]`、`y [μm]`，格子按电极的实际位置排 | $\text{fC}$、$\mu\text{m}$ |
+| `drift_path_<event>.png`, `.pdf` | 上半图为三维器件边界框与沉积点（灰）、空穴（红）、电子（蓝）、增益空穴（橙）、增益电子（浅蓝）路径；下半图为 $x$-$z$ 平面投影，图例位于下半图坐标框上方，每行最多三项，开启雪崩增益时分两行显示 | 空间轴 $\mu\text{m}$ |
+| `current_<event>.png`, `.pdf`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；时间轴只画信号所在的一段（见[出图](../supports/figures.md#坐标轴与单位)） |
+| `charge_per_electrode_<event>.png`, `.pdf` | `is_strip` 为真时绘各条收集电荷散点图；`is_pixel` 为真时绘二维像素分布（viridis 色表，带色标，零电荷的格子留空）；数值为各电极的净电荷，纵轴（二维像素图为色轴）标题为 `Charge [fC]`；条形图横轴为各条中心的 `x [μm]`，像素图两轴为 `x [μm]`、`y [μm]`，格子按电极的实际位置排 | $\text{fC}$、$\mu\text{m}$ |
 
-`draw_currents` 可接收 `electrode_indices` 和 `n_electrodes`。稀疏输入中，波形数组第 `r` 行对应从 0 开始的电极编号 `electrode_indices[r]`。所有波形数组（包括传入的增益分量）须有相同的二维形状和至少一个时间箱，索引数须等于波形行数。稀疏模式须显式提供正整数 `n_electrodes`，表示器件的电极总数。仅当总数为 1 时，文件名才省略 `_electrode_<k>`。多电极器件即使只有一行活跃波形，也用 `k = electrode_indices[r] + 1`。稠密输入按行号编号，电极总数等于行数。
+`draw_drift_path` 在三维图和 $x$-$z$ 投影中逐条保留非空路径的所有采样点。各条路径的点数可以不同，只有起点的路径没有可绘制的线段。
 
-`pixel_cells`、`pixel_histogram` 和 `charge_collection_pixel` 可接收 `electrode_indices`，它与一维 `charge` 逐项对应。电极编号 `i = ix * y_ele_num + jy`，上限为 `x_ele_num * y_ele_num`（不含），两个维度都须为正整数。稀疏 `pixel_cells` 按输入顺序返回非零项，稠密调用仍返回所有像素。直方图只填非零电荷，省略的像素箱为零。`charge_collection_strip` 也可接收 `electrode_indices`，上限为 `x_ele_num`（不含），稀疏调用在对应的条形电极中心标出非零电荷。
+`draw_currents` 按时间箱中心计算信号范围，再向两侧各扩展半个箱宽，限于首箱左边界和末箱右边界之间。该函数可接收 `electrode_indices` 和 `n_electrodes`。稀疏输入中，波形数组第 `r` 行对应从 0 开始的电极编号 `electrode_indices[r]`。所有波形数组（包括传入的增益分量）须有相同的二维形状和至少一个时间箱，索引数须等于波形行数。稀疏模式须显式提供正整数 `n_electrodes`，表示器件的电极总数。仅当总数为 1 时，文件名才省略 `_electrode_<k>`。多电极器件即使只有一行活跃波形，也用 `k = electrode_indices[r] + 1`。稠密输入按行号编号，电极总数等于行数。`draw_currents` 返回所画每个电极的 PNG 路径（同名 PDF 存在同一目录）。
+
+`pixel_cells`、`pixel_map` 和 `charge_collection_pixel` 可接收 `electrode_indices`，它与一维 `charge` 逐项对应。电极编号 `i = ix * y_ele_num + jy`，上限为 `x_ele_num * y_ele_num`（不含），两个维度都须为正整数。稀疏 `pixel_cells` 按输入顺序返回非零项，稠密调用仍返回所有像素。`pixel_map` 对两种输入都只返回净电荷非零的像素。返回数组的形状为 `(pixels, 5)`，每行依次给出一个像素的 $x$ 下界、$x$ 上界、$y$ 下界、$y$ 上界（μm）和净电荷（fC）。`charge_collection_strip` 也可接收 `electrode_indices`，上限为 `x_ele_num`（不含），稀疏调用在对应的条形电极中心标出非零电荷。
 
 稀疏索引须为唯一的非负整数，浮点数和布尔值均无效。索引类型、范围、重复、长度或稀疏数组维度不符时抛出 `ValueError`。
 

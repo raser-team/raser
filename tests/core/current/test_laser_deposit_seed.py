@@ -3,7 +3,7 @@
 import h5py
 import numpy as np
 
-from raser.core import seeding
+from raser.supports import seeding
 from raser.core.current import cal_current
 from raser.core.current.cal_current import write_laser_deposit_currents
 from raser.core.current.currents import read_currents, read_sparse_currents
@@ -11,7 +11,7 @@ from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.device.build_device import Detector
 from raser.core.device.geometry import Placement
 from raser.core.field.simple import AnalyticPlanarField
-from raser.core.seeding import event_seed, subprocess_seed
+from raser.supports.seeding import event_seed, subprocess_seed
 
 
 class IrradiatedField(AnalyticPlanarField):
