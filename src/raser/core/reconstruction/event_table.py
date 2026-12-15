@@ -61,6 +61,7 @@ where its crossing is not found.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -69,6 +70,7 @@ from numbers import Real
 import h5py
 import numpy as np
 
+from raser.core.device.geometry import physical_electrodes
 from raser.core.digitizer.digital_waveforms import finite_starts
 from raser.core.digitizer.digital_waveforms import read_digitized
 from raser.core.digitizer.digital_waveforms import require_reachable_amplitude
@@ -87,6 +89,7 @@ from .event import get_ToT
 from .event import net_pulse
 
 MILLIVOLT = 1.0e-3  # V
+COORDINATE_TOLERANCE_UM = 1.0e-9  # um, grouping tolerance for 2D pad rows/columns
 ELECTRODE_COLUMNS = ("traced", "baseline", "noise", "amplitude", "above", "ToA", "ToT", "CoG", "area")
 EVENT_COLUMNS = ("event", "selected", "cluster_size", "cluster_center", "cluster_seed")
 EDGE_SIGN = {"rising": 1.0, "falling": -1.0}
@@ -201,34 +204,341 @@ def electrode_row(times, dt, net, threshold, fractions):
     return row, [nothing if time is None else time for time in constant]
 
 
-def cluster_members(amplitudes, threshold, amplitude_threshold) -> list[int]:
+def _finite_real(value: object, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Real):
+        raise ValueError(f"{label} must be a finite real number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{label} must be a finite real number, got {value!r}")
+    return number
+
+
+def _weighted_average(values: np.ndarray, weights: np.ndarray) -> float:
+    """Amplitude-weighted mean of finite positive ``weights`` over ``values``,
+    pre-scaling by the maximum weight whenever unscaled summation or dot
+    product could overflow float64."""
+    count = int(weights.size)
+    if count == 0:
+        return float("nan")
+    max_w = float(np.max(weights))
+    if not (math.isfinite(max_w) and max_w > 0.0):
+        raise ValueError("cluster weights must be finite and positive")
+    max_v = float(np.max(np.abs(values)))
+    if not math.isfinite(max_v):
+        raise ValueError("cluster coordinates must be finite")
+    safe_limit = sys.float_info.max / 4.0
+    need_scale = (max_w > safe_limit / count) or (
+        max_v > 0.0 and max_w > safe_limit / (count * max_v)
+    )
+    if need_scale:
+        scaled = weights / max_w
+        result = float(np.dot(values, scaled) / float(scaled.sum()))
+    else:
+        result = float(np.dot(values, weights) / float(weights.sum()))
+    if not math.isfinite(result):
+        raise ValueError("weighted cluster centroid overflowed float64")
+    return result
+
+
+def _validated_electrode_names(electrodes: Sequence[object], context: str) -> list[str]:
+    raw_names = list(electrodes)
+    if not raw_names:
+        raise ValueError(f"{context}: requires at least one readout electrode")
+    names: list[str] = []
+    for name in raw_names:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"{context}: electrode name must be a non-empty non-blank string, got {name!r}"
+            )
+        names.append(name)
+    if len(set(names)) != len(names):
+        raise ValueError(f"{context}: readout electrodes {names} repeat a name")
+    return names
+
+
+def _real_1d_coordinates(values: object, n: int, label: str) -> np.ndarray:
+    raw = np.asarray(values)
+    if raw.ndim != 1 or raw.shape != (n,):
+        raise ValueError(f"{label} must be a 1D array of length {n}, got shape {raw.shape}")
+    if raw.dtype.kind == "c" or raw.dtype.kind == "b":
+        raise ValueError(f"{label} must contain real numbers, not dtype {raw.dtype}")
+    if raw.dtype.kind in ("O", "U", "S", "V", "M", "m"):
+        checked = [_finite_real(item, label) for item in raw.tolist()]
+        return np.asarray(checked, dtype="float64")
+    arr = np.asarray(raw, dtype="float64")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{label} must contain only finite coordinates")
+    return arr
+
+
+def _group_sorted_indices(
+    values: np.ndarray, names: Sequence[str], tol: float = COORDINATE_TOLERANCE_UM
+) -> list[list[int]]:
+    """Group electrode indices whose coordinate in ``values`` lies within
+    ``tol`` [um] of the group's minimum coordinate, independent of input
+    column order. Refuses chained tolerances where adjacent values fall within
+    ``tol`` while the group span would exceed ``tol``."""
+    order = sorted(range(len(names)), key=lambda k: (float(values[k]), str(names[k])))
+    if not order:
+        return []
+    groups: list[list[int]] = [[order[0]]]
+    anchor = float(values[order[0]])
+    for idx in order[1:]:
+        current = float(values[idx])
+        previous = float(values[groups[-1][-1]])
+        if abs(current - anchor) <= tol:
+            groups[-1].append(idx)
+        elif abs(current - previous) <= tol:
+            raise ValueError(
+                f"ambiguous coordinate grouping within {tol:g} um: "
+                f"{anchor!r}, {previous!r}, {current!r}"
+            )
+        else:
+            groups.append([idx])
+            anchor = current
+    return groups
+
+
+def resistive_layer_centers(
+    device, electrodes: Sequence[str]
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Physical centres [um] of ``electrodes`` bound by name from
+    ``device``'s validated ``resistive_layer`` geometry via
+    ``physical_electrodes(device)``.
+
+    1D ``strips`` returns ``(xs, None)``; 2D ``pads`` returns ``(xs, ys)``.
+    Validates integer RC-node indices, bounds, non-overlap, positive finite
+    pitches, and exact header electrode completeness; does not require at least
+    two strips, uniform spacing, or sorted column order (those remain
+    prerequisites of ``eta_position`` alone).
+    """
+    names = _validated_electrode_names(electrodes, f"{device.det_name}: resistive_layer")
+    layer = device.device_dict.get("resistive_layer")
+    if not isinstance(layer, dict):
+        raise ValueError(f"{device.det_name}: resistive_layer definition must be a mapping")
+    if getattr(device, "resistive_layer", None) != layer:
+        raise ValueError(
+            f"{device.det_name}: device.resistive_layer does not match device_dict['resistive_layer']; "
+            "construct a new Detector with the updated configuration"
+        )
+    has_strips = "strips" in layer
+    has_pads = "pads" in layer
+    if has_strips == has_pads:
+        raise ValueError(
+            f"{device.det_name}: resistive_layer must define exactly one of 'strips' or 'pads'"
+        )
+    pitch_x = _finite_real(device.p_x, f"{device.det_name}: p_x")
+    if pitch_x <= 0.0:
+        raise ValueError(f"{device.det_name}: p_x must be positive, got {pitch_x!r}")
+    _finite_real(device.l_x, f"{device.det_name}: l_x")
+    count_x = _finite_real(device.x_ele_num, f"{device.det_name}: x_ele_num")
+    if count_x < 1.0 or not float(count_x).is_integer():
+        raise ValueError(f"{device.det_name}: x_ele_num must be a positive integer, got {device.x_ele_num!r}")
+    if has_pads:
+        pitch_y = _finite_real(device.p_y, f"{device.det_name}: p_y")
+        if pitch_y <= 0.0:
+            raise ValueError(f"{device.det_name}: p_y must be positive, got {pitch_y!r}")
+        _finite_real(device.l_y, f"{device.det_name}: l_y")
+        count_y = _finite_real(device.y_ele_num, f"{device.det_name}: y_ele_num")
+        if count_y < 1.0 or not float(count_y).is_integer():
+            raise ValueError(f"{device.det_name}: y_ele_num must be a positive integer, got {device.y_ele_num!r}")
+
+    defined = physical_electrodes(device)
+    by_name = {elec.name: elec for elec in defined}
+    expected_set = set(by_name)
+    given_set = set(names)
+    if given_set != expected_set:
+        unknown = sorted(given_set - expected_set)
+        missing = sorted(expected_set - given_set)
+        kind = "pads" if has_pads else "strips"
+        parts = []
+        if unknown:
+            parts.append(f"unknown {unknown}")
+        if missing:
+            parts.append(f"missing {missing}")
+        raise ValueError(
+            f"{device.det_name}: readout electrodes {names} do not match "
+            f"resistive_layer.{kind} {list(by_name)} ({'; '.join(parts)})"
+        )
+
+    xs = np.empty(len(names), dtype="float64")
+    ys = np.empty(len(names), dtype="float64") if has_pads else None
+    for idx, name in enumerate(names):
+        elec = by_name[name]
+        if elec.extent_x is None:
+            raise ValueError(f"{device.det_name}: electrode {name!r} has no x extent")
+        cx = 0.5 * (float(elec.extent_x[0]) + float(elec.extent_x[1]))
+        if not math.isfinite(cx):
+            raise ValueError(f"{device.det_name}: electrode {name!r} has non-finite x centre {cx!r}")
+        xs[idx] = cx
+        if ys is not None:
+            if elec.extent_y is None:
+                raise ValueError(f"{device.det_name}: electrode {name!r} has no y extent")
+            cy = 0.5 * (float(elec.extent_y[0]) + float(elec.extent_y[1]))
+            if not math.isfinite(cy):
+                raise ValueError(f"{device.det_name}: electrode {name!r} has non-finite y centre {cy!r}")
+            ys[idx] = cy
+    return xs, ys
+
+
+def resistive_layer_neighbors(
+    xs: np.ndarray, ys: np.ndarray | None, electrodes: Sequence[str]
+) -> tuple[tuple[int, ...], ...]:
+    """Physical neighbor graph of resistive-layer readout electrodes,
+    independent of column order.
+
+    1D (``ys is None``): immediate neighbors along ascending physical ``x``.
+    2D (``ys is not None``): axial 4-neighbor topology — immediate neighbors
+    along ascending ``x`` within each constant-``y`` row and along ascending
+    ``y`` within each constant-``x`` column (tolerance ``COORDINATE_TOLERANCE_UM``).
+    Validates non-empty unique electrode names, finite 1D coordinate arrays,
+    and distinct electrode centres.
+    """
+    names = _validated_electrode_names(electrodes, "resistive_layer_neighbors")
+    n = len(names)
+    xs_arr = _real_1d_coordinates(xs, n, "xs")
+    ys_arr = None if ys is None else _real_1d_coordinates(ys, n, "ys")
+
+    adj: list[set[int]] = [set() for _ in range(n)]
+    if ys_arr is None:
+        order = sorted(range(n), key=lambda k: (float(xs_arr[k]), str(names[k])))
+        for a, b in zip(order, order[1:]):
+            if abs(float(xs_arr[b]) - float(xs_arr[a])) <= COORDINATE_TOLERANCE_UM:
+                raise ValueError(
+                    f"electrodes {names[a]!r} and {names[b]!r} coincide at x={xs_arr[a]!r} um"
+                )
+            adj[a].add(b)
+            adj[b].add(a)
+        return tuple(tuple(sorted(nbrs)) for nbrs in adj)
+
+    for row in _group_sorted_indices(ys_arr, names):
+        row_ordered = sorted(row, key=lambda k: (float(xs_arr[k]), str(names[k])))
+        for a, b in zip(row_ordered, row_ordered[1:]):
+            if abs(float(xs_arr[b]) - float(xs_arr[a])) <= COORDINATE_TOLERANCE_UM:
+                raise ValueError(
+                    f"electrodes {names[a]!r} and {names[b]!r} coincide at "
+                    f"({xs_arr[a]!r}, {ys_arr[a]!r}) um"
+                )
+            adj[a].add(b)
+            adj[b].add(a)
+    for col in _group_sorted_indices(xs_arr, names):
+        col_ordered = sorted(col, key=lambda k: (float(ys_arr[k]), str(names[k])))
+        for a, b in zip(col_ordered, col_ordered[1:]):
+            if abs(float(ys_arr[b]) - float(ys_arr[a])) <= COORDINATE_TOLERANCE_UM:
+                raise ValueError(
+                    f"electrodes {names[a]!r} and {names[b]!r} coincide at "
+                    f"({xs_arr[a]!r}, {ys_arr[a]!r}) um"
+                )
+            adj[a].add(b)
+            adj[b].add(a)
+    return tuple(tuple(sorted(nbrs)) for nbrs in adj)
+
+
+def resistive_layer_geometry(
+    device, electrodes: Sequence[str]
+) -> tuple[np.ndarray, np.ndarray | None, tuple[tuple[int, ...], ...]]:
+    """Name-bound physical centres ``(xs, ys)`` [um] and physical neighbor
+    adjacency ``neighbors`` for a resistive-layer device."""
+    xs, ys = resistive_layer_centers(device, electrodes)
+    neighbors = resistive_layer_neighbors(xs, ys, electrodes)
+    return xs, ys, neighbors
+
+
+def _validated_neighbors(
+    neighbors: Sequence[Sequence[int | np.integer]], n: int
+) -> tuple[tuple[int, ...], ...]:
+    if len(neighbors) != n:
+        raise ValueError(f"neighbors length {len(neighbors)} does not match {n} electrodes")
+    sets: list[set[int]] = []
+    for k, nbrs in enumerate(neighbors):
+        seen: set[int] = set()
+        for j in nbrs:
+            is_py_int = isinstance(j, int) and not isinstance(j, bool)
+            is_np_int = isinstance(j, np.generic) and j.dtype.kind in ("i", "u")
+            if not (is_py_int or is_np_int):
+                raise ValueError(
+                    f"neighbor index {j!r} of electrode {k} must be an integer, not {type(j).__name__}"
+                )
+            idx = int(j)
+            if not (0 <= idx < n):
+                raise ValueError(
+                    f"neighbor index {idx} of electrode {k} is out of range [0, {n})"
+                )
+            if idx == k:
+                raise ValueError(f"electrode {k} cannot list itself as a neighbor")
+            if idx in seen:
+                raise ValueError(f"electrode {k} repeats neighbor index {idx}")
+            seen.add(idx)
+        sets.append(seen)
+    for k, nbrs_k in enumerate(sets):
+        for j in nbrs_k:
+            if k not in sets[j]:
+                raise ValueError(
+                    f"neighbors must be symmetric: electrode {k} lists {j}, "
+                    f"but electrode {j} does not list {k}"
+                )
+    return tuple(tuple(sorted(s)) for s in sets)
+
+
+def cluster_members(
+    amplitudes,
+    threshold,
+    amplitude_threshold,
+    *,
+    neighbors: Sequence[Sequence[int | np.integer]] | None = None,
+) -> list[int]:
     """Sorted electrode indices of the event's cluster.
 
-    Positive amplitudes that reach the corresponding thresholds define
-    candidate seeds and their immediate neighbours.
+    Positive finite amplitudes that reach ``amplitude_threshold`` define
+    candidate seeds; each seed merges its immediate neighbours whose positive
+    finite amplitude reaches ``threshold``. With ``neighbors=None``, neighbours
+    are adjacent column indices ``k - 1`` and ``k + 1``; with ``neighbors``,
+    each electrode ``k`` uses its explicit symmetric physical neighbour indices
+    ``neighbors[k]``.
     """
-    seeds = [k for k, amplitude in enumerate(amplitudes) if amplitude > 0 and amplitude >= amplitude_threshold]
-    return sorted(
-        {
-            j for k in seeds for j in (k - 1, k, k + 1)
-            if j == k or (0 <= j < len(amplitudes) and amplitudes[j] > 0 and amplitudes[j] >= threshold)
-        }
-    )
+    n = len(amplitudes)
+    validated = None if neighbors is None else _validated_neighbors(neighbors, n)
+    seeds = [
+        k
+        for k, amplitude in enumerate(amplitudes)
+        if math.isfinite(amplitude) and amplitude > 0 and amplitude >= amplitude_threshold
+    ]
+    members: set[int] = set()
+    for k in seeds:
+        members.add(k)
+        candidates = (
+            (j for j in (k - 1, k + 1) if 0 <= j < n)
+            if validated is None
+            else validated[k]
+        )
+        for j in candidates:
+            amp = amplitudes[j]
+            if math.isfinite(amp) and amp > 0 and amp >= threshold:
+                members.add(j)
+    return sorted(members)
 
 
-def cluster(amplitudes, threshold, amplitude_threshold) -> tuple[int, float, int]:
+def cluster(
+    amplitudes,
+    threshold,
+    amplitude_threshold,
+    *,
+    neighbors: Sequence[Sequence[int | np.integer]] | None = None,
+) -> tuple[int, float, int]:
     """Size, amplitude-weighted centre and seed index of the event's cluster.
 
     Positive amplitudes that reach the corresponding thresholds define
     candidate seeds and their immediate neighbours. The member with the
     largest amplitude is the seed, with ties going to the smallest index.
     """
-    members = cluster_members(amplitudes, threshold, amplitude_threshold)
+    members = cluster_members(
+        amplitudes, threshold, amplitude_threshold, neighbors=neighbors
+    )
     if not members:
         return 0, float("nan"), -1
     weights = np.array([amplitudes[j] for j in members], dtype="float64")
     seed = members[int(np.argmax(weights))]
-    return len(members), float(np.dot(members, weights) / weights.sum()), seed
+    return len(members), _weighted_average(np.asarray(members, dtype="float64"), weights), seed
 
 
 def chosen_edges(given, derived, electrodes):
@@ -255,7 +565,16 @@ def chosen_edges(given, derived, electrodes):
     return [given] * len(electrodes), notes
 
 
-def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, source=None):
+def event_table(
+    waveforms,
+    threshold,
+    amplitude_threshold,
+    fractions,
+    edges,
+    *,
+    source=None,
+    neighbors: Sequence[Sequence[int | np.integer]] | None = None,
+):
     """The rows of the events of one job.
 
     waveforms : the waveforms of the job, as `read_waveforms` gives them; an
@@ -306,7 +625,12 @@ def event_table(waveforms, threshold, amplitude_threshold, fractions, edges, *, 
             net, baseline, noise = net_pulse(samples, n_base)
             row, constant[k] = electrode_row(start + middles, waveforms.dt, polarity[k] * net, threshold, fractions)
             rows[k] = {**row, "traced": True, "baseline": baseline, "noise": noise}
-        size, center, seed = cluster([row["amplitude"] for row in rows], threshold, amplitude_threshold)
+        size, center, seed = cluster(
+            [row["amplitude"] for row in rows],
+            threshold,
+            amplitude_threshold,
+            neighbors=neighbors,
+        )
         columns["event"].append(record.event)
         columns["selected"].append(size > 0)
         columns["cluster_size"].append(size)
@@ -491,8 +815,20 @@ def tabulate(
         print(f"{source}: {note}")
     threshold *= MILLIVOLT
     amplitude_threshold *= MILLIVOLT
+    resistive_geom: tuple[np.ndarray, np.ndarray | None, tuple[tuple[int, ...], ...]] | None = None
+    if device is not None and "resistive_layer" in device.device_dict:
+        resistive_geom = resistive_layer_geometry(device, waveforms.electrodes)
+    neighbors = None if resistive_geom is None else resistive_geom[2]
     if waveforms.events:
-        table = event_table(waveforms, threshold, amplitude_threshold, fractions, edges, source=source)
+        table = event_table(
+            waveforms,
+            threshold,
+            amplitude_threshold,
+            fractions,
+            edges,
+            source=source,
+            neighbors=neighbors,
+        )
     else:
         table = empty_signal_event_table(
             threshold=threshold,
@@ -501,7 +837,29 @@ def tabulate(
             electrodes=waveforms.electrodes,
             edges=edges,
         )
-    if device is not None and "resistive_layer" not in device.device_dict:
+    if resistive_geom is not None:
+        xs, ys, rl_neighbors = resistive_geom
+        n_rows = len(table)
+        cluster_x = np.full(n_rows, np.nan, dtype="float64")
+        cluster_y = np.full(n_rows, np.nan, dtype="float64")
+        if n_rows:
+            amplitudes_all = np.asarray(table.columns["amplitude"], dtype="float64")
+            for row_i in range(n_rows):
+                members = cluster_members(
+                    amplitudes_all[row_i],
+                    threshold,
+                    amplitude_threshold,
+                    neighbors=rl_neighbors,
+                )
+                if not members:
+                    continue
+                weights = amplitudes_all[row_i, members]
+                cluster_x[row_i] = _weighted_average(xs[members], weights)
+                if ys is not None:
+                    cluster_y[row_i] = _weighted_average(ys[members], weights)
+        table.columns["cluster_x"] = cluster_x
+        table.columns["cluster_y"] = cluster_y
+    elif device is not None:
         if device.is_strip:
             first_x = (device.l_x - device.x_ele_num * device.p_x) / 2
             table.columns["cluster_x"] = first_x + (table.columns["cluster_center"] + 0.5) * device.p_x

@@ -1,12 +1,17 @@
+import copy
+import itertools
 import os
 import subprocess
 import sys
+from typing import Any
 
 import h5py
 import numpy as np
 import pytest
 
+from raser.core.analysis.eta_position import strip_electrode_centers
 from raser.core.device import build_device as bdv
+from raser.core.device.build_device import device_json
 from raser.core.digitizer.digital_waveforms import (
     DigitizerFileSettings,
     EventDigitized,
@@ -317,6 +322,10 @@ def test_tabulate_geometry_and_empty_schema_consistency(tmp_path, layout: str) -
         assert hits.columns["selected"].tolist() == [True, False]
         assert hits.columns["cluster_pixels"].tolist() == [2, 0]
         assert hits.columns["cluster_seed"].tolist() == [0, -1]
+    elif layout == "resistive":
+        assert "clusters" not in hits.columns
+        np.testing.assert_allclose(hits.columns["cluster_x"], [250.0])
+        np.testing.assert_allclose(hits.columns["cluster_y"], [250.0])
     else:
         assert "clusters" not in hits.columns
         assert "cluster_x" not in hits.columns
@@ -502,3 +511,390 @@ def test_recorded_waveforms_skips_capacities_when_unused_and_keeps_validation(
     with pytest.raises(ValueError, match="outside the"):
         core_et.recorded_waveforms(real_path, real_trig, amplitudes=[("threshold", 1.0)])
     assert calls == 1
+
+
+def _resistive_waveforms(names: list[str], rows_mV: list[list[float]]) -> Waveforms:
+    """Build synthetic falling waveforms whose net peak equals rows_mV[i][k] [mV]."""
+    unit = TRIANGLE / 0.010  # peak amplitude = 1 V when multiplied by V
+    events = [
+        EventWaveforms(
+            idx,
+            0.0,
+            np.array(
+                [
+                    np.concatenate([np.zeros(BEFORE), (amp_mV * 1e-3) * unit])
+                    for amp_mV in row
+                ]
+            ),
+            list(names),
+        )
+        for idx, row in enumerate(rows_mV)
+    ]
+    return Waveforms(list(names), DT, events, ["falling"] * len(names), BEFORE * DT)
+
+
+def _expected_index_summary(
+    row_mV: list[float], phys_member_indices: list[int]
+) -> tuple[float, int]:
+    """Expected (cluster_center, cluster_seed) in the current column order for a
+    resolved cluster member index list (ties in amplitude break to smallest index)."""
+    if not phys_member_indices:
+        return np.nan, -1
+    ordered = sorted(phys_member_indices)
+    weights = np.array([row_mV[i] for i in ordered], dtype="float64")
+    center = float(np.dot(ordered, weights) / weights.sum())
+    seed = ordered[int(np.argmax(weights))]
+    return center, seed
+
+
+def test_resistive_1d_strip_column_permutation_invariance_5_10mV(tmp_path) -> None:
+    """Under threshold < amplitude_threshold (5/10 mV), physical-order clustering
+    keeps cluster_x and cluster_size strictly invariant across all 6 column
+    permutations while preserving cluster_center as amplitude-weighted index
+    and cluster_seed tie-breaking to the smallest current column index."""
+    det = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD")
+    orig_names = ["pad1", "pad2", "pad3"]  # centres: 50, 150, 250 um
+    # Event 0: pad1=12 mV (seed), pad2=7 mV (physical neighbor >=5 mV), pad3=2 mV
+    # Event 1: pad1=7 mV, pad2=14 mV (seed), pad3=6 mV
+    # Event 2: pad1=15 mV (seed), pad2=2 mV (<5 mV), pad3=7 mV (not physical neighbor of pad1!)
+    # Event 3: tie pad1=15 mV, pad2=15 mV -> cluster_seed must be min column index of {pad1, pad2}
+    # Event 4: all below seed threshold (unselected)
+    base_rows = [
+        [12.0, 7.0, 2.0],
+        [7.0, 14.0, 6.0],
+        [15.0, 2.0, 7.0],
+        [15.0, 15.0, 2.0],
+        [4.0, 8.0, 3.0],
+    ]
+    base_member_names = [
+        ["pad1", "pad2"],
+        ["pad1", "pad2", "pad3"],
+        ["pad1"],
+        ["pad1", "pad2"],
+        [],
+    ]
+    expected_x = [
+        (12.0 * 50.0 + 7.0 * 150.0) / 19.0,
+        (7.0 * 50.0 + 14.0 * 150.0 + 6.0 * 250.0) / 27.0,
+        50.0,
+        100.0,
+        np.nan,
+    ]
+    expected_sizes = [2, 3, 1, 2, 0]
+
+    for perm_i, perm in enumerate(itertools.permutations(range(3))):
+        p_names = [orig_names[k] for k in perm]
+        p_rows = [[row[k] for k in perm] for row in base_rows]
+        name_to_col = {name: col for col, name in enumerate(p_names)}
+        wf = _resistive_waveforms(p_names, p_rows)
+        tab = core_et.tabulate(
+            wf,
+            tmp_path / f"src_{perm_i}.h5",
+            tmp_path / f"rec_{perm_i}.h5",
+            5.0,
+            10.0,
+            FRACTIONS,
+            None,
+            device=det,
+        )
+        np.testing.assert_allclose(tab.columns["cluster_x"], expected_x, rtol=0, atol=1e-12, equal_nan=True)
+        assert np.isnan(tab.columns["cluster_y"]).all()
+        assert tab.columns["cluster_size"].tolist() == expected_sizes
+        assert tab.columns["selected"].tolist() == [True, True, True, True, False]
+        exp_centers, exp_seeds = [], []
+        for row_vals, m_names in zip(p_rows, base_member_names, strict=True):
+            c_val, s_val = _expected_index_summary(row_vals, [name_to_col[n] for n in m_names])
+            exp_centers.append(c_val)
+            exp_seeds.append(s_val)
+        np.testing.assert_allclose(tab.columns["cluster_center"], exp_centers, rtol=0, atol=1e-12, equal_nan=True)
+        assert tab.columns["cluster_seed"].tolist() == exp_seeds
+        if perm == (0, 1, 2):
+            lin_x = 50.0 + 100.0 * tab.columns["cluster_center"]
+            np.testing.assert_allclose(tab.columns["cluster_x"], lin_x, rtol=0, atol=1e-12, equal_nan=True)
+
+
+def test_resistive_1d_single_strip_and_non_uniform_strips_centroid(tmp_path) -> None:
+    """Mechanism (a): single-strip and non-uniform 1D resistive strips get exact
+    name-bound centroids and physical-order clustering, while eta_position (c)
+    retains its >=2-strip and uniform-pitch prerequisites."""
+    cfg_one = copy.deepcopy(device_json("Virtual-HEPHY-SiC-AC-LGAD"))
+    cfg_one["resistive_layer"]["strips"] = {"only1": [6, 8]}
+    det_one = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD", cfg_one)
+    wf_one = _resistive_waveforms(["only1"], [[20.0], [3.0]])
+    tab_one = core_et.tabulate(
+        wf_one, tmp_path / "one.h5", tmp_path / "one_rec.h5", 5.0, 10.0, FRACTIONS, None, device=det_one
+    )
+    np.testing.assert_allclose(tab_one.columns["cluster_x"], [150.0, np.nan], equal_nan=True)
+    assert np.isnan(tab_one.columns["cluster_y"]).all()
+    assert tab_one.columns["cluster_size"].tolist() == [1, 0]
+    assert tab_one.columns["cluster_seed"].tolist() == [0, -1]
+    with pytest.raises(ValueError, match="at least 2"):
+        strip_electrode_centers(det_one, ["only1"])
+
+    cfg_nu = copy.deepcopy(device_json("Virtual-HEPHY-SiC-AC-LGAD"))
+    cfg_nu["resistive_layer"]["strips"] = {
+        "s1": [1, 2],
+        "s2": [4, 5],
+        "s3": [9, 10],
+    }
+    det_nu = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD", cfg_nu)
+    wf_nu = _resistive_waveforms(["s3", "s1", "s2"], [[20.0, 20.0, 20.0], [7.0, 20.0, 7.0]])
+    tab_nu = core_et.tabulate(
+        wf_nu, tmp_path / "nu.h5", tmp_path / "nu_rec.h5", 5.0, 10.0, FRACTIONS, None, device=det_nu
+    )
+    np.testing.assert_allclose(
+        tab_nu.columns["cluster_x"],
+        [340.0 / 3.0, (20.0 * 40.0 + 7.0 * 100.0) / 27.0],
+        rtol=0,
+        atol=1e-12,
+    )
+    assert tab_nu.columns["cluster_size"].tolist() == [3, 2]
+    assert tab_nu.columns["cluster_seed"].tolist() == [0, 1]
+    assert np.isnan(tab_nu.columns["cluster_y"]).all()
+    with pytest.raises(ValueError, match="not evenly spaced"):
+        strip_electrode_centers(det_nu, ["s1", "s2", "s3"])
+
+
+@pytest.mark.parametrize("det_name", ["LBNL-SiC-AC-LGAD", "Virtual-LBNL-SiC-DC-RSD"])
+def test_resistive_2d_four_pads_centroid_and_5_10mV_physical_adjacency(
+    tmp_path, det_name: str
+) -> None:
+    """Mechanism (a)+(b) on 2D resistive-layer 4-pad devices:
+    - {pad1, pad4} vs {pad2, pad3} yield distinct (250, 500) vs (750, 500) um
+      while preserving cluster_center and tie-broken cluster_seed across all 24 permutations;
+    - Under 5/10 mV, pad1=40 mV (seed) merges 2D physical neighbor pad4=7 mV
+      giving (250, 324.468085...) um invariant under all 24 permutations,
+      without merging diagonal pad3=7 mV."""
+    det = bdv.Detector(det_name)
+    base_names = ["pad1", "pad2", "pad3", "pad4"]
+    base_rows = [
+        [40.0, 2.0, 2.0, 40.0],
+        [2.0, 40.0, 40.0, 2.0],
+        [40.0, 2.0, 2.0, 7.0],
+        [40.0, 2.0, 7.0, 2.0],
+        [2.0, 2.0, 2.0, 2.0],
+    ]
+    base_member_names = [
+        ["pad1", "pad4"],
+        ["pad2", "pad3"],
+        ["pad1", "pad4"],
+        ["pad1"],
+        [],
+    ]
+    exp_x = [250.0, 750.0, 250.0, 250.0, np.nan]
+    exp_y = [500.0, 500.0, (40.0 * 250.0 + 7.0 * 750.0) / 47.0, 250.0, np.nan]
+    exp_sizes = [2, 2, 2, 1, 0]
+
+    for perm_i, perm in enumerate(itertools.permutations(range(4))):
+        p_names = [base_names[k] for k in perm]
+        p_rows = [[row[k] for k in perm] for row in base_rows]
+        name_to_col = {name: col for col, name in enumerate(p_names)}
+        wf = _resistive_waveforms(p_names, p_rows)
+        tab = core_et.tabulate(
+            wf,
+            tmp_path / f"{det_name}_{perm_i}.h5",
+            tmp_path / f"{det_name}_rec_{perm_i}.h5",
+            5.0,
+            10.0,
+            FRACTIONS,
+            None,
+            device=det,
+        )
+        np.testing.assert_allclose(tab.columns["cluster_x"], exp_x, rtol=0, atol=1e-12, equal_nan=True)
+        np.testing.assert_allclose(tab.columns["cluster_y"], exp_y, rtol=0, atol=1e-12, equal_nan=True)
+        assert tab.columns["cluster_size"].tolist() == exp_sizes
+        exp_centers, exp_seeds = [], []
+        for row_vals, m_names in zip(p_rows, base_member_names, strict=True):
+            c_val, s_val = _expected_index_summary(row_vals, [name_to_col[n] for n in m_names])
+            exp_centers.append(c_val)
+            exp_seeds.append(s_val)
+        np.testing.assert_allclose(tab.columns["cluster_center"], exp_centers, rtol=0, atol=1e-12, equal_nan=True)
+        assert tab.columns["cluster_seed"].tolist() == exp_seeds
+        if perm == (0, 1, 2, 3):
+            np.testing.assert_allclose(tab.columns["cluster_center"][:2], [1.5, 1.5], rtol=0, atol=1e-12)
+            assert tab.columns["cluster_seed"].tolist() == [0, 1, 0, 0, -1]
+
+
+def test_resistive_layer_reached_false_and_invalid_geometry_errors(tmp_path) -> None:
+    det = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD")
+    wf = _resistive_waveforms(["pad1", "pad2", "pad3"], [[15.0, 8.0, 2.0]])
+    tab = core_et.tabulate(
+        wf,
+        tmp_path / "unreached.h5",
+        tmp_path / "unreached_rec.h5",
+        5.0,
+        10.0,
+        FRACTIONS,
+        None,
+        device=det,
+        reached=False,
+    )
+    assert tab.columns["selected"].tolist() == [False]
+    assert tab.columns["cluster_size"].tolist() == [0]
+    assert tab.columns["cluster_seed"].tolist() == [-1]
+    assert np.isnan(tab.columns["cluster_center"]).all()
+    assert np.isnan(tab.columns["cluster_x"]).all()
+    assert np.isnan(tab.columns["cluster_y"]).all()
+
+    # Unknown, duplicate, or incomplete header electrodes must be rejected
+    with pytest.raises(ValueError, match="unknown"):
+        core_et.resistive_layer_centers(det, ["pad1", "pad2", "unknown_strip"])
+    with pytest.raises(ValueError, match="missing"):
+        core_et.resistive_layer_centers(det, ["pad1", "pad3"])
+    with pytest.raises(ValueError, match="repeat a name"):
+        core_et.resistive_layer_centers(det, ["pad1", "pad1", "pad2"])
+
+    # Invalid RC-node spans (out of bounds, non-integer, overlapping, both pads & strips)
+    for bad_span in ([-2, -1], [15, 16], [1.5, 3], [4, 6], [6, 8]):
+        cfg_bad = copy.deepcopy(device_json("Virtual-HEPHY-SiC-AC-LGAD"))
+        cfg_bad["resistive_layer"]["strips"]["pad1"] = bad_span
+        det_bad = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD", cfg_bad)
+        with pytest.raises(ValueError):
+            core_et.resistive_layer_centers(det_bad, ["pad1", "pad2", "pad3"])
+
+    for bad_pad in ([4, 5, 20, 21], [4, 5.25, 4, 5], [14, 15, 4, 5]):
+        cfg_bad2d = copy.deepcopy(device_json("LBNL-SiC-AC-LGAD"))
+        cfg_bad2d["resistive_layer"]["pads"]["pad1"] = bad_pad
+        det_bad2d = bdv.Detector("LBNL-SiC-AC-LGAD", cfg_bad2d)
+        with pytest.raises(ValueError):
+            core_et.resistive_layer_centers(det_bad2d, ["pad1", "pad2", "pad3", "pad4"])
+
+    cfg_both = copy.deepcopy(device_json("Virtual-HEPHY-SiC-AC-LGAD"))
+    cfg_both["resistive_layer"]["pads"] = {"pad1": [1, 3, 0, 0]}
+    det_both = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD", cfg_both)
+    with pytest.raises(ValueError, match="exactly one"):
+        core_et.resistive_layer_centers(det_both, ["pad1"])
+
+    # Chained tolerance grouping ambiguity must be refused across all permutations and x/y swap
+    xs_amb = np.array([0.0, 1.0, 2.0])
+    ys_amb = np.array([0.0, 1.5e-9, 0.75e-9])
+    for perm in itertools.permutations(range(3)):
+        p_idx = list(perm)
+        p_names = [f"p{k}" for k in p_idx]
+        with pytest.raises(ValueError, match="ambiguous coordinate grouping"):
+            core_et.resistive_layer_neighbors(xs_amb[p_idx], ys_amb[p_idx], p_names)
+        with pytest.raises(ValueError, match="ambiguous coordinate grouping"):
+            core_et.resistive_layer_neighbors(ys_amb[p_idx], xs_amb[p_idx], p_names)
+
+    # Direct resistive_layer_neighbors validation: NaN, inf, complex, 2D shape, blank/None/duplicate names, coinciding centres, empty
+    with pytest.raises(ValueError, match="at least one"):
+        core_et.resistive_layer_neighbors(np.array([]), None, [])
+    with pytest.raises(ValueError, match="repeat a name"):
+        core_et.resistive_layer_neighbors(np.array([0.0, 1.0]), None, ["a", "a"])
+    for bad_name in ("", "   ", None):
+        bad_names_list: Any = [bad_name]
+        with pytest.raises(ValueError, match="non-empty non-blank string"):
+            core_et.resistive_layer_neighbors(np.array([1.0]), None, bad_names_list)
+    # Blank electrode name must also be refused before writing HDF5 via tabulate
+    cfg_blank = copy.deepcopy(device_json("Virtual-HEPHY-SiC-AC-LGAD"))
+    cfg_blank["resistive_layer"]["strips"] = {"": [6, 8]}
+    det_blank = bdv.Detector("Virtual-HEPHY-SiC-AC-LGAD", cfg_blank)
+    blank_out = tmp_path / "blank_name.h5"
+    with pytest.raises(ValueError, match="non-empty non-blank string"):
+        core_et.tabulate(
+            _resistive_waveforms([""], [[20.0]]),
+            tmp_path / "blank_src.h5",
+            blank_out,
+            5.0,
+            10.0,
+            FRACTIONS,
+            None,
+            device=det_blank,
+        )
+    assert not blank_out.exists()
+    with pytest.raises(ValueError, match="real numbers"):
+        core_et.resistive_layer_neighbors(np.array([complex(0.0, np.nan), 1.0]), None, ["a", "b"])
+    with pytest.raises(ValueError, match="real numbers"):
+        core_et.resistive_layer_neighbors(
+            np.array([0.0, 1.0]), np.array([0.0, complex(0.0, np.inf)]), ["a", "b"]
+        )
+    with pytest.raises(ValueError, match="1D array"):
+        core_et.resistive_layer_neighbors(np.array([[0.0], [1.0]]), None, ["a", "b"])
+    with pytest.raises(ValueError, match="finite"):
+        core_et.resistive_layer_neighbors(np.array([0.0, np.nan, 2.0]), None, ["a", "b", "c"])
+    with pytest.raises(ValueError, match="finite"):
+        core_et.resistive_layer_neighbors(np.array([0.0, 1.0]), np.array([0.0, np.inf]), ["a", "b"])
+    with pytest.raises(ValueError, match="coincide"):
+        core_et.resistive_layer_neighbors(np.array([50.0, 50.0]), None, ["a", "b"])
+    with pytest.raises(ValueError, match="coincide"):
+        core_et.resistive_layer_neighbors(np.array([50.0, 50.0]), np.array([50.0, 50.0]), ["a", "b"])
+
+    # Direct cluster_members neighbor validation: length, range, bool/float/timedelta64, self-loop, duplicate, asymmetry
+    with pytest.raises(ValueError, match="does not match"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[1]])
+    with pytest.raises(ValueError, match="out of range"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[1, 5], [0]])
+    with pytest.raises(ValueError, match="must be an integer"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[True], [0]])
+    bad_float_neighbors: Any = [[1.0], [0]]
+    with pytest.raises(ValueError, match="must be an integer"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=bad_float_neighbors)
+    bad_td_neighbors: Any = ((np.timedelta64(1, "ns"),), (0,))
+    with pytest.raises(ValueError, match="must be an integer"):
+        core_et.cluster_members([0.04, 0.007], 0.005, 0.01, neighbors=bad_td_neighbors)
+    # Ordinary NumPy integer indices (signed/unsigned) remain valid
+    assert core_et.cluster_members(
+        [0.04, 0.007], 0.005, 0.01, neighbors=((np.int64(1),), (np.uint8(0),))
+    ) == [0, 1]
+    with pytest.raises(ValueError, match="itself"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[0], []])
+    with pytest.raises(ValueError, match="repeats neighbor"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[1, 1], [0]])
+    with pytest.raises(ValueError, match="symmetric"):
+        core_et.cluster_members([0.02, 0.01], 0.005, 0.01, neighbors=[[1], []])
+
+    # Mismatch between device.resistive_layer and device.device_dict['resistive_layer'] must be refused (strips & pads)
+    for det_mismatch_name, kind, ele_list in (
+        ("Virtual-HEPHY-SiC-AC-LGAD", "strips", ["pad1", "pad2", "pad3"]),
+        ("LBNL-SiC-AC-LGAD", "pads", ["pad1", "pad2", "pad3", "pad4"]),
+    ):
+        cfg_ok = copy.deepcopy(device_json(det_mismatch_name))
+        det_mm = bdv.Detector(det_mismatch_name, cfg_ok)
+        mutated = copy.deepcopy(det_mm.device_dict)
+        mutated["resistive_layer"][kind]["pad1"][0] += 1
+        det_mm.device_dict = mutated
+        with pytest.raises(ValueError, match="does not match"):
+            core_et.resistive_layer_centers(det_mm, ele_list)
+
+    # Extreme large finite weights pre-scale without intermediate float overflow or RuntimeWarning
+    with np.errstate(over="raise", invalid="raise"):
+        size_a, center_a, seed_a = core_et.cluster([1e308, 1e308, 1e308], 5e-3, 10e-3)
+        assert size_a == 3 and seed_a == 0 and center_a == pytest.approx(1.0)
+        cx_a = core_et._weighted_average(
+            np.array([50.0, 250.0]), np.array([1e306, 1e306])
+        )
+        assert cx_a == pytest.approx(150.0)
+        pulse_a = np.zeros(BEFORE + 5, dtype="float64")
+        pulse_a[BEFORE + 2] = -1.0e306
+        pulse_b = np.zeros(BEFORE + 5, dtype="float64")
+        pulse_b[BEFORE + 2] = -1.0e308
+        pulse_low = np.zeros(BEFORE + 5, dtype="float64")
+        pulse_low[BEFORE + 2] = -1.0e-3
+        wf_ext = Waveforms(
+            ["pad1", "pad2", "pad3"],
+            DT,
+            [
+                EventWaveforms(
+                    0, 0.0, np.stack([pulse_a, pulse_low, pulse_a]), ["pad1", "pad2", "pad3"]
+                ),
+                EventWaveforms(
+                    1, 0.0, np.stack([pulse_b, pulse_b, pulse_b]), ["pad1", "pad2", "pad3"]
+                ),
+            ],
+            ["falling", "falling", "falling"],
+            BEFORE * DT,
+        )
+        tab_ext = core_et.tabulate(
+            wf_ext,
+            tmp_path / "ext_src.h5",
+            tmp_path / "ext_rec.h5",
+            5.0,
+            10.0,
+            FRACTIONS,
+            None,
+            device=det,
+        )
+        assert tab_ext.columns["cluster_size"].tolist() == [2, 3]
+        assert tab_ext.columns["cluster_seed"].tolist() == [0, 0]
+        np.testing.assert_allclose(tab_ext.columns["cluster_center"], [1.0, 1.0], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(tab_ext.columns["cluster_x"], [150.0, 150.0], rtol=0, atol=1e-12)

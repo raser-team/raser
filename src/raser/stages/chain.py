@@ -767,7 +767,9 @@ def expand(
                     needs=last,
                     # Version 1 counts clusters within the deposit window and
                     # stores 2D clusters for explicit signal hits.
-                    version=1 if tier == "deposit" or (hits is not None and tier == "signal") else 0,
+                    # Version 2 adds resistive-layer physical-neighbor clustering
+                    # and cluster_x/cluster_y centroids to signal tables.
+                    version=2 if tier == "signal" else (1 if tier == "deposit" else 0),
                 )
             )
     # The digitizer of each of several positions reads every readout: the events

@@ -184,15 +184,31 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     assert {name: node for name, node in now.items() if name != "reconstruction"} == {
         name: node for name, node in then.items() if name != "reconstruction"
     }
-    # An experiment that declares no hits writes the tables it always wrote.
+    # Plain signal reconstruction is version 2 (resistive-layer physical-neighbor
+    # clustering and geometric centroids), invalidating older v0/v1 nodes while
+    # reusing trigger and every upstream stage.
     plain = Plain.workflow()
-    assert all(piece.version == 0 for piece in plain.slices if piece.name == "reconstruction")
+    assert all(piece.version == 2 for piece in plain.slices if piece.name == "reconstruction")
     assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
         "current": 3,
         "readout": 4,
         "digitizer": 5,
         "trigger": 1,
+        "reconstruction": 2,
     }
+    for prior in (0, 1):
+        plain_before = replace(
+            plain,
+            slices=tuple(
+                replace(piece, version=prior) if piece.name == "reconstruction" else piece
+                for piece in plain.slices
+            ),
+        )
+        plain_now, plain_then = _nodes(plain), _nodes(plain_before)
+        assert plain_now["reconstruction"] != plain_then["reconstruction"]
+        assert {name: node for name, node in plain_now.items() if name != "reconstruction"} == {
+            name: node for name, node in plain_then.items() if name != "reconstruction"
+        }
 
 
 @pytest.mark.parametrize("stage", ["digitizer", "trigger"])
