@@ -133,6 +133,10 @@ jobs:
   tests:
     needs: environment
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: conda-incubator/setup-miniconda@v3
@@ -149,13 +153,17 @@ jobs:
       - shell: bash -el {0}
         run: |
           source env/setup_cvmfs.sh conda
-          make tests
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short examples/)"
+          python .github/scripts/run_pytest_shard.py --suite tests --shard ${{ matrix.shard }} --shards 6
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short examples/ src/raser/templates/)"
 
   marked-tests:
     needs: environment
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
       - uses: conda-incubator/setup-miniconda@v3
@@ -172,9 +180,9 @@ jobs:
       - shell: bash -el {0}
         run: |
           source env/setup_cvmfs.sh conda
-          python -m pytest -m "(root or devsim or geant4 or ngspice or slow) and not hardware"
-      - name: examples/ is left as checked out
-        run: test -z "$(git status --short examples/)"
+          python .github/scripts/run_pytest_shard.py --suite marked-tests --shard ${{ matrix.shard }} --shards 8
+      - name: examples/ and src/raser/templates/ are left as checked out
+        run: test -z "$(git status --short examples/ src/raser/templates/)"
 
   cli-and-package:
     needs: environment
