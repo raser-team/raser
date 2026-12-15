@@ -59,6 +59,7 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
         # primary method may drop particles before they are launched
         self.observers = [] if observers is None else list(observers)
         self.dropped_primaries = 0
+        self.error = None
         # Every event fires all the particles; without `particles` there is the
         # single beam configuration repeated `par_num` times per event. A
         # particle has par_in and par_out [um], par_randx and par_randy [um],
@@ -141,7 +142,13 @@ class GeneralPrimaryGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
                     0.0,
                 ),
             })
-        launches = self._observed(event.GetEventID(), launches)
+        try:
+            launches = self._observed(event.GetEventID(), launches)
+        except ValueError as error:
+            # Never propagate a Python exception through Geant4's C++ callback.
+            self.error = error.with_traceback(None)
+            g4b.G4RunManager.GetRunManager().AbortRun(True)
+            return
         # the observers with a launched method see the particles that are
         # sent to Geant4, after every primary method has dropped its own
         for observer in self.observers:

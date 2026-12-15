@@ -53,6 +53,7 @@ class GeneralG4Interaction:
         start_event=0,
         event_seed=None,
         observers=None,
+        replay=None,
     ):
         """
         Description:
@@ -70,6 +71,9 @@ class GeneralG4Interaction:
                 windows [MeV], require and coincidence_window_ns, which
                 decide the events that are recorded
         """
+        if ("collimator" in g4_dic) != (replay is not None):
+            raise ValueError("a collimator and its emission replay stream must be supplied together")
+        self.replay = replay
         if "par_num" in g4_dic and ("particles" in g4_dic or "nuclides" in g4_dic):
             raise ValueError("par_num cannot be used with particles or nuclides")
         if any("par_num" in one for one in (g4_dic.get("particles") or ())):
@@ -181,7 +185,7 @@ class GeneralG4Interaction:
         self.physics_list.RegisterPhysics(self.step_limiter_physics)
         # A source of nuclides: Geant4 decays them, whatever their lifetime.
         self.nuclides = g4_dic.get("nuclides")
-        if self.nuclides is not None:
+        if self.nuclides is not None and self.replay is None:
             self.decay_physics = g4b.G4RadioactiveDecayPhysics()
             self.physics_list.RegisterPhysics(self.decay_physics)
             g4b.G4HadronicParameters.Instance().SetTimeThresholdForRadioactiveDecay(
@@ -215,6 +219,7 @@ class GeneralG4Interaction:
             self.coincidence_window_ns,
             self.geant4_model,
             observers=self.observers,
+            **({"replay": self.replay} if self.replay is not None else {}),
             owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"par_num": g4_dic["par_num"]} if "par_num" in g4_dic else {}),
@@ -251,6 +256,10 @@ class GeneralG4Interaction:
         if self.picture is not None:
             self._open_picture(UImanager)
         self.g4RunManager.BeamOn(self.total_events)
+        if self.replay is not None or self.nuclides is None:
+            error = self.action_initialization.primary_action.error
+            if error is not None:
+                raise error
         if self.picture is not None:
             self._close_picture(UImanager)
         if self.recorded_events is None:
@@ -320,6 +329,8 @@ class GeneralG4Interaction:
             self.require,
             self.coincidence_window_ns,
             joined(per_detector),
+            generated_fraction=1.0 if self.replay is None else None,
+            emission_probability=None if self.replay is None else self.replay.probability,
             dropped_primaries=getattr(
                 self.action_initialization.primary_action, "dropped_primaries", 0
             ),

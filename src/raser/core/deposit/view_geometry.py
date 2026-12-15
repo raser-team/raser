@@ -60,6 +60,8 @@ def view_geometry(
         source, g4setup, layout, None, windows, "any", None, generated=events,
         generated_limit=events,
     )
+    # Preview native decays at the exit pose without generating an emission block.
+    configuration.pop("collimator", None)
     # g4ppyy creates the Geant4 managers when imported.
     from raser.core.deposit.geant4.g4ppyy_runtime import g4b
 

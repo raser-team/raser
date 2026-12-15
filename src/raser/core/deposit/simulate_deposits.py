@@ -19,6 +19,7 @@ from raser.supports.seeding import (
 from .along_beam import SLOT_COLOUR, Layout, PlacedSlot, parse_along_beam
 from .deposits import Deposits
 from .deposits import write_deposits
+from .emission import Replay, parse_collimator
 from .generation import asked, validate_par_num
 from .ionization import ionized_pairs
 from .mip_track import mip_deposits
@@ -115,6 +116,8 @@ def g4_configuration(
     the events to generate, `generated` or at most generated_limit.
     """
     asked(events, generated, generated_limit)
+    if "collimator" in source:
+        parse_collimator(source)
     if "par_num" in source and "particles" in source:
         raise ValueError("source cannot specify both 'par_num' and 'particles'")
     placed = sorted(
@@ -178,6 +181,8 @@ def g4_configuration(
 def generated_fraction(source: dict) -> float:
     """The part of what the source emits that is generated: of a source of
     nuclides with par_cone [degree], the directions within the cone."""
+    if "collimator" in source:
+        raise ValueError("collimated replay uses emission_probability")
     if "nuclides" in source and source.get("par_cone") is not None:
         return (1 - math.cos(math.radians(source["par_cone"]))) / 2
     return 1.0
@@ -293,6 +298,7 @@ def simulate_deposits(
     observers=None,
     start_event: int = 0,
     event_seed: int | None = None,
+    replay: Replay | None = None,
 ) -> Deposits:
     """Deposits of `source` in the devices, each with the electron-hole pairs
     it created in the material of its device: `events` recorded events,
@@ -322,7 +328,15 @@ def simulate_deposits(
     a toy MIP draws none.
     observers are the entry points of experiment scripts, called by the
     Geant4 run (see docs/en/core/deposit.md).
+    replay supplies a collimated source one exit row at a time, starting
+    at start_event. Only a source with a collimator takes this stream.
     """
+    if "collimator" in source:
+        parse_collimator(source)
+        if replay is None:
+            raise ValueError("a collimator requires an emission replay stream")
+    elif replay is not None:
+        raise ValueError("emission replay requires a collimator")
     first_event = _start_event(start_event)
     replay_seed = (
         None
@@ -344,9 +358,10 @@ def simulate_deposits(
     deposits = _energy_deposits(
         devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
         coincidence_window_ns, generated, generated_limit, picture, drawn,
-        observers, start_event=first_event, event_seed=replay_seed,
+        observers, start_event=first_event, event_seed=replay_seed, replay=replay,
     )
-    deposits.generated_fraction = generated_fraction(source)
+    if replay is None:
+        deposits.generated_fraction = generated_fraction(source)
     materials = {
         slot: None if my_d.direct_edep else my_d.material
         for slot, my_d in devices.items()
@@ -403,7 +418,7 @@ def _slice_seed(g4_seed) -> int | None:
 def _energy_deposits(
     devices, source, g4setup, events, g4_seed, slice_seed, windows, require,
     coincidence_window_ns, generated, generated_limit, picture=None, drawn=0,
-    observers=None, *, start_event: int = 0, event_seed: int | None = None,
+    observers=None, *, start_event: int = 0, event_seed: int | None = None, replay=None,
 ) -> Deposits:
     kind = source.get("kind")
     if kind != "toy_mip" and kind not in G4_KINDS:
@@ -437,6 +452,7 @@ def _energy_deposits(
         0 if slice_seed is None else slice_seed,
         picture=picture, drawn=drawn, seed=slice_seed,
         start_event=start_event, event_seed=event_seed, observers=observers,
+        **({"replay": replay} if replay is not None else {}),
     )
     try:
         return my_g4.deposits()
@@ -463,6 +479,7 @@ def write_simulated_deposits(
     observers=None,
     start_event: int = 0,
     event_seed: int | None = None,
+    replay: Replay | None = None,
 ) -> int:
     """simulate_deposits, written to the deposits file; a file an earlier
     start left there is replaced. Returns the number of recorded events."""
@@ -470,6 +487,7 @@ def write_simulated_deposits(
         devices, source, g4setup, events, g4_seed, windows, require, coincidence_window_ns,
         fano, generated, generated_limit=generated_limit, picture=picture, drawn=drawn,
         observers=observers, start_event=start_event, event_seed=event_seed,
+        **({"replay": replay} if replay is not None else {}),
     )
     write_deposits(deposits_path, deposits)
     return len(deposits.events)

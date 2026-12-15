@@ -5,7 +5,6 @@ import sys
 import numpy as np
 import pytest
 
-from raser.supports.paths import component_path
 
 pytestmark = pytest.mark.geant4
 
@@ -227,8 +226,14 @@ def test_a_tilted_offset_slot_has_the_predicted_entry_and_exit_points(facing) ->
 def test_two_slots_record_by_the_logic_over_them() -> None:
     from raser.core.device.build_device import Detector
 
-    source = json.loads(component_path("source", "decay", "Sr90.json").read_text())
-    source["par_radius"] = 200
+    source = {
+        "name": "Sr90",
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 200,
+        "par_cone": 15,
+        "activity": 3.7e7,
+    }
     sizes = {"ref": Detector("HPK-Si-LGAD"), "dut": Detector("HPK-Si-PiN")}
     setup = _setup(
         ["source", {"gap": 3000}, {"slot": "ref"}, {"gap": 300}, {"slot": "dut"}]

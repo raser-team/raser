@@ -20,6 +20,7 @@ from raser.lifecycle import nodes
 from raser.lifecycle import workflow as workflows
 from raser.lifecycle.slices import Ended
 from raser.stages import chain
+from raser.stages.emission import write_replayed_deposits
 from raser.stages.files import output
 from raser.stages.files import plots
 from raser.supports.components import component_directory
@@ -209,7 +210,8 @@ def deposits(kwargs, slots=None, slot_to_device=None):
     asked(events, generated, raw_limit)
     limit = int(raw_limit)
     picture, drawn = _picture(kwargs)
-    recorded = write_simulated_deposits(
+    writer = write_replayed_deposits if "collimator" in files["source"] else write_simulated_deposits
+    recorded = writer(
         output(kwargs, "deposit"),
         placed,
         files["source"],

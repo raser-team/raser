@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -264,7 +263,9 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     Stand-ins write the deposits, the currents and the waveforms."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(lifecycle, "_commit", lambda: "abc")
-    monkeypatch.setitem(sys.modules, "raser.supports.seeding", SimpleNamespace(seed_generators=lambda seed: None))
+    from raser.supports import seeding
+
+    monkeypatch.setattr(seeding, "seed_generators", lambda seed: None)
     (tmp_path / "Pixel").mkdir()
     (tmp_path / "Pixel" / "device.json").write_text(json.dumps(_pixel_device("Pixel")))
     ran: list[str] = []

@@ -410,3 +410,11 @@ def test_par_num_validation_and_conflicts() -> None:
 def test_null_particles_conflicts_with_explicit_par_num():
     with pytest.raises(ValueError, match="par_num"):
         _configuration({**SOURCE, "par_num": 1, "particles": None})
+
+
+def test_default_sr90_cannot_bypass_emission_replay():
+    source = source_of({"source": {"name": "decay/Sr90"}})
+    with pytest.raises(ValueError, match="emission_probability"):
+        generated_fraction(source)
+    with pytest.raises(ValueError, match="emission replay stream"):
+        simulate_deposits(DEVICES, source, None, 1, 7, WINDOWS, "any", None, generated_limit=1)

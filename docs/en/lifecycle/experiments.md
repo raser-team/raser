@@ -106,6 +106,7 @@ Within a slice, stages consume this seed through three paths: `deposit` and `cur
 - **Scanning bias voltage**: Under `"voltage": [100, 200]` in `field`, `deposit` does not read `field.voltage` and shares a single node across both points, whereas `current` reads `field` and derives an independent child seed for each bias (`100` and `200`).
 - **Scanning a readout resistor**: When scanning only keys in the `readout` section, neither `deposit` nor `current` reads them, so both `deposit` and `current` nodes are shared across points, while `readout` and downstream slices branch with independent child seeds.
 - **Independent upstream events**: Because upstream slices that do not read a downstream scan automatically share one node, run again with a different `--seed` whenever statistically independent upstream events are needed.
+- **Collimated source exit blocks**: The master seed and job index determine the seed of block zero. In the same calling directory, experiments with the same master seed and job index share exit blocks when the source, world material, version, and block size match; the resulting samples are statistically correlated. Different job indices generate independent block sequences. The emission and deposit slice versions are recorded separately.
 
 ### Multi-Point Scheduling and Cluster Resubmission Checks
 

@@ -31,7 +31,7 @@ source generated;
 recorded_events, those of them the file holds; generated_fraction, the part
 of what the source emits that was generated, such as the directions within
 the cone of a radioactive source (1 for a beam or a toy MIP, which emit
-nothing else); dropped_primaries, the primary particles the observers
+nothing else), or emission_probability for collimated replay; dropped_primaries, the primary particles the observers
 dropped; vetoed_events, the events the observers vetoed; require, the logic
 expression over the slots that an event
 satisfies to be recorded; coincidence_window_ns, its window in time [ns],
@@ -39,7 +39,7 @@ where there is one; and edep_min.<slot>, edep_max.<slot> [MeV], the window
 of the energy deposited in the slot, where it has that bound. The share of
 the generated events that was recorded is not generated_fraction but
 recorded_events / generated_events; the events recorded per emission of the source are recorded_events / generated_events
-* generated_fraction.
+* the corresponding fraction or emission probability.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ class Deposits:
     coincidence_window_ns: float | None
     events: list[EventDeposits]
     # the part of what the source emits that was generated
-    generated_fraction: float = 1.0
+    generated_fraction: float | None = 1.0
     # the seed of the job, which the event seeds are derived from; None when
     # unseeded or replayed from a plain event_seed
     seed: int | None = None
@@ -146,6 +146,30 @@ class Deposits:
     dropped_primaries: int = 0
     # events vetoed by the observers' event methods
     vetoed_events: int = 0
+    emission_probability: float | None = None
+
+    def __post_init__(self) -> None:
+        normalization(vars(self))
+
+
+def normalization(values) -> tuple[str, float]:
+    """Exactly one dimensionless factor per deposit job, in memory or on disk."""
+    given = [
+        key
+        for key in ("generated_fraction", "emission_probability")
+        if values.get(key) is not None
+    ]
+    if len(given) != 1:
+        raise ValueError(
+            "expected exactly one of generated_fraction and emission_probability"
+        )
+    key = given[0]
+    factor = real_value(values[key])
+    if key == "emission_probability" and not 0 < factor <= 1:
+        raise ValueError("emission_probability must be a finite probability in (0, 1]")
+    if not 0 <= factor <= 1:
+        raise ValueError(f"{key} must be a finite probability in [0, 1]")
+    return key, factor
 
 
 def hits_slot(deposits: Deposits, record: EventDeposits, slot: str) -> bool:
@@ -387,7 +411,8 @@ def write_deposits(path: str, deposits: Deposits) -> None:
         with h5py.File(written, "w") as file:
             file.attrs["generated_events"] = deposits.generated_events
             file.attrs["recorded_events"] = len(events)
-            file.attrs["generated_fraction"] = deposits.generated_fraction
+            key, factor = normalization(vars(deposits))
+            file.attrs[key] = factor
             file.attrs["dropped_primaries"] = deposits.dropped_primaries
             file.attrs["vetoed_events"] = deposits.vetoed_events
             file.attrs["require"] = deposits.require
@@ -424,7 +449,7 @@ def read_deposits(path: str) -> Deposits:
     not negative, or ValueError is raised."""
     with h5py.File(str(path), "r") as file:
         generated_events = int(file.attrs["generated_events"])
-        generated_fraction = float(file.attrs["generated_fraction"])
+        attribute, factor = normalization(file.attrs)
         dropped_primaries = int(file.attrs["dropped_primaries"])
         vetoed_events = int(file.attrs["vetoed_events"])
         require = str(file.attrs["require"])
@@ -514,8 +539,9 @@ def read_deposits(path: str) -> Deposits:
         require,
         coincidence_window_ns,
         events,
-        generated_fraction,
+        factor if attribute == "generated_fraction" else None,
         seed,
         dropped_primaries,
         vetoed_events,
+        factor if attribute == "emission_probability" else None,
     )

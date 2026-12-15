@@ -84,6 +84,10 @@ class Slice:
     # other files: a node of another format is not taken, and a run that
     # wrote one runs the slice again. 0 is in no node and no run.json.
     version: int = 0
+    # Component-specific keys (e.g. emission_version) must leave version to the slice.
+    # (files, master seed, job index, saved slice or None). Omit the job
+    # index to obtain just the inputs shared by the whole run.
+    extra_inputs: Callable | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.version, int) or isinstance(self.version, bool) or self.version < 0:

@@ -593,7 +593,7 @@ def _two_scopes(folder):
     nodes = {"deposit": "d"}
     positions = ["ref", "dut"]
     path = _positioned_slice(folder, nodes, "deposit")
-    event = EventDeposits(0, positions, *([[0.0] * 2] * 4), [0.1] * 2, [1000.0] * 2)
+    event = EventDeposits(0, positions, [0.0] * 2, [0.0] * 2, [0.0] * 2, [0.0] * 2, [0.1] * 2, [1000.0] * 2)
     write_deposits(str(path), Deposits(50, {}, "any", None, [event]))
     components: dict[str, dict] = {pos: {"device": _PAD_DEVICE} for pos in positions}
     components["source"] = {"name": "Sr90", "nuclides": [[38, 90], [39, 90]]}
@@ -1476,3 +1476,38 @@ def test_points_side_by_side_with_a_nan_fit_error_are_reused(tmp_path, monkeypat
     ana.collect(root, _generation(root))
     assert (_generation(root, view=True) / "analysis").resolve() == place
     assert "NaN" in (place / "points.json").read_text()
+
+
+def test_rates_use_the_full_decay_exposure_of_replayed_jobs(tmp_path):
+    jobs = []
+    for index, probability in enumerate((0.025, 0.05)):
+        job = _coincidence_point(tmp_path / str(index))
+        path = _positioned_slice(job[0], job[1], "deposit")
+        with h5py.File(path, "r+") as data:
+            del data.attrs["generated_fraction"]
+            data.attrs["emission_probability"] = probability
+        jobs.append(job)
+    rate, recorded = ana.rate_of_events(jobs)
+    assert rate == pytest.approx(3.7e7 * 2 / (100 / 0.025 + 100 / 0.05))
+    assert recorded == 8
+    write_point([jobs[0]], tmp_path / "out")
+    stages = json.loads((tmp_path / "out" / "result.json").read_text())[
+        "trigger_stages"
+    ]
+    assert stages["triggered"]["rate_hz"] == pytest.approx(3 * 3.7e7 * 2 * 0.025 / 100)
+
+
+@pytest.mark.parametrize("p", [0.0, -0.0, -0.1, np.nan, np.inf, 1.01])
+def test_nonempty_exposure_needs_a_valid_probability(p):
+    for samples in ([(100, p)], [(100, p), (100, 0.01)]):
+        with pytest.raises(ValueError, match="probability"):
+            ana._effective_fraction(samples)
+    assert ana._effective_fraction([(0, 0.0), (100, 0.01)]) == 0.01
+
+
+def test_trigger_stages_require_the_generated_count(tmp_path):
+    job = _coincidence_point(tmp_path)
+    with h5py.File(_positioned_slice(job[0], job[1], "deposit"), "r+") as data:
+        del data.attrs["generated_events"]
+    with pytest.raises(KeyError, match="generated_events"):
+        ana._write_trigger_stages([job], [], tmp_path)

@@ -156,6 +156,16 @@ def analyse(root, generation):
     return analysis.collect(root, generation)
 
 
+def _deposit_inputs(files, master, index, saved=None):
+    """Add emission_version and its own seed stream only for collimated sources."""
+    source = files.get("source", {})
+    if "collimator" not in source:
+        return {}
+    from .emission import deposit_inputs
+
+    return deposit_inputs(source, master, index, saved)
+
+
 def _deposits(kwargs, slots=None, slot_to_device=None):
     from . import deposit
 
@@ -577,6 +587,7 @@ def expand(
                 else tuple(deposit_counts)
             ),
             kinds=("deposit.g4setup",) if deposit_kinds is None else tuple(deposit_kinds),
+            extra_inputs=_deposit_inputs,
             needs=(),
         )
     ]

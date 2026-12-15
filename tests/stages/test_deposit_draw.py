@@ -56,6 +56,8 @@ def test_device_template_then_folder_then_current_directory_reuse(
     placed, source, setup, events, seed, driver = viewer.call_args.args
     assert (events, seed, driver) == (100, 1, "TSG_OFFSCREEN")
     assert source["name"] == "Sr90"
+    assert source["collimator"]["material"] == "G4_Cu" and "par_cone" not in source
+    assert not (Path.cwd() / "Sr90").exists()
     assert placed["Device"].l_z == 50
     assert record["inputs"] == {
         "slice": "deposit_vis",

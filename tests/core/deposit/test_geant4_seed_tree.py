@@ -150,7 +150,14 @@ def test_geant4_beam_event_replays_bit_for_bit_skipping_prior_events(tmp_path) -
 
 
 def test_geant4_nuclide_decay_event_replays_bit_for_bit_skipping_prior_events(tmp_path) -> None:
-    source = json.loads(component_path("source", "decay", "Sr90.json").read_text())
+    source = {
+        "name": "Sr90",
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 2500,
+        "par_cone": 15,
+        "activity": 3.7e7,
+    }
     batch = _simulate(
         {
             "device": "HPK-Si-PiN",
