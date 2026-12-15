@@ -182,6 +182,19 @@ def field_strength_at_nodes(points, elements, potential):
     return strength
 
 
+def _row_cells(chunk, origin, inverse):
+    """Keep cells that may contain a sample on an axis-aligned slice row."""
+    ends = np.stack((chunk.min(axis=0), chunk.max(axis=0)))
+    if np.count_nonzero(ends[0] != ends[1]) > 1:
+        return slice(None)
+    # Each coordinate is monotone along this row. Bound lambda_0 separately:
+    # the other coordinates need not reach their minima at the same end.
+    a, b = np.einsum("kmj,mji->kmi", ends[:, None, :] - origin, inverse)
+    outside = (np.maximum(a, b) < -INSIDE_TOLERANCE).any(axis=1)
+    outside |= 1.0 - np.minimum(a, b).sum(axis=1) < -INSIDE_TOLERANCE
+    return np.flatnonzero(~outside)
+
+
 def interpolate_on_elements(points, elements, values, queries):
     """Linear interpolation of node values on simplices at query points.
 
@@ -214,18 +227,25 @@ def interpolate_on_elements(points, elements, values, queries):
     inverse = np.linalg.inv(edges)
     node_values = values[elements]
     step = max(1, PAIRS_PER_CHUNK // len(elements))
+    slice_rows = queries.shape[1] == 3 and len(queries) >= SLICE_POINTS and step > 2
+    if slice_rows:
+        step = min(step, SLICE_POINTS)
     for start in range(0, len(queries), step):
         chunk = queries[start:start + step]
-        offset = chunk[:, None, :] - origin[None, :, :]  # (k, m, d)
-        coordinates = np.einsum("kmj,mji->kmi", offset, inverse)
+        cells = _row_cells(chunk, origin, inverse) if slice_rows else slice(None)
+        origins = origin[cells]
+        if not len(origins):
+            continue
+        offset = chunk[:, None, :] - origins  # (k, m, d)
+        coordinates = np.einsum("kmj,mji->kmi", offset, inverse[cells])
         first = 1.0 - coordinates.sum(axis=2)
         inside = np.all(coordinates >= -INSIDE_TOLERANCE, axis=2) & (first >= -INSIDE_TOLERANCE)
         found = inside.any(axis=1)
         which = inside.argmax(axis=1)[found]
         rows = np.flatnonzero(found)
-        interpolated = (
-            first[rows, which] * node_values[which, 0]
-            + np.einsum("ki,ki->k", coordinates[rows, which], node_values[which, 1:])
+        selected = node_values[cells][which]
+        interpolated = first[rows, which] * selected[:, 0] + np.einsum(
+            "ki,ki->k", coordinates[rows, which], selected[:, 1:]
         )
         result[start + rows] = interpolated
     return result

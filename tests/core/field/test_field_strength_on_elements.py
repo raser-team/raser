@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from raser.core.field import devsim_draw
 from raser.core.field.devsim_draw import boundaries_on_line
 from raser.core.field.devsim_draw import field_strength_at_nodes
 from raser.core.field.devsim_draw import interpolate_on_elements
@@ -106,6 +107,30 @@ def test_interpolation_takes_values_on_the_boundary_of_the_mesh():
         points, elements, points[:, 0], np.array([[1.0, 0.3], [0.0, 1.0]])
     )
     assert value == pytest.approx([1.0, 0.0], abs=1e-12)
+
+
+def test_slice_rows_keep_tolerance_first_cell_and_uncovered_points(monkeypatch):
+    # Two touching regions with different nodal values on their shared face.
+    # A point just inside the second still belongs to the first by tolerance.
+    points, cells = _cube(2)
+    cells = np.vstack([cells, cells + len(points)])
+    points = np.vstack([points, points + [0, 0, 1]])
+    potential = points[:, 0] + 2 * points[:, 1] + 3 * points[:, 2]
+    potential[len(points) // 2 :] += 10
+    x = np.linspace(-0.25, 1.25, devsim_draw.SLICE_POINTS)
+    queries = np.array([(u, 0.25, z) for z in (0.5, 1 + 5e-10, 1.5, 3.0) for u in x])
+    result = interpolate_on_elements(points, cells, potential, queries)
+    rows = result.reshape(4, -1)
+    inside = (x >= 0) & (x <= 1)
+    np.testing.assert_allclose(rows[0, inside], x[inside] + 2)
+    np.testing.assert_allclose(rows[1, inside], x[inside] + 0.5 + 3 * (1 + 5e-10))
+    np.testing.assert_allclose(rows[2, inside], x[inside] + 15)
+    assert np.isnan(rows[3]).all()
+    # Single-query batches evaluate every candidate, including shared faces.
+    monkeypatch.setattr(devsim_draw, "PAIRS_PER_CHUNK", 1)
+    np.testing.assert_array_equal(
+        result, interpolate_on_elements(points, cells, potential, queries)
+    )
 
 
 def test_depth_profile_is_at_the_middle_of_a_shifted_mesh():
