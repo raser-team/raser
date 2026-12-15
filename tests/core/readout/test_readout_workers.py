@@ -1,0 +1,125 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, current_thread
+
+import h5py
+import numpy as np
+import pytest
+
+from raser.core.current.currents import CurrentsWriter, EventCurrents
+from raser.core.field.device_circuit import planar_circuit
+from raser.core.readout import job
+from raser.core.readout.circuit import named_chain
+from raser.core.readout.waveforms import read_waveforms
+from raser.supports import process
+
+
+def _write(tmp_path, name, events, seed=None):
+    source = tmp_path / f"{name}.current.h5"
+    target = tmp_path / f"{name}.readout.h5"
+    dt = 5e-12
+    with CurrentsWriter(source, ["top"], dt) as writer:
+        for number, amps in events:
+            pulse = np.array([[0.0, amps, 0.0]])
+            writer.append(EventCurrents(number, 0.0, pulse, pulse.sum(axis=1) * dt, 0))
+    job.write_waveforms(
+        source,
+        target,
+        named_chain("Termination50"),
+        planar_circuit("top", 1e-12),
+        seed,
+        None,
+        pulse_edge=["rising"],
+        pre_window_s=2 * dt,
+        post_window_s=3 * dt,
+    )
+    return target
+
+
+def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch):
+    events = [(7, 1e-6), (2, -2e-6), (9, 0.0), (4, 1e-6)]
+    main = current_thread()
+    second = Event()
+    pools = []
+    append = job.append_waveforms
+
+    def pool(max_workers):
+        pools.append(max_workers)
+        return ThreadPoolExecutor(max_workers=max_workers)
+
+    def solve(chain, electrodes, dt, currents, circuit, cable, *, compress_zeros):
+        # Force the negative pulse ahead of the first pulse.
+        if parallel:
+            if currents.min() < 0:
+                second.set()
+            else:
+                assert second.wait(timeout=5)
+        return 50 * currents
+
+    def write(*args, **kwargs):
+        assert current_thread() is main
+        return append(*args, **kwargs)
+
+    monkeypatch.setattr(process, "available_cpus", lambda: 5)
+    monkeypatch.setattr(job, "ThreadPoolExecutor", pool, raising=False)
+    monkeypatch.setattr(job, "solve", solve)
+    monkeypatch.setattr(job, "append_waveforms", write)
+    monkeypatch.setattr(
+        job,
+        "noise_spectra",
+        lambda chain, circuit, low, high: (
+            np.array([low, high]),
+            np.full((1, 2), 1e-10),
+        ),
+    )
+    parallel = False
+    monkeypatch.setenv(process.LOCAL_WORKERS_ENV, "5")
+    serial = _write(tmp_path, "serial", events, seed=17)
+    monkeypatch.setenv(process.LOCAL_WORKERS_ENV, "2")
+    _write(tmp_path, "one", events[:1])
+    assert not pools
+    parallel = True
+    concurrent = _write(tmp_path, "parallel", events, seed=17)
+    assert pools == [2]
+    written = read_waveforms(concurrent).events
+    assert [e.event for e in written] == [7, 2, 9, 4]
+    assert written[2].voltage.shape == (0, 8)
+    assert not np.array_equal(written[0].voltage, written[3].voltage)
+    with h5py.File(serial) as old, h5py.File(concurrent) as new:
+        assert set(old) == set(new)
+        for key in old:
+            assert old[key][()].tobytes() == new[key][()].tobytes()
+
+
+def test_failed_solve_stops_writing_at_its_event(tmp_path, monkeypatch):
+    def solve(chain, electrodes, dt, currents, circuit, cable, *, compress_zeros):
+        if currents.min() < 0:
+            raise RuntimeError("transient failed")
+        return 50 * currents
+
+    monkeypatch.setattr(job, "solve", solve)
+    monkeypatch.setattr(process, "available_cpus", lambda: 2)
+    monkeypatch.delenv(process.LOCAL_WORKERS_ENV, raising=False)
+    with pytest.raises(RuntimeError, match="transient failed"):
+        _write(tmp_path, "error", [(3, 1e-6), (5, -1e-6), (8, 2e-6)])
+    saved = read_waveforms(tmp_path / "error.readout.h5")
+    assert [e.event for e in saved.events] == [3]
+    assert saved.events[0].voltage.max() == pytest.approx(50e-6)
+
+
+@pytest.mark.ngspice
+def test_parallel_ngspice_replays_both_polarities_with_noise(tmp_path, monkeypatch):
+    events = [(4, 1e-3), (8, -1e-3), (12, 0.0), (16, 1e-3)]
+    monkeypatch.setattr(process, "available_cpus", lambda: 2)
+    monkeypatch.setenv(process.LOCAL_WORKERS_ENV, "2")
+    serial = read_waveforms(_write(tmp_path, "serial", events, seed=23))
+    monkeypatch.delenv(process.LOCAL_WORKERS_ENV)
+    parallel = read_waveforms(_write(tmp_path, "parallel", events, seed=23))
+    assert parallel.events[0].voltage.max() > 1e-3
+    assert parallel.events[1].voltage.min() < -1e-3
+    for old, new in zip(serial.events, parallel.events, strict=True):
+        assert (new.event, new.t0, new.electrodes) == (
+            old.event,
+            old.t0,
+            old.electrodes,
+        )
+        assert new.voltage.tobytes() == old.voltage.tobytes()

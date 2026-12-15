@@ -2,11 +2,15 @@
 
 import dataclasses
 import math
+import os
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import h5py
 import numpy as np
 
 from raser.core.current.currents import read_currents
+from raser.supports import process
 
 from .cable import through_cable
 from .spectral_noise import noise_from_spectrum
@@ -26,6 +30,27 @@ LOWEST_NOISE_HZ = 1e3
 # event is not stored; and a part of the circuit is wide enough when
 # widening it moves no stored output by as much as this of that largest
 PART_EDGE = 1e-3
+
+
+def _in_order(events, calculate):
+    """Overlap independent ngspice processes and noise FFTs, retaining at
+    most one event per worker. Only the caller writes the waveforms."""
+    cpus = process.available_cpus()
+    inherited = os.environ.get(process.LOCAL_WORKERS_ENV)
+    jobs = process.positive_env_int(inherited, cap=cpus) or 1
+    # Each 256-fold noise record can take close to 1 GiB for a 95 ns window at 5 ps.
+    workers = min(len(events), cpus // jobs, 4)
+    if workers <= 1:
+        yield from map(calculate, events)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending: deque[Future[EventWaveforms]] = deque()
+        for event in events:
+            pending.append(pool.submit(calculate, event))
+            if len(pending) == workers:
+                yield pending.popleft().result()
+        for future in pending:
+            yield future.result()
 
 
 def _solve(chain, currents, event, circuit, cable=None):
@@ -259,7 +284,7 @@ def write_waveforms(
         create_waveforms(
             file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
         )
-        for record in map(calculate, currents.events):
+        for record in _in_order(currents.events, calculate):
             append_waveforms(
                 file,
                 outputs,
