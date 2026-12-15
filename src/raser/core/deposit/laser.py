@@ -11,7 +11,6 @@ from numbers import Real
 from pathlib import Path
 from typing import Protocol
 
-import ROOT
 import numpy as np
 
 from raser.core.deposit.deposits import Deposits
@@ -23,8 +22,6 @@ from raser.core.model.constants import LIGHT_SPEED_M_S
 from raser.core.model.constants import PLANCK_J_S
 from raser.supports import figures
 from raser.supports.paths import optional_component_path
-
-ROOT.gROOT.SetBatch(True)
 
 
 # P. Grivickas et al., J. Appl. Phys. 101 (2007) 123521, Table I (E perp c) and Eq. (5); the 1/ħω of their Eq. (3) is left out, which matches their Fig. 4
@@ -406,17 +403,15 @@ class LaserInjection:
                 low[2], high[2] = self.l_z - reach, self.l_z
         return low, high
 
-    def draw_nocarrier3D(self,path):
-        c1 = figures.canvas()
+    def draw_nocarrier3D(self, path):
+        """Draw the pair density [um^-3] at the centres of 50^3 cells of the
+        drawn box as `pair_density_3d`: a point at every cell that holds a
+        tenth of the highest density or more, coloured by its density."""
         low, high = self._drawn_box()
-        h = ROOT.TH3D("h","",\
-            50, low[0], high[0],\
-            50, low[1], high[1],\
-            50, low[2], high[2],)
-        x = low[0] + (np.arange(50) + 0.5) * (high[0] - low[0]) / 50
-        y = low[1] + (np.arange(50) + 0.5) * (high[1] - low[1]) / 50
-        z = low[2] + (np.arange(50) + 0.5) * (high[2] - low[2]) / 50
-        x, y, z = x[:, None, None], y[None, :, None], z[None, None, :]
+        x, y, z = (
+            low[a] + (np.arange(50) + 0.5) * (high[a] - low[a]) / 50 for a in range(3)
+        )
+        x, y, z = np.meshgrid(x, y, z, indexing="ij")
         if self.direction == "edge":
             s = x
             r = np.sqrt((y - self.fy_abs) ** 2 + (z - self.fz_abs) ** 2)
@@ -427,51 +422,51 @@ class LaserInjection:
             s = self.l_z - z
             r = np.sqrt((x - self.fx_abs) ** 2 + (y - self.fy_abs) ** 2)
         grid = self.pair_density(s, r)
-        # only the beam is drawn: bins under a tenth of the highest density stay empty
-        grid = np.where(grid >= 0.1 * grid.max(), grid, 0.0)
-        for i in range(50):
-            for j in range(50):
-                for k in range(50):
-                    h.SetBinContent(i + 1, j + 1, k + 1, float(grid[i, j, k]))
-        h.Draw()
-        h.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-        h.GetYaxis().SetTitle(figures.label("y", "um", root=True))
-        h.GetZaxis().SetTitle(figures.label("z", "um", root=True))
-        h.GetXaxis().SetTitleOffset(1.6)
-        h.GetYaxis().SetTitleOffset(2.2)
-        h.GetZaxis().SetTitleOffset(1.6)
-        c1.SetLeftMargin(0.12)
-        c1.SetBottomMargin(0.12)
-        figures.save_canvas(c1, path, "pair_density_3d")
+        # only the beam is drawn: cells under a tenth of the highest density stay empty
+        shown = (grid >= 0.1 * grid.max()) & (grid > 0)
+        figure, flat = figures.new()
+        flat.remove()
+        axis = figure.add_subplot(projection="3d")
+        points = axis.scatter(
+            x[shown],
+            y[shown],
+            z[shown],
+            c=grid[shown],
+            cmap="viridis",
+            s=2,
+            depthshade=False,
+        )
+        axis.set_xlim(low[0], high[0])
+        axis.set_ylim(low[1], high[1])
+        axis.set_zlim(low[2], high[2])
+        axis.set_xlabel(figures.label("x", "um"))
+        axis.set_ylabel(figures.label("y", "um"))
+        axis.set_zlabel(figures.label("z", "um"))
+        figure.colorbar(points, ax=axis, pad=0.12).set_label("Pair density [μm⁻³]")
+        figures.save(figure, path, "pair_density_3d")
 
     def draw_nocarrier2D(self, path):
-        c1 = figures.canvas()
-        # the x-z plane through the axis at y = fy_abs: the coordinate along the
-        # path s and the distance r from the axis follow from x and z
+        """Draw the pair density [um^-3] on the x-z plane through the axis at
+        y = fy_abs, on 200 x 200 cells of the drawn box, as `pair_density`;
+        a cell without pairs stays blank."""
         low, high = self._drawn_box()
-        x_low, x_high = low[0], high[0]
-        z_low, z_high = low[2], high[2]
-        h = ROOT.TH2D("h","",\
-            200, x_low, x_high,\
-            200, z_low, z_high,)
-        x_centres = x_low + (np.arange(200) + 0.5) * (x_high - x_low) / 200
-        z_centres = z_low + (np.arange(200) + 0.5) * (z_high - z_low) / 200
-        x, z = x_centres[:, None], z_centres[None, :]
+        x_edges = np.linspace(low[0], high[0], 201)
+        z_edges = np.linspace(low[2], high[2], 201)
+        # the coordinate along the path s and the distance r from the axis
+        # follow from x and z
+        x = ((x_edges[1:] + x_edges[:-1]) / 2)[:, None]
+        z = ((z_edges[1:] + z_edges[:-1]) / 2)[None, :]
         if self.direction == "edge":
             grid = self.pair_density(x, np.abs(z - self.fz_abs))
         elif self.direction == "top":
             grid = self.pair_density(z, np.abs(x - self.fx_abs))
         else:
             grid = self.pair_density(self.l_z - z, np.abs(x - self.fx_abs))
-        for i in range(200):
-            for j in range(200):
-                h.SetBinContent(i + 1, j + 1, float(grid[i, j]))
-        h.Draw("COLZ")
-        h.GetXaxis().SetTitle(figures.label("x", "um", root=True))
-        h.GetYaxis().SetTitle(figures.label("z", "um", root=True))
-        h.GetZaxis().SetTitle("Pair density [#mum^{-3}]")
-        h.GetZaxis().SetTitleOffset(1.4)
-        c1.SetLeftMargin(0.12)
-        c1.SetRightMargin(0.2)
-        c1.SetBottomMargin(0.14)
-        figures.save_canvas(c1, path, "pair_density")
+        figure, axis = figures.new()
+        shown = axis.pcolormesh(
+            x_edges, z_edges, np.ma.masked_less_equal(grid, 0).T, cmap="viridis"
+        )
+        figure.colorbar(shown, ax=axis).set_label("Pair density [μm⁻³]")
+        axis.set_xlabel(figures.label("x", "um"))
+        axis.set_ylabel(figures.label("z", "um"))
+        figures.save(figure, path, "pair_density")

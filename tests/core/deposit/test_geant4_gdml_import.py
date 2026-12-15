@@ -71,7 +71,10 @@ def elsewhere(tmp_path, monkeypatch):
 def test_a_gdml_file_name_is_found_in_components_g4setup_of_the_project(
     elsewhere,
 ) -> None:
-    from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
+    from raser.core.deposit.gdml import read_gdml
+
+    def _resolve_gdml_path(path):
+        return str(read_gdml({"file": path})[0])
 
     with pytest.raises(ValueError, match=r"gdml\.file"):
         _resolve_gdml_path("")
@@ -91,7 +94,11 @@ def test_a_gdml_file_name_is_found_in_components_g4setup_of_the_project(
 # Deliberate mistake that turns this red: a path with a / looked up under
 # the component roots, or under src/raser/, instead of where it is written.
 def test_a_gdml_path_with_a_slash_is_taken_where_the_experiment_is(elsewhere) -> None:
-    from raser.core.deposit.geant4.g4_gdml_import import _resolve_gdml_path
+    from raser.core.deposit.gdml import read_gdml
+
+    def _resolve_gdml_path(path):
+        return str(read_gdml({"file": path})[0])
+
     from raser.supports.components import component_directory
 
     here = elsewhere / "geom" / "board.gdml"

@@ -128,23 +128,24 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
     "My Detector Construction"
 
     @volumes_to_geant4_on_error
-    def __init__(self, devices, layout, g4_dic, maxStep=0.5):
+    def __init__(self, devices, layout, g4_dic, maxStep=0.5, *, check_overlaps: bool = True):
         """The world, the objects and one logical volume for each slot, laid
         out as `layout` says (raser.core.deposit.along_beam): the slot is
         named as its logical volume and holds the active layer of its device,
-        whose step is limited to maxStep [um]."""
+        whose step is limited to maxStep [um]. check_overlaps is what every
+        placement made here passes to Geant4."""
         super().__init__()
-        self.solid = {}
+        self.solid: dict[str, Any] = {}
         self.logical: dict[str, Any] = {}
-        self.physical = {}
+        self.physical: dict[str, Any] = {}
         # the G4Material of every material built here, by name
         self.materials: dict = {}
         # a placement keeps a pointer to its rotation
-        self.rotations = []
+        self.rotations: list[Any] = []
         # Geant4 keeps only a pointer to each G4VisAttributes; they live as
         # long as the geometry does.
-        self.visuals = []
-        self.checkOverlaps = True
+        self.visuals: list[Any] = []
+        self.checkOverlaps = check_overlaps
         check_materials(g4_dic)
         check_objects(g4_dic)
         self.nist = g4b.G4NistManager.Instance()
@@ -177,7 +178,7 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
                 if volume["material"] not in definitions:
                     self.object_material(volume["material"], label)
 
-        self.create_world(g4_dic["world"], world_half_side(layout, g4_dic))
+        self._build_world(layout, g4_dic)
         self.geant4_model = g4_dic["geant4_model"]
         self.maxStep = maxStep * g4b.um
         self.fStepLimit = g4b.G4UserLimits(self.maxStep)
@@ -197,6 +198,10 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
                 table[placed.name],
                 (placed.offset[0], placed.offset[1], placed.z + placed.thickness / 2.0),
             )
+
+    def _build_world(self, layout, g4_dic):
+        """The world the slots and objects are placed in."""
+        self.create_world(g4_dic["world"], world_half_side(layout, g4_dic))
 
     def create_material(self, name, density, elements, *, I_eV=None):
         """The material `name` of `density` [g/cm3] from `elements`, the

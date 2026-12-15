@@ -18,18 +18,18 @@ raser dep [路径] [<source>]
 例如只对器件 `HPK-Si-PiN` 的 `signal` 实验运行 `2` 个作业的能量沉积，每个作业记录 `200` 个有效事例（示例 `config.json` 中 `deposit.events_per_job` 为 `200`）：
 
 ```bash
-raser deposit examples/HPK-Si-PiN/signal -s 2 --seed 1
+raser deposit HPK-Si-PiN/signal -s 2 --seed 1
 ```
 
-该命令以 `examples/HPK-Si-PiN/signal` 为实验文件夹，仅运行到 `deposit` 环节，在 `examples/HPK-Si-PiN/signal/nodes/deposit/<节点号>/` 下写出 `deposit.h5`、`node.json` 与 `plots/g4_geometry.png`，并在这次运行新建的一代视图里建立 `<点名>/deposit/<作业号>` 软链接；只跑到 `deposit`，`points/latest` 不动。
+该命令以 `./HPK-Si-PiN/signal` 为实验文件夹，仅运行到 `deposit` 环节，在 `./HPK-Si-PiN/signal/nodes/deposit/<节点号>/` 下写出 `deposit.h5`、`node.json` 与 `plots/g4_geometry.png`，并在这次运行新建的一代视图里建立 `<点名>/deposit/<作业号>` 软链接；只跑到 `deposit`，`points/latest` 不动。
 
-当在 `config.json` 里把 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（要保留示例原样时先用 `raser new --from` 复制再改副本的 `config.json`）并运行整链偏压扫描命令时：
+当在 `config.json` 里把 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（改的是 `./HPK-Si-PiN/signal/config.json`）并运行整链偏压扫描命令时：
 
 ```bash
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
-`work/` 下没有 `HPK-Si-PiN` 时，命令在 `examples/HPK-Si-PiN/` 下就地运行。`deposit` 环节使用示例里的 `decay/Sr90` 放射源（现行 `Sr90.json` 使用 `par_radius = 2500` $\mu\text{m}$、`par_cone = 15^\circ`，尚未启用准直孔出射分布）、`device_alone` 装置和 `fano = true`；由于 `deposit` 不读 `field.voltage`，`100 V`（这一代的视图 `points/<代>/voltage_100/deposit`）与 `200 V`（`points/<代>/voltage_200/deposit`；只跑 `deposit` 不发布，跑完整条链之后才能经 `points/latest/` 看）两个扫描点在确定性参数树上共用同一组 `deposit` 节点（每个作业只算一次；若希望各偏压或多次运行在 `deposit` 上也统计独立，换另一个 `--seed` 分别运行即可）。以单个作业收集 `200` 个有效事例写出的 `deposit.h5` 为例，文件属性（`attrs`）为 `generated_events`（生成的衰变事例总数，在现行 `Sr90` 源圆盘上衰变且直接衰变产物方向限在 `15^\circ` 锥内，单位为事例）、`recorded_events = 200`（器件内非零沉积的有效记录事例数，单位为事例）、`generated_fraction`（生成方向占全空间的比例，现行 `Sr90` 设 `par_cone = 15^\circ` 时为 $(1 - \cos 15^\circ) / 2$，束流、toy MIP 与无锥源为 `1.0`，无量纲；规划中的准直孔出射分布路径实现后，带 `collimator` 源将改记每次源衰变产生粒子穿过准直孔出口面的出射概率 `emission_probability`，现行代码尚未实现）、`require = "any"`（槽位逻辑式，各槽位能量窗属性 `edep_min.<槽位>`、`edep_max.<槽位>` 与时间窗属性 `coincidence_window_ns` 只在设置对应值时写出），数据集（`datasets`）结构与示例形状如下：
+`deposit` 环节使用示例里的 `decay/Sr90` 放射源（现行 `Sr90.json` 使用 `par_radius = 2500` $\mu\text{m}$、`par_cone = 15^\circ`，尚未启用准直孔出射分布）、`device_alone` 装置和 `fano = true`；由于 `deposit` 不读 `field.voltage`，`100 V`（这一代的视图 `points/<代>/voltage_100/deposit`）与 `200 V`（`points/<代>/voltage_200/deposit`；只跑 `deposit` 不发布，跑完整条链之后才能经 `points/latest/` 看）两个扫描点在确定性参数树上共用同一组 `deposit` 节点（每个作业只算一次；若希望各偏压或多次运行在 `deposit` 上也统计独立，换另一个 `--seed` 分别运行即可）。以单个作业收集 `200` 个有效事例写出的 `deposit.h5` 为例，文件属性（`attrs`）为 `generated_events`（生成的衰变事例总数，在现行 `Sr90` 源圆盘上衰变且直接衰变产物方向限在 `15^\circ` 锥内，单位为事例）、`recorded_events = 200`（器件内非零沉积的有效记录事例数，单位为事例）、`generated_fraction`（生成方向占全空间的比例，现行 `Sr90` 设 `par_cone = 15^\circ` 时为 $(1 - \cos 15^\circ) / 2$，束流、toy MIP 与无锥源为 `1.0`，无量纲；规划中的准直孔出射分布路径实现后，带 `collimator` 源将改记每次源衰变产生粒子穿过准直孔出口面的出射概率 `emission_probability`，现行代码尚未实现）、`require = "any"`（槽位逻辑式，各槽位能量窗属性 `edep_min.<槽位>`、`edep_max.<槽位>` 与时间窗属性 `coincidence_window_ns` 只在设置对应值时写出），数据集（`datasets`）结构与示例形状如下：
 
 | 数据集名 | 示例形状 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 在无图形界面的终端上检查 Geant4 装置和径迹时，在副本 `config.json` 中把 `deposit.events_per_job` 设为 `5`，再用短别名 `raser dep` 配合离屏驱动运行：
 
 ```bash
-raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
+raser dep ./my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 ```
 
 命令生成 `5` 个事例并把几何与径迹导出为这次运行的运行记录目录 `runs/<点名>/<种子标签>/`下的 `g4_geometry.png`，随后退出；在本地有图形界面时去掉 `--g4-vis-driver TSG_OFFSCREEN`，即用默认的 `TSG_QT_GLES` 打开可交互旋转的 Qt 窗口。
@@ -74,7 +74,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 | `DEPOSIT_KEYS` | `("g4setup", "events_per_job", "generated_per_job", "generated_limit", "edep_min", "edep_max", "require", "coincidence_window_ns", "fano", "plots")` | 无 | `stages/chain.py`，归属 `deposit` 环节计算节点指纹的设置键元组（另含按槽位覆盖的 `<槽位>.edep_min`、`<槽位>.edep_max`）；`direct_edep` 槽位与其他槽位一样放进装置、有自己的能量窗，实验的槽位全是 `direct_edep` 时整个实验只有这些设置 |
 | `COMPONENTS` | `{"g4setup": "deposit.g4setup", "afe": "readout.amplifier", "cable": "readout.cable", "digitizer": "digitizer.device", "trigger": "trigger.device"}` | 无 | `stages/chain.py`，标准仿真链中组件类别（对应 `components/<类别>/`，`deposit` 环节用 `g4setup/`）到命名该组件的设置键的映射 |
 | `READERS` | `{"g4setup": read_g4setup, "afe": read_afe, "cable": _read_cable}` | 无 | `stages/chain.py`，非 JSON 组件类别的自定义读取器映射 |
-| `STAGES["deposit"]` | `("dep", "the energy deposited by the source", (chain.deposit_arguments,))` | 无 | `stages/stage_commands.py`，`raser deposit` 子命令的短别名、帮助说明与命令行选项挂载函数元组 |
+| `STAGES["deposit"]` | `("dep", "the energy deposited by the source")` | 无 | `stages/stage_commands.py`，`raser deposit` 子命令的短别名与帮助说明（可视化选项由 `chain.run_arguments` 统一挂载） |
 
 ### 环节命令目标解析与调度（`stage_commands.py`）
 
@@ -111,6 +111,8 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
      ```
      原因是 Geant4 装置已改为 Python 脚本；需将其改写为导出 `G4SETUP` 字典的 `.py` 文件，并移除同目录的 `.json` 文件。
    - 校验通过后，读取 `.py` 文件字节流并计算 SHA-256 哈希，在独立模块命名空间执行后返回 `{**module.G4SETUP, "file": str(selector), "sha256": module.SHA256}`。
+   - 当 `geant4_model` 为 `"gdml_import"` 时，程序在应用 `config.json` 的覆盖值后解析 `gdml.file`。规划和 `--dry-run` 都会将文件内容的 SHA-256 记入 `files["g4setup"]["gdml"]["sha256"]`，与脚本本身的摘要一起计入沉积节点指纹。原路径上的材料发生变化时，节点号随之改变。缺少路径或文件不可读时抛出 `ValueError`，找不到文件时抛出 `FileNotFoundError`。这个过程不加载 Geant4 或 PyROOT，其他装置的快照保持不变。
+   - 沉积环节在写入结果前核对规划时的摘要，构造几何时再次核对。文件被移走或摘要不一致时，作业报错并停止，不发布该沉积节点。
 3. **读出装置的源（`files["source"]`）**：
    - 取 `files["g4setup"]["source"]`：`name` 指向 `source/<名称>.json` 的源组件（组件库查找规则同其他组件）；`name`、`at`、`towards` 以外的键覆盖源组件的同名键；`at` 与 `towards` 留在装置里，由 `simulate_deposits` 取用。结果记作 `files["source"]`，传给 `simulate_deposits` 的 `source` 参数。
    - 在 `config.json` 中把 `deposit.g4setup` 写成 `{"name": "device_alone", "source": "<源组件名>"}` 只换 `name`，装置里的 `at` 与 `towards` 沿用；把 `"source"` 写成对象 `{"par_radius": ...}`（或同时写 `"name"`）可覆盖源组件里的键。
@@ -155,9 +157,9 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 ### 源文件分工
 
 - `src/raser/stages/deposit.py`：实现 `deposit` 环节的作业执行函数 `deposits(kwargs)` 与常规运行径迹图路径计算函数 `_picture(kwargs)`，完成 `Detector` 构造、事例数互斥检查、`-g4_vis` 可视化分流、`write_simulated_deposits` 调用与零事例 `Ended` 抛出。
-- `src/raser/stages/chain.py`：定义 `DEPOSIT_KEYS`、`COMPONENTS`、`READERS`、可视化命令行开关挂载函数 `deposit_arguments(parser)`、可视化参数转发函数 `job_command(kwargs)` 与延迟导入函数 `_deposits(kwargs)`，将 `"deposit"` 组装进仿真链。
+- `src/raser/stages/chain.py`：定义 `DEPOSIT_KEYS`、`COMPONENTS`、`READERS`、可视化命令行开关挂载函数 `run_arguments(parser)`、可视化参数转发函数 `job_command(kwargs)` 与延迟导入函数 `_deposits(kwargs)`，将 `"deposit"` 组装进仿真链。
 - `src/raser/stages/stage_commands.py`：在 `STAGES["deposit"]` 中注册 `raser deposit`（短命令 `dep`），通过 `_experiment(target)` 解析实验文件夹，在 `run("deposit", kwargs)` 中校验目标实验是否包含 `deposit` 环节并以 `until="deposit"` 调用生命周期 `execute`。
-- `src/raser/stages/files.py`：实现 `_job(kwargs)` 与 `output(kwargs, name)`，返回 `deposit` 环节节点内 `deposit.h5` 的输出路径。
+- `src/raser/stages/files.py`：实现 `output(kwargs, name)` 与 `plots(kwargs, name)`，返回 `deposit` 环节节点内 `deposit.h5` 与图像的输出路径。
 
 ### 核心数据结构
 
@@ -169,7 +171,6 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 | `kwargs`（`deposits` 入参字典） | `"det_name"` | `str` | 无 | 探测器名称，传给 `Detector(det_name, files["device"])` |
 | `kwargs`（`deposits` 入参字典） | `"_files"` | `dict` | 无 | 组件快照字典，含 `"device"`、`"source"` 及可选 `"g4setup"` |
 | `kwargs`（`deposits` 入参字典） | `"seed"` | `int` | 无 | 生命周期为本环节派生的随机种子（$[1, 2^{31}-1]$） |
-| `kwargs`（`deposits` 入参字典） | `"job_index"` | `int \| None` | 无 | 当前作业号（从 `0` 起，缺省或 `None` 时 `_job` 取 `0`） |
 | `kwargs`（`deposits` 入参字典） | `"_run_path"` | `str` | 无 | 当前运行目录路径（`-g4_vis` 离屏模式下写出 `g4_geometry.png` 的目录） |
 | `kwargs`（`deposits` 入参字典） | `DEPOSIT_KEYS` 各键及 `<槽位>.edep_min`、`<槽位>.edep_max` | `str \| int \| float \| bool \| None` | 事例、`MeV`、`ns` | `config.json` 中 `deposit` 段与命令行合并后的本环节设置值（见下节接口表） |
 | `kwargs`（`deposits` 入参字典） | `"g4_vis"`, `"g4_vis_driver"` | `bool`, `str` | 无 | 当次运行的可视化开关与 Geant4 驱动名 |
@@ -178,7 +179,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 
 ### 命令行选项与配置键
 
-使用者在本环节能设的只有下表列出的参数、命令行选项与 `config.json` 中 `deposit` 段的配置键（共用运行参数 `-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run` 见 [命令行接口（`raser`）](../cli.md) 和 [实验、扫描点与种子](../lifecycle/experiments.md)）。`config.json` 的 `deposit` 段支持按“段.键”或槽位对象配置与扫描（如 `"events_per_job": 200`、`"g4setup": {"name": "device_alone", "source": ["decay/Sr90", "bunch"]}`），普通命令只读 `config.json`、不写回它。表外参数（如环节名 `"deposit"`、常规运行离屏驱动 `TSG_OFFSCREEN`、节点路径与图像文件名 `g4_geometry.png`）都写死在代码里。除 `-g4_vis` 和 `--g4-vis-driver` 仅用于当次运行外，其余设置均来自 `config.json` 的 `deposit` 段并计入 `deposit` 节点的指纹与 `node.json`。改其中任何一个，包括 `deposit.plots`，`deposit` 及全部下游都算成新节点。表里配置键的“示例里的值”是 `examples/HPK-Si-PiN/signal/config.json` 写的值，括号里是别的示例写的不同值；这些键（含 `deposit.require`）都要在 `config.json` 里写出，缺键报错并指出缺的“段.键”（按槽位覆盖的 `deposit.<槽位>.edep_min`、`deposit.<槽位>.edep_max` 未写时沿用不带槽位的值）。命令行选项一行写的是不给这个选项时的取值。
+使用者在本环节能设的只有下表列出的参数、命令行选项与 `config.json` 中 `deposit` 段的配置键（共用运行参数 `-s`、`--seed`、`-b`、`-t`、`-mem`、`--dry-run` 见 [命令行接口（`raser`）](../cli.md) 和 [实验、扫描点与种子](../lifecycle/experiments.md)）。`config.json` 的 `deposit` 段支持按“段.键”或槽位对象配置与扫描（如 `"events_per_job": 200`、`"g4setup": {"name": "device_alone", "source": ["decay/Sr90", "bunch"]}`），普通命令只读 `config.json`、不写回它。表外参数（如环节名 `"deposit"`、常规运行离屏驱动 `TSG_OFFSCREEN`、节点路径与图像文件名 `g4_geometry.png`）都写死在代码里。除 `-g4_vis` 和 `--g4-vis-driver` 仅用于当次运行外，其余设置均来自 `config.json` 的 `deposit` 段并计入 `deposit` 节点的指纹与 `node.json`。改其中任何一个，包括 `deposit.plots`，`deposit` 及全部下游都算成新节点。表里配置键的“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值，括号里是别的示例写的不同值；这些键（含 `deposit.require`）都要在 `config.json` 里写出，缺键报错并指出缺的“段.键”（按槽位覆盖的 `deposit.<槽位>.edep_min`、`deposit.<槽位>.edep_max` 未写时沿用不带槽位的值）。命令行选项一行写的是不给这个选项时的取值。
 
 | 段.键或命令行选项 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -257,7 +258,7 @@ raser dep work/my-PiN/signal -g4_vis --g4-vis-driver TSG_OFFSCREEN
 除 `-g4_vis` 离屏导图落在运行记录目录 `runs/<点名>/<种子标签>/`下外，`deposit` 环节的产出均存放在实验目录的节点文件夹 `nodes/deposit/<节点号>/` 内，并由一代视图里的软链接 `<点名>/deposit/<作业号>` 指向对应节点。这张图是 `runs/` 里唯一不是运行记录的文件；这样的运行只到 `deposit`，它的一代视图不会成为 `points/latest`，不给 `--seed` 时也留着不删。每个节点单独加锁，写到一半的节点带 `.part` 后缀，写完才改成正式名字。
 
 - **`config.json` 的 `deposit` 段与组件定义 `files["device"]`、`files["source"]`、`files["g4setup"]`（输入，用到的部分记入 `nodes/deposit/<节点号>/node.json`）**：生命周期读取 `config.json` 中 `deposit` 段的设置值、器件 JSON、`read_g4setup` 返回的装置快照以及装置 `source` 块指的源组件连同覆盖的键，取本环节用到的部分连同测量环节随机种子算出指纹（即 `<节点号>`）；`deposit` 环节从 `kwargs["_files"]` 读取器件、源与装置快照。其中 `files["g4setup"]` 同时记录脚本导出的 `G4SETUP` 与脚本文件的 `"sha256"` 摘要，修改脚本内容会改变节点指纹并生成新节点。
-- **`work/<源名>/emission/<节点号>/emission.h5` 与 `node.json`（输入，带准直孔源的出射分布资产；规划中，现行代码尚未实现）**：在规划设计中，源含 `nuclides` 且带 `collimator` 时，各实验的 `deposit` 从该资产按块读取出射粒子从准直孔出口面 $z = 0$ 发射（节点号取决于源组件的全部键、`world` 材料、种子与块号，第 `0` 块的 `node.json` 含 `emission_check`，见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#出射分布的生成)）。
+- **`./<源名>/emission/<节点号>/emission.h5` 与 `node.json`（输入，带准直孔源的出射分布资产；规划中，现行代码尚未实现）**：在规划设计中，源含 `nuclides` 且带 `collimator` 时，各实验的 `deposit` 从该资产按块读取出射粒子从准直孔出口面 $z = 0$ 发射（节点号取决于源组件的全部键、`world` 材料、种子与块号，第 `0` 块的 `node.json` 含 `emission_check`，见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#出射分布的生成)）。
 - **`nodes/deposit/<节点号>/deposit.h5`（输出，写它的环节：`deposit`）**：由 `deposit` 环节在常规模式下调用 `write_simulated_deposits` 写出（录得 `0` 个事例时也写出），文件里只有通过记录条件的事例（被记录的事例保留所有槽位的沉积步），通过视图软链接 `points/latest/<点名>/deposit/<作业号>` 供下游 [载流子输运与感应电流环节（`stages/current`）](current.md) 与 [统计分析环节（`stages/analysis`）](analysis.md) 读取。文件为 HDF5 格式：属性包含 `generated_events`（`int`，单位：事例）、`recorded_events`（`int`，单位：事例）、`generated_fraction`（`float`，无量纲；束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$；规划中的出射分布路径实现后，带 `collimator` 源将改记 `emission_probability`，现行代码尚未实现）、`dropped_primaries`（`int`，单位：粒子）、`vetoed_events`（`int`，单位：事例）、`require`（`str`，无量纲）、设置了对应槽位能量窗时的 `edep_min.<槽位>`、`edep_max.<槽位>`（`float`，单位：`MeV`）以及设置了时间窗时的 `coincidence_window_ns`（`float`，单位：`ns`）；数据集包含形状为 `(recorded_events,)` 的 `event`（`int64`，无量纲）和 `count`（`int64`，单位：步），以及形状为 `(sum(count),)` 的 `detector`（变长 `str`，无量纲，单器件写 `"Device"`，多器件写槽位名）、`x`/`y`/`z`（`float64`，单位：`μm`，标准 Geant4 为步中点局部坐标，`cflm` 为步起点局部坐标）、`t`（`float64`，单位：`s`）、`e`（`float64`，单位：`MeV`）、`pairs`（`float64`，单位：对），当所有记录事例均含步起点、产生时间展宽或轨迹标识时另写出形状为 `(sum(count),)` 的可选数据集 `x_start`/`y_start`/`z_start`（`float64`，单位：`μm`）、`t_fwhm`（`float64`，单位：`s`）与 `track_id`/`parent_id`/`pdg`（`int64`，无量纲；Geant4 步默认带出）。该文件的底层读写函数 `write_deposits` / `read_deposits` 规范见 [能量沉积与电离（`core/deposit`）](../core/deposit.md)。
 - **`nodes/deposit/<节点号>/node.json`、`points.json` 与 `points/<代>/<点名>/deposit/<作业号>`（节点记录、参数表与视图软链接，写它的模块：生命周期框架）**：`node.json` 把生成该节点的输入（本环节用到的设置值、组件文件里用到的部分、上游节点号、随机种子，指纹由它们算出）原样记下，并另记代码版本和运行状态。一代视图里的 `points.json` 链到参数表节点 `nodes/table/<节点号>/points.json`，按行记录各扫描点的扫描轴取值以及 `deposit` 等各环节使用的节点号；`points/<代>/<点名>/deposit/<作业号>` 为指向 `../../../../nodes/deposit/<节点号>` 的软链接。
 - **`nodes/deposit/<节点号>/plots/g4_geometry.png`（输出图像，写它的环节：`deposit`）**：在常规 Geant4 运行期间（未开启 `-g4_vis`、`deposit.plots` 大于 `0` 且 `source["kind"]` 为 `"beam"` 或 `"decay_source"`）由 `deposit` 环节用离屏驱动 `TSG_OFFSCREEN` 写出，存放在该环节自己的节点输出里，内容为器件、周围装置和前 `deposit.plots` 个记录事例径迹的 PNG 视图：白底；普通装置视角 $(70^\circ, 25^\circ)$，镜头对到器件与周围装置的包围盒中心（不含源到首层的空束流段），周围物体以线框绘制；`gdml_import` 装置沿用 `vis.mac` 的视角 $(150^\circ, 140^\circ)$ 与全场景。

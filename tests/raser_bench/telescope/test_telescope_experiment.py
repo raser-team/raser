@@ -34,8 +34,9 @@ Telescope = telescope_package.Telescope
 
 SOURCE_ROOT = Path(__file__).resolve().parents[3] / "src"
 EXAMPLE_CONFIG = (
-    Path(__file__).resolve().parents[3]
-    / "examples"
+    SOURCE_ROOT
+    / "raser"
+    / "templates"
     / "telescope"
     / "TAICHU3"
     / "config.json"
@@ -203,6 +204,7 @@ def test_example_config_runs_the_deposit_tier_and_the_signal_tier_runs_the_whole
         "trigger",
         "reconstruction.threshold",
         "reconstruction.amplitude_threshold",
+        *(f"reconstruction.{slot}.{key}" for slot in slots for key in ("threshold", "amplitude_threshold")),
         "reconstruction.fractions",
         "reconstruction.edge",
         "reconstruction.charge_threshold_fC",
@@ -601,7 +603,9 @@ def test_telescope_geant4_deposit_tier_end_to_end(
     cfg["analysis"]["plots"] = 2
     (exp_dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
-    monkeypatch.setenv("RASER_WORK_PATH", str(work_dir))
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.chdir(work_dir)
     monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
     monkeypatch.delenv("RASER_COMPONENT_PATH", raising=False)
 

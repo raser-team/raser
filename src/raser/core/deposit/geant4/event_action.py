@@ -6,7 +6,7 @@ Description:  event_action.py
 '''
 
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     current_seed,

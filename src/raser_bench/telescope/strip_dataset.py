@@ -19,6 +19,29 @@ CONTRACT = (
 )
 
 
+# The adjacent readout views each estimator reads, as channel lists; L, C and
+# R are channels 1, 2 and 3.
+VIEWS = {
+    "difference-peak": [["1", "2", "3"]],
+    "difference-waveform": [["1", "2", "3"]],
+    "ridge": [["2"], ["1", "2"], ["2", "3"], ["1", "2", "3"]],
+    "mlp": [["2"], ["1", "2"], ["2", "3"], ["1", "2", "3"]],
+    "template": [["1", "2"], ["2", "3"], ["1", "2", "3"]],
+}
+
+
+def check_view(estimator, channels):
+    """A readout view outside VIEWS[estimator] is an error naming the allowed ones."""
+    if list(channels) not in VIEWS[estimator]:
+        allowed = ", ".join(
+            "+".join("LCR"[int(c) - 1] for c in v) for v in VIEWS[estimator]
+        )
+        raise ValueError(
+            f"{estimator} reads the adjacent readout views {allowed}; the dataset "
+            f"has channels {list(channels)}"
+        )
+
+
 def _hash(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

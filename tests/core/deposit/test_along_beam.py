@@ -542,3 +542,40 @@ def test_layout_checks_encoded_inner_shell_and_metal_volume_names() -> None:
     )
     assert [o.name for o in layout_metal.objects] == ["ref:Au"]
     assert [s.name for s in layout_metal.slots] == ["ref"]
+
+
+def test_a_slot_turns_its_pose_once_and_maps_every_point_by_it(monkeypatch) -> None:
+    turned = []
+    pose = along_beam.pose
+
+    def counted(*args):
+        turned.append(args)
+        return pose(*args)
+
+    monkeypatch.setattr(along_beam, "pose", counted)
+    slot = parse_along_beam(
+        _setup(
+            [
+                "source",
+                {"gap": 50},
+                {"slot": "s", "facing": "downstream", "rotation_x": 30, "rotation_y": 20, "offset": [11, -7]},
+            ]
+        ),
+        {"s": _device(60, 40, 30)},
+    ).slots[0]
+    points = [(13.0, 31.0, 4.0), (0.0, 0.0, 0.0), (60.0, 40.0, 30.0)]
+
+    world = [slot.to_world(*point) for point in points]
+    back = [slot.to_device(*point) for point in world]
+    slot.crossing(world[0], (0.0, 0.0, 1.0))
+
+    # the layout and every point after it use the one turn of the slot
+    assert turned == [(30, 20, 0, "downstream")]
+    m = pose(30, 20, 0, "downstream")
+    centre = (11, -7, slot.z + slot.thickness / 2)
+    assert slot.matrix == m and slot._centre == centre
+    for point, mapped in zip(points, world):
+        a = (point[0] - 30, point[1] - 20, point[2] - 15)
+        assert mapped == tuple(centre[i] + sum(m[i][j] * a[j] for j in range(3)) for i in range(3))
+    for point, returned in zip(points, back):
+        assert returned == pytest.approx(point, abs=1e-9)

@@ -36,6 +36,7 @@ from typing import Any
 import h5py
 import numpy as np
 
+from raser.core.analysis.across_points import scanned_options
 from raser.core.analysis.tracking import FACINGS
 from raser.core.analysis.tracking import Placement
 from raser.core.analysis.tracking import SlotHits
@@ -56,10 +57,10 @@ from raser.lifecycle.workflow import batches
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
+from raser.stages.analysis import components_of
+from raser.stages.analysis import job_file
 from raser.stages.analysis import link_across
-from raser.stages.analysis.across_points import scanned_options
-from raser.stages.analysis.files import job_file
-from raser.stages.analysis.files import slice_file
+from raser.stages.analysis import slice_file
 from raser.supports import figures
 
 ROLE_MAP: dict[str, str] = {
@@ -99,26 +100,6 @@ def settings_of(root: str | Path) -> int:
     if not isinstance(section, dict):
         raise ValueError(f"{config_path}: analysis must be an object")
     return _validate_plots(section.get("plots"))
-
-
-def components_of(jobs, name: str) -> dict[str, Any]:
-    """The component files every job of the point read, from the deposit node."""
-    if not jobs:
-        raise ValueError(f"{name}: no jobs to analyse")
-    found = None
-    first = None
-    for experiment, chain in jobs:
-        folder = nodes.node_dir(experiment, "deposit", chain["deposit"])
-        components = nodes.read(folder)["inputs"]["components"]
-        if found is None:
-            found, first = components, folder
-        elif components != found:
-            raise ValueError(
-                f"{first} and {folder}: the jobs of {name} read different components; "
-                "an analysis takes the jobs of one setup"
-            )
-    assert found is not None
-    return found
 
 
 def roles_of(slots: list[str], slot_specs: Mapping | None = None) -> dict[str, str]:
@@ -479,6 +460,8 @@ def collect(root: str | Path, generation: str) -> None:
     root = Path(root)
     drawn = settings_of(root)
     whole = complete_points(root, generation)
+    if not whole:
+        return
     done: list[tuple[str, dict[str, Any]]] = []
     results: list[dict[str, Any]] = []
     analysed: list[str] = []

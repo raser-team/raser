@@ -11,7 +11,7 @@ from raser.core.deposit.simulate_deposits import generated_fraction
 from raser.core.deposit.simulate_deposits import world_half_side
 from raser.core.deposit.simulate_deposits import WORLD_HALF_SIDE
 from raser.core.deposit.source_pose import axis_and_plane
-from raser.stages.chain import source_of
+from raser.core.deposit.source_pose import source_of
 
 SOURCE = {
     "name": "pion",
@@ -347,7 +347,7 @@ def test_generated_fraction_is_the_solid_angle_of_the_cone() -> None:
 
 
 def test_an_event_draws_the_same_pairs_whatever_else_is_recorded() -> None:
-    from raser.core import seeding
+    from raser.supports import seeding
 
     device = {"Device": DEVICE}
     source = {"kind": "toy_mip", "landau_sampling": True}

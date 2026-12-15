@@ -11,6 +11,7 @@ import numpy as np
 
 from .response import (
     StripResponse,
+    Sublevel,
     _face_in_sublevel,
     _sublevel_projection,
     conformal_quantile,
@@ -122,6 +123,21 @@ class JointStripResponse:
                 return float(r @ r)
         return None
 
+    def covers(self, features, region, target) -> bool:
+        """Whether `target` lies in `region`, the joint region that
+        `confidence_set` gave for `features`: its loss is within the same
+        sublevel, and its slope and entrance lie within the two projections
+        that sublevel gave. A loss increment below the rounding of the sum
+        leaves the loss at the limit; the projections still exclude it."""
+        slope, entrance = target
+        return (
+            Sublevel(region["joint_loss_limit"]).contains(
+                self.loss_at(features, target)
+            )
+            and any(lo <= slope <= hi for lo, hi in region["slope_intervals"])
+            and any(lo <= entrance <= hi for lo, hi in region["entrance_intervals_um"])
+        )
+
     def calibrate(self, features, labels, *, usable, event_ids):
         if self.cuts:
             raise ValueError("Joint interval calibration is immutable")
@@ -174,11 +190,12 @@ class JointStripResponse:
         residual = self.response._residual(x)
         best = self.response.best_fit(x)
         limit = best["distance"] + self.cuts[str(level)]
+        region = Sublevel(limit)
         selected, q_intervals, u_intervals = [], [], []
         for index, cell in enumerate(self.response.simplices):
             p, r = self.response.parameters[cell], residual[cell]
-            q = _sublevel_projection(p, r, limit)
-            u = _sublevel_projection(p[:, ::-1], r, limit)
+            q = _sublevel_projection(p, r, region)
+            u = _sublevel_projection(p[:, ::-1], r, region)
             if q is not None and u is not None:
                 selected.append(index)
                 q_intervals.append(q)
@@ -199,7 +216,7 @@ class JointStripResponse:
                 for shared in combinations(sorted(vertices), count):
                     key = tuple(int(v) for v in shared)
                     v = np.array(key, dtype=int)
-                    if _face_in_sublevel(residual[v], limit):
+                    if _face_in_sublevel(residual[v], region):
                         if key in owners:
                             parent[find(index)] = find(owners[key])
                         else:

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-from raser.core.reconstruction.features import FeatureConfig
-from raser.core.reconstruction.strip_regression import (
+from raser.core.analysis.strip_angle.features import FeatureConfig
+from raser.core.analysis.strip_angle.metrics import score
+from raser.core.analysis.strip_angle.strip_regression import (
     StripRegressor,
     regression_inputs,
     strip_vector,
@@ -20,10 +20,11 @@ from . import strip_dataset as dataset
 def algorithm_hashes():
     root = Path(__file__).resolve().parents[2]
     names = [
-        "core/reconstruction/features.py",
-        "core/reconstruction/strip_regression.py",
-        "apps/telescope/strip_dataset.py",
-        "apps/telescope/strip_regression.py",
+        "raser/core/analysis/strip_angle/features.py",
+        "raser/core/analysis/strip_angle/metrics.py",
+        "raser/core/analysis/strip_angle/strip_regression.py",
+        "raser_bench/telescope/strip_dataset.py",
+        "raser_bench/telescope/strip_regression.py",
     ]
     return {name: dataset._hash(root / name) for name in names}
 
@@ -43,10 +44,7 @@ def features(manifest, events, config):
 def calibrate(
     manifest, events, labels_path, *, estimator, representation, config, seed, epochs
 ):
-    if estimator.startswith("difference") and manifest["channels"] != ["1", "2", "3"]:
-        raise ValueError(
-            "Differential calibration requires the declared three-channel readout"
-        )
+    dataset.check_view(estimator, manifest["channels"])
     values, usable, rows = features(manifest, events, config)
     truth = dataset.labels(labels_path, [e["event_id"] for e in events])
     target = np.asarray([truth[e["event_id"]] for e in events])
@@ -132,55 +130,6 @@ def predict(manifest, events, model):
     return rows
 
 
-def score(rows, truth, records):
-    def metrics(selected):
-        available = [r for r in selected if r["candidate"] is not None]
-        errors = np.asarray(
-            [
-                r["candidate"]["angle_deg"]
-                - np.degrees(np.arctan(truth[r["event_id"]][0]))
-                for r in available
-            ]
-        )
-        positions = [
-            r["candidate"]["entrance_um"] - truth[r["event_id"]][1]
-            for r in available
-            if r["candidate"]["entrance_um"] is not None
-        ]
-        return {
-            "input_events": len(selected),
-            "candidate_events": len(available),
-            "candidate_fraction": len(available) / len(selected),
-            "angle_rmse_deg": float(np.sqrt(np.mean(errors**2)))
-            if len(errors)
-            else None,
-            "angle_bias_deg": float(errors.mean()) if len(errors) else None,
-            "angle_std_deg": float(errors.std()) if len(errors) else None,
-            "absolute_error_p90_deg": float(np.quantile(abs(errors), 0.9))
-            if len(errors)
-            else None,
-            "entrance_rmse_um": float(np.sqrt(np.mean(np.square(positions))))
-            if positions
-            else None,
-            "strict_accepted_events": None,
-            "strict_accepted_fraction": None,
-        }
-
-    groups: dict[str, list[dict]] = {}
-    for row in rows:
-        cells = records[row["event_id"]].get("projected_cell_crossings")
-        if cells is not None:
-            groups.setdefault(str(len(cells)), []).append(row)
-    return dict(
-        **metrics(rows),
-        statuses=dict(Counter(r["status"] for r in rows)),
-        by_geometric_hit_count={
-            key: metrics(selected) for key, selected in sorted(groups.items())
-        },
-        uncertainty_scope="Strict selection and confidence coverage require an independent calibration.",
-    )
-
-
 def main(kwargs):
     manifest, events = dataset.load_dataset(kwargs["dataset"])
     action = kwargs["joint_action"]
@@ -195,6 +144,7 @@ def main(kwargs):
                 "Regression inputs use frontend_mV with an explicit front-end response"
             )
         if action == "features":
+            dataset.check_view(kwargs["estimator"], manifest["channels"])
             _, usable, rows = features(manifest, events, config)
             report = {
                 "schema": "raser-strip-regression-feature-table-v1",

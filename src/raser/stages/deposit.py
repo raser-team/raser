@@ -8,6 +8,7 @@ that owns the stage. Nothing is written onto the device.
 import os
 
 from raser.core.device import build_device as bdv
+from raser.core.deposit.gdml import read_gdml
 from raser.core.deposit.generation import asked
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
 from raser.core.deposit.view_geometry import view_geometry
@@ -54,6 +55,9 @@ def deposits(kwargs, slots=None, slot_to_device=None):
     generated_per_job generated events; one of the two is set. A job that
     recorded no event ends here."""
     files = kwargs["_files"]
+    setup = files.get("g4setup")
+    if setup is not None and setup.get("geant4_model") == "gdml_import":
+        read_gdml(setup.get("gdml", {}))
     if kwargs.get("require") is None:
         raise ValueError(
             "config.json has no deposit.require: it is the logic over the slots that records "
@@ -87,7 +91,7 @@ def deposits(kwargs, slots=None, slot_to_device=None):
         view_geometry(
             placed,
             files["source"],
-            files.get("g4setup"),
+            setup,
             int(events if generated is None else generated),
             kwargs["seed"],
             driver,
@@ -99,7 +103,7 @@ def deposits(kwargs, slots=None, slot_to_device=None):
         output(kwargs, "deposit"),
         placed,
         files["source"],
-        files.get("g4setup"),
+        setup,
         None if events is None else int(events),
         kwargs["seed"],
         _windows(kwargs, placed),

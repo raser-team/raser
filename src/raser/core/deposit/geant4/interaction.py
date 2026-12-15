@@ -15,7 +15,7 @@ from raser.core.deposit.geant4.g4ppyy_runtime import (
     hand_to_geant4,
     reseed_clhep,
 )
-from raser.core.seeding import MAX_INT64, as_positive_seed, current_seed
+from raser.supports.seeding import MAX_INT64, as_positive_seed, current_seed
 from raser.supports.paths import component_path
 
 from ..deposits import Deposits, deposits_of_steps, joined
@@ -169,10 +169,7 @@ class GeneralG4Interaction:
         ):
             from .g4_gdml_import import GDMLDetectorConstruction
 
-            my_d = devices["Device"]
-            self.my_g4d = GDMLDetectorConstruction(
-                my_d, g4_dic, my_d.material, g4_dic["maxstep"]
-            )
+            self.my_g4d = GDMLDetectorConstruction(devices, layout, g4_dic, g4_dic["maxstep"])
         else:
             self.my_g4d = MyDetectorConstruction(devices, layout, g4_dic, g4_dic["maxstep"])
 
@@ -366,6 +363,3 @@ class GeneralG4Interaction:
         self.rand_engine = None
         self.g4RunManager = None
         self._closed = True
-
-    def __del__(self):
-        pass

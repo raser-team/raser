@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     current_seed,
@@ -205,14 +205,10 @@ def _energies(material, source, generator, count, piece):
     """The energies [MeV] of `count` pieces of a track, each `piece` [um] long."""
     energy_per_um = PAIRS_PER_UM[material] * PAIR_ENERGY_EV[material] * 1.0e-6
     width_per_um = LANDAU_WIDTH_MEV_PER_UM[material]
-    energies = []
-    for _ in range(count):
-        if source["landau_sampling"]:
-            energy = generator.Landau(energy_per_um * piece, width_per_um * piece)
-            energies.append(max(0.0, energy))
-        else:
-            energies.append(energy_per_um * piece)
-    return energies
+    if source["landau_sampling"]:
+        draws = generator.Landau(energy_per_um * piece, width_per_um * piece, size=count)
+        return [float(energy) for energy in np.maximum(0.0, draws)]
+    return [energy_per_um * piece] * count
 
 
 def _packets(source):

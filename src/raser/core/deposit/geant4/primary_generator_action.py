@@ -10,7 +10,7 @@ import math
 from raser.core.deposit.geant4.g4ppyy_runtime import g4b, reseed_clhep
 from raser.core.deposit.generation import _UNSET, validate_par_num
 from raser.core.deposit.source_pose import axis_and_plane
-from raser.core.seeding import (
+from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
     current_seed,

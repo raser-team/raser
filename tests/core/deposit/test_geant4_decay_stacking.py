@@ -145,8 +145,8 @@ import sys
 from raser.supports.components import read_g4setup
 from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import simulate_deposits
-from raser.core.seeding import seed_generators
-from raser.stages.chain import source_of
+from raser.supports.seeding import seed_generators
+from raser.core.deposit.source_pose import source_of
 from raser.supports import process
 
 seed_generators(7)

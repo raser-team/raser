@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from pathlib import Path
 
-import numpy as np
-
-from raser.core.reconstruction.joint_features import JointFeatureConfig, joint_features
-from raser.core.reconstruction.joint_strip import JOINT_LEVELS, JointStripResponse
+from raser.core.analysis.strip_angle.joint_features import (
+    JointFeatureConfig,
+    joint_features,
+)
+from raser.core.analysis.strip_angle.joint_strip import JointStripResponse
+from raser.core.analysis.strip_angle.metrics import evaluate
 
 from . import strip_dataset
 from .strip_dataset import CONTRACT, compatible, independent, labels, load_dataset
@@ -17,12 +18,13 @@ from .strip_dataset import CONTRACT, compatible, independent, labels, load_datas
 def algorithm_hashes():
     root = Path(__file__).resolve().parents[2]
     files = [
-        "core/reconstruction/joint_features.py",
-        "core/reconstruction/joint_strip.py",
-        "core/reconstruction/features.py",
-        "core/reconstruction/response.py",
-        "apps/telescope/joint_strip.py",
-        "apps/telescope/strip_dataset.py",
+        "raser/core/analysis/strip_angle/joint_features.py",
+        "raser/core/analysis/strip_angle/joint_strip.py",
+        "raser/core/analysis/strip_angle/features.py",
+        "raser/core/analysis/strip_angle/metrics.py",
+        "raser/core/analysis/strip_angle/response.py",
+        "raser_bench/telescope/joint_strip.py",
+        "raser_bench/telescope/strip_dataset.py",
     ]
     return {name: strip_dataset._hash(root / name) for name in files}
 
@@ -49,6 +51,8 @@ def calibrate(
     interval_labels,
     config,
 ):
+    strip_dataset.check_view("template", manifest["channels"])
+    strip_dataset.check_view("template", interval_manifest["channels"])
     compatible(manifest, interval_manifest)
     independent([events, interval_events])
     fs = features(manifest, events, config)
@@ -125,119 +129,26 @@ def predict(manifest, events, model):
     return rows, fs
 
 
-def _metrics(rows, truth, *, accepted_only=False):
-    chosen = [
-        r
-        for r in rows
-        if r.get("best_fit") is not None and (r["accepted"] or not accepted_only)
-    ]
-    if not chosen:
-        return {
-            "events": 0,
-            "angle": None,
-            "entrance": None,
-            "wrong_sign": None,
-            "angle_tail10": None,
-        }
-    predicted = np.array(
-        [[r["best_fit"]["slope"], r["best_fit"]["entrance_um"]] for r in chosen]
-    )
-    actual = np.array([truth[r["event_id"]] for r in chosen])
-    error = predicted - actual
-    error[:, 0] = np.degrees(np.arctan(predicted[:, 0]) - np.arctan(actual[:, 0]))
-
-    def summary(v):
-        return {
-            "bias": float(v.mean()),
-            "rms": float(np.sqrt(np.mean(v * v))),
-            "median_absolute": float(np.median(abs(v))),
-            "absolute_p95": float(np.quantile(abs(v), 0.95)),
-        }
-
-    directional = abs(actual[:, 0]) > 1e-10
-    return {
-        "events": len(chosen),
-        "angle": summary(error[:, 0]),
-        "entrance": summary(error[:, 1]),
-        "wrong_sign": int(
-            np.sum(directional & (np.sign(predicted[:, 0]) != np.sign(actual[:, 0])))
-        ),
-        "directional_events": int(directional.sum()),
-        "angle_tail10": int(np.sum(abs(error[:, 0]) > 10)),
-    }
-
-
-def evaluate(manifest, rows, fs, truth_records, truth, model):
-    regions = {}
-    for level in JOINT_LEVELS:
-        available = covered = accepted_covered = 0
-        widths = []
-        for r, f in zip(rows, fs):
-            region = r["confidence_sets"].get(str(level))
-            if region is None:
-                continue
-            available += 1
-            loss = model.loss_at(f.values, truth[r["event_id"]])
-            ok = loss is not None and loss <= region["joint_loss_limit"] + 1e-9
-            covered += int(ok)
-            accepted_covered += int(ok and r["accepted"])
-            widths.append(
-                [region["total_angle_width_deg"], region["total_entrance_width_um"]]
-            )
-        regions[str(level)] = {
-            "input_events": len(rows),
-            "with_region": available,
-            "joint_covered": covered,
-            "joint_coverage_on_inputs": covered / len(rows),
-            "joint_coverage_with_region": covered / available if available else None,
-            "accepted_joint_covered": accepted_covered,
-            "mean_angle_width_deg": float(np.mean(np.array(widths)[:, 0]))
-            if widths
-            else None,
-            "mean_entrance_width_um": float(np.mean(np.array(widths)[:, 1]))
-            if widths
-            else None,
-        }
-    strata = {}
-    groups: dict[str, list[dict]] = {}
-    for r in rows:
-        cells = truth_records[r["event_id"]].get("projected_cell_crossings")
-        if cells is not None:
-            key = "projected_cells_" + "".join(cells)
-            groups.setdefault(key, []).append(r)
-    for key, subset in groups.items():
-        strata[key] = {
-            "input_events": len(subset),
-            "accepted_events": sum(r["accepted"] for r in subset),
-            "all_candidates": _metrics(subset, truth),
-            "accepted": _metrics(subset, truth, accepted_only=True),
-        }
-    return {
-        "input_events": len(rows),
-        "accepted_events": sum(r["accepted"] for r in rows),
-        "accepted_fraction": sum(r["accepted"] for r in rows) / len(rows),
-        "rejection_reasons": dict(Counter(r["status"] for r in rows)),
-        "all_candidates": _metrics(rows, truth),
-        "accepted": _metrics(rows, truth, accepted_only=True),
-        "joint_uncertainty": regions,
-        "truth_only_evaluation_strata": strata,
-        "units": {"angle": "deg", "entrance": "um at declared entrance plane"},
-        "projected_cell_scope": "Straight-line crossings of pitch cells; distinct from collected charge and above-threshold signal counts.",
-    }
+def feature_config(values, waveform_kind):
+    """The feature config of the keys `values` of a --feature-config file."""
+    if waveform_kind == "current_A" and "noise_floor" in values:
+        raise ValueError(
+            "noise_floor is the noise floor of frontend_mV input, in mV; give the "
+            "noise floor of current_A input as current_noise_floor_A, in A"
+        )
+    return JointFeatureConfig(**values)
 
 
 def main(kwargs):
     action = kwargs["joint_action"]
     manifest, events = load_dataset(kwargs["dataset"])
     if action in {"features", "calibrate"}:
-        config = (
-            JointFeatureConfig(**strip_dataset._json(kwargs["feature_config"]))
+        strip_dataset.check_view("template", manifest["channels"])
+        config = feature_config(
+            strip_dataset._json(kwargs["feature_config"])
             if kwargs.get("feature_config")
-            else JointFeatureConfig(
-                noise_floor=0.001
-                if manifest["waveform_kind"] == "frontend_mV"
-                else 1e-12
-            )
+            else {},
+            manifest["waveform_kind"],
         )
         if action == "features":
             fs = features(manifest, events, config)

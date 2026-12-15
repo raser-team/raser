@@ -21,7 +21,7 @@ from raser.core.device.build_device import Detector
 from raser.core.deposit.simulate_deposits import (
     PrimaryStart, WatchedEnergy, simulate_deposits, write_simulated_deposits,
 )
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 from raser.supports import process
 
 case = json.loads(sys.argv[1])

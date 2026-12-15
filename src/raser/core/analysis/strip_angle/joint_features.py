@@ -14,7 +14,7 @@ from .features import FeatureConfig, Features, _area, _covered, _leading, _windo
 class JointFeatureConfig(FeatureConfig):
     shape_ns: tuple[float, float] = (-0.5, 4.5)
     shape_samples: int = 256
-    current_noise_floor_A: float = 1e-8
+    current_noise_floor_A: float = 1e-12
 
     def __post_init__(self):
         super().__post_init__()

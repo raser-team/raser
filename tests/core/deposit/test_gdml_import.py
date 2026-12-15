@@ -1,17 +1,167 @@
+import hashlib
 import importlib.util
+import io
 import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock, call
+from urllib.parse import unquote, urlsplit
 
 import pytest
+
+from raser.core.deposit import gdml
+from raser.supports import paths
 
 
 _PACKAGE = "raser.core.deposit.geant4"
 _NAMESPACE = "http://service-spi.web.cern.ch/service-spi/app/releases/GDML/schema"
+_XSI_NAMESPACE = "http://www.w3.org/2001/XMLSchema-instance"
 _WRAPPER = "RASER_GDML_WRAPPER_WORLD"
+
+
+def _capture_schema_read(importer: SimpleNamespace) -> list[tuple[bytes, bool]]:
+    result: list[tuple[bytes, bool]] = []
+    importer.parser.Read.side_effect = lambda name, validate: result.append(
+        (Path(name).read_bytes(), validate)
+    )
+    return result
+
+
+@pytest.mark.parametrize("directory", ["plain", "with space", "目录", "测试 目录", "a%#?"])
+@pytest.mark.parametrize("prefix", ["xs", "xsi"])
+@pytest.mark.parametrize("reference", ["gdml.xsd", "../gdml.xsd", "gdml.xsd?query#frag"])
+def test_relative_schema_paths(tmp_path: Path, importer: SimpleNamespace, directory: str,
+                               prefix: str, reference: str) -> None:
+    folder = tmp_path / directory
+    folder.mkdir()
+    path = folder / "a.gdml"
+    xml = (f'<gdml xmlns:{prefix}="{_XSI_NAMESPACE}" '
+           f'{prefix}:noNamespaceSchemaLocation="{reference}">'
+           '<structure><volume name="OrdinaryWorld"/></structure>'
+           '<setup><world ref="OrdinaryWorld"/></setup></gdml>')
+    raw = xml.encode()
+    path.write_bytes(raw)
+    captured = _capture_schema_read(importer)
+    importer.construct(path, sha256=hashlib.sha256(raw).hexdigest(), validate=True)
+    result, validate = captured[0]
+    uri = ET.fromstring(result).get(f'{{{_XSI_NAMESPACE}}}noNamespaceSchemaLocation')
+    assert uri is not None
+    parts = urlsplit(uri)
+    assert Path(unquote(parts.path)) == (folder / reference.split('?')[0]).resolve()
+    assert parts.query == ('query' if '?' in reference else '')
+    assert parts.fragment == ('frag' if '#' in reference else '')
+    if directory in ('目录', '测试 目录') and not reference.startswith('../'):
+        assert directory.replace(' ', '%20') in uri
+    if directory == 'a%#?' and not reference.startswith('../'):
+        assert 'a%25%23%3F' in uri
+    assert validate is True
+    assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize('namespace', ['', f' xmlns="{_NAMESPACE}"'])
+@pytest.mark.parametrize('reference', [None, 'https://example.com/a.xsd', 'file:///a.xsd', '/abs/gdml.xsd'])
+def test_unchanged_schema_bytes(tmp_path: Path, importer: SimpleNamespace,
+                                namespace: str, reference: str | None) -> None:
+    attr = '' if reference is None else (
+        f' xmlns:xsi="{_XSI_NAMESPACE}" xsi:noNamespaceSchemaLocation="{reference}"'
+    )
+    raw = (f'<gdml{namespace}{attr}>\n<!-- keep -->'
+           '<structure><volume name="OrdinaryWorld"/></structure>'
+           '<setup><world ref="OrdinaryWorld"/></setup></gdml>').encode()
+    path = tmp_path / 'unchanged.gdml'
+    path.write_bytes(raw)
+    captured = _capture_schema_read(importer)
+    importer.construct(path)
+    assert captured == [(raw, False)]
+
+
+@pytest.mark.parametrize('prefix', ['', 'g:'])
+def test_multiple_schema_locations_and_namespace(tmp_path: Path, importer: SimpleNamespace,
+                                                 prefix: str) -> None:
+    folder = tmp_path / '测试 目录'
+    folder.mkdir()
+    path = folder / 'a.gdml'
+    declaration = f'xmlns:{prefix[:-1]}' if prefix else 'xmlns'
+    raw = (f'<{prefix}gdml {declaration}="{_NAMESPACE}" xmlns:xsi="{_XSI_NAMESPACE}" '
+           'xsi:schemaLocation="urn:a gdml.xsd urn:b https://example.com/b.xsd">'
+           f'<{prefix}structure><{prefix}volume name="OrdinaryWorld"/></{prefix}structure>'
+           f'<{prefix}setup><{prefix}world ref="OrdinaryWorld"/></{prefix}setup></{prefix}gdml>').encode()
+    path.write_bytes(raw)
+    captured = _capture_schema_read(importer)
+    importer.construct(path)
+    result = captured[0][0]
+    assert b'<ns0:gdml' not in result
+    assert f'xmlns="{_NAMESPACE}"'.encode() in result
+    tokens = ET.fromstring(result).attrib[f'{{{_XSI_NAMESPACE}}}schemaLocation'].split()
+    assert len(tokens) == 4
+    assert '测试%20目录' in tokens[1]
+    assert tokens[3] == 'https://example.com/b.xsd'
+
+
+@pytest.mark.parametrize('encoding', ['utf-8-sig', 'iso-8859-1', 'utf-16'])
+def test_encoded_xml_with_doctype(tmp_path: Path, importer: SimpleNamespace, encoding: str) -> None:
+    folder = tmp_path / '目录'
+    folder.mkdir()
+    path = folder / 'encoded.gdml'
+    label = 'utf-8' if encoding == 'utf-8-sig' else encoding
+    raw = (f'<?xml version="1.0" encoding="{label}"?>\n'
+           '<!-- comment --><?example instruction?>'
+           '<!DOCTYPE gdml [<!ENTITY world "OrdinaryWorld">]>'
+           f'<gdml xmlns:xs="{_XSI_NAMESPACE}" xs:noNamespaceSchemaLocation="gdml.xsd">'
+           '<structure><volume name="&world;"/></structure>'
+           '<setup><world ref="&world;"/></setup></gdml>').encode(encoding)
+    path.write_bytes(raw)
+    captured = _capture_schema_read(importer)
+    importer.construct(path)
+    result = captured[0][0]
+    assert b"encoding='utf-8'" in result
+    assert '目录'.encode() in result
+    volume = ET.fromstring(result).find('structure/volume')
+    assert volume is not None and volume.get('name') == 'OrdinaryWorld'
+    assert path.read_bytes() == raw
+
+
+def test_schema_location_odd_tokens_and_prefix_shadowing(tmp_path: Path, importer: SimpleNamespace) -> None:
+    path = tmp_path / 'shadow.gdml'
+    raw = (f'<gdml xmlns:xs="{_XSI_NAMESPACE}" xs:schemaLocation="urn:a a.xsd odd" '
+           'xs:noNamespaceSchemaLocation="gdml.xsd">'
+           '<structure><volume name="OrdinaryWorld" xmlns:xs="http://example.com/other" '
+           'xs:tag="keep"/></structure><setup><world ref="OrdinaryWorld"/></setup></gdml>').encode()
+    path.write_bytes(raw)
+    captured = _capture_schema_read(importer)
+    importer.construct(path)
+    root = ET.fromstring(captured[0][0])
+    assert root.get(f'{{{_XSI_NAMESPACE}}}schemaLocation') == 'urn:a a.xsd odd'
+    volume = root.find('structure/volume')
+    assert volume is not None and volume.get('{http://example.com/other}tag') == 'keep'
+
+
+def test_gdml_importer_has_no_stream_redirection() -> None:
+    source = (Path(__file__).resolve().parents[3] / 'src/raser/core/deposit/geant4/g4_gdml_import.py').read_text()
+    for forbidden in ('os.dup', 'dup2', 'redirect_stdout', 'redirect_stderr'):
+        assert forbidden not in source
+
+
+def test_gdml_search_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    roots = [tmp_path / "first", tmp_path / "second"]
+    monkeypatch.setattr(paths, "component_roots", lambda: roots)
+    with pytest.raises(ValueError, match=r"gdml\.file"):
+        gdml.read_gdml({"file": ""})
+    setting = {"file": "board.gdml"}
+    legacy = roots[0] / "g4experiment/board.gdml"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("<gdml/>")
+    with pytest.raises(FileNotFoundError, match="g4setup"):
+        gdml.read_gdml(setting)
+
+    for folder in (roots[0] / "g4setup", roots[1], roots[0]):
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / "board.gdml"
+        target.write_text("<gdml/>")
+        assert gdml.read_gdml(setting)[0] == roots[0] / "g4setup/board.gdml"
+    assert gdml.read_gdml({"file": str(legacy)})[0] == legacy
 
 
 class Vector(tuple):
@@ -31,12 +181,24 @@ class Vector(tuple):
         return self[2]
 
 
+class Volume(str):
+    """A logical volume without daughters, named and compared as its name."""
+
+    def GetName(self):
+        return str(self)
+
+    def GetNoDaughters(self):
+        return 0
+
+
 @pytest.fixture
 def importer(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Exercise the real constructor with the Geant4 calls recorded in Python."""
     parser = Mock()
-    parser.GetWorldVolume.return_value.GetLogicalVolume.return_value = "imported world"
-    parser.GetVolume.return_value = "selected volume"
+    parser.GetWorldVolume.return_value.GetLogicalVolume.return_value = Volume(
+        "imported world"
+    )
+    parser.GetVolume.return_value = Volume("selected volume")
     rotation = MagicMock()
     inverse = rotation.inverse.return_value
     inverse.__mul__.return_value = Vector(2.0, 1.0, 0.5)
@@ -157,33 +319,51 @@ def test_places_selected_volume_with_pose_despite_wrapper_name_elsewhere(
         namespace=namespace,
         other_setup=f'<setup name="Alternate"><world ref="{_WRAPPER}"/></setup>',
     )
+    original = path.read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    read_bytes = Path.read_bytes
+    reads = []
+
+    def replace_after_read(source):
+        data = read_bytes(source)
+        if source == path:
+            reads.append(source)
+            source.write_bytes(b"<changed/>")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_read)
     parse = Mock(wraps=ET.iterparse)
     monkeypatch.setattr(ET, "iterparse", parse)
 
     def inspect_native_input(filename: str, validate: bool) -> None:
+        assert Path(filename) != path
+        assert path.read_text() == "<changed/>"
         if namespace == "prefixed":
             text = Path(filename).read_text(encoding="utf-8")
             assert f'<gdml xmlns="{_NAMESPACE}">' in text
             assert '<position unit="cm"' in text
             assert "<g:" not in text
+        else:
+            assert Path(filename).read_bytes() == original
 
     importer.parser.Read.side_effect = inspect_native_input
     detector = importer.construct(
         path,
+        sha256=digest,
         top_volume="Selected",
         position_um=[15000, 4000, 9000],
         rotation_xyz=[10, 20, 90],
     )
 
-    parse.assert_called_once_with(str(path), events=("start-ns", "end"))
+    assert reads == [path]
+    stream = parse.call_args.args[0]
+    assert isinstance(stream, io.BytesIO)
+    assert stream.getvalue() == original
+    parse.assert_called_once_with(stream, events=("start-ns", "end"))
     filename, validate = importer.parser.Read.call_args.args
     importer.parser.Read.assert_called_once()
     assert validate is False
-    if namespace == "prefixed":
-        assert filename != str(path)
-        assert not Path(filename).exists()
-    else:
-        assert filename == str(path)
+    assert not Path(filename).exists()
     importer.parser.GetVolume.assert_called_once_with("Selected")
     importer.parser.GetWorldVolume.assert_not_called()
     importer.content_center.assert_called_once_with("selected volume")
@@ -208,6 +388,21 @@ def test_places_selected_volume_with_pose_despite_wrapper_name_elsewhere(
     )
 
 
+def test_changed_or_removed_gdml_fails_before_xml_or_native_read(
+    tmp_path: Path, importer: SimpleNamespace
+) -> None:
+    path = _sample(tmp_path / "assembly.gdml")
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.write_bytes(b"not even XML")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match=f"{expected}.*{actual}"):
+        importer.construct(path, sha256=expected)
+    path.unlink()
+    with pytest.raises(FileNotFoundError, match=path.name):
+        importer.construct(path, sha256=expected)
+    importer.parser.Read.assert_not_called()
+
+
 def test_places_the_imported_world_when_top_volume_is_omitted(
     tmp_path: Path, importer: SimpleNamespace
 ) -> None:
@@ -229,7 +424,7 @@ def test_adopts_only_the_selected_wrapper_world(
     tmp_path: Path, importer: SimpleNamespace
 ) -> None:
     path = _sample(tmp_path / "assembly.gdml", world=_WRAPPER)
-    world = Mock()
+    world = Mock(**{"GetNoDaughters.return_value": 0})
     importer.parser.GetWorldVolume.return_value.GetLogicalVolume.return_value = world
     detector = importer.construct(path, top_volume="unused", position_um=[1, 2, 3])
 

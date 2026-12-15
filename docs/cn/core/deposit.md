@@ -63,7 +63,7 @@ $$p(Y) = \frac{1}{\pi \sigma}\int_0^\infty e^{-t \ln t - \lambda t}\sin(\pi t)\,
 - $dE/dx$：单位长度平均能损，$\text{MeV}/\mu\text{m}$；
 - $\Delta l = L / n$：每段长度，$\mu\text{m}$，$L$ 为径迹长度，$n$ 为段数；
 - $w$：Landau 宽度，$\text{MeV}/\mu\text{m}$（`LANDAU_WIDTH_MEV_PER_UM`）；
-- $\mu = (dE/dx)\,\Delta l$、$\sigma = w\,\Delta l$：ROOT `TRandom::Landau` 的位置参数与尺度参数，$\text{MeV}$；
+- $\mu = (dE/dx)\,\Delta l$、$\sigma = w\,\Delta l$：Landau 分布的位置参数与尺度参数（与 ROOT `TRandom::Landau` 的两个参数同义），$\text{MeV}$；由 `SeededGenerator.Landau` 抽样：$Y = \mu + \sigma\,(a X + \ln a)$，$a = \pi/2$，$X$ 为指数 1、偏度 1 的稳定分布（SciPy `levy_stable`，S1 参数化）；
 - $E_k$：第 $k$ 段沉积能量，$\text{MeV}$。
 
 由 `mip_deposits` 实现。随后每段的对数仍按式 (1)、(2) 由 `ionized_pairs` 给出，所以 `landau_sampling` 为 `false`、`fano` 为 `false` 时每 $\mu\text{m}$ 恰好 $n_{\text{MIP}}$ 对。只支持两种材料：
@@ -205,7 +205,7 @@ $$\mathbf{r}_{\text{G4}} = \mathbf{C} + M \begin{pmatrix} x - l_x/2 \\ y - l_y/2
 
 `deposit` 保留只凭沉积本身就能判的三项筛选，均在本页定义：
 
-- **能量窗**：槽位 $s$ 在一个事例里“命中”定义为该槽位有源层内总沉积能量 $E_s > 0$ 且落在它的能量窗 $[E_{s,\min},\ E_{s,\max}]$ 内（`None` 表示该侧不检查），命中时刻 $t_s$ 取该槽位有源层内最早一个沉积步的全局时间，即式 (19)。
+- **能量窗**：槽位 $s$ 在一个事例里“命中”定义为该槽位有源层内总沉积能量 $E_s$ 有限、$E_s > 0$ 且落在它的能量窗 $[E_{s,\min},\ E_{s,\max}]$ 内（`None` 表示该侧不检查），命中时刻 $t_s$ 取该槽位有源层内最早一个沉积步的全局时间，即式 (19)。
 - **槽位逻辑式 `require`**：操作数是槽位名，运算是 `AND`、`OR` 和括号，`AND` 比 `OR` 结合得紧；`"any"` 是全部槽位相或的简写，`"all"` 是全部槽位相与的简写。式里出现不是槽位的名字、或有槽位没用到时报错。
 - **时间窗 `coincidence_window_ns`**（记为 $W$）：存在某个时刻 $t_0$，只把命中时刻落在 $[t_0,\ t_0 + W]$ 内的槽位算作命中时 `require` 为真，事例才记录，即式 (20)；为 `None` 时不卡时间，直接令 $h_s(t_0) = h_s$。
 
@@ -272,7 +272,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
    4. 占用本进程唯一的一次 Geant4 运行（`claim_run()`）：Geant4 的内核回不到运行之前的状态，所以一个进程只运行一次 Geant4，`simulate_deposits`、`view_geometry` 与 `cflm` 共用这一次，成功或失败都算用掉；已被占用时抛 `RuntimeError`（`Geant4 has already run in this process and cannot run again; give every Geant4 run a process of its own`），此时什么都没有建。然后构建几何（`GeneralDetectorConstruction`；`geant4_model == "gdml_import"` 时用 `GDMLDetectorConstruction`，几何由 GDML 给出，不用 `along_beam`）。先校验 `along_beam`、`materials` 与 `objects`（不合法均抛 `ValueError`）：第一项不是 `"source"`（`the first item of along_beam must be 'source'`）；`gap` 为负（`gap must be non-negative`）；物体名不在 `objects` 里（`object '<物体>' is not in objects`）；同一物体或槽位出现两次（`duplicate '<名称>' in along_beam`）；`facing` 取值不是 `"upstream"` 或 `"downstream"`（`slot '<槽位>' has facing <值>: expected 'upstream' or 'downstream'`）；`rotation_z` 不是 `0`、`90`、`180`、`270`；`rotation_x` 或 `rotation_y` 不是绝对值小于 `90` 的数（`slot '<槽位>' has rotation_x <值>: expected degrees below 90 in magnitude`）；`slots` 覆盖块里某项不是对象或含 `slot` 键，或名字不在 `along_beam` 里（`slots [<名字>] of the g4setup are not in along_beam`）；并排的几项横向重叠（`side-by-side items overlap`）；槽位名与 `devices` 参数对不上（`the g4setup places <装置的槽位>, the devices are <给的槽位>`）；`materials` 与 NIST 材料名冲突、元素符号 Geant4 不认识或密度/份额不是正数；`objects` 中 `shape` 不是 `"box"`/`"tube"`、缺尺寸键、尺寸不是正数、`hole` 不小于盒子横向半尺寸、`inner_radius` 不小于 `outer_radius` 或 `material` 既不在 `materials` 里也不是 NIST 名。世界是 `world` 材料的立方体，中心在 `along_beam` 一列的中点 $(0, 0, L_{\text{col}}/2)$，半边长由 `world_half_side` 给出：令 $\rho = \max\bigl(L_{\text{col}}/2,\ \max_{\text{项}}(|o_x| + w_x/2,\ |o_y| + w_y/2),\ R\bigr)$，其中 $L_{\text{col}} = \sum_j d_j$ 为这一列的总长度，$w_x, w_y$ 为各项（物体或槽位转动后的盒子）横向全尺寸（`"box"` 取 `size[0]`, `size[1]`，`"tube"` 取 $2 \cdot \texttt{outer\_radius}$），$o_x, o_y$ 为 `offset`，$R$ 为 `par_radius`；$\rho \le 25000\ \mu\text{m}$ 时取 `25000`，否则取 $2\rho$。从 `"source"`（$z = 0$；规划中源带 `collimator` 时为出口面中心，准直孔本体不在 `along_beam` 中当作物体摆放，各 `gap` 从出口面算起——该准直孔路径规划中，现行代码尚未实现）起按式 (17) 算出各项起始世界 $z$ 坐标 $z_i$：每个槽位建一个以槽位名命名、材料按该槽位器件 `material`（只取 `"Si"`、`"SiC"`、`"Diamond"`，或对 `direct_edep: true` 的器件取 Geant4 NIST 材料名 `"G4_..."`）取的有源层长方体逻辑体（$l_x \times l_y \times l_z$），按式 (17)–(18) 放置；器件的各层厚度和材料是器件的固有性质，写在器件文件里，Geant4 用同一份几何（见 [架构总纲](../architecture.md#组件)），参考器件的衬底在射线路径上，它引起的多次散射决定有多少粒子能到达下游器件。器件几何按深度分层，灵敏层以外的各层（衬底等）见 [探测器组件](../components/device.md)；Geant4 按器件几何建出全部层，灵敏层以外的各层各建一个逻辑体，其中的沉积不记录，只记录灵敏层里的沉积。`materials` 中的每种自定义材料按式 (25) 将各元素原子数份额换成质量份额建出 `G4Material`；随后按 `along_beam` 放置引用的 `objects` 物体（中心横向在 `offset`，中心 $z$ 在 $z_i + d_i/2$，其中 $d_i$ 对 `"box"` 为 `size[2]`、对 `"tube"` 为 `length`）。
    5. 设置随机引擎（`CLHEP::MixMaxRng`）、物理表与用户动作。给了 `observers` 时，先校验每个带 `step` 方法的观察者其 `watched` 中的名字均属于装置中的物体名或槽位名（否则抛 `ValueError`）。按源类型发射：核素源配置不插入默认的 `par_num`，显式给出时拒绝；源含 `nuclides` 时，无论是否带 `collimator`，现行流程均用 `NuclideGeneratorAction` 与 `DecayStackingAction` 模拟每次衰变；本页“从出射分布接着发”一节的出射分布重放路径仍在规划中，尚未接入；其余（`beam` 或不含 `nuclides` 的 `decay_source`）用 `GeneralPrimaryGeneratorAction`。若给了非零 `start_event`，初级产生动作先将 `eventID` 偏移为 `eventID + start_event`。当存在本事例种子 `ev_seed`（显式传入的单事例 `event_seed`，否则由 `slice_seed` 与偏移后的 `eventID` 派生的 63 位 `event_seed(slice_seed, eventID)`）时：初级产生阶段先用 `subprocess_seed(ev_seed, "geant4_primary")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存（覆盖核素源 GPS 选核素与圆盘采样）；`GeneralPrimaryGeneratorAction` 再用 `subprocess_seed(ev_seed, "source")` 构造独立 64 位生成器（未播种时回退 `stream("source")`），当未给 `particles` 时按 `par_num`（缺省 `1`，须为正整数且不能与 `particles` 或 `nuclides` 同时给出）顺序产生 `par_num` 个初级粒子；对每个粒子抽 $\delta_x \sim U(-\texttt{par\_randx}, \texttt{par\_randx})$、$\delta_y \sim U(-\texttt{par\_randy}, \texttt{par\_randy})$，方向在源的局部横向平面内叠加扩散，取 $\mathbf{d} = \mathbf{r}_{\text{out}} - \mathbf{r}_{\text{in}} + \delta_x \hat{\mathbf{e}}_1 + \delta_y \hat{\mathbf{e}}_2$（默认沿 $+z$ 时退化为 $(\delta_x, \delta_y, 0)$），从 $\mathbf{r}_{\text{in}}$ 发射，`par_type` 为列表时再抽一个等概率的下标（`par_type` 与 `par_energy` 列表长度不等时抛 `ValueError`）；进入输运前的 `BeginOfEventAction` 再以 `subprocess_seed(ev_seed, "geant4_transport")` 重置 `CLHEP::MixMaxRng` 并清空 `CLHEP::RandGauss` 缓存，同时为核素源 `DecayStackingAction` 以 `subprocess_seed(ev_seed, "decay_cone")` 构造独立 64 位生成器（未播种时回退 `stream("source")`）。在将初级粒子送入 Geant4 输运前，按 `observers` 里的顺序依次调用实现 `primary(event, particles)` 的观察者，后一个收到的是前一个留下的粒子列表（只能减、不能加也不能改，否则抛 `ValueError`），并把全部观察者一共减掉的粒子数累加入 `dropped_primaries`；全部 `primary` 调用结束后，再对实现 `launched(event, particles)` 的观察者各调用一次，传入实际送入 Geant4 的粒子列表。在输运每一步中，前点所在 Geant4 体积属于某观察者 `watched` 所列物体或槽位时（归属取构造几何用的同一份体积清单 `geant4_volumes`，见“图”），以该物体或槽位的原名调用该观察者的 `step(event, volume, e, x, y, z, t)`。
    6. 执行 `/run/initialize`；给了 `picture` 且 `drawn > 0` 时打开离屏绘图（见“图”）；`BeamOn(total_events)`。
-   7. 事例记录：事例结束时，按式 (19) 对每个槽位 $s$ 计算有源层内总沉积 $E_s$：若 $E_s > 0$ 且满足 `windows[s]`（`None` 一侧不检查），记该槽位命中（$h_s = 1$）并取该槽位最早一个沉积步的全局时间为 $t_s$；否则未命中（$h_s = 0$）。不卡时间窗（`coincidence_window_ns` 为 `None`）时直接用 $\{h_s\}$ 对 `require` 求值；否则依次以各命中槽位的 $t_s$ 作左端点 $t_0$，按式 (20) 将命中时刻落在 $[t_0, t_0 + W]$ 内的槽位算作命中并对 `require` 求值，存在令 `require` 为真的 $t_0$ 时判定满足记录条件。随后若 `observers` 中有实现 `event(event, energies, first_times)` 的观察者则调用之；若返回 `False`，则否决该事例（不记录；该事例满足记录条件时 `vetoed_events` 加 `1`）。被记录的事例保留所有槽位的沉积步。按记录数运行时，记录数达到 `recorded_events` 即 `AbortRun`；生成事例数 `generated_events` 取已结束的全部生成事例数。按生成数运行时 `generated_events = total_events`。
+   7. 事例记录：事例结束时，按式 (19) 对每个槽位 $s$ 计算有源层内总沉积 $E_s$：若 $E_s$ 有限、$E_s > 0$ 且满足 `windows[s]`（`None` 一侧不检查），记该槽位命中（$h_s = 1$）并取该槽位最早一个沉积步的全局时间为 $t_s$；否则未命中（$h_s = 0$）。不卡时间窗（`coincidence_window_ns` 为 `None`）时直接用 $\{h_s\}$ 对 `require` 求值；否则依次以各命中槽位的 $t_s$ 作左端点 $t_0$，按式 (20) 将命中时刻落在 $[t_0, t_0 + W]$ 内的槽位算作命中并对 `require` 求值，存在令 `require` 为真的 $t_0$ 时判定满足记录条件。随后若 `observers` 中有实现 `event(event, energies, first_times)` 的观察者则调用之；若返回 `False`，则否决该事例（不记录；该事例满足记录条件时 `vetoed_events` 加 `1`）。被记录的事例保留所有槽位的沉积步。按记录数运行时，记录数达到 `recorded_events` 即 `AbortRun`；生成事例数 `generated_events` 取已结束的全部生成事例数。按生成数运行时 `generated_events = total_events`。
    8. `deposits()`：按记录数运行而记录数仍少于 `recorded_events` 时抛 `RuntimeError`（`... events asked for were recorded when the limit of ... generated events was reached ...`）。否则把各步位置由 Geant4 世界坐标按所在槽位式 (18) 的逆变换换到该槽位器件的器件坐标；对每块器件用 `deposits_of_steps(<槽位名>, ...)` 去掉 $E_k \le 0$ 的步，一个事例的各器件沉积步按 `devices` 的顺序首尾相接，去掉没有剩余步的事例。事例号是 Geant4 的 `eventID`。
    9. 运行正常结束、出错，或在第 4 至 6 步中途失败（含 `KeyboardInterrupt`），最后都调用 `close()`，用 `hand_to_geant4` 把这次运行建出的对象交给 Geant4：几何（探测器构造及其属性里的体；GDML 的 parser 除外，Geant4 里没有对象删它，仍归 Python）；物理表；各用户动作及其属性；动作初始化；随机引擎。交出的对象 Python 不再删：交给运行管理器的由它在进程结束时删除，其余的留到进程结束（CLHEP 只借用随机引擎的指针）。其中若有对象仍由 Python 持有，它会被 Python 与运行管理器各删一次，进程退出时段错误。探测器的构造函数自己出错时，已建出的物理体、逻辑体和实体当场交给 Geant4：它们一建出就登记在 Geant4 的体表里，放置的子体还指着母体；探测器对象没有交给过 Geant4，仍由 Python 删除。运行管理器和可视化管理器由 `process.close()` 释放：`raser` 命令结束时调用它，脚本直接调用 `simulate_deposits` 或 `view_geometry` 时由脚本在最后调用 `process.close()`。
 5. **写入生成比例与观察者记账**：将 `generated_fraction`（普通束流、toy MIP 与激光为 `1.0`，带发射锥 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）、`dropped_primaries` 与 `vetoed_events` 写入 `Deposits`（无观察者时后两项均为 `0`）。待下节出射分布路径实现后，带 `collimator` 的核素源将改按出射概率 $\varepsilon$ 记账。
@@ -288,7 +288,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 本节是规划中的路径，现行代码尚未实现。带 `collimator` 的核素衰变源按块生成并缓存出射分布资产，不带 `collimator` 的源与 `beam` 源不生成出射分布：
 
-1. **节点身份与存放位置**：出射分布存放在 `work/<源名>/emission/<节点号>/emission.h5` 与 `node.json`。节点号由源组件的全部键、世界材料 `world`、随机种子 `seed` 与块号 `block`（`0, 1, ...`）共同计算；世界材料不同（例如真空与空气）会落到不同节点。
+1. **节点身份与存放位置**：出射分布存放在 `./<源名>/emission/<节点号>/emission.h5` 与 `node.json`。节点号由源组件的全部键、世界材料 `world`、随机种子 `seed` 与块号 `block`（`0, 1, ...`）共同计算；世界材料不同（例如真空与空气）会落到不同节点。
 2. **准直孔几何与发射限制**：在 Geant4 中将准直孔建在 $z \in [-L, 0]$（外截面边长 `outer_side`、材料 `material`、中心圆柱孔半径 `radius`），出口面中心位于 $(0, 0, 0)$。对发射点在入口圆盘（$z = -L$，半径 `par_radius`）与方向上的可行集 $\{\ell(\mathbf{r}_0, \hat{\mathbf{d}}) \le R_{\text{CSDA}}(E_{\max})\}$（$E_{\max}$ 取源中各核素 $\beta$ 谱端点能量中最大的一个）数值积分得 `generated_fraction`（式 (21)），核素仅在该可行方向集合内发射。
 3. **射程截断与出口记录**：电子在准直孔材料中满足式 (23) 时立即终止径迹并将能量就地沉积，产生的轫致辐射光子不受影响、照常输运。所有穿过出口面 $z = 0$（横贯整个世界）的非中微子粒子记录其种类（PDG 编码）、$(x, y)$、$(dx, dy, dz)$、动能 `ekin` 与全局时间 `t` 后终止。每块实际送进 Geant4 的衰变数（落在被发射方向内的那些）固定为 `EMISSION_BLOCK_DECAYS = 1_000_000`，对应的全空间衰变数 `decays = EMISSION_BLOCK_DECAYS / generated_fraction` 记为属性 `decays`，穿过出口面的衰变数记为属性 `emitted`。
 4. **第 0 块的源自身检验**：生成 `block = 0` 时另以该源自身跑一次对照模拟，把发射方向限制放宽到整个前半球（$\hat{\mathbf{d}}\cdot\hat{\mathbf{z}} > 0$，射程截断照常），比较两次的出射概率与出射电子动能谱，并将两边的衰变数、出射数、出射概率之比及其统计误差写入该块 `node.json` 的 `emission_check` 键。该对照仅使用源自身，不涉及任何实验。
@@ -304,7 +304,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 能损线切成沉积步
 
-**Geant4**：步长由 Geant4 决定，器件内不超过 `maxstep`（式 (3)）。`GeneralSteppingAction` 对前点逻辑体名为槽位名（单器件为 `"Device"`）的每一步调用 `RecordDevice`：按逻辑体名分开记录，累加 $E_{\text{tot}}$，记下步中点 $\frac{1}{2}(\mathbf{r}^{\text{pre}} + \mathbf{r}^{\text{post}}) \times 1000$（Geant4 的 $\text{mm}$ 换成 $\mu\text{m}$）、前点 $\mathbf{r}^{\text{pre}} \times 1000$（写作 `x_start` 等）、沉积能量（$\text{MeV}$）、前点的全局时间（$\text{s}$），以及当前步的轨迹标识（`track_id`、`parent_id` 与粒子 PDG 编码 `pdg`）。
+**Geant4**：步长由 Geant4 决定，器件内不超过 `maxstep`（式 (3)）。`GeneralSteppingAction` 对前点逻辑体名为槽位名（单器件为 `"Device"`）且沉积能量不恰为 $0$ 的每一步调用 `RecordDevice`（恰为零的步不产生载流子对，写出时本就略去，不再记录；NaN 仍记下，由写出时连同其事例一并拒绝；观察者的 `step` 照常收到每一步）：按逻辑体名分开记录，累加 $E_{\text{tot}}$，记下步中点 $\frac{1}{2}(\mathbf{r}^{\text{pre}} + \mathbf{r}^{\text{post}}) \times 1000$（Geant4 的 $\text{mm}$ 换成 $\mu\text{m}$）、前点 $\mathbf{r}^{\text{pre}} \times 1000$（写作 `x_start` 等）、沉积能量（$\text{MeV}$）、前点的全局时间（$\text{s}$），以及当前步的轨迹标识（`track_id`、`parent_id` 与粒子 PDG 编码 `pdg`）。
 
 **toy MIP**（`mip_deposits`）：
 
@@ -343,14 +343,14 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 文件的写出与读入
 
-`write_deposits(path, deposits)` 先检查，后写文件：
+`write_deposits(path, deposits)` 先检查，后写文件（下列第 2、3 条对单个事例的检查即 `check_event(record)`，`write_induced_currents` 也用它检查直接传入的事例）：
 
 1. 某可选列（`x_start`、`y_start`、`z_start`、`t_fwhm`、`track_id`、`parent_id`、`pdg`）或 `event_seed` 有的事例有、有的事例没有时抛 `ValueError`（`some events have <name> and some do not`）。给出的 `deposits.seed` 或 `event_seed` 均须为不超过 `2**63 - 1` 的正整数；整数可选列 `track_id`、`parent_id`、`pdg` 均须为有符号 `int64` 范围内的非布尔整数（类型错误抛 `ValueError`，越界抛 `ValueError` 或 `OverflowError`，均在覆盖文件前检查）；非空事例列表下，若给出了 `deposits.seed` 则所有事例必须都给出 `event_seed`（独立明文事例种子重放允许 `deposits.seed` 为 `None` 而所有事例均带 `event_seed`，此时不写文件 `seed` 属性、仅写 `event_seed` 数据集），否则抛 `ValueError`；多探测器用 `joined` 合并同一事例时，若不同探测器的 `event_seed` 不一致或可选列有无不一致亦抛 `ValueError`。所有事例都有的可选列与 `event_seed` 才写出。读取时，已有的轨迹列形状须为 `(sum(count),)`，否则抛 `ValueError`；旧文件缺少轨迹列时相应字段为 `None`。`deposits_of_steps` 在筛选零能量步之前检查各轨迹列的长度及非布尔整数类型。
 2. 某事例的 `pairs` 为 `None` 时抛 `ValueError`（只写电离已抽样的沉积）。
-3. 某事例的 `detector`、`x`、`y`、`z`、`t`、`e`、`pairs` 或要写的可选列的长度不等于沉积步数时抛 `ValueError`。
-4. 检查都通过后以 `"w"` 打开文件（覆盖旧文件），写属性和数据集；各事例的沉积步首尾相接，由 `count` 切分。检查失败时文件保持原样。
+3. 某事例的 `detector`、`x`、`y`、`z`、`t`、`e`、`pairs` 或要写的可选列的长度不等于沉积步数时抛 `ValueError`；`x`、`y`、`z`、`t`、`e`、`pairs` 含非有限值（`NaN`、`inf`、`-inf`）时抛 `ValueError`（`non-finite values in <列名>`），`pairs` 含负值时抛 `ValueError`（`negative pairs`）；这六列的每个值须为单个非布尔整数或浮点数，`detector` 的每个值须为可按 UTF-8 编码且不含 `\x00` 的字符串，要写的 `x_start`、`y_start`、`z_start`、`t_fwhm` 的每个值须为单个非布尔整数或浮点数（嵌套列表等多值元素、`np.timedelta64`、`np.datetime64` 与超出 `float64` 范围的数如 `10**330` 均抛 `ValueError`；NumPy 把时间差算作整数，也不当作整数列与 `track_id`、`parent_id`、`pdg` 接受），事例号 `event` 须为 `int64` 范围内的单个非布尔整数，保证写出的每列都是形状 `(sum(count),)` 的一维数据集。
+4. 检查都通过、各数值列转换为 `float64` 后，在 `path` 同目录的临时文件夹里以 `"w"` 写出属性和数据集，关闭后用 `os.replace` 整体替换旧文件；各事例的沉积步首尾相接，由 `count` 切分。检查失败或写出途中失败时文件逐字节保持原样，临时文件夹随即删除。
 
-`read_deposits(path)` 按 `count` 把各列切回事例，可选列存在才读，返回 `Deposits`。
+`read_deposits(path)` 按 `count` 把各列切回事例，可选列存在才读，返回 `Deposits`。切分前检查：`count` 须为与一维 `event` 等长的一维非负整数列（二维、标量、布尔、浮点或负值均抛 `ValueError`：`count must hold one nonnegative integer for each event`；`event` 与 `count` 的维数、形状和整数类型在取值前按数据集本身检查，标量变长整数数据集即使取值后像一维整数列也被拒绝），`sum(count)` 按 Python 整数求和，不因 `int64` 溢出回绕；`detector`、`x`、`y`、`z`、`t`、`e`、`pairs` 与已有的可选列形状须为 `(sum(count),)`（否则抛 `ValueError`：`<列名> shape does not match total step count <n>`）；`x`、`y`、`z`、`t`、`e`、`pairs` 须为取值前就是一维、元素为单个整数或浮点数的数据集（布尔、复数、字符串、变长或每元素为定长数组的数据集均抛 `ValueError`：`<列名> must hold real numbers`）；已有的可选列同样在取值前按数据集本身检查：`x_start`、`y_start`、`z_start`、`t_fwhm` 须为一维且元素为单个整数或浮点数（否则抛 `<列名> must hold real numbers`），`track_id`、`parent_id`、`pdg` 须为一维且元素为单个整数（否则抛 `<列名> must hold integers`），`event_seed` 须与 `event` 同形且为整数（否则抛 `event_seed must hold one integer for each event`）；必需列须全为有限值、`pairs` 不为负（否则抛 `ValueError`）。被截短或含 `NaN` 坐标的文件因此在漂移前报错，不让部分沉积离开漂移而对数仍计入总数。
 
 ### 几何查看
 
@@ -367,7 +367,9 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 ### 各文件的分工
 
 - `simulate_deposits.py`：环节入口 `simulate_deposits`、`write_simulated_deposits`，缺省装置 `DEVICE_ALONE`，配置合成 `g4_configuration`，源放置，世界大小 `world_half_side`，生成比例 `generated_fraction`（规划中另含出射概率 `emission_probability` 及出射分布资产的按块生成与读取，现行代码尚未实现），以及实验脚本入口的内置观察者 `WatchedEnergy`、`PrimaryStart`（命令行流程不调用，留作实验脚本通过 `observers=` 与测试直接使用）。
-- `source_pose.py`：源放置 `at`/`towards` 解析及源局部坐标系 `axis_and_plane`、`source_basis`。
+- `source_pose.py`：由 `g4setup.source` 装配粒子源字典的 `source_of`，源放置 `at`/`towards` 解析 `source_points` 及源局部坐标系 `axis_and_plane`。
+- `along_beam.py`：解析 `g4setup` 的 `along_beam` 束线布局、槽位旋转/倾角、金属层与物体体积名。
+- `recording.py`：解析 `require` 逻辑表达式与时间符合窗，提供槽位命中与事例记录判定（`parse_require`、`check_condition`、`slot_hits`、`is_recorded`、`event_recorded`、`RecordedSteps`）。
 - `generation.py`：事例数检查 `asked`（要求 `events`、`generated`、`generated_limit` 为非布尔正整数，拒绝布尔、浮点数如 `2.5`/`2.0` 与字符串如 `"2"`）、生成循环 `generation` 与生成不足时的错误 `too_few`。
 - `mip_track.py`：toy MIP 的径迹与分段 `mip_deposits`。
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
@@ -379,7 +381,6 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML，GDML 文件名经组件加载器在 `components/g4setup/` 下找。
 - `geant4/action_initialization.py`、`primary_generator_action.py`、`nuclide_source.py`、`event_action.py`、`stepping_action.py`、`run_action.py`：Geant4 用户动作，分别负责组装、束流发射、核素与衰变产物、事例记录、步记录和运行设置。
 - `geant4/drivers.py`：为 g4ppyy 注册可视化驱动。`geant4/g4ppyy_runtime.py`：先导入 h5py 再导入 g4ppyy（CVMFS 上的 Geant4 会把 LCG 的 HDF5 带进进程，之后才导入的 h5py 把 HDF5 调用接到它上面，报 `ValueError: Not a datatype`），`claim_run()` 占用本进程唯一的一次 Geant4 运行，再次调用或在管理器释放之后调用抛 `RuntimeError`；`process.close()` 时先释放可视化管理器（g4ppyy 登记在它上面的图形系统由它删除）再释放运行管理器；`hand_to_geant4(value)` 把 `value` 里 Python 持有的 Geant4 对象交给 Geant4 删除，字典、列表、元组、集合任意嵌套都逐个交出。
-- `toy_mip.py`：`ToyMIPLineSource`、`ToyMIPInteraction`，供算法测试用的直线 toy MIP 载流子团。`energy_loss.py`：Fano 抽样 `sample_fano_pairs` 与 Landau 抽样 `sample_landau_energy_loss`。
 
 ### 核心数据结构
 
@@ -518,6 +519,10 @@ $$m_i = \frac{n_i A_i}{\sum_j n_j A_j} \tag{25}$$
 
 #### `"gdml_import"` 附加键
 
+`gdml.py` 负责查找文件、读取原始字节和计算 SHA-256。规划时，程序将 `gdml.sha256` 计入沉积节点指纹。执行时，`GDMLDetectorConstruction` 只读取一次原文件。文件不存在时抛出 `FileNotFoundError`，无法读取时抛出 `ValueError`。装置快照包含 `gdml.sha256` 时，程序在解析 XML 前核对摘要，若不一致则抛出 `ValueError` 并列出预期值和实际值。
+
+XML 预检直接解析内存中的这份字节。程序通常将原字节写入临时文件供 `G4GDMLParser.Read` 读取，随后删除临时文件。当元素带命名空间前缀，或根元素包含绑定到 `http://www.w3.org/2001/XMLSchema-instance` 的相对 `noNamespaceSchemaLocation` 或 `schemaLocation` 路径时，程序从已解析的 XML 树写出 UTF-8 临时副本。相对 schema 路径按原文件所在目录解析为绝对 `file://` URI，保留非 ASCII 字符，对空格等 ASCII 特殊字符进行百分号编码；命名空间元素改用默认命名空间。程序不修改原文件和 `gdml.sha256` 摘要，两种路径都不会再次打开原文件。
+
 RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure>` 下的 `<volume>` 名称，识别无命名空间、默认命名空间或前缀命名空间中的元素。带前缀的 GDML 元素通过改用默认命名空间的临时副本交给 Geant4。文件只有一个 `<setup>` 时采用该项，多项时采用名为 `Default` 的一项。缺少所选 setup、世界引用或世界逻辑体时抛 `ValueError`。注释和材料引用不参与选择。
 
 当所选世界体名为 `RASER_GDML_WRAPPER_WORLD` 时，该体直接作为 Geant4 世界，大小、材料与几何体放置由 GDML 提供，配置使用 `gdml.file`、`gdml.validate` 与 `visualization`。其他文件在 RASER 建立的世界中按下表放置导入的逻辑体。
@@ -637,7 +642,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 
 ### `emission.h5` 文件格式
 
-本节描述规划中的资产格式，现行代码尚未实现。存放在 `work/<源名>/emission/<节点号>/emission.h5`（同目录的 `node.json` 另在第 `0` 块记录 `emission_check`：对照模拟与筛选模拟两边的衰变数、出射数、出射概率之比及其统计误差）。
+本节描述规划中的资产格式，现行代码尚未实现。存放在 `./<源名>/emission/<节点号>/emission.h5`（同目录的 `node.json` 另在第 `0` 块记录 `emission_check`：对照模拟与筛选模拟两边的衰变数、出射数、出射概率之比及其统计误差）。
 
 #### 文件属性
 
@@ -689,8 +694,8 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `detector` | `(sum(count),)`, 变长 `str` | 无 | 沉积步所在的探测器名：单器件写 `"Device"`，多器件写槽位名 |
 | `x`, `y`, `z` | `(sum(count),)`, `float64` | $\mu\text{m}$ | 所在器件的器件坐标中的步中点 |
 | `t` | `(sum(count),)`, `float64` | $\text{s}$ | 自初级粒子产生起的时间；Geant4 取步前点的全局时间，toy MIP 为 `0.0`，激光为 `central_time` |
-| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | 沉积能量；激光为对数乘电离能；`deposits_of_steps` 与 `write_deposits` 拒绝非有限值（`NaN`、`inf`、`-inf`）并抛 `ValueError`（写盘失败不破坏原有文件） |
-| `pairs` | `(sum(count),)`, `float64` | 对 | 电子-空穴对数 |
+| `e` | `(sum(count),)`, `float64` | $\text{MeV}$ | 沉积能量；激光为对数乘电离能；`deposits_of_steps` 与 `write_deposits` 拒绝非有限值（`NaN`、`inf`、`-inf`）并抛 `ValueError`（写盘失败不破坏原有文件）；`x`、`y`、`z`、`t`、`pairs` 在 `write_deposits` 与 `read_deposits` 中同样须为有限值 |
+| `pairs` | `(sum(count),)`, `float64` | 对 | 电子-空穴对数，有限且不为负 |
 | `x_start`, `y_start`, `z_start` | `(sum(count),)`, `float64`（可选） | $\mu\text{m}$ | 步起点，所有事例都有时写；步终点为 `2 * (x, y, z) - start` |
 | `t_fwhm` | `(sum(count),)`, `float64`（可选） | $\text{s}$ | 产生时刻围绕 `t` 的高斯展宽 FWHM，所有事例都有时写（`laser_deposits`） |
 | `track_id`, `parent_id`, `pdg` | `(sum(count),)`, `int64`（可选） | 无 | Geant4 步所属轨迹号、父轨迹号（初级轨迹为 `0`）与粒子 PDG 编码，所有事例都有时写（Geant4 步默认带出） |
@@ -702,8 +707,8 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `<picture>.png` | `simulate_deposits`（`picture` 非空且 `drawn > 0`，仅 Geant4 源） | `TSG_OFFSCREEN` 画的几何（`vis.mac`：体积、坐标轴、按电荷着色的径迹与步点）与前 `drawn` 个记录事例；环节写作 `deposit` 节点里的 `g4_geometry.png` | Geant4 坐标 |
 | `<output>.png` | `view_geometry`（TSG 驱动） | 几何与生成事例的径迹 | Geant4 坐标 |
 | `<output>` 矢量图 | `view_geometry`（OGL 驱动） | 同上，`2000 × 2000`，白底 | Geant4 坐标 |
-| `pair_density_3d.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的 `TH3D`，$50^3$ 箱，每箱取箱中心处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的箱留空，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
-| `pair_density.png`, `.pdf`, `.root` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，`TH2D`（`COLZ`），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
+| `pair_density_3d.png`, `.pdf` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的三维散点图，$50^3$ 个格点，每点取格点处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的格点不画，点按密度用 viridis 着色、带色标 `Pair density [μm⁻³]`，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
+| `pair_density.png`, `.pdf` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，viridis 色表画的二维图（零密度处留空，带色标），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
 
 `<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏 `vis.mac` 后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式均沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不额外缩放，取 Geant4 默认全场景）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <体积名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。物体的体积名是 Geant4 逻辑体的名字，构造几何与离屏命令都由 `object_volume_name` 给出：物体名中字母、数字、`_`、`.`、`-`、`~` 以外的字符写成 UTF-8 字节的 `%XX`，名为 `all` 的物体写成 `%61%6C%6C`，例如 `Copper shield` 的体积名是 `Copper%20shield`。Geant4 命令以空格分隔参数、把 `all` 当作全部逻辑体，这样含空格或名为 `all` 的物体只选中它自己；只含上述字符的物体名就是它的体积名。构造几何前，`geant4_volumes` 列出 Geant4 实际用的全部体积名及其所属：`world`、各槽位、槽位的金属层 `<槽位名>:<层名>`、各物体的体积名，以及 `ellipsoids` 物体的内层壳 `<体积名>.shell<k>`（属于该物体）。其中任两个同名时，构造几何与离屏命令都抛 `ValueError`（`<前者> would be the Geant4 volume '<体积名>', which is also <后者>; rename the object` 或 `rename the slot`），否则一个体积里的步会算进同名的另一个，或该物体随 `world` 一起不可见。离屏线框命令设的正是这份清单里属于物体的体积。
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from raser.core.seeding import event_seed
+from raser.supports.seeding import event_seed
 from raser.supports.paths import component_path
 
 pytestmark = [pytest.mark.geant4, pytest.mark.slow]
@@ -27,7 +27,7 @@ import h5py
 from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.simulate_deposits import simulate_deposits, write_simulated_deposits
 from raser.core.device.build_device import Detector
-from raser.core.seeding import seed_generators
+from raser.supports.seeding import seed_generators
 from raser.supports import process
 
 case = json.loads(sys.argv[1])
