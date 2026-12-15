@@ -687,7 +687,8 @@ def expand(
                         # noise spectra in the file, for the digitizer's noise windows;
                         # 4: event PWL current sources omit interior zero points
                         # (ngspice adaptive transient steps change).
-                        version=4,
+                        # 5: one standard record length across events.
+                        version=5,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of

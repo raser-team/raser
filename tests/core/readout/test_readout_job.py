@@ -189,7 +189,8 @@ def test_each_event_of_the_currents_file_gets_its_waveform(tmp_path):
         after = np.clip(times, 0, None)
         expected = current_a * 50.0 * (1 - np.exp(-after / (50.0 * 10e-12)))
         off_the_jump = (times < 0) | (times > DT_S)
-        assert record.voltage[0][off_the_jump] == pytest.approx(
+        assert record.voltage.shape == (1, 1000)
+        assert record.voltage[0, : times.size][off_the_jump] == pytest.approx(
             expected[off_the_jump], abs=2e-7
         )
 
@@ -417,7 +418,7 @@ def test_row_holds_in_each_event_only_the_strips_the_charge_reaches(tmp_path):
     peak = np.abs(whole.voltage).max()
     assert np.abs(hit.voltage - whole.voltage).max() < 1e-3 * peak
     # the event without current has no waveforms, not even noise
-    assert quiet.electrodes == [] and quiet.voltage.shape == (0, 600)
+    assert quiet.electrodes == [] and quiet.voltage.shape == (0, 800)
     noisy, quiet = read(tmp_path / "noisy.h5", seed=3, part_of=part_of)
     assert noisy.electrodes == hit.electrodes and quiet.electrodes == []
     # every strip stored has its noise

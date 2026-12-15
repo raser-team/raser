@@ -180,7 +180,7 @@ $$\text{edge} = \begin{cases} \text{"rising"}, & s_q \cdot s_{\text{chain}} > 0 
 
 ### 读出的时间窗
 
-[载流子漂移与感应电流](current.md) 写出的窗从最早产生时刻起、到最后一个团簇停下时止，前后不留空白（见其“感应电荷分箱”一节的式 (10)、(11)）。读出在这个窗的前后各补一段，`ngspice` 求解和噪声合成都在补长后的整段上做。整段按时间顺序由四部分相接：前段、`current` 的窗、后段，以及接有读出线缆时的线缆补长。
+[载流子漂移与感应电流](current.md) 写出的窗从最早产生时刻起、到最后一个团簇停下时止，前后不留空白（见其“感应电荷分箱”一节的式 (10)、(11)）。读出在这个窗的前后各补一段，`ngspice` 求解和噪声合成都在补长后的整段上做。同一作业中，同一位置的所有事例共用一个记录窗长，包括没有信号的事例。
 
 前段是信号前的基线段，长度 $T_{\text{pre}}$（$\text{ns}$）由 `readout` 段的键 `readout.pre_window_ns` 给出，是非负有限数，必填，没有默认值；这一段里感应电流为零，下游用它估基线，噪声在这一段同样合成。后段是放大器的回落段，长度 $T_{\text{post}}$（$\text{ns}$）取放大器链的回落时间 $T_{\text{settle}}$ 与 `readout.max_post_window_ns`（记为 $T_{\max}$，$\text{ns}$，正的有限数，必填，没有默认值）中较小的一个。$T_{\text{settle}}$ 是 $1\ \text{fC}$ 电荷在第一个时间箱注入探针电路后，放大器链输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻：
 
@@ -188,7 +188,9 @@ $$T_{\text{settle}} = \max\Bigl\{\,t : \bigl|V_{\text{probe}}(t) - V_{\text{rest
 
 $$T_{\text{post}} = \min(T_{\text{settle}},\ T_{\max}), \qquad n_{\text{pre}} = \left\lceil \frac{T_{\text{pre}}}{\Delta t} \right\rceil, \qquad n_{\text{post}} = \left\lceil \frac{T_{\text{post}}}{\Delta t} \right\rceil \tag{21}$$
 
-$$t_0^{\text{out}} = t_0 - n_{\text{pre}}\,\Delta t, \qquad \text{count} = n_{\text{tot}} = n_{\text{pre}} + n_{\text{bin}} + n_{\text{post}} + n_{\text{extra}} \tag{22}$$
+$$n_{\text{need}} = n_{\text{pre}} + n_{\text{bin,max}} + n_{\text{post}} + n_{\text{extra}}, \qquad T_{\text{win}} = \operatorname{ceil\_step}(n_{\text{need}}\,\Delta t)$$
+
+$$t_0^{\text{out}} = t_0 - n_{\text{pre}}\,\Delta t, \qquad \text{count} = n_{\text{tot}} = \max\left(n_{\text{need}}, \operatorname{round}(T_{\text{win}} / \Delta t)\right) \tag{22}$$
 
 其中：
 
@@ -197,7 +199,8 @@ $$t_0^{\text{out}} = t_0 - n_{\text{pre}}\,\Delta t, \qquad \text{count} = n_{\t
 - $T_{\text{pre}}$、$T_{\text{post}}$、$T_{\max}$、$T_{\text{settle}}$：键里以 $\text{ns}$ 给出，进式 (20)、(21) 时乘 $10^{-9}$ 换成 $\text{s}$；
 - $\Delta t$：感应电流时间箱宽度，$\text{s}$；$n_{\text{bin}}$：`current` 的窗的时间箱数，箱；$t_0$：`current` 的窗首个时间箱的左边界，$\text{s}$；
 - $n_{\text{pre}}$、$n_{\text{post}}$：前段与后段的时间箱数，箱，感应电流在这两段为零；
-- $n_{\text{extra}}$：读出线缆的补长，$n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$（见“读出线缆”与“脉冲极性判定与波形文件写出”），无线缆时为 $0$，箱；它接在整段最后；
+- $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$，其中 $\tau_{\max}$ 取所有输出通道的最大线缆延迟，无线缆时为零。
+- $n_{\text{bin,max}}$ 是本作业最长的感应电流记录的箱数。`ceil_step` 将所需时长向上取到 $(1,2,2.5,4,5,8)\times 10^k$ 秒中的最近一档，档位比较的相对容差为 $10^{-12}$。例如，5 ps 的 18917 箱需要 94.585 ns，取 100 ns（20000 箱）。额外的箱在末尾填零电流，不改变前段或回落时间的上限。
 - $t_0^{\text{out}}$：写进 `readout.h5` 的 `t0`，$\text{s}$；`count` 为每条保存波形的时间箱数，箱，$n_{\text{tot}}$ 是补长后的总箱数，式 (3)、(4)、(12) 与噪声合成里的箱数 $n_{\text{bin}}$ 都取 $n_{\text{tot}}$。
 
 $T_{\text{settle}}$ 每个作业对本作业的放大器链算一次。求解窗从 $20\ \text{ns}$ 起，未回落就加倍（$20, 40, 80, \dots\ \text{ns}$），直到回落或窗长达到 $T_{\max}$ 为止：某个窗内最后一次超过阈值的时刻早于该窗末端，就是回落，该时刻即 $T_{\text{settle}}$；窗长达到 $T_{\max}$ 仍未回落时，$T_{\text{settle}}$ 只知道不小于该窗内最后一次超过阈值的时刻。$T_{\text{settle}} > T_{\max}$ 时后段被 $T_{\max}$ 截断，打印一行 INFO，写明 $T_{\text{settle}}$ 至少多长、取用的后段长度，不静默截断：
@@ -303,7 +306,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `setplot noise<2*k - 1>`（每次 `noise` 命令生成两个 plot，奇数号为谱密度，偶数号为积分总噪声）；
      - `wrdata <raw_k> onoise_spectrum`。
    - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。每张表必须恰有两列，所有值都必须有限，各通道的频率列必须相同。数值表为空或不符合要求时抛出 `RuntimeError`。
-   - `ngspice` 频域噪声分析采用上述电阻温度，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_spectrum` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
+   - `ngspice` 频域噪声分析采用上述电阻温度，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_bin_power` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
 2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
    - `band_power(frequencies_hz, power_density, edges_hz)` 在谱的采样点处切分频格，对重叠的各段求梯形面积并在格内相加。
    - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频格边界，按式 (10)、(11) 求 `in_band` 与 `sigma`。
@@ -329,12 +332,12 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - 主线程严格按 `currents.events` 的原始顺序写入结果。某个事例计算失败时，主线程保留此前写入的事例并抛出异常，失败事例及后续事例均不写入。
    - 每个事例 `event` 的处理步骤如下。
      - 找出存在非零电流的电极列表 `hit = [name for name, current in zip(currents.electrodes, event.current, strict=True) if np.any(current)]`；
-     - 补长求解窗口：在 `current` 的窗前补 $n_{\text{pre}}$ 个时间箱、窗后补 $n_{\text{post}}$ 个时间箱，感应电流在这两段为零；若配置了读出线缆，取本事例存储通道的最大延迟 $\tau_{\max}$，再在最后加 $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$ 个时间箱，感应电流同样置零。次序为前段、`current` 的窗、后段，线缆的 $n_{\text{extra}}$ 加在最后，总箱数为式 (22) 的 $n_{\text{tot}}$；
+     - 在感应电流前添加 $n_{\text{pre}}$ 个零电流箱，末尾按式 (22) 添加零电流箱，直到总箱数达到 $n_{\text{tot}}$。
      - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
      - 计算已求解通道的最大绝对电压摆幅 `swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}` 与最大值 `largest = max(swing.values(), default=0.0)`；
      - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装形状为 `(len(names), bins)` 的电压矩阵 `voltage`（无信号事例时 `names = []`，`voltage` 形状为 `(0, bins)`）；
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
-     - 若 `noise_seed is not None` 且 `names` 非空，逐通道生成 `noise_from_spectrum` 并加到 `voltage` 上（接有线缆时，各通道的输出噪声谱密度先乘对应 $|H_r(f)|$ 再合成，各通道线长不同时各用各的谱）；
+     - 若 `noise_seed is not None` 且 `names` 非空，程序按线缆损耗加权后的频谱在作业内缓存 `band_power` 的积分结果。相同频谱只积分一次，`noise_from_bin_power` 仍按事例和通道独立抽取噪声并加到 `voltage` 上。
      - 主线程将该事例追加到 HDF5 文件。`t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}\,\Delta t$，`count` 为 $n_{\text{tot}}$（式 (22)），`readout.h5` 写入属性 `pre_window`（$n_{\text{pre}}\Delta t$，式 (21)）。
 3. **波形文件校验与追加写入（`append_waveforms`、`read_waveforms`、`read_circuit_values`；其中 `read_circuit_values` 命令行不回读，供脚本与测试读取器件电路取值）**：
    - **输入参数校验**：`append_waveforms` 取 `names = electrodes if record.electrodes is None else list(record.electrodes)`。若 `names` 含有不在 `electrodes` 中的名字或存在重复名字，抛出 `ValueError("the event <event> has traces of <names>, not each once of the electrodes <electrodes>")`。将 `record.voltage` 转为 `float64` 数组：若 `voltage.ndim != 2 or voltage.shape[0] != len(names)`，抛出 `ValueError("voltage has shape <shape>, expected (<len(names)>, bins)")`。若 `pulse_edge is not None` 且（`len(pulse_edge) != len(electrodes)` 或元素不全属于 `{"rising", "falling"}`），抛出 `ValueError("pulse_edge <pulse_edge> is not one of rising and falling for each of the electrodes <electrodes>")`。

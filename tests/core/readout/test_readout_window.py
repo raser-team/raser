@@ -156,7 +156,8 @@ def test_window_is_lengthened_before_and_after_the_currents(tmp_path):
 
     n_pre, n_post = 11, 24
     assert plain.voltage.shape == (1, bins)
-    assert padded.voltage.shape == (1, n_pre + bins + n_post)
+    assert n_pre + bins + n_post == 235  # 23.5 ns rounds up to 25 ns
+    assert padded.voltage.shape == (1, 250)
     assert padded.t0 == pytest.approx(plain.t0 - n_pre * DT_S, abs=1e-15)
     # the circuit is at rest before the current: the level of the first bin
     # holds, and the current's own bins come out as without the lengthening

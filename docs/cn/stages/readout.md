@@ -219,7 +219,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-window is <T_post> ns (readout.max_post_window_ns)
      ```
 
-7. **求解并写出（`write_waveforms`）**：检查设置后写入文件头和空数据集，再逐事例求瞬态电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 为总箱数；接了线缆时在网表末级负载前插无损 `T` 元件、按 $\tau_{\max}$ 在最后再加长 $n_{\text{extra}}$ 个时间箱、在频域乘 $H_r(f)$ 并把噪声谱密度乘 $|H_r(f)|$）、先按未加噪、尚未做线缆损耗的电压筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道（`largest > 0` 才保留任何通道），对留下的通道应用线缆损耗，再按种子叠加时域热噪声，然后写出。电流文件不含事例时也写出文件头，带种子时也写出噪声谱，`digitizer` 从它给这个位置补纯噪声窗。
+7. **求解并写出（`write_waveforms`）**：检查设置后写入文件头和空数据集，再逐事例求瞬态电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 按最长电流记录和全部输出的最大线缆延迟统一向上分档，末尾添加零电流箱，见[读出的时间窗](../core/readout.md#读出的时间窗)）。使用线缆时，程序在网表末级负载前插入无损 `T` 元件。程序先按未加噪、尚未做线缆损耗的电压筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道（`largest > 0` 才保留任何通道），对保留通道的电压频谱和噪声谱密度分别乘以 $H_r(f)$ 和 $|H_r(f)|$，再按种子叠加时域热噪声，然后写出。电流文件不含事例时也写出文件头，带种子时也写出噪声谱，`digitizer` 从它给这个位置补纯噪声窗。
 8. **1:1 写出本节点前端电路图（`_draw_runtime_circuit_plots`）**：在 `write_waveforms` 之后，每个新写出的 `readout` 节点都会在其 `nodes/readout/<节点号>/plots/` 下产出与 `--draw` 同源的电路图：按本次实际生效放大器链（含元件覆写，且核验 `.cir` 摘要与节点快照一致）画出 `schematic.png`/`.pdf`，按本次实际生效器件电容（常规器件取电极最大结电容，阻性层器件取单格点电容）画出 `impulse_response.png`/`.pdf` 与 `impulse_response_<安全器件名>.png`/`.pdf`；阻性层器件额外画出物理布局 `network_layout.png`/`.pdf`，电路未超过 `MAX_SCHEMATIC_*` 上限时再画出 `network_schematic.png`。同一作业多槽位共用相同放大器链、`.cir` 摘要、器件名与电容时（如 `cflm` 的 24 块焊盘），通过单作业私有容器 `_job_cache` 缓存图件字节流（并可只读复用当前目录下 `stage == "afe"` 且 `state == "done"` 的同指纹 `./afe/<链名>/nodes/<节点号>/plots/`；读取期间发生并发换图缺文件时静默退回本节点重画，不影响主作业），同一作业内只执行 1 批 `impulse_responses`（即空载与带载共 2 次 `ngspice` 求解，而非 24 批 48 次），其余槽位直接写出缓存图件且绝不向本节点外写文件。已完成的旧 `readout` 节点在按指纹复用时会跳过 `waveforms()`、不会自动回补 `plots/`；如需为既有旧节点补看前端电路图，可单独运行 `raser readout --draw schematic|impulse_response` 或在新节点中重跑。
 
 ## 软件实现
@@ -306,7 +306,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
   | 数据集（`datasets`） | `noise_frequency` | `(frequencies,)`，`float64` | $\text{Hz}$ | 噪声谱的频率点 |
   | 数据集（`datasets`） | `noise_density` | `(outputs, frequencies)`，`float64` | $\text{V}/\sqrt{\text{Hz}}$ | 各输出的噪声幅度谱密度，含电缆，即给存了的波形加噪声所用的谱；`digitizer` 从它抽未命中事例的纯噪声窗 |
-  `readout` 采用节点版本 `4`（事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长）。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
+  `readout` 采用节点版本 `5`，每个作业在同一位置共用标准记录窗长。版本 `4` 中，事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 - **写：`nodes/readout/<节点号>/plots/`**。每个写出的 `readout` 节点 1:1 自带本次实际生效的前端电路图：`schematic.png`（与 `.pdf`）、`impulse_response.png`（与 `.pdf`）与 `impulse_response_<安全器件名>.png`（与 `.pdf`，文件名按 `device_figure_stem` 扁平编码并在过长时截断加摘要，图例保留原器件名）；阻性层器件额外含 `network_layout.png`（与 `.pdf`）及未超上限时的 `network_schematic.png`。
 - **写：`./afe/<链名>/nodes/<节点号>/`**（只在 `--draw schematic` 或 `--draw impulse_response` 时；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`）。含 `node.json` 与 `plots/` 下的 `schematic.png`/`.pdf`（`--draw schematic`）或 `impulse_response.png`/`.pdf` 及有器件时的 `impulse_response_<安全器件名>.png`/`.pdf`（`--draw impulse_response`）。

@@ -1543,7 +1543,7 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert "trigger" in names and "trigger.ref" not in names and "trigger.dut" not in names
     versions = {piece.name: piece.version for piece in flow.slices}
     assert versions["current.ref"] == versions["current.dut"] == 3
-    assert versions["readout.ref"] == versions["readout.dut"] == 4
+    assert versions["readout.ref"] == versions["readout.dut"] == 5
     assert versions["digitizer.ref"] == versions["digitizer.dut"] == 5
     assert versions["trigger"] == 1
     needs = {piece.name: piece.needs for piece in flow.slices}
@@ -1611,7 +1611,7 @@ def test_digitizer_v5_invalidates_v4_node_and_preserves_upstream_reuse(
     )
 
 
-def test_readout_v4_invalidates_v3_node_preserves_upstream_and_cascades_downstream(
+def test_readout_v5_invalidates_v4_node_preserves_upstream_and_cascades_downstream(
     tmp_path: Path,
 ) -> None:
     from raser.lifecycle import nodes
@@ -1625,31 +1625,31 @@ def test_readout_v4_invalidates_v3_node_preserves_upstream_and_cascades_downstre
                 "files": {},
                 "shared": {"field": "field_node_a"} if piece.name in ("current", "readout") else {},
                 "axes": {},
-                "version": 3 if piece.name == "readout" else piece.version,
+                "version": 4 if piece.name == "readout" else piece.version,
             }
             for piece in SIGNAL.slices
             if not piece.shared
         },
     }
-    jn_v3 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
+    jn_v4 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
     for stage in ("deposit", "current", "readout", "digitizer", "trigger", "reconstruction"):
-        inputs, node_id = jn_v3[stage]
+        inputs, node_id = jn_v4[stage]
         folder = nodes.node_dir(tmp_path, stage, node_id)
-        part = nodes.start(folder, stage, inputs, {"code": "v3-hist", "job": {"index": 0}})
+        part = nodes.start(folder, stage, inputs, {"code": "v4-hist", "job": {"index": 0}})
         nodes.finish(part)
 
-    jn_v4 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
+    jn_v5 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
     for stage in ("deposit", "current"):
-        assert jn_v4[stage][1] == jn_v3[stage][1]
-        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v4[stage][1]), jn_v4[stage][0]) is not None
+        assert jn_v5[stage][1] == jn_v4[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v5[stage][1]), jn_v5[stage][0]) is not None
 
-    rdo_v3_in, rdo_v3_id = jn_v3["readout"]
     rdo_v4_in, rdo_v4_id = jn_v4["readout"]
-    assert rdo_v4_in["version"] == 4
-    assert rdo_v4_id != rdo_v3_id
-    assert nodes.found(nodes.node_dir(tmp_path, "readout", rdo_v4_id), rdo_v4_in) is None
-    assert workflow.measured_thing(SIGNAL, rdo_v4_in) != workflow.measured_thing(SIGNAL, rdo_v3_in)
+    rdo_v5_in, rdo_v5_id = jn_v5["readout"]
+    assert rdo_v5_in["version"] == 5
+    assert rdo_v5_id != rdo_v4_id
+    assert nodes.found(nodes.node_dir(tmp_path, "readout", rdo_v5_id), rdo_v5_in) is None
+    assert workflow.measured_thing(SIGNAL, rdo_v5_in) != workflow.measured_thing(SIGNAL, rdo_v4_in)
 
     for stage in ("digitizer", "trigger", "reconstruction"):
-        assert jn_v4[stage][1] != jn_v3[stage][1]
-        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v4[stage][1]), jn_v4[stage][0]) is None
+        assert jn_v5[stage][1] != jn_v4[stage][1]
+        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v5[stage][1]), jn_v5[stage][0]) is None
