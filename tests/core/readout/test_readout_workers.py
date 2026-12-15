@@ -40,7 +40,7 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
     main = current_thread()
     second = Event()
     pools = []
-    append = job.append_waveforms
+    append = job._append_waveforms_to_file
 
     def pool(max_workers):
         pools.append(max_workers)
@@ -62,7 +62,7 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
     monkeypatch.setattr(process, "available_cpus", lambda: 5)
     monkeypatch.setattr(job, "ThreadPoolExecutor", pool, raising=False)
     monkeypatch.setattr(job, "solve", solve)
-    monkeypatch.setattr(job, "append_waveforms", write)
+    monkeypatch.setattr(job, "_append_waveforms_to_file", write)
     monkeypatch.setattr(
         job,
         "noise_spectra",

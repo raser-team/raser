@@ -8,8 +8,21 @@ from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
+from raser.core.readout.waveforms import create_waveforms
 from raser.core.readout.waveforms import read_waveforms
 from raser.core.readout.waveforms import write_noise_spectra
+
+
+def test_public_writers_require_paths_and_leave_open_files_untouched(tmp_path):
+    record = EventWaveforms(7, 0.0, np.array([[5e-5]]))
+    with h5py.File(tmp_path / "readout.h5", "w") as file:
+        with pytest.raises(TypeError):
+            create_waveforms(file, ["top"], 5e-12, 0.0)
+        with pytest.raises(TypeError):
+            append_waveforms(file, ["top"], 5e-12, 0.0, record)
+        with pytest.raises(TypeError):
+            write_noise_spectra(file, [1e3], [[1e-10]])
+        assert file.id.valid and len(file) == len(file.attrs) == 0
 
 
 def test_job_opens_output_once_and_matches_individual_appends(tmp_path, monkeypatch):
