@@ -31,6 +31,7 @@ from raser.supports.paths import project_root
 
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
+SMALL_SIGNAL = "readout.small_signal"
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
@@ -48,6 +49,7 @@ KEYS = (
     "deposit.plots",
     "current.plots",
     "readout.amplifier",
+    SMALL_SIGNAL,
     "readout.sheet_resistance",
     "readout.pre_window_ns",
     "readout.max_post_window_ns",
@@ -675,6 +677,7 @@ def expand(
                         at_of(_waveforms),
                         keys=(
                             "readout.amplifier",
+                            SMALL_SIGNAL,
                             "readout.sheet_resistance",
                             "readout.pre_window_ns",
                             "readout.max_post_window_ns",
@@ -1033,6 +1036,7 @@ class Chain(Experiment):
             nullable=nullable_of(devices, direct_edep, hits=declared),
             optional=(
                 RECORD_STEPS,
+                SMALL_SIGNAL,
                 *_slot_bounds(devices),
                 *digitizer_slot_keys(devices, direct_edep),
                 *_slot_reconstruction_thresholds(devices, direct_edep),

@@ -164,6 +164,7 @@ The main configuration keys users can set in the `cflm` workflow (not a complete
 | `deposit.source` | `"cflm_p1"` | None | Component name of the copper beam-pipe and lost-electron configuration (`components/source/<name>.json`); required, and a missing one raises `config.json has no deposit.source` |
 | `current.plots` | `0` | bunches | Number of leading bunches with deposition per pad position for which carrier drift path and current plots are drawn |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
+| `readout.small_signal` | Omitted (default `false`) | None | Set to `true` for [small-signal convolution](../stages/readout.md). Large pulses may show deviations in nonlinear circuits |
 | `readout.sheet_resistance` | `null` (uses the resistive-layer sheet resistance in the device file) | $\Omega$ | Overrides the resistive-layer sheet resistance for pad devices containing `resistive_layer` |
 | `digitizer.device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V` | `"MXR608A"`, `16`, `null`, `null` | none, GSa/s, V, V | Digitizer model (10 bits), sampling rate, full scale and offset (both `null` pools sampled extrema across all 24 pads for one shared range) |
 | `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | none, none, none, V | Edge trigger of each pad position: channel, slope and level (both `null` takes `pulse_edge` and pools pre-pulse samples across all 24 pads for one `lsb_V`-aligned 5σ level) |
