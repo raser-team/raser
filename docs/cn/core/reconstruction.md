@@ -96,7 +96,7 @@ $$Q_{\text{sum}} = \sum_{i = 0}^{N - 1} |v_i| \tag{12}$$
 
 ### 跨电极团簇与空间重心（cluster）
 
-当载流子在相邻读出电极间发生电荷共享或容性耦合时，单次入射会在多个相邻电极上产生过阈信号。跨电极成簇以幅度为正且达到种子阈值 $V_{\text{amp}}$ 的电极为种子，将每个种子及其左右紧邻（电极列表下标相差 $1$）中达到邻近阈值的电极合并为团簇成员集合 $\mathcal{M}$，由此计算团簇电极数、总特征量、一维电极下标重心以及相对真实入射位置的空间误差：
+当载流子在相邻读出电极间发生电荷共享或容性耦合时，单次入射会在多个相邻电极上产生过阈信号。跨电极成簇以幅度为正且达到种子阈值 $V_{\text{amp}}$ 的电极为种子，将每个种子及其紧邻（默认按电极列表下标相差 $1$，含 `resistive_layer` 的器件按一跳物理拓扑邻接）中幅度为正且达到邻近阈值的电极合并为团簇成员集合 $\mathcal{M}$，由此计算团簇电极数、总特征量、一维电极下标重心以及相对真实入射位置的空间误差：
 
 $$N_{\text{clu}} = |\mathcal{M}|, \qquad W_{\text{clu}} = \sum_{j \in \mathcal{M}} w_j, \qquad x_{\text{clu}} = \frac{\sum_{j \in \mathcal{M}} j\,w_j}{\sum_{j \in \mathcal{M}} w_j} \tag{13}$$
 
@@ -112,11 +112,11 @@ $$\Delta x_{\text{clu}} = x_{\text{clu}} - \frac{x_{\text{true}}}{p_x} \tag{14}$
 - $x_{\text{true}}$：入射粒子真实 $x$ 坐标（`original_x`），与电极间距 $p_x$（`pitch_x`）同单位；
 - $\Delta x_{\text{clu}}$：重建电极重心与归一化真实坐标之差（`gravity_center_*_error`），以电极间距 $p_x$ 为单位（无量纲）。
 
-作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold)` 计算，输出 $N_{\text{clu}}$、幅度加权的 $x_{\text{clu}}$ 与种子下标 `cluster_seed`，示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）；下游统计分析直接读取事件表的列，不再经 `InputWaveform` 逐事例重算。单事例独立类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `cfd_label(CFD)`；外部脚本可将其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`。微条探测器电荷共享与重心位置重建见文献 [4]。
+作业级事件表中的成簇由 `event_table.py` 的 `cluster(amplitudes, threshold, amplitude_threshold, *, neighbors=None)` 计算，输出 $N_{\text{clu}}$、幅度加权的 $x_{\text{clu}}$ 与种子下标 `cluster_seed`（含 `resistive_layer` 时传入一跳物理拓扑 `neighbors`），示例 `config.json` 里 `reconstruction.amplitude_threshold` 与 `reconstruction.threshold` 都写 `10.0` $\text{mV}$（见 [../stages/reconstruction.md](../stages/reconstruction.md)）；下游统计分析直接读取事件表的列，不再经 `InputWaveform` 逐事例重算。单事例独立类 `InputWaveform` 则调用 `event.py` 的 `get_total_amp` 与 `get_gravity_center_and_cluster_size` 计算式 (13)，在 `get_total_data` 中按式 (14) 计算位置误差，并用 `get_conjoined_time` 取 `ToA` 与 `cfd_label(CFD)`；外部脚本可将其 `data` 字典交给 [统计分析](analysis.md) 的 `WaveformStatistics.fill_data`。微条探测器电荷共享与重心位置重建见文献 [4]。
 
 ### 像素团簇
 
-像素器件的团簇在二维像素阵列上找：权重为正且过阈的像素按八邻域连通成簇，含有种子像素（权重为正且达到种子阈值 $V_{\text{amp}}$）的才算团簇；团簇位置取成员像素几何中心的算术平均，这一层的击中时刻取团簇里幅度最大的像素（种子）的定时量：
+独立像素器件（`electrodes == "pixel"` 且不含 `resistive_layer`）的团簇在二维像素阵列上找：权重为正且过阈的像素按八邻域连通成簇，含有种子像素（权重为正且达到种子阈值 $V_{\text{amp}}$）的才算团簇；团簇位置取成员像素几何中心的算术平均，这一层的击中时刻取团簇里幅度最大的像素（种子）的定时量（含 `resistive_layer` 的二维多焊盘器件不走八邻域像素成簇，而走下文阻性层物理四邻域与振幅加权几何重心，表中不含 `clusters` 与 `cluster_pixels` 列）：
 
 $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar{x}_c, \bar{y}_c) = \frac{1}{n_c}\sum_{m=1}^{n_c}(x_{p,m}, y_{p,m}) \tag{15}$$
 
@@ -140,6 +140,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | 常数或硬编码名 | 取值（按情形分列） | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `MILLIVOLT` | `1.0e-3` | $\text{V/mV}$（代码注释标为 `V`） | `event_table.py`：`tabulate` 将 `threshold` 与 `amplitude_threshold` 从 $\text{mV}$ 换算为 $\text{V}$ 的乘子 |
+| `COORDINATE_TOLERANCE_UM` | `1.0e-9` | $\mu\text{m}$ | `event_table.py`：阻性层二维焊盘按同行同列坐标构建轴向正交四邻域时的坐标判等容差 |
 | `EDGE_SIGN` | `"rising"`: `1.0`；`"falling"`: `-1.0` | 无量纲 | `event_table.py`：将扣除基线后的净波形 `net` 翻转为正向脉冲的极性乘子 |
 | `CFD` | `0.5` | 无量纲 | `event.py`：`InputWaveform` 构造函数的默认恒比定时分数 |
 | `cfd_label(fraction)` | `f"CFD{100 * float(fraction):g}"` | 无 | `event.py`：恒比定时结果的键名，比例先转成 Python `float`（`np.float32` 的比例与它存进表里的 `float64` 值同键），百分数取六位有效数字（`0.5` 为 `"CFD50"`，`0.125` 为 `"CFD12.5"`）；`InputWaveform.data` 用 `cfd_label(CFD)` |
@@ -205,14 +206,20 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 跨电极成簇与事例选中规则
 
-单个事例的全部电极行计算完毕后，`event_table` 提取各电极幅度列表 `amplitudes = [row["amplitude"] for row in rows]`，调用 `cluster(amplitudes, threshold, amplitude_threshold)`：
+单个事例的全部电极行计算完毕后，`event_table` 提取各电极幅度列表 `amplitudes = [row["amplitude"] for row in rows]`，调用 `cluster(amplitudes, threshold, amplitude_threshold, neighbors=neighbors)`：
 
-1. **寻找种子候选电极**。候选电极的幅度须为正且达到 `amplitude_threshold`。
-2. **并入左右紧邻过阈电极**。将候选电极与其幅度为正且达到 `threshold` 的左右紧邻合并，按下标升序排列为 `members`。
-3. **计算团簇量**。有成员时，按式 (13) 计算幅度加权下标重心，取成员中幅度最大的电极下标为 `cluster_seed`，并列时取最小下标。无成员时，返回 `(0, NaN, -1)`，事例的 `selected` 为 `False`。两个阈值都为 `0` 时，常数零波形既不能当种子，也不能成为团簇成员。
+1. **寻找种子候选电极**。候选电极的幅度须为有限正值且达到 `amplitude_threshold`。
+2. **并入紧邻过阈电极**。默认（`neighbors=None`）将候选电极与其幅度为有限正值且达到 `threshold` 的左右下标紧邻（$k - 1$ 与 $k + 1$）合并；传入显式对称物理邻接表 `neighbors`（如阻性层器件）时，并入 `neighbors[k]` 中幅度为有限正值且达到 `threshold` 的一跳物理邻居，按下标升序排列为 `members`。
+3. **计算团簇量**。有成员时，按式 (13) 计算幅度加权下标重心（正常量程直接点积求和，仅在极端大权重存在浮点溢出风险时按最大权重缩放），取成员中幅度最大的电极下标为 `cluster_seed`，并列时取最小下标。无成员时，返回 `(0, NaN, -1)`，事例的 `selected` 为 `False`。两个阈值都为 `0` 时，常数零波形既不能当种子，也不能成为团簇成员。
 4. **组装数组**：全部事例循环结束后，将各列按 `KINDS.get(name, "float64")` 转为 NumPy 数组，其中 `CFD` 重塑为三维形状 `(len(waveforms.events), W, len(fractions))`，封装为 `EventTable` 返回。
 
-`cluster` 在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有种子候选电极及其过阈紧邻合并为一个团簇。阈值超出量程可达幅度时的报错与记 0 规则见[事件重建环节](../stages/reconstruction.md#单作业重建reconstructionrun-与-reconstruct)第 5 步。
+`cluster` 默认（`neighbors=None`）在一维电极列表下标上取 $k - 1$ 与 $k + 1$ 为紧邻，同一事例内所有种子候选电极及其过阈紧邻合并为一个团簇。对含 `resistive_layer` 的器件，事件重建严格区分三层独立机制：
+
+1. **按名几何重心（机制 a）**：`resistive_layer_centers(device, electrodes)` 复用 `core/device/geometry.py:physical_electrodes` 校验整数 RC 格点下标、边界范围、非重叠性与文件头电极集合完备性，按 `table.electrodes` 名称直接绑定 `device.device_dict["resistive_layer"]` 物理中心——一维 `strips` 给 $x_{\text{ele}}(e) = x_0 + (m_0 + m_1 + 1)p_x/2$（`cluster_y` 填 `NaN`），二维 `pads` 给 $(x_{\text{ele}}(e), y_{\text{ele}}(e))$（其中 $x_0 = (L_x - N_x p_x)/2$、$y_0 = (L_y - N_y p_y)/2$）。对既定团簇成员集合 $\mathcal{M}$ 求振幅加权几何重心 $\bar{x} = \sum_{j \in \mathcal{M}} A_j x_{\text{ele}}(e_j) / \sum_{j \in \mathcal{M}} A_j$（二维同理求 $\bar{y}$）写入 `cluster_x`、`cluster_y`（$\mu\text{m}$；未选中为 `NaN`，零行表为 `(0,)`）；该定义适用于单条、非等间距、任意电极列序与二维焊盘，不以 `>= 2` 条、等间距或物理列序为前提，且保留既有列（`event`、`selected`、`cluster_size`、`cluster_center`、`cluster_seed`、`amplitude`）原义不变（该列为线性振幅加权几何重心，未做 $\eta$ 非线性校正）。
+2. **物理拓扑构簇邻接（机制 b）**：`resistive_layer_neighbors(xs, ys, electrodes)` 与 `resistive_layer_geometry(device, electrodes)` 校验非空唯一电极名、一维有限坐标与中心唯一性，生成与电极列序无关的对称无自环物理邻接表传入 `event_table(..., neighbors=...)` 与 `cluster_members(..., neighbors=...)`（显式传入的 `neighbors` 同样校验非布尔整数、范围、无自环、无重复边与对称性）——一维 `strips` 按物理坐标 $x_{\text{ele}}$ 升序取左右紧邻，二维 `pads` 按轴向正交四邻域（在 `COORDINATE_TOLERANCE_UM` 组最大跨度容差内沿同 $y$ 按 $x$ 升序、沿同 $x$ 按 $y$ 升序取紧邻，拒绝跨容差传递歧义），消除 `threshold < amplitude_threshold` 下的一维列重排漂移和二维跨下标邻居漏吸纳。
+3. **$\eta$ 校正与线性缩放前提（机制 c）**：`>= 2` 条、单调物理有序、等间距仅作为 `core/analysis/eta_position.py` 的 $\eta$ 校正与简化线性换算式前提，与阻性层一般几何重心严格分开。
+
+阈值超出量程可达幅度时的报错与记 0 规则见[事件重建环节](../stages/reconstruction.md#单作业重建reconstructionrun-与-reconstruct)第 5 步。
 
 ### 单事例独立重建类 `InputWaveform`
 
@@ -233,7 +240,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 ### 像素成簇（`pixel_clusters.py`）
 
-器件的 `electrodes` 为 `"pixel"` 时，事件表用同名 `cluster_seed` 列记录二维团簇种子，并提供 `clusters`、`cluster_x`、`cluster_y` 与 `cluster_pixels` 四列，由 `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)` 给出：`fired` 是每个事例过阈像素的布尔数组，`weight` 是各像素用来找种子的量，形状都是 `(events, n_x, n_y)`；`seed_threshold` 是种子阈值：
+独立像素器件（`electrodes` 为 `"pixel"` 且不含 `resistive_layer`）的事件表用同名 `cluster_seed` 列记录二维团簇种子，并提供 `clusters`、`cluster_x`、`cluster_y` 与 `cluster_pixels` 四列，由 `pixel_cluster_columns(fired, weight, seed_threshold, p_x, p_y)` 给出（含 `resistive_layer` 的二维多焊盘器件走上文阻性层物理四邻域与振幅加权几何重心，不含 `clusters` 与 `cluster_pixels` 列）：`fired` 是每个事例过阈像素的布尔数组，`weight` 是各像素用来找种子的量，形状都是 `(events, n_x, n_y)`；`seed_threshold` 是种子阈值：
 
 1. **取过阈像素与找种子的量**：
    - `fired_from_table(table, n_x, n_y)`：`fired` 取事件表的 `above`，`weight` 取 `amplitude`（$\text{V}$），按 $k = i_x\,n_y + i_y$ 重排成 `(events, n_x, n_y)`，`seed_threshold` 取 `amplitude_threshold`；电极数不等于 $n_x n_y$ 时抛 `ValueError`。
@@ -250,7 +257,7 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 - `event.py`：实现单电极脉冲基线扣除、阈值过零线性插值、恒比定时、时间重心计算以及单事例独立重建类。`net_pulse` 计算并扣除脉冲前 $N_{\text{base}}$ 点基线、给出基线噪声；`get_amplitude`、`crossing`、`get_ToA`、`get_ToT`、`get_CFD50`、`get_CoG` 与 `get_charge` 提取单条正向波形的特征量；`InputWaveform` 配合 `get_conjoined_time`、`get_total_amp`、`get_gravity_center_and_cluster_size` 与 `remove_none` 汇总单事例多条形通道特征。
 - `pixel_clusters.py`：实现像素器件的二维成簇。`pixel_clusters` 按八邻域成簇；`fired_from_table` 给出过阈像素；`pixel_cluster_columns` 给出事件表的五列；`table_from_deposits` 由沉积文件、`table_from_charges` 由电流文件的净电荷直接给出事件表；`draw_hitmap` 按像素网格绘制独立像素器件单团簇的二维击中分布（线性坐标轴与线性色标）。
-- `event_table.py`：实现触发筛选解码、作业级多事例特征提取、跨电极成簇、条/焊盘/像素团簇坐标写入与 `reconstruction.h5` 文件读写。`recorded_waveforms` 按 `trigger.h5` 记录的事例号从 `digitizer.h5` 解码电压波形并校验完整性，返回 `Waveforms`；`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`cluster_members` 与 `cluster` 执行跨电极一维成簇并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`empty_signal_event_table` 构造零行信号表；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取；`tabulate` 将毫伏阈值乘以 `MILLIVOLT` 换算为 $\text{V}$、调用 `event_table` 或 `empty_signal_event_table`、为独立条/焊盘或启用 `pixels=True` 的独立像素器件写入位置或二维团簇列并写盘，同时打印反向边沿与缺 `ToT` 提示；`reconstruct` 串联 `recorded_waveforms` 与 `tabulate` 完成单作业信号波形事件重建（零触发时打印空表提示）。 `recorded_waveforms` 同时返回波形和所有阈值是否可达的判断结果。
+- `event_table.py`：实现触发筛选解码、作业级多事例特征提取、跨电极成簇、阻性层与独立条/焊盘/像素团簇坐标写入与 `reconstruction.h5` 文件读写。`recorded_waveforms` 按 `trigger.h5` 记录的事例号从 `digitizer.h5` 解码电压波形并校验完整性，返回 `Waveforms`；`lobe_area` 计算包含峰值的正向主瓣积分面积；`electrode_row` 汇总单电极的过阈判定与全部特征列；`resistive_layer_centers`、`resistive_layer_neighbors` 与 `resistive_layer_geometry` 按电极名绑定阻性层一维条或二维焊盘的物理中心并构建与列序无关的物理拓扑邻接表；`cluster_members` 与 `cluster` 执行跨电极成簇（默认按一维下标 `k ± 1`，传入 `neighbors` 时按物理拓扑）并计算幅度加权中心；`chosen_edges` 解析并校验各电极触发边沿；`event_table` 将整个作业的 `Waveforms` 重建为 `EventTable`；`empty_signal_event_table` 构造零行信号表；`write_event_table` 与 `read_event_table` 负责 HDF5 事件表文件的一次性写出与读取；`tabulate` 将毫伏阈值乘以 `MILLIVOLT` 换算为 $\text{V}$、为阻性层器件启用物理邻接构簇并按名写入几何重心 `cluster_x`/`cluster_y`、为独立条/焊盘或启用 `pixels=True` 的独立像素器件写入位置或二维团簇列并写盘，同时打印反向边沿与缺 `ToT` 提示；`reconstruct` 串联 `recorded_waveforms` 与 `tabulate` 完成单作业信号波形事件重建（零触发时打印空表提示）。`recorded_waveforms` 同时返回波形和所有阈值是否可达的判断结果。
 - `draw.py`（规划设计，现行代码尚未实现）：规划提供 `draw_features`，调用 `raser.supports.figures` 在数字波形的上升沿一段上标出基线、幅度、阈值线上的 `ToA` 与 `reconstruction.fractions` 各比例的 `CFD` 时刻，并存为 `.png` 与 `.pdf`。
 
 ### 核心数据结构
@@ -349,9 +356,9 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 | `selected` | `(events,)`, `bool` | 无 | 沉积表为 `clusters > 0`。波形表为 `cluster_size > 0` |
 | `cluster_size` | `(events,)`, `int64` | 个 | 团簇包含的电极数（无团簇时为 `0`） |
 | `cluster_center` | `(events,)`, `float64` | 电极下标（从 `0` 起） | 团簇的幅度加权电极下标中心（无团簇时为 `NaN`） |
-| `clusters` | `(events,)`, `int64` | 个 | 像素器件才有：二维团簇数（式 (15)） |
-| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | 团簇在器件坐标中的位置。像素坐标要求恰有一个团簇，条只给出 `cluster_x`，焊盘给出有效面中心。未得到坐标的轴填 `NaN` |
-| `cluster_pixels` | `(events,)`, `int64` | 个 | 像素器件才有：团簇的像素数；团簇数不是 `1` 时为 `0` |
+| `clusters` | `(events,)`, `int64` | 个 | 独立像素器件（不含 `resistive_layer`）才有：二维团簇数（式 (15)） |
+| `cluster_x`, `cluster_y` | `(events,)`, `float64` | $\mu\text{m}$ | 团簇在器件坐标中的位置。独立像素要求恰有一个团簇（式 (15)），独立条只给出 `cluster_x`，独立单焊盘给出有效面中心；阻性层一维条按名物理中心振幅加权给出 `cluster_x`（`cluster_y` 为 `NaN`），阻性层二维多焊盘按名物理中心振幅加权给出 `(cluster_x, cluster_y)`。未选中或无坐标的轴填 `NaN` |
+| `cluster_pixels` | `(events,)`, `int64` | 个 | 独立像素器件（不含 `resistive_layer`）才有：团簇的像素数；团簇数不是 `1` 时为 `0` |
 | `cluster_seed` | `(events,)`, `int64` | 无 | 唯一团簇的种子电极下标，从 0 起。波形表按幅度选种子，沉积表按正对数之和选种子，并列时取最小下标。无唯一团簇时为 `-1` |
 | `traced` | `(events, len(electrodes))`, `bool` | 无 | 输入 `digitizer.h5` 在该事例中是否存有该电极波形；为 `False` 时该电极所有数值列为 `NaN`、`above` 为 `False` |
 | `baseline` | `(events, len(electrodes))`, `float64` | $\text{V}$ | 原始波形开头 $N_{\text{base}}$ 个采样点的算术平均值 |

@@ -58,7 +58,13 @@ def _job(folder, hits, seed=7):
         str(paths["deposit"] / "deposit.h5"), Deposits(10, {}, "any", None, deposits)
     )
     device = device_json("HPK-Si-PiN")
-    source = json.loads(component_path("source", "decay", "Sr90.json").read_text())
+    source = {
+        "name": "Sr90",
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 0,
+        "activity": 3.7e7,
+    }
     (paths["deposit"] / "node.json").write_text(
         json.dumps(
             {

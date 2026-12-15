@@ -691,6 +691,8 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
                 slice_read = _read_by(workflow, kwargs, given_here, k, left_out)
                 if piece.version > 0:
                     slice_read["version"] = piece.version
+                if piece.extra_inputs:
+                    slice_read.update(piece.extra_inputs(slice_read["files"], record.get("seed"), None))
                 if workflow.seeds:
                     slice_read["axes"] = {
                         key: options[key]
@@ -1381,6 +1383,10 @@ def measured_thing(workflow, inputs) -> str:
     the shared slices they read, as a field, are part of it."""
     counts = {key for piece in workflow.slices for key in piece.counts}
     names = {piece.name for piece in workflow.slices if not piece.shared}
+    extra = {}
+    for piece in workflow.slices:
+        if piece.name == inputs["slice"] and piece.extra_inputs:
+            extra = piece.extra_inputs(inputs["components"], None, None, inputs)
     return nodes.fingerprint(
         {
             "slice": inputs["slice"],
@@ -1388,6 +1394,7 @@ def measured_thing(workflow, inputs) -> str:
             "components": inputs["components"],
             "shared": {key: value for key, value in inputs["upstream"].items() if key not in names},
             "command_line": inputs.get("command_line"),
+            **extra,
             **({"version": inputs["version"]} if "version" in inputs else {}),
         }
     )
@@ -2477,12 +2484,17 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
     for piece in workflow.slices:
         if piece.shared or piece.name not in record.get("slices", {}):
             continue
-        recorded_version = record["slices"][piece.name].get("version", 0)
-        if recorded_version != piece.version:
+        saved = record["slices"][piece.name]
+        extra = piece.extra_inputs(saved["files"], record.get("seed"), None) if piece.extra_inputs else {}
+        recorded_version = saved.get("version", 0)
+        installed_version = piece.version
+        if recorded_version != installed_version:
             raise RuntimeError(
                 f"{folder}: slice {piece.name!r} was planned at version {recorded_version}, "
-                f"installed code has version {piece.version}; re-run the command to re-plan"
+                f"installed code has version {installed_version}; re-run the command to re-plan"
             )
+        if piece.extra_inputs and extra != piece.extra_inputs(saved["files"], record.get("seed"), None, saved):
+            raise RuntimeError(f"{folder}: changed inputs for {piece.name}, re-run the command to re-plan")
     planned = job_nodes(workflow, record, index)
     # Where each slice of the job writes and the later ones read: its node,
     # <node>.part while the slice writes it.
@@ -3180,6 +3192,10 @@ def job_nodes(workflow, record, index, *, recorded_version: bool = False) -> dic
             if "axes" not in reads:
                 raise ValueError(f"slice {piece.name!r} missing parameter-tree axes in run record")
             inputs["seed"] = nodes.slice_seed(record["seed"], index, piece.name, reads["axes"])
+        if piece.extra_inputs:
+            inputs.update(piece.extra_inputs(
+                reads["files"], record.get("seed"), index, reads if recorded_version else None
+            ))
         found[piece.name] = (inputs, nodes.node_of(inputs))
     return found
 

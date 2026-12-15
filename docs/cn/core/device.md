@@ -165,7 +165,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、材料区域量 `material_values`（只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
 - `geometry.py`：器件坐标到场节点坐标的放置 `Placement`（周期重复 `Repeat`、范围外报错 `OutsideSection`）、节点轴序 `mesh_axes`、物理电极表 `physical_electrodes`（数据结构 `Electrode`）、通道名 `electrode_names`/`channel_names`/`channel_index`、阵列首边 `first_edge`、点所在单元的序号 `electrode_under`，以及多排条形布局的 `StripRow`, `InterRowRegion`, `layout_rows`, `inter_row_regions`, `central_section_placements`, `section_solve_device`。
-- `draw.py`：`raser device --draw` 的入口与两张图。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`geometry`、`doping` 画图。
+- `draw.py`：提供 `raser device --draw` 的纯绘图与输入投影逻辑（命令行入口与 1:1 节点化落盘由 `stages/device.py` 经 `lifecycle/nodes.py` 调度）。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`draw_inputs` 提取节点指纹输入，`geometry`、`doping`、`draw` 画图。
 
 ### 核心数据结构
 
@@ -268,7 +268,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 - **输入文件**：UTF-8 编码的器件 JSON 文件（`<project>/device.json`、`components/device/<device_name>.json` 或显式路径）以及通过 `Detector.file(name)` 解析的附属文件。
 - **输出文件与数据集**：无。`core/device` 仅在内存中构造 `Detector` 实例，不写出磁盘数据文件、属性或数据集。
-- **绘图输出**：`raser device --draw <器件>` 不求解场，按器件文件直接画两张图，存进 `./<器件>/plots/`（当前文件夹下没有 `./<器件>/` 而名字是内置模板时先复制模板，见[命令行接口（`raser`）](../cli.md)；`plots` 或其中要写的某张图的真实路径落在内置模板里时，写这张图之前报错退出，不往模板里写）：
+- **绘图输出**：`raser device --draw <器件>` 不求解场，由 `stages/device.py` 经 `lifecycle/nodes.py` 按器件几何、电极布局与掺杂输入指纹 `D` 加锁并原子落盘，将两张图与 `node.json` 存进 `<project>/device_draw/<D[:12]>/plots/`（不再写裸 `./<器件>/plots/`；对裸名当前文件夹下没有 `./<器件>/` 而名字是内置模板时先复制模板，对路径输入如 `./supplier/device.json` 归属该路径所属工程，见[命令行接口（`raser`）](../cli.md)；输入相同即复用，任一几何/掺杂变化即新建节点不覆盖旧图；`device_draw` 或其中要写的某张图的真实路径落在内置模板里时，写之前报错退出，不往模板里写）：
   - `geometry.png`：俯视图，$x$-$y$ 平面上的器件外形和读出电极。条形器件的条画成沿 $y$ 贯通的带，位置取器件文件里读出电极的横向范围：有 `resistive_layer` 的 `strips` 时取各条所占的格，否则取 `2D_mesh` 里 `read_out_contact` 所列接触的 `yl` 到 `yh`；只有一个读出电极时按间距平铺；像素器件每个像素画成一格；两者都只画前 $6$ 个周期，左上角小字写出电极总数和间距。`pad` 器件整个面是一个电极，尺寸写在同一处。器件文件里没有读出电极的横向范围时（网格来自 TDR 文件或 Gmsh 网格），定不出条的位置，`geometry.png` 报错退出。
   - `doping.png`：掺杂。一维器件画施主 `Donors` 和受主 `Acceptors` 沿深度的两条曲线，纵轴对数；常规二维、三维器件画一个电极周期内横向坐标 $x$ 与深度的截面（横轴 $x$，纵轴深度，0 在上向下增大）上的净掺杂 $\operatorname{sign}(N_D-N_A)\log_{10}|N_D-N_A|$（正为 n 型、负为 p 型），深度轴线性；三维器件的截面取另一横向坐标的周期中点；二维横向器件（`mesh.plugin` 为真，如柱电极单元）画一个周期内的 $x$-$y$ 横向截面（横轴 $x$、纵轴 $y$，0 在下向上增大）。掺杂取器件文件里的表达式在这些点上的值，不经网格；求值出现非有限值（NaN 或 Inf）时报错退出，指出变量与器件名。
 

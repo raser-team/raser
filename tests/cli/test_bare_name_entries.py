@@ -76,16 +76,22 @@ def test_drawing_the_mesh_of_a_template_name_copies_the_template_first(
         "field/config.json, signal/config.json, timeres/config.json, "
         "timeres-coincidence/config.json, timeres-ref/config.json\n"
     ) in capsys.readouterr().out
-    assert (here / "HPK-Si-PiN" / "plots" / "mesh.png").is_file()
+    (mesh_check_json,) = (here / "HPK-Si-PiN" / "field" / "mesh_check").glob(
+        "*/node.json"
+    )
+    assert (mesh_check_json.parent / "plots" / "mesh.png").is_file()
+    assert not (here / "HPK-Si-PiN" / "plots").exists()
     assert (here / "HPK-Si-PiN" / "signal" / "config.json").is_file()
 
 
 def test_drawing_the_device_of_a_template_name_copies_the_template_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Red if the drawing makes ./<name>/plots without the template.
+    # Red if the drawing makes ./<name>/device_draw without the template.
     monkeypatch.setenv("MPLBACKEND", "Agg")
     here = Path.cwd()
     assert main(["device", "--draw", "HPK-Si-PiN"]) == 0
-    assert (here / "HPK-Si-PiN" / "plots" / "doping.png").is_file()
+    (device_draw_json,) = (here / "HPK-Si-PiN" / "device_draw").glob("*/node.json")
+    assert (device_draw_json.parent / "plots" / "doping.png").is_file()
+    assert not (here / "HPK-Si-PiN" / "plots").exists()
     assert (here / "HPK-Si-PiN" / "signal" / "config.json").is_file()
 
 
@@ -95,4 +101,6 @@ def test_drawing_a_library_device_of_no_template_makes_only_its_plots(monkeypatc
     monkeypatch.setenv("MPLBACKEND", "Agg")
     here = Path.cwd()
     assert main(["device", "--draw", "Su2020-Diamond"]) == 0
-    assert sorted(path.name for path in (here / "Su2020-Diamond").iterdir()) == ["plots"]
+    assert sorted(path.name for path in (here / "Su2020-Diamond").iterdir()) == [
+        "device_draw"
+    ]

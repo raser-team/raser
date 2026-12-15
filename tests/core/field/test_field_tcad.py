@@ -178,6 +178,11 @@ def test_an_import_records_what_read_of_reads(
     monkeypatch.setattr(tcad, "set_up_weighting", lambda *arguments: {})
     monkeypatch.setattr(tcad, "solve_weighting", lambda *arguments: None)
     monkeypatch.setattr(tcad, "_write_undepleted", lambda *arguments: None)
+    monkeypatch.setattr(
+        tcad.circuit_draw,
+        "maybe_draw_device_circuit",
+        lambda *arguments, **keywords: None,
+    )
     folder = tmp_path / "field"
     folder.mkdir()
 

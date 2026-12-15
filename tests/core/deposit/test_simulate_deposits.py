@@ -27,7 +27,6 @@ G4SETUP = {
     "objects": {},
     "world": "G4_Galactic",
     "maxstep": 2,
-    "g4_vis": False,
     "par_energy": 5.0,
     "along_beam": ["source", {"gap": 1000}, {"slot": "Device"}],
 }
@@ -141,12 +140,20 @@ def test_conditions_that_do_not_fit_the_slots_are_refused_before_the_run() -> No
             simulate_deposits(DEVICES, source, None, 1, 0, windows, require, window, generated_limit=10_000_000)
 
 
-def test_the_generated_limit_is_given_explicitly_and_is_positive() -> None:
+@pytest.mark.parametrize(
+    "operation, arguments",
+    [
+        (simulate_deposits, (DEVICES, {"kind": "toy_mip", "landau_sampling": False}, None, 1, 0, WINDOWS, "all", None)),
+        (g4_configuration, (SOURCE, G4SETUP, _layout(G4SETUP), 1, WINDOWS, "all", None)),
+    ],
+)
+def test_the_generated_limit_is_given_explicitly(operation, arguments) -> None:
+    with pytest.raises(TypeError, match="generated_limit"):
+        operation(*arguments)
+
+
+def test_the_generated_limit_is_positive() -> None:
     source = {"kind": "toy_mip", "landau_sampling": False}
-    with pytest.raises(TypeError, match="generated_limit"):
-        simulate_deposits(DEVICES, source, None, 1, 0, WINDOWS, "all", None)
-    with pytest.raises(TypeError, match="generated_limit"):
-        g4_configuration(SOURCE, G4SETUP, _layout(G4SETUP), 1, WINDOWS, "all", None)
     with pytest.raises(ValueError, match="the generated_limit asked for are 0: at least 1"):
         simulate_deposits(
             DEVICES, source, None, 1, 0, WINDOWS, "all", None, generated_limit=0
@@ -403,3 +410,11 @@ def test_par_num_validation_and_conflicts() -> None:
 def test_null_particles_conflicts_with_explicit_par_num():
     with pytest.raises(ValueError, match="par_num"):
         _configuration({**SOURCE, "par_num": 1, "particles": None})
+
+
+def test_default_sr90_cannot_bypass_emission_replay():
+    source = source_of({"source": {"name": "decay/Sr90"}})
+    with pytest.raises(ValueError, match="emission_probability"):
+        generated_fraction(source)
+    with pytest.raises(ValueError, match="emission replay stream"):
+        simulate_deposits(DEVICES, source, None, 1, 7, WINDOWS, "any", None, generated_limit=1)

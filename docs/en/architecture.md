@@ -68,7 +68,7 @@ Details of configuration merging, scan-point expansion, and job scheduling are i
 
 ## Results
 
-The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before; only the geometry image `g4_geometry.png` that `-g4_vis` exports off screen is kept in the run record alone, so move it away first. Results are stored in the folder of the project itself, just like an SWB project.
+The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. A regular Geant4 job stores its geometry and track image in a `deposit` node, and an independent offscreen preview stores it in a `deposit_vis` node; both images live at `plots/g4_geometry.png` within their respective nodes. Results are stored in the folder of the project itself, just like an SWB project.
 
 ```text
 ./HPK-Si-PiN/                      # device project
@@ -84,6 +84,7 @@ The results of an experiment are stored in two layers: content-addressed nodes u
     ├── analysis -> points/latest/analysis
     ├── nodes/                        # nodes, separated by stage; all result files are here
     │   ├── deposit/<node_id>/        #   files written by this stage, plus a node.json
+    │   ├── deposit_vis/<node_id>/    #   independent offscreen preview plots/g4_geometry.png, plus a node.json
     │   ├── current/<node_id>/
     │   ├── …
     │   ├── across/<node_id>/         #   cross-point statistics and trend plots
@@ -106,7 +107,6 @@ The results of an experiment are stored in two layers: content-addressed nodes u
         ├── latest.lock               #   the lock of the views
         └── voltage_100/seed_1/
             ├── run.json              #   command, seed, options, number of jobs, the generation of this run
-            ├── g4_geometry.png       #   only with -g4_vis
             └── batch/                #   each job's log, job lock, done mark and cluster submission record
 ```
 
@@ -139,7 +139,7 @@ Point names are derived from scan-axis values, such as `voltage_100`, serving as
 
 An older layout (`<experiment>/points.json` a plain file, `points/<point>/` the views themselves, `points/latest` pointing to a folder such as `seed_7`) is taken over when the next whole run publishes: the content of the old table is first copied into the old folder `points/latest` points to (`points/older_layout` is made when there is none) and the node the old `<experiment>/analysis` links to is linked there too; then `<experiment>/points.json` and `<experiment>/analysis` become the fixed links through `points/latest`, still reading the old content; then `points/latest` is switched at once, and whatever fails before that step, the three entries still read the old generation; last the copy of the old table and the old views under `points/` that hold only links are removed, and an old folder that holds a plain file is kept and printed. If the older `<experiment>/analysis` is a real folder, an experiment command and `raser field <experiment>` stop with an error before any field is solved or job runs: move it away first.
 
-`runs/` holds only run records; the one exception is `runs/<point>/<seed_label>/g4_geometry.png`, written by `-g4_vis`.
+`runs/` holds only run records and job logs; the `g4_geometry.png` images of regular Geant4 jobs and independent offscreen previews are stored under `nodes/deposit/<node_id>/plots/` and `nodes/deposit_vis/<node_id>/plots/`, respectively.
 
 ### Reuse
 
@@ -219,4 +219,4 @@ Some results do not belong to a single experiment, but are referenced repeatedly
 | Device parameter circuit diagram: junction capacitance, coupling capacitance, and undepleted layer, labeled with values | field | Device and bias voltage | `./<device>/field/` | readout, connected into the device circuit |
 | Front-end circuit schematic and impulse response | readout | Circuit and its parameters | `./<circuit_name>/` | readout of each experiment |
 | Response of the network of a device with a resistive layer: the waveforms of the read-out electrodes for an impulse on a point of the device | readout | Device, sheet resistance and amplifier chain | `./<device>/network/<node>/` | Checking the charge sharing of the resistive layer |
-| Emission distribution of the radioactive source (planned; not yet implemented) | deposit | Source component | `./<source_name>/emission/<node_id>/emission.h5` | deposit of each experiment, launching particles from the collimator exit (planned; not yet implemented) |
+| Emission distribution of the radioactive source | deposit | Source component, world material, emission version, block size, and block seed | `./<source_name>/emission/<node_id>/emission.h5` | Collimated nuclide sources generate shared exit blocks on demand; each experiment replays one decay at a time at the exit plane, keeping all particles from that decay and their relative times together |

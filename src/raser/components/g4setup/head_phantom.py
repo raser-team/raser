@@ -45,5 +45,4 @@ G4SETUP = {
     ],
     "world": "G4_Galactic",
     "maxstep": 200,
-    "g4_vis": False,
 }

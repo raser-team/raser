@@ -45,7 +45,6 @@ class GeneralG4Interaction:
         layout,
         g4_dic,
         g4_seed,
-        g4_vis=False,
         MyDetectorConstruction=GeneralDetectorConstruction,
         MyActionInitialization=GeneralActionInitialization,
         picture=None,
@@ -54,6 +53,7 @@ class GeneralG4Interaction:
         start_event=0,
         event_seed=None,
         observers=None,
+        replay=None,
     ):
         """
         Description:
@@ -71,6 +71,9 @@ class GeneralG4Interaction:
                 windows [MeV], require and coincidence_window_ns, which
                 decide the events that are recorded
         """
+        if ("collimator" in g4_dic) != (replay is not None):
+            raise ValueError("a collimator and its emission replay stream must be supplied together")
+        self.replay = replay
         if "par_num" in g4_dic and ("particles" in g4_dic or "nuclides" in g4_dic):
             raise ValueError("par_num cannot be used with particles or nuclides")
         if any("par_num" in one for one in (g4_dic.get("particles") or ())):
@@ -130,13 +133,6 @@ class GeneralG4Interaction:
                     raise ValueError(f"watched volume {name!r} is not in setup")
         # the slot or object each Geant4 volume belongs to, by volume name
         self.volume_owners = geant4_volumes(layout, objects_of(g4_dic))
-        # g4_vis keeps its place among the arguments until the callers that
-        # pass it by position are gone.
-        if g4_vis:
-            raise ValueError(
-                "GeneralG4Interaction does not draw; use "
-                "raser.core.deposit.view_geometry.view_geometry"
-            )
 
         self.my_g4d: Any = None
         self.devices = devices
@@ -189,7 +185,7 @@ class GeneralG4Interaction:
         self.physics_list.RegisterPhysics(self.step_limiter_physics)
         # A source of nuclides: Geant4 decays them, whatever their lifetime.
         self.nuclides = g4_dic.get("nuclides")
-        if self.nuclides is not None:
+        if self.nuclides is not None and self.replay is None:
             self.decay_physics = g4b.G4RadioactiveDecayPhysics()
             self.physics_list.RegisterPhysics(self.decay_physics)
             g4b.G4HadronicParameters.Instance().SetTimeThresholdForRadioactiveDecay(
@@ -223,6 +219,7 @@ class GeneralG4Interaction:
             self.coincidence_window_ns,
             self.geant4_model,
             observers=self.observers,
+            **({"replay": self.replay} if self.replay is not None else {}),
             owners=self.volume_owners,
             **({"particles": g4_dic["particles"]} if "particles" in g4_dic else {}),
             **({"par_num": g4_dic["par_num"]} if "par_num" in g4_dic else {}),
@@ -259,6 +256,12 @@ class GeneralG4Interaction:
         if self.picture is not None:
             self._open_picture(UImanager)
         self.g4RunManager.BeamOn(self.total_events)
+        if self.replay is not None or self.nuclides is None:
+            error = self.action_initialization.primary_action.error
+            if error is not None:
+                raise error
+        if self.action_initialization.event_action.error is not None:
+            raise self.action_initialization.event_action.error
         if self.picture is not None:
             self._close_picture(UImanager)
         if self.recorded_events is None:
@@ -322,12 +325,21 @@ class GeneralG4Interaction:
                     pdgs=records.pdgs[slot],
                 )
             )
+        events = joined(per_detector)
+        for record in events:
+            ids, dx, dy, dz = self.action_initialization.event_action.primaries[record.event]
+            record.primary_count = len(ids)
+            record.primary_track_id = ids
+            record.primary_dx, record.primary_dy, record.primary_dz = dx, dy, dz
         return Deposits(
             self.generated_events,
             self.windows,
             self.require,
             self.coincidence_window_ns,
-            joined(per_detector),
+            events,
+            primary_schema="tracked",
+            generated_fraction=1.0 if self.replay is None else None,
+            emission_probability=None if self.replay is None else self.replay.probability,
             dropped_primaries=getattr(
                 self.action_initialization.primary_action, "dropped_primaries", 0
             ),

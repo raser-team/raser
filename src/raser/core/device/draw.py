@@ -3,6 +3,7 @@
 import ast
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import matplotlib.patches
@@ -11,11 +12,6 @@ from scipy.special import erf
 from scipy.special import erfc
 
 from raser.supports import figures
-from raser.supports.paths import is_path_input
-from raser.supports.paths import named_project
-from raser.supports.paths import project_of
-
-from .build_device import Detector
 
 # The functions a DEVSIM doping expression may call, on numpy arrays.
 FUNCTIONS: dict[str, Callable[..., Any]] = {
@@ -387,31 +383,38 @@ def doping(my_d, folder):
     return figures.save(figure, folder, "doping")
 
 
-def draw(device_name):
-    """Draw the geometry and the doping of a device into
-    ./<device>/plots/, and return the two paths. A bare name is first the
-    project of its name, copied from its built-in template when there is one;
-    a device file draws into the project of its det_name."""
-    named = None if is_path_input(device_name) else named_project(device_name, device=True)
-    my_d = Detector(device_name)
-    folder = (named or project_of(my_d.det_name)) / "plots"
-    return [geometry(my_d, folder), doping(my_d, folder)]
+def draw_inputs(my_d) -> dict[str, Any]:
+    """Canonical inputs that uniquely identify a `device --draw` node."""
+    mesh = my_d.device_dict.get("mesh")
+    mesh_2d = mesh.get("2D_mesh") if isinstance(mesh, dict) else None
+    contacts = []
+    if isinstance(mesh_2d, dict):
+        contacts = [
+            {key: contact[key] for key in ("name", "yl", "yh") if key in contact}
+            for contact in mesh_2d.get("contact", ())
+        ]
+    return {
+        "kind": "device_draw",
+        "det_name": my_d.det_name,
+        "dimension": my_d.dimension,
+        "electrodes": my_d.electrodes,
+        "l_x": my_d.l_x,
+        "l_y": my_d.l_y,
+        "l_z": my_d.l_z,
+        "p_x": my_d.p_x,
+        "p_y": my_d.p_y,
+        "read_ele_num": my_d.read_ele_num,
+        "x_ele_num": my_d.x_ele_num,
+        "y_ele_num": my_d.y_ele_num,
+        "read_out_contact": my_d.device_dict.get("read_out_contact"),
+        "resistive_layer": my_d.device_dict.get("resistive_layer"),
+        "lateral_2d": _is_lateral_2d(my_d),
+        "mesh_2d_contacts": contacts,
+        "doping": my_d.device_dict.get("doping"),
+    }
 
 
-def run(kwargs):
-    for path in draw(kwargs["draw"]):
-        print(f"raser: wrote {path}")
-
-
-def register(subparsers):
-    parser = subparsers.add_parser(
-        "device", help="the device alone: --draw its geometry and doping"
-    )
-    parser.add_argument(
-        "--draw",
-        metavar="DEVICE",
-        required=True,
-        help="draw the geometry, electrodes and doping of DEVICE into ./<device>/plots/ "
-        "of the current folder (a built-in template is copied to ./<device>/ first)",
-    )
-    parser.set_defaults(_run=run)
+def draw(my_d, folder: str | Path) -> list[Path]:
+    """Draw the geometry and the doping of `my_d` into `folder`, returning the two png paths."""
+    destination = Path(folder)
+    return [geometry(my_d, destination), doping(my_d, destination)]

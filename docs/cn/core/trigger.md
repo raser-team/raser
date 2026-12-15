@@ -60,6 +60,26 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 
 其中 $E(\cdot)$ 是把给定的槽位当作命中、其余当作不命中时逻辑式的值；不卡时间窗时 $W = \infty$。时刻与时间窗按双精度比较，$t - t_s$ 超出 $W$ 不超过 $10^{-9}\,W$ 的命中算在窗内，正好落后一个时间窗的命中因此留在窗内。式 (3) 没有解的事例不记录。逻辑式的写法见[触发组件](../components/trigger.md#符合条件)。
 
+### 噪声窗的条件触发（离散 $1/K$）
+
+`conditional.py` 估计纯噪声窗在固定电平 $L$ 上被边沿触发的小概率。在理想实数模型下，码经式 (1) 的边沿穿越 $L$ 对应 $Z = sX$（上升沿 $s = +1$，下降沿 $s = -1$）越过名义等效模拟阈值 $u$（上升沿为 $Z \ge u$，下降沿因目标码上界属于下一个码而为严格 $Z > u$，连续非退化模型下单点等号概率为零）：
+
+$$u = \begin{cases} V_{\text{off}} + (c - 2^{N-1})\,\text{LSB}, & \text{上升沿，}c = \min\{c : \hat V_c \ge L\} \\ -\bigl[V_{\text{off}} + (c + 1 - 2^{N-1})\,\text{LSB}\bigr], & \text{下降沿，}c = \max\{c : \hat V_c \le L\} \end{cases} \tag{5}$$
+
+其中 $\hat V_c$ 是码 $c$ 的中点（[数字化器](digitizer.md#量化)式 (5)），$c$ 在码中点上二分求得（`code_level`，与 `core/analysis/pairs.py` 的 `code_level` 逐值相同；触发层不能导入分析层，故另写一份）。两种取法与式 (1) 的等号一致：上升沿要求前一点 $< L$、当前点 $\ge L$，下降沿要求前一点 $> L$、当前点 $\le L$。上升沿要求 $0 < c \le 2^N - 1$，下降沿要求 $0 \le c < 2^N - 1$，否则没有一对码能越过 $L$，永远不触发，$u$ 为空：电平越出轨限，或落在轨内但端码中点以外的半码区间，或上升沿的 $L$ 正好落在最低码中点上、下降沿的 $L$ 正好落在最高码中点上（上升沿落在最高码中点、下降沿落在最低码中点仍可触发）。
+
+式 (5) 是实数运算下的名义分界，与分析层一致。真实 `quantize` 先裁剪，再做浮点减法、除法和 `floor`，与式 (5) 不能逐点互逆：分界附近个别样点的码与 $Z_i \ge u$ 的判断相反，触发窗可能 $K = 0$，被条件抽样漏掉。抽样因此不用名义值，而用 `_quantized_analog_threshold` 求的实际浮点谓词分界 $u_q$：在按序排列的双精度数上二分至多 64 步，求真实 `quantize`、`to_volts` 把样点量化到触发侧（上升沿码中点 $\ge L$，下降沿码中点 $\le L$）的最小 $Z$。两侧判断对 $Z$ 单调，所以 $Z_i \ge u_q$ 与“码在触发侧”逐点等价，每个触发窗都有 $K \ge 1$。$u_q$ 与式 (5) 只差浮点舍入，下文的截断、$S$ 和 $K$ 都用它，`analog_threshold_V` 返回的也是它。噪声与量化减法在 $-V_{\text{off}}$ 处的浮点间距同量级时差别才显著：偏置 $-0.01\ \text{V}$ 下减法在 $0.01\ \text{V}$ 处的半间距为 $h = 8.7 \times 10^{-19}\ \text{V}$，当 $\sigma = h$、两点窗、0 V 上升沿时，真实分界 $u_q$ 约在 $-1\sigma$，名义分界 0 会漏掉约 80% 的触发。
+
+边沿触发要求窗内至少有一点 $Z_i \ge u_q$，即 $K \ge 1$，所以以 $u_q$ 按[数字化器](digitizer.md#纯噪声窗的条件抽样离散-1k)式 (9) 抽条件窗，量化、换回电压，用真实的 `first_crossing` 判边沿；第 $m$ 个窗触发记 $\mathbf{1}_m$，
+
+$$\hat P_{\text{trig}} = \frac{1}{M}\sum_{m=1}^{M} w_m \mathbf{1}_m,\qquad \widehat{\text{SE}} = \frac{s_y}{\sqrt{M}},\qquad y_m = w_m \mathbf{1}_m \tag{6}$$
+
+$s_y$ 为 $y_m$ 的样本标准差（$M = 1$ 时为 NaN）。入口按 $S$ 乘无量纲 $\mathbf{1}_m/K_m$ 的均值和标准误求式 (6)，避免小 $S$ 下中间平方提前下溢；当最终乘积接近或小于最小正双精度数 $m = 2^{-1074}$ 时，按最近偶数舍入（且 $S$ 与无量纲因子分步舍入），落在 $(m/2, m)$ 的值可能舍入为 $m$，落在 $(0, m/2]$ 或经分步舍入后的值仍可能舍入为 0（这是双精度表示限制，非物理零概率）。$w f$ 的均值（`weighted_mean_and_se`）估计的是 $\mathrm{E}[f\,\mathbf{1}\{K > 0\}]$，只对在 $K = 0$ 处为零的 $f$ 等于自由窗的 $\mathrm{E}[f]$。触发及“触发并重建选中”等触发之后的指示函数都满足这个条件（每个触发窗 $K \ge 1$），所以式 (6) 是自由窗触发概率的无偏估计；常数 $f = 1$ 不满足，它的加权均值是 $P(K > 0)$，不是 1。触发窗上某量的条件均值 $\mathrm{E}[f \mid \text{触发}]$ 是两个这样均值之比 $\sum w f / \sum w$（`weighted_conditional_mean`），只是一致估计，有限样本下不是无偏的，两者不能混用。触发窗上的条件均值要传 `trigger_weights`，而不是 `envelope_weights`；`trigger_times_s` 在未触发处为 NaN，求平均触发时刻前先只取触发窗。
+
+入口 `sample_conditional_triggered_noise` 默认 `enabled=False`、`range_from="waveforms"`，按以下顺序检查，不符即报错：`enabled` 不是 `True` 本身（字符串 `"False"`、`1` 等都拒绝）；不是量程来自配置的真实示波器（理想示波器、`range_from` 不是 `"config"`、`full_scale_V` 或 `offset_V` 为空、两轨不有限或不分居 `offset_V` 两侧，或带宽与响应不合法：`response = "none"` 时 `bandwidth_GHz` 必须为空，其余已知响应须给正有限实数 `bandwidth_GHz`，见[数字化器](digitizer.md#纯噪声窗的条件抽样离散-1k)的适用边界）；`level_V` 为空（式 (4) 的自动 $5\sigma$ 电平由所采波形定，同样有循环依赖，不支持）或不是有限实数；`slope` 不是 `"rising"`/`"falling"`、`bins` 不是不小于 2 的整数、`period_s` 不是正有限实数、`n_draws` 不是正整数、`t0_s` 不是有限实数，或 `frequencies_hz`/`density` 含布尔、复数、时间差、掩码缺失项或不合法的谱/响应配置。布尔值与时间差均不当作数值。完整谱与响应校验在判断无交叉空批之前执行；$u_q$ 为空时不积分也不抽窗，返回 0 行的空批：码形状为 $(0, n)$，各逐窗数组长 0，概率与标准误为 0，$S$ 为 0。
+
+在 4638672 的 $6\ \text{GHz}$ 谱（$16\ \text{GS/s}$、$\sigma = 2.598\ \text{mV}$、$n = 64$）与固定标定（10 位、$\text{LSB} = 39.0625\ \mu\text{V}$、$V_{\text{off}} = -10\ \text{mV}$）上，下降沿 $L = -3\sigma$、重建幅度阈值 $8\ \text{mV}$（前 16 点基线，正式 `event_table`）：自由 20000 窗的“触发并重建选中”概率为 $0.0404 \pm 0.0014$，条件 2500 窗为 $0.0393 \pm 0.0007$（$z = -0.69$）；自由窗触发而 $K = 0$ 的 0 个，量化与模拟越阈判断不一致的 0 个。上升沿 $3.5\sigma$、下降沿 $4\sigma$、$5\sigma$ 的条件估计都落在离散精确界的 4 倍标准误之内。
+
 ## 算法
 
 1. **读入**：数字波形文件和触发条件。触发条件里的通道超出 `electrodes` 时报错。边沿触发留空的触发沿取信源电极的 `pulse_edge`，留空的电平按式 (4) 定；符合触发留空或按槽位字典留空的 `slope`、`level_V` 按各槽位自身的 `pulse_edge` 与脉冲前样点分别解析。量程来自配置（`range_from = "config"`）或该极性方向有样点削顶在轨上（见[数字化器](digitizer.md#量程由波形定)）时，电平（写明的或按式 (4) 定出的）超出该槽位文件能表示的电压区间（`rails_V`，见[数字化器](digitizer.md)）报错，写明槽位、给定值和区间；量程来自波形（`range_from = "waveforms"`）且该极性方向没有样点削顶在轨上时，波形本身未达到设定电平只使该分片记 0 触发，不报错。
@@ -75,6 +95,7 @@ $$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le 
 - `level.py`：式 (4)；脉冲前样点数由 `core/digitizer` 的 `bandwidth.py` 中的 `samples_before_pulse` 给出。
 - `coincidence.py`：逻辑式的解析和求值、式 (3)，以及支持 `null` 和按槽位字典的 `slope`、`level_V` 解析。
 - `crossing.py`：式 (1) 与按电平分段。
+- `conditional.py`：式 (5)、(6)：`code_level`、抽样分界 `_quantized_analog_threshold`、`weighted_mean_and_se`、`weighted_conditional_mean` 与显式开关入口 `sample_conditional_triggered_noise`（返回冻结的 `ConditionalTriggerBatch`：`level_V`、`slope`、`analog_threshold_V`（$u_q$）、`expected_exceedances`（$S$）、`codes`、`exceedance_counts`、`envelope_weights`、`triggered`、`trigger_times_s`（未触发为 NaN）、`trigger_weights`、`trigger_probability`、`trigger_probability_se`）；默认不被触发环节调用。
 - `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）和 `write_coincidence`（独立触发设备：按槽位解析留空或字典形式的 `slope` 与 `level_V`，再按式 (3) 一次判读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
 - `draw.py`：本环节的图。
 

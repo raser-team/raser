@@ -547,3 +547,55 @@ def test_read_rejects_an_optional_column_not_of_one_number_per_row_before_readin
     with pytest.raises(ValueError, match=name):
         read_deposits(path)
     assert f"/{name}" not in read
+
+
+@pytest.mark.parametrize(
+    "fraction,probability",
+    [
+        (None, None),
+        (1.0, 0.1),
+        (None, 0.0),
+        (None, -0.0),
+        (None, np.inf),
+        (None, np.nan),
+        (np.inf, None),
+        (None, 1.01),
+        (-0.01, None),
+        (None, -1.0),
+        (True, None),
+        (None, [0.5]),
+    ],
+)
+def test_exclusive_source_normalization(tmp_path, fraction, probability):
+    path = tmp_path / "deposit.h5"
+    direct = Deposits(3, {}, "any", None, [])
+    replay = replace(direct, generated_fraction=None, emission_probability=0.025)
+    for obj, key in [(direct, "generated_fraction"), (replay, "emission_probability")]:
+        write_deposits(path, obj)
+        assert read_deposits(path) == obj
+        with h5py.File(path) as file:
+            assert set(file.attrs) & {"generated_fraction", "emission_probability"} == {
+                key
+            }
+    with pytest.raises(ValueError):
+        replace(direct, generated_fraction=fraction, emission_probability=probability)
+    direct.generated_fraction = fraction
+    direct.emission_probability = probability
+    with pytest.raises(ValueError):
+        write_deposits(path, direct)
+    assert read_deposits(path) == replay
+    with h5py.File(path, "r+") as file:
+        del file.attrs["emission_probability"]
+        if fraction is not None:
+            file.attrs["generated_fraction"] = fraction
+        if probability is not None:
+            file.attrs["emission_probability"] = probability
+    with pytest.raises(ValueError):
+        read_deposits(path)
+
+
+def test_unit_emission_probability(tmp_path):
+    replay = Deposits(1, {}, "any", None, [], generated_fraction=None, emission_probability=1.0)
+    path = tmp_path / "deposit.h5"
+    write_deposits(path, replay)
+    assert read_deposits(path) == replay

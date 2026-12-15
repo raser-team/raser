@@ -39,18 +39,17 @@ COLLECTOR = (2, 1)
 EMITTER = (2, -1)
 
 
-def read_hints(path):
-    """What stands behind the ";" of each element of the stage in a SPICE
-    file, under the designator of the element."""
-    path = Path(path)
+def read_hints_text(name, text):
+    """What stands behind the ";" of each element of subcircuit ``name`` in
+    SPICE text ``text``, under the designator of the element."""
     hints = {}
     inside = False
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    for raw in text.splitlines():
         words = raw.split(";")[0].split()
         if not words or words[0].startswith("*"):
             continue
         if words[0].lower() == ".subckt":
-            inside = words[1] == path.stem
+            inside = words[1] == name
         elif words[0].lower() == ".ends":
             inside = False
         elif inside and ";" in raw:
@@ -58,7 +57,48 @@ def read_hints(path):
     return hints
 
 
-def _step(words, designator):
+def read_hints(path):
+    """What stands behind the ";" of each element of the stage in a SPICE
+    file, under the designator of the element."""
+    path = Path(path)
+    return read_hints_text(path.stem, path.read_text(encoding="utf-8"))
+
+
+def validate_stage(stage, hints):
+    """Validate arrangement and layout of ``stage`` with ``hints`` in memory
+    without creating any files or figures, verifying finite coordinates and
+    non-zero element spans."""
+    nodes, placed = layout(stage, arrange(stage, hints))
+    for node_name, point in nodes.items():
+        if not (math.isfinite(point[0]) and math.isfinite(point[1])):
+            raise ValueError(
+                f"The schematic layout produced a non-finite coordinate for node {node_name!r}: {point}"
+            )
+    for name, place in placed.items():
+        ends = place["ends"]
+        for end in ends:
+            if not (math.isfinite(end[0]) and math.isfinite(end[1])):
+                raise ValueError(
+                    f"The drawing hint of {name} produced a non-finite endpoint {end}"
+                )
+        for wire in place["wires"]:
+            for pt in wire:
+                if not (math.isfinite(pt[0]) and math.isfinite(pt[1])):
+                    raise ValueError(
+                        f"The drawing hint of {name} produced a non-finite wire point {pt}"
+                    )
+        element = stage["elements"][name]
+        if "model" not in element:
+            dx = ends[1][0] - ends[0][0]
+            dy = ends[1][1] - ends[0][1]
+            if dx == 0.0 and dy == 0.0:
+                raise ValueError(
+                    f"The drawing hint of {name} collapses its endpoints to {ends[0]}; "
+                    "element step length must be non-zero"
+                )
+
+
+def _step(words, designator, *, nonzero=False):
     """(dx, dy) of "<way>" or "<way> <steps>"."""
     if not words or words[0] not in WAYS or len(words) > 2:
         raise ValueError(
@@ -66,6 +106,16 @@ def _step(words, designator):
             f"at most, over how many steps, not {' '.join(words)!r}"
         )
     steps = float(words[1]) if len(words) == 2 else 2.0
+    if not math.isfinite(steps):
+        raise ValueError(
+            f"The drawing hint of {designator} must give a finite step length, "
+            f"not {words[1]!r}"
+        )
+    if nonzero and steps == 0.0:
+        raise ValueError(
+            f"The drawing hint of {designator} must give a non-zero step length, "
+            f"not {words[1]!r}"
+        )
     return WAYS[words[0]][0] * steps, WAYS[words[0]][1] * steps
 
 
@@ -137,7 +187,7 @@ def layout(stage, hints):
                     step = (2.0, 0.0)
                 else:
                     names = element["between"]
-                    step = _step(parts[0], name)
+                    step = _step(parts[0], name, nonzero=True)
                 if names[0] in nodes:
                     start = _add(nodes[names[0]], shift)
                 elif names[1] in nodes:
@@ -540,11 +590,19 @@ def _npn(axis, base, collector, emitter):
     )
 
 
-def draw(path, figure_path, stage=None):
-    """Draw the schematic of the stage in the SPICE file path into figure_path."""
-    path = Path(path)
-    stage = read_subcircuit(path) if stage is None else stage
-    nodes, placed = layout(stage, arrange(stage, read_hints(path)))
+def draw(path, figure_path, stage=None, *, hints=None, title=None):
+    """Draw the schematic of the stage in the SPICE file path (or pre-parsed
+    ``stage`` and ``hints``) into figure_path."""
+    path_obj = None if path is None else Path(path)
+    if stage is None:
+        if path_obj is None:
+            raise ValueError("path is required when stage is not provided")
+        stage = read_subcircuit(path_obj)
+    if hints is None:
+        if path_obj is None:
+            raise ValueError("path is required when hints are not provided")
+        hints = read_hints(path_obj)
+    nodes, placed = layout(stage, arrange(stage, hints))
     figure, axis = plt.subplots()
     segments = []
     for name, place in placed.items():
@@ -608,6 +666,10 @@ def draw(path, figure_path, stage=None):
     width = axis.get_xlim()[1] - axis.get_xlim()[0]
     height = axis.get_ylim()[1] - axis.get_ylim()[0]
     figure.set_size_inches(0.75 * width + 1, 0.75 * height + 1)
-    axis.set_title(path.stem, fontsize=11, pad=30)
+    axis.set_title(
+        title if title is not None else (path_obj.stem if path_obj is not None else ""),
+        fontsize=11,
+        pad=30,
+    )
     figure.savefig(figure_path, dpi=160, bbox_inches="tight")
     plt.close(figure)

@@ -37,8 +37,15 @@ def test_a_position_with_no_deposit_in_the_job_writes_currents_without_events_an
     assert written == [(str(tmp_path / "node" / "current.B.h5"), None, [])]
 
 
-def test_a_position_that_left_no_currents_leaves_no_readout(tmp_path: Path) -> None:
+def test_a_position_that_left_no_currents_leaves_no_readout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     kwargs = _job(tmp_path)
+    monkeypatch.setattr(
+        readout,
+        "_draw_runtime_circuit_plots",
+        lambda *args, **kwargs: pytest.fail("drew runtime circuit plots"),
+    )
 
     assert readout.waveforms(kwargs, "B") == {"events": 0}
     assert not (tmp_path / "node" / "readout.B.h5").exists()
@@ -52,7 +59,19 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     write_deposits(str(tmp_path / "node" / "deposit.h5"), Deposits(1, {}, "any", None, [in_a]))
     drifted: list[tuple[str, str, object]] = []
     read: list[tuple[str, str]] = []
-    device = type("Device", (), {"read_out_contact": [], "read_ele_num": 1, "device_dict": {}, "irradiation_flux": 0, "voltage": 1})()
+    drawn: list[tuple[str, str, Path]] = []
+    device = type(
+        "Device",
+        (),
+        {
+            "det_name": "D",
+            "read_out_contact": [],
+            "read_ele_num": 1,
+            "device_dict": {},
+            "irradiation_flux": 0,
+            "voltage": 1,
+        },
+    )()
     monkeypatch.setattr(current, "signal_device", lambda files, name: device)
     monkeypatch.setattr(current, "solved", lambda my_d, kwargs: None)
 
@@ -78,6 +97,13 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
     monkeypatch.setattr(readout, "read_currents_dt", lambda path: 1e-11)
     monkeypatch.setattr(readout, "post_window", lambda *args: 0.0)
     monkeypatch.setattr(readout, "write_waveforms", lambda currents, out, *args, **options: read.append((currents, out)))
+    monkeypatch.setattr(
+        readout,
+        "_draw_runtime_circuit_plots",
+        lambda _kwargs, my_d, chain_name, *args: drawn.append(
+            (my_d.det_name, chain_name, args[-1])
+        ),
+    )
     node = tmp_path / "node"
 
     assert current.currents(kwargs, "A") is None
@@ -85,3 +111,4 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
 
     assert drifted == [(str(node / "deposit.h5"), str(node / "current.A.h5"), "A")]
     assert read == [(str(node / "current.A.h5"), str(node / "readout.A.h5"))]
+    assert drawn == [("D", "amp", node / "plots")]

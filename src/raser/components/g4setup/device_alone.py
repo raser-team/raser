@@ -12,5 +12,4 @@ G4SETUP = {
     "along_beam": ["source", {"gap": 17000}, {"slot": "Device"}],
     "world": "G4_Galactic",
     "maxstep": 2,
-    "g4_vis": False,
 }

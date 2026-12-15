@@ -642,6 +642,9 @@ def test_removed_cli_flags_exit_with_argparse_error_and_leave_config_unchanged(
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
+        (["-t", "deposit", "--draw"], "raser deposit --draw: does not support -t/--test"),
+        (["dep", "--draw", "-b"], "raser deposit --draw: does not support -b/--batch"),
+        (["-b", "deposit", "--draw"], "raser deposit --draw: does not support -b/--batch"),
         (["-b", "model", "--draw", "Si"], "raser model: does not support -b/--batch"),
         (["-t", "model", "--draw", "Si"], "raser model: does not support -t/--test"),
         (
