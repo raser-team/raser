@@ -23,6 +23,8 @@ from scipy.optimize import brentq
 from raser.core.analysis.wepl import ENERGY_MAX
 from raser.core.analysis.wepl import ENERGY_MIN
 from raser.core.analysis.wepl import wepl
+from raser.core.deposit.along_beam import PlacedObject
+from raser.core.deposit.along_beam import ellipsoid_path_lengths
 from raser.core.deposit.along_beam import parse_along_beam
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
@@ -496,7 +498,8 @@ def test_projection_maps_carry_titles_and_skull_boundary_legend(
 def test_track_pictures_name_front_rear_head_band_and_title(
     point, tmp_path, monkeypatch
 ) -> None:
-    point.add_job([(1, 194.0, 78.0)])
+    # the second proton goes 16 mm from the axis of the head, a tube of 15 mm
+    point.add_job([(1, 194.0, 78.0), (2, 194.0, 78.0, (16.0, 0.0, 0.0, 0.0))])
     calls = []
     original = analysis.draw_track
 
@@ -505,10 +508,10 @@ def test_track_pictures_name_front_rear_head_band_and_title(
         return original(tracks, event, path, **kwargs)
 
     monkeypatch.setattr(analysis, "draw_track", spy)
-    analysis.write_point(point.jobs, point.components, BIN_MM, 1, tmp_path / "out")
+    analysis.write_point(point.jobs, point.components, BIN_MM, 2, tmp_path / "out")
 
-    assert len(calls) == 1
-    event, kwargs = calls[0]
+    assert len(calls) == 2
+    (event, kwargs), (outside_event, outside) = calls
     head = next(
         item for item in _layout(point.components).objects if item.name == "head"
     )
@@ -520,8 +523,53 @@ def test_track_pictures_name_front_rear_head_band_and_title(
     assert (low, high) == pytest.approx(
         (head.z / 1000.0, (head.z + head.thickness) / 1000.0)
     )
-    assert label == "Head phantom"
-    assert kwargs["title"] == "pimg event 1: proton deflection through head phantom"
+    assert label == "Head phantom on this track"
+    assert kwargs["title"] == "pimg event 1: incoming track crosses the head phantom"
+    assert outside_event == 2
+    assert outside["highlight_z_mm"] is None
+    assert (
+        outside["title"]
+        == "pimg event 2: incoming track passes outside the head phantom"
+    )
+
+
+def test_head_passage_is_the_chord_of_the_line_in_the_outer_surface() -> None:
+    skull = {
+        "shape": "ellipsoids",
+        "shells": [
+            {"semi_axes": [120000, 125000, 96000]},
+            {"semi_axes": [114000, 119000, 90000]},
+        ],
+    }
+    head = PlacedObject("head", 5120000.0, (0.0, 0.0), 192000.0, (240000.0, 250000.0))
+    centre = 5216000.0
+
+    # along z through (x, y): the material lengths of all the shells together
+    for x, y in ((0.0, 0.0), (30000.0, -60000.0), (-32700.0, 110000.0)):
+        z_in, z_out = analysis.head_passage(skull, head, 0.0, x, 0.0, y)
+        assert z_out - z_in == pytest.approx(ellipsoid_path_lengths(skull, x, y).sum())
+        assert (z_in + z_out) / 2 == pytest.approx(centre)
+    # 135 mm from the axis, above the 125 mm semi-axis: no head on the line
+    assert analysis.head_passage(skull, head, 0.0, -32700.0, 0.0, 135000.0) is None
+
+    # a line through the centre with slope 0.5 leaves a tube of 15 mm radius
+    # 30 mm from the centre, and a box 10 mm wide along y with slope 0.2 at 25 mm
+    tube = {"shape": "tube", "outer_radius": 15000, "length": 100000}
+    placed = PlacedObject("head", 0.0, (0.0, 0.0), 100000.0, (30000.0, 30000.0))
+    assert analysis.head_passage(
+        tube, placed, 0.5, -25000.0, 0.0, 0.0
+    ) == pytest.approx((20000.0, 80000.0))
+    assert analysis.head_passage(tube, placed, 0.0, 14000.0, 0.0, 0.0) == (
+        0.0,
+        100000.0,
+    )
+    assert analysis.head_passage(tube, placed, 0.0, 16000.0, 0.0, 0.0) is None
+    box = {"shape": "box", "size": [20000, 10000, 100000]}
+    slab = PlacedObject("head", 0.0, (0.0, 0.0), 100000.0, (20000.0, 10000.0))
+    assert analysis.head_passage(box, slab, 0.0, 0.0, 0.2, -10000.0) == pytest.approx(
+        (25000.0, 75000.0)
+    )
+    assert analysis.head_passage(box, slab, 0.0, 11000.0, 0.0, 0.0) is None
 
 
 def test_template_pimg_uses_five_mm_bins_and_five_thousand_events() -> None:

@@ -341,6 +341,7 @@ def gaussian_tracks(seed, count=5000, sigma=4.0, unselected=0):
             "residual_x": residual,
             "residual_y": residual.copy(),
         },
+        np.full((3, 2), 10.0),
     )
 
 
@@ -418,6 +419,7 @@ def test_draw_track_labels_layers_highlights_a_band_and_titles(
             "Front tracker",
             "Rear tracker",
             "Incoming track (front fit)",
+            "Pixel pitch 10 μm",
         ]
         spans = [patch for patch in axis.patches if patch.get_zorder() == 1]
         assert len(spans) == 1
@@ -425,8 +427,40 @@ def test_draw_track_labels_layers_highlights_a_band_and_titles(
         assert (span.get_x(), span.get_x() + span.get_width()) == pytest.approx(
             (100.0, 200.0)
         )
-        assert all(collection.get_zorder() == 3 for collection in axis.collections)
-        assert [line.get_zorder() for line in axis.lines] == [2]
+        # the clusters above the pitch bars and the line, which are above the band
+        assert [c.get_zorder() for c in axis.collections] == [3, 3, 2]
+        assert {line.get_zorder() for line in axis.lines} == {2}
+
+
+def test_track_bars_span_one_pixel_pitch_of_the_slot_along_the_global_axis(
+    monkeypatch, tmp_path
+) -> None:
+    captured = []
+    monkeypatch.setattr(
+        tracking.figures,
+        "save",
+        lambda figure, folder, name, *suffixes: captured.append(figure),
+    )
+    hits, placements, roles = telescope()
+    # a quarter turn puts the 30 um pitch of the device y along global x
+    placements["dut"] = place(30000.0, rotation=90, p_x=10.0, p_y=30.0)
+    tracks = track_events(hits, placements, roles)
+
+    assert tracks.pitch.tolist() == [[10.0, 10.0]] * 3 + [[30.0, 10.0]]
+    draw_track(tracks, 1, tmp_path)
+
+    expected = {
+        "x": ([10.0, 10.0, 10.0, 30.0], "Pixel pitch"),
+        "y": ([10.0] * 4, "Pixel pitch 10 μm"),
+    }
+    for axis, name in zip(captured[0].axes, ("x", "y")):
+        bars = axis.collections[-1].get_segments()
+        lengths, label = expected[name]
+        assert [bar[:, 1].mean() for bar in bars] == pytest.approx(
+            tracks.columns[name][0]
+        )
+        assert [np.ptp(bar[:, 1]) for bar in bars] == pytest.approx(lengths)
+        assert axis.get_legend().get_texts()[-1].get_text() == label
 
 
 def test_degenerate_residuals_keep_sample_statistics_and_draw_without_a_fit(

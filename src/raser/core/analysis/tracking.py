@@ -6,8 +6,9 @@ from the experiment (`Placement`): the centre of its front face, the side of
 the beam that face looks to, and a rotation about z. A device that faces
 downstream is flipped about its y axis, so its device x runs against global x.
 
-`TrackEvents.columns`, one row per event of any slot, in ascending event
-number; `slots` is the order of the columns of the 2D arrays:
+`TrackEvents.pitch` (slots, 2) is the pixel pitch [um] of each slot along
+global x and y. `TrackEvents.columns`, one row per event of any slot, in
+ascending event number; `slots` is the order of the columns of the 2D arrays:
     event        (events,), int64
     selected     (events,), bool: every slot has one cluster
     x, y, z      (events, slots): cluster in global coordinates [um]; NaN
@@ -83,6 +84,7 @@ class TrackEvents:
     roles: list[str]
     z: np.ndarray  # (slots,) [um]
     columns: dict[str, np.ndarray]
+    pitch: np.ndarray  # (slots, 2) [um]: pixel pitch along global x and y
 
 
 def track_events(
@@ -173,8 +175,9 @@ def track_events(
             if placements[slot].rotation_z in (0, 180)
             else (placements[slot].p_y, placements[slot].p_x)
             for slot in slots
-        ]
-    )[reference]
+        ],
+        dtype="float64",
+    )
     chi2 = np.zeros(selected.sum())
     for axis, position in (("x", x), ("y", y)):
         chosen = position[selected]
@@ -199,10 +202,10 @@ def track_events(
         columns[f"k{axis}"][selected] = slope
         columns[f"b{axis}"][selected] = intercept
         columns[f"residual_{axis}"][selected] = residual
-        q = pitch[:, 0 if axis == "x" else 1]
+        q = pitch[reference, 0 if axis == "x" else 1]
         chi2 += (residual[:, reference] ** 2 / (q**2 / 12)).sum(axis=1)
     columns["chi2"][selected] = chi2
-    return TrackEvents(slots, [roles[slot] for slot in slots], z, columns)
+    return TrackEvents(slots, [roles[slot] for slot in slots], z, columns, pitch)
 
 
 def _hit_points(hit: SlotHits, place: Placement) -> np.ndarray:
@@ -305,6 +308,9 @@ def draw_track(
     (left) and Y-Z (right), as `track_<event>` or `track_job<job>_<event>`
     when `job` is given. Return the path of the PNG in `path`.
 
+    Each cluster carries a bar of one pixel pitch of its slot, half a pitch
+    to each side: the width the chi2 of the fit takes as its spread. The
+    legend names the pitch [um] when all the slots have the same.
     ``ref_label``, ``dut_label`` and ``fit_label`` are the legend entries of
     the reference layers, the DUT layers and the fitted line. With
     ``highlight_z_mm=(lo, hi, label)`` a vertical band spans z in [lo, hi]
@@ -345,6 +351,19 @@ def draw_track(
                 label=dut_label,
                 zorder=3,
             )
+        pitch = tracks.pitch[:, 0 if axis == "x" else 1]
+        ax.errorbar(
+            z_mm,
+            position,
+            yerr=pitch / 2,
+            fmt="none",
+            ecolor="dimgrey",
+            elinewidth=1,
+            capsize=3,
+            label="Pixel pitch"
+            + (f" {pitch[0]:g} μm" if np.all(pitch == pitch[0]) else ""),
+            zorder=2,
+        )
         slope, intercept = (
             tracks.columns[f"k{axis}"][row],
             tracks.columns[f"b{axis}"][row],
