@@ -35,7 +35,7 @@ flowchart TD
     end
 ```
 
-- **一个分发**：`pip install raser` 同时装上 `raser`、`raser_bench`、`raser_app` 三个包。
+- **一个分发**：`pip install raser` 同时装上 `raser`、`raser_bench`、`raser_app` 三个包。主包安装纯 Python 核心、DEVSIM 与 Gmsh（Linux `aarch64` 平台除外）；Geant4 输运经可选依赖 `raser[geant4]`（`g4ppyy`）启用，`ngspice` 是外部可执行程序，两者都是可选高级扩展。
 - **依赖单向**：`raser_bench`、`raser_app` 导入 `raser`；`raser` 只含库和机制，具体的测试和应用都在两个平行包里。分层由 `pyproject.toml` 的 `import-linter` 契约检查。
 - **测试与应用全称**：测试类里，`timeres` 是 Time Resolution，`tct` 是 Transient Current Technique；应用类里，`bmos` 是 Beam Monitor Online System（在线束流监测系统），`cflm` 是 CEPC Fast Luminosity Monitor，`hbf` 是 Hydrogen–Boron Fusion（p–¹¹B，氢硼聚变），`pimg` 是 Proton Imaging（质子成像）。
 
@@ -68,7 +68,7 @@ flowchart TD
 
 ## 结果
 
-一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、全是软链接的视图 `points/`（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，独立离屏预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
+一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、全是软链接的视图 `points/`（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，静态布局预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
 
 ```text
 ./HPK-Si-PiN/                      # 器件 project
@@ -84,7 +84,7 @@ flowchart TD
     ├── analysis -> points/latest/analysis
     ├── nodes/                        # 节点，按环节分开；结果文件都在这里
     │   ├── deposit/<节点号>/          #   这一环节写出的文件，加一份 node.json
-    │   ├── deposit_vis/<节点号>/      #   独立离屏预览 plots/g4_geometry.png，加一份 node.json
+    │   ├── deposit_vis/<节点号>/      #   静态布局预览 plots/g4_geometry.png，加一份 node.json
     │   ├── current/<节点号>/
     │   ├── …
     │   ├── across/<节点号>/          #   跨点的统计和趋势图
@@ -139,7 +139,7 @@ flowchart TD
 
 旧版布局（`<实验>/points.json` 是普通文件、`points/<点名>/` 直接是视图、`points/latest` 指向 `seed_7` 这样的文件夹）在下一次完整运行发布时接过来：先把旧表的内容复制进 `points/latest` 所指的旧文件夹（没有时新建 `points/older_layout`）、把旧的 `<实验>/analysis` 所指的节点也链进去，再把 `<实验>/points.json` 和 `<实验>/analysis` 换成经 `points/latest` 的固定链接，这时读到的仍是旧内容；然后一次改指 `points/latest`，这一步之前哪里出错，三个入口读到的都还是旧的那一代；最后删掉旧表的副本和 `points/` 下只含链接的旧视图，含有普通文件的旧文件夹留着并打印出来。旧版的 `<实验>/analysis` 若是真文件夹，实验命令和 `raser field <实验>` 在求场和跑任何作业之前就报错，请先挪走。
 
-`runs/` 保存运行记录和作业日志；常规 Geant4 作业与独立离屏预览的 `g4_geometry.png` 分别保存在 `nodes/deposit/<节点号>/plots/` 与 `nodes/deposit_vis/<节点号>/plots/`。
+`runs/` 保存运行记录和作业日志；常规 Geant4 作业与静态布局预览的 `g4_geometry.png` 分别保存在 `nodes/deposit/<节点号>/plots/` 与 `nodes/deposit_vis/<节点号>/plots/`。
 
 ### 复用
 

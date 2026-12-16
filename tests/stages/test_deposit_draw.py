@@ -1,4 +1,4 @@
-"""Preview the actual experiment components, replacing only the Geant4 viewer."""
+"""Static layout drawing of an experiment from its configuration alone."""
 
 import json
 import os
@@ -14,18 +14,18 @@ from raser.core.deposit.simulate_deposits import layout_of
 from raser.lifecycle import nodes
 from raser.stages import deposit
 from raser.supports.paths import named_project
-from raser.supports.seeding import MAX_ROOT_SEED
 
 
 @pytest.fixture
 def viewer(monkeypatch):
-    def render(placed, source, setup, events, seed, driver, *, output):
-        layout_of(placed, setup)
+    def render(devices, source, setup, output, *, laser=None):
+        if setup is not None:
+            layout_of(devices, setup)
         if output is not None:
             Path(output + ".png").write_bytes(b"preview")
 
     viewer = Mock(side_effect=render)
-    monkeypatch.setattr(deposit, "view_geometry", viewer)
+    monkeypatch.setattr(deposit, "draw_layout", viewer)
     return viewer
 
 
@@ -53,22 +53,19 @@ def test_device_template_then_folder_then_current_directory_reuse(
     folder = Path.cwd() / "HPK-Si-PiN/signal"
     node = _node(folder)
     record = nodes.read(node)
-    placed, source, setup, events, seed, driver = viewer.call_args.args
-    assert (events, seed, driver) == (100, 1, "TSG_OFFSCREEN")
+    placed, source, setup = viewer.call_args.args[:3]
     assert source["name"] == "Sr90"
     assert source["collimator"]["material"] == "G4_Cu" and "par_cone" not in source
     assert not (Path.cwd() / "Sr90").exists()
     assert placed["Device"].l_z == 50
     assert record["inputs"] == {
         "slice": "deposit_vis",
-        "version": 1,
-        "settings": {"events": events, "driver": driver},
+        "version": 2,
         "components": {
             "devices": {"Device": placed["Device"].device_dict},
             "g4setup": setup,
             "source": source,
         },
-        "seed": seed,
     }
     assert record["state"] == "done"
     assert record["fingerprint"] == nodes.fingerprint(record["inputs"])
@@ -80,10 +77,7 @@ def test_device_template_then_folder_then_current_directory_reuse(
     monkeypatch.setattr(
         nodes, "lock", Mock(side_effect=AssertionError("locked reusable node"))
     )
-    assert (
-        main(["dep", str(folder), "--draw", "--driver", "tsg_offscreen", "--seed", "1"])
-        == 0
-    )
+    assert main(["dep", str(folder), "--draw"]) == 0
     monkeypatch.chdir(folder)
     assert main(["deposit", "--draw"]) == 0
     assert capsys.readouterr().out.splitlines() == [str(png), str(png)]
@@ -97,27 +91,23 @@ def test_device_template_then_folder_then_current_directory_reuse(
         assert not (folder / extra).exists()
 
 
-def test_changes_follow_resolved_source_setup_detector_and_preview_settings(
-    signal, viewer
-):
+def test_changes_follow_resolved_source_setup_detector_and_ignore_plots(signal, viewer):
     def draw(*args):
         assert main(["deposit", "--draw", str(signal), *args]) == 0
 
     draw()
-    _settings(signal, "deposit", plots=0)
+    _settings(signal, "deposit", plots=-1)
     draw()
-    assert viewer.call_args.args[3] == 1
-    draw("--seed", str(MAX_ROOT_SEED))
-    assert viewer.call_args.args[4] == MAX_ROOT_SEED
-    for driver in ("TSG", "TSG_FILE"):
-        draw("--driver", driver)
-        assert viewer.call_args.args[5] == driver
-    _settings(signal, "field", device={"l_z": 60})
+    assert viewer.call_count == 1
+    _settings(signal, "deposit", plots=[1, 2])
     draw()
-    assert viewer.call_args.args[0]["Device"].l_z == 60
+    assert viewer.call_count == 1
     _settings(signal, "deposit", g4setup={"name": "device_alone", "maxstep": 1})
     draw()
     assert viewer.call_args.args[2]["maxstep"] == 1
+    _settings(signal, "field", device={"l_z": 60})
+    draw()
+    assert viewer.call_args.args[0]["Device"].l_z == 60
     _settings(
         signal,
         "deposit",
@@ -135,7 +125,7 @@ def test_changes_follow_resolved_source_setup_detector_and_preview_settings(
     assert (
         len(list((signal / "nodes/deposit_vis").glob("*/node.json")))
         == viewer.call_count
-        == 8
+        == 4
     )
 
 
@@ -155,7 +145,10 @@ def test_all_reference_positions_of_application_are_fingerprinted(viewer):
     assert {devices[k]["det_name"] for k in devices if k != "calorimeter"} == {
         "pCT_tracker"
     }
-    assert viewer.call_args.args[3] == 1
+    placed, source, setup = viewer.call_args.args[:3]
+    assert setup["name"] == "head_phantom"
+    assert source["par_type"] == "proton" and source["par_energy"] == 200.0
+    assert [placed[k].l_z for k in ("front1", "calorimeter")] == [400, 255000]
 
 
 def test_reference_device_override_changes_the_node(signal, viewer):
@@ -172,38 +165,43 @@ def test_reference_device_override_changes_the_node(signal, viewer):
     assert len(list(first.parent.glob("*/node.json"))) == 2
 
 
-@pytest.mark.parametrize("driver", ["TSG_QT_GLES", "OGL"])
-def test_window_closes_normally_without_either_node(signal, viewer, driver):
-    assert (
-        main(["deposit", "--draw", str(signal), "--driver", driver, "--seed", "2"]) == 0
+def test_toy_mip_source_draws_a_layout(signal, viewer):
+    _settings(
+        signal,
+        "deposit",
+        g4setup={"name": "device_alone", "source": "toy/MIP"},
     )
-    assert viewer.call_args.args[3:] == (100, 2, driver)
-    assert viewer.call_args.kwargs == {"output": None}
-    assert not (signal / "nodes").exists()
-    assert not list(signal.rglob("*.part"))
+    assert main(["deposit", "--draw", str(signal)]) == 0
+    assert viewer.call_args.args[1]["kind"] == "toy_mip"
 
 
 @pytest.mark.parametrize(
-    "target,reason",
-    [("hemt", "no deposit slice"), ("cflm", "no Geant4"), ("NJU-PiN/tct", "no Geant4")],
+    ("template", "sub"),
+    [
+        ("bmos", None),
+        ("hbf", None),
+        ("cflm", None),
+        ("NJU-PiN", "tct"),
+        ("telescope", "TAICHU3"),
+    ],
 )
-def test_workflow_must_use_a_geant4_setup(viewer, target, reason):
-    if "/" in target:
-        named_project("NJU-PiN")
-    with pytest.raises(SystemExit, match=reason):
-        main(["deposit", "--draw", target])
+def test_builtin_templates_draw_layouts(template, sub, viewer):
+    project = named_project(template)
+    folder = project / sub if sub else project
+    assert main(["deposit", "--draw", str(folder)]) == 0
+    viewer.assert_called_once()
+
+
+def test_workflow_without_a_deposit_slice_is_refused(viewer):
+    with pytest.raises(SystemExit, match="no deposit slice"):
+        main(["deposit", "--draw", "hemt"])
     viewer.assert_not_called()
-    assert not (Path(target) / "nodes").exists()
+    assert not (Path("hemt") / "nodes").exists()
 
 
 @pytest.mark.parametrize(
     ("section", "setting", "reason"),
     [
-        (
-            "deposit",
-            {"g4setup": {"name": "device_alone", "source": "toy/MIP"}},
-            "toy_mip",
-        ),
         ("deposit", {"g4setup": ["device_alone"]}, "single value for deposit.g4setup"),
         (
             "deposit",
@@ -227,14 +225,9 @@ def test_workflow_must_use_a_geant4_setup(viewer, target, reason):
         ),
         ("field", {"device": {"l_z": [50, 60]}}, "single value for field.device.l_z"),
         ("field", {"voltage": [120, 200]}, "single value for field.voltage"),
-        ("deposit", {"plots": [1, 2]}, "single value for deposit.plots"),
-        *(
-            ("deposit", {"plots": value}, "deposit.plots")
-            for value in (-1, True, 1.0, "1", None)
-        ),
     ],
 )
-def test_invalid_source_scan_or_count_fails_before_rendering(
+def test_invalid_source_scan_fails_before_rendering(
     signal, viewer, section, setting, reason
 ):
     _settings(signal, section, **setting)
@@ -247,16 +240,24 @@ def test_invalid_source_scan_or_count_fails_before_rendering(
 @pytest.mark.parametrize(
     "options",
     [
-        ["--driver", "DAWNFILE"],
-        ["--driver", "VRML2FILE"],
-        ["--driver", "HEPREPFILE"],
         ["--seed", "0"],
-        ["--seed", str(MAX_ROOT_SEED + 1)],
+        ["--seed", "1"],
+        ["-s", "2"],
+        ["--dry-run"],
+        ["-mem", "2"],
+        ["--driver", "TSG_QT_GLES"],
     ],
 )
-def test_unsupported_output_or_invalid_seed_leaves_nothing(signal, viewer, options):
-    with pytest.raises(SystemExit, match="writes no picture|--seed"):
-        main(["deposit", "--draw", str(signal), *options])
+def test_seed_run_or_driver_options_leave_nothing(signal, viewer, capsys, options):
+    code = 2 if options[0] == "--driver" else None
+    if code == 2:
+        with pytest.raises(SystemExit) as stopped:
+            main(["deposit", "--draw", str(signal), *options])
+        assert stopped.value.code == 2
+        assert "unrecognized arguments: --driver" in capsys.readouterr().err
+    else:
+        with pytest.raises(SystemExit, match="does not support|--seed"):
+            main(["deposit", "--draw", str(signal), *options])
     viewer.assert_not_called()
     assert not (signal / "nodes").exists()
 
@@ -290,7 +291,7 @@ def test_checked_again_under_lock(signal, viewer, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["empty", "missing", "interrupt", "exception"])
 def test_failure_cleans_part_and_releases_lock(signal, monkeypatch, failure):
-    def render(*args, output):
+    def render(devices, source, setup, output, *, laser=None):
         if failure == "empty":
             Path(output + ".png").touch()
         if failure == "interrupt":
@@ -298,7 +299,7 @@ def test_failure_cleans_part_and_releases_lock(signal, monkeypatch, failure):
         if failure == "exception":
             raise RuntimeError("render failed")
 
-    monkeypatch.setattr(deposit, "view_geometry", render)
+    monkeypatch.setattr(deposit, "draw_layout", render)
     with pytest.raises(KeyboardInterrupt if failure == "interrupt" else RuntimeError):
         main(["deposit", "--draw", str(signal)])
     assert not list(signal.rglob("*.part"))
@@ -309,36 +310,29 @@ def test_failure_cleans_part_and_releases_lock(signal, monkeypatch, failure):
     held.close()
 
 
-@pytest.mark.geant4
-@pytest.mark.slow
-def test_tsg_file_writes_inside_a_project_with_spaces(tmp_path):
-    # Each real preview needs its own Geant4 process.
-    parent = tmp_path / "my experiments"
-    parent.mkdir()
-    run = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from raser.cli.raser import main; raise SystemExit(main())",
-            "deposit",
-            "--draw",
-            "HPK-Si-PiN",
-            "--driver",
-            "TSG_FILE",
-        ],
-        cwd=parent,
+def test_real_static_draw_needs_no_g4ppyy_and_writes_a_png(tmp_path):
+    script = (
+        "import sys; sys.modules['g4ppyy'] = None\n"
+        "from raser.cli.raser import main\n"
+        "raise SystemExit(main(['deposit', '--draw', 'HPK-Si-PiN']))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
         env={
             **os.environ,
             "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+            "MPLBACKEND": "Agg",
         },
         capture_output=True,
         text=True,
     )
-    assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
-    node = _node(parent / "HPK-Si-PiN/signal")
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    node = _node(tmp_path / "HPK-Si-PiN/signal")
     image = node / "plots/g4_geometry.png"
     assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert nodes.read(node)["inputs"]["settings"]["driver"] == "TSG_FILE"
-    assert str(image) in run.stdout
-    assert not list(parent.rglob("*.part"))
-    assert not (tmp_path / "my").exists()
+    record = nodes.read(node)
+    assert record["inputs"]["version"] == 2
+    assert "seed" not in record["inputs"] and "settings" not in record["inputs"]
+    assert str(image) in result.stdout
+    assert not list(tmp_path.rglob("*.part"))

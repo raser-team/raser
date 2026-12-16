@@ -36,6 +36,8 @@
     "world": "G4_AIR",
     "BeamOn": 1,
     "NumofGun": 3,
+    "energy_unit": "GeV",
+    "position_unit": "mm",
     "par_type": "e-",
     "par_energy": [
         21.906,
