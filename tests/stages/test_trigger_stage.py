@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import h5py
+from matplotlib.axes import Axes
 import numpy as np
 import pytest
 
@@ -59,16 +60,16 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "_node_paths": paths,
         "_files": {
             "digitizer": json.loads(
-                (SOURCE / "components/digitizer/toy.json").read_text(
-                    encoding="utf-8"
-                )
+                (SOURCE / "components/digitizer/toy.json").read_text(encoding="utf-8")
             )
         },
         "device": "toy",
         "sampling_rate_GSps": 20,
         "full_scale_V": 1.0,
         "offset_V": 0.0,
-        "plots": 2,
+        # No test here asserts digitizer plots; trigger_amplitude is drawn
+        # unconditionally by write_triggered.
+        "plots": 0,
         "seed": 7,
         "job_index": 0,
         "mode": "edge",
@@ -203,7 +204,7 @@ def test_the_all_mode_records_every_event_of_an_ideal_digitizer(tmp_path: Path) 
 
 # Deliberate change: the level of each job set on its own, so the jobs of one
 # scan point trigger at different levels.
-def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
+def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path, capsys, monkeypatch) -> None:
     jobs = []
     for index in range(2):
         root = tmp_path / f"job{index}"
@@ -219,6 +220,15 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
         digitized(kwargs)
         jobs.append(kwargs)
 
+    positions = []
+    draw = Axes.axvline
+
+    def capture(axis, x, **kwargs):
+        if kwargs.get("linestyle") == "--":
+            positions.append(x)
+        return draw(axis, x, **kwargs)
+
+    monkeypatch.setattr(Axes, "axvline", capture)
     resolved = triggered_point(jobs)
 
     levels = []
@@ -229,6 +239,9 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
         assert read_triggered(path).event.size == 10
     assert resolved[1]["level_V"] == levels[0] == levels[1]
     assert resolved[1]["level_from"] == "waveforms"
+    assert positions == [level / 1e-3 for level in levels]
+    assert levels[0] == float(f"{levels[0]:.3g}")
+    assert capsys.readouterr().out.count(f"falling at {levels[0]:.3g} V") == 2
 
 
 # Deliberate change: a missing trigger.mode answered with a default condition.
@@ -275,9 +288,7 @@ def _two_positions(
         "trigger.B",
     )
     kwargs["_files"]["trigger"] = json.loads(
-        (SOURCE / "components/trigger/coincidence.json").read_text(
-            encoding="utf-8"
-        )
+        (SOURCE / "components/trigger/coincidence.json").read_text(encoding="utf-8")
     )
     _digitize(tmp_path, kwargs, a, "A")
     if b is not None:
@@ -381,22 +392,43 @@ def test_triggered_point_refuses_missing_digitizer_when_position_is_none(
 # Deliberate changes: trigger_output ignores shared "trigger" node,
 # reconstruction._position_option ignores reconstruction.<pos>.amplitude_threshold,
 # or the events of dut cut to those it crossed its trigger level in.
-def test_shared_trigger_node_feeds_reconstruction_with_per_slot_amplitude_cut(tmp_path: Path) -> None:
+def test_shared_trigger_node_feeds_reconstruction_with_per_slot_amplitude_cut(
+    tmp_path: Path,
+) -> None:
     from raser.core.reconstruction.event_table import read_event_table
     from raser.stages import reconstruction
 
-    kwargs = make_kwargs(tmp_path, "readout.ref", "readout.dut", "digitizer.ref", "digitizer.dut", "reconstruction.ref", "reconstruction.dut")
+    kwargs = make_kwargs(
+        tmp_path,
+        "readout.ref",
+        "readout.dut",
+        "digitizer.ref",
+        "digitizer.dut",
+        "reconstruction.ref",
+        "reconstruction.dut",
+    )
     kwargs["_files"]["trigger"] = {
-        **json.loads((SOURCE / "components/trigger/coincidence.json").read_text(encoding="utf-8")),
+        **json.loads(
+            (SOURCE / "components/trigger/coincidence.json").read_text(encoding="utf-8")
+        ),
         "require": "ref",
     }
     _digitize(tmp_path, kwargs, {1: -0.020, 2: -0.020, 3: FLAT_V}, "ref")
     _digitize(tmp_path, kwargs, {1: -0.020, 2: -0.001, 3: -0.020}, "dut")
     assert coincident(kwargs, ["ref", "dut"]) == {"events": 2}
     # event 2 stays below the -2 mV trigger level at dut
-    dut_slot_event = read_trigger_stages(tmp_path / "trigger" / "trigger.dut.h5").slot_event
+    dut_slot_event = read_trigger_stages(
+        tmp_path / "trigger" / "trigger.dut.h5"
+    ).slot_event
     assert dut_slot_event is not None and dut_slot_event.tolist() == [1, 3]
-    base = {**kwargs, "det_name": "dev", "threshold": 5.0, "amplitude_threshold": 5.0, "fractions": [0.5], "edge": None}
+    base = {
+        **kwargs,
+        "det_name": "dev",
+        "threshold": 5.0,
+        "amplitude_threshold": 5.0,
+        "fractions": [0.5],
+        "edge": None,
+    }
     reconstruction.run(base, "ref")
     reconstruction.run({**base, "reconstruction.dut.amplitude_threshold": 12.0}, "dut")
     ref_t = read_event_table(tmp_path / "reconstruction.ref" / "reconstruction.ref.h5")
@@ -534,9 +566,7 @@ def test_together_shared_edge_via_real_workflow_job_cache(
         def run_indexed_jobs(prefix, tail, count, *, indices, **options):
             run_id = tail[tail.index("--run-id") + 1] if "--run-id" in tail else None
             generation = (
-                tail[tail.index("--generation") + 1]
-                if "--generation" in tail
-                else None
+                tail[tail.index("--generation") + 1] if "--generation" in tail else None
             )
             job_dir = tail[-1]
             for idx in indices:
@@ -735,7 +765,9 @@ def test_together_shared_edge_via_real_workflow_job_cache(
         *(f"digitizer.{p}" for p in pads),
         *(f"trigger.{p}" for p in pads),
     )
-    sa_kw.update(plots=0, slope=None, level_V=None, _files={"digitizer": digitizer_file})
+    sa_kw.update(
+        plots=0, slope=None, level_V=None, _files={"digitizer": digitizer_file}
+    )
     rng_sa = np.random.default_rng(19)
     for p in pads:
         for ev in (1, 2):

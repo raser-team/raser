@@ -31,6 +31,7 @@ from raser.supports.paths import project_root
 
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
+SMALL_SIGNAL = "readout.small_signal"
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
@@ -48,6 +49,7 @@ KEYS = (
     "deposit.plots",
     "current.plots",
     "readout.amplifier",
+    SMALL_SIGNAL,
     "readout.sheet_resistance",
     "readout.pre_window_ns",
     "readout.max_post_window_ns",
@@ -675,6 +677,7 @@ def expand(
                         at_of(_waveforms),
                         keys=(
                             "readout.amplifier",
+                            SMALL_SIGNAL,
                             "readout.sheet_resistance",
                             "readout.pre_window_ns",
                             "readout.max_post_window_ns",
@@ -687,7 +690,8 @@ def expand(
                         # noise spectra in the file, for the digitizer's noise windows;
                         # 4: event PWL current sources omit interior zero points
                         # (ngspice adaptive transient steps change).
-                        version=4,
+                        # 5: one standard record length across events.
+                        version=5,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -715,7 +719,8 @@ def expand(
                         # 3: noise_correlation of each window length, noise_count.
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
-                        version=5,
+                        # 6: standard full scale and offset steps.
+                        version=6,
                     )
                 )
                 if coincidence and at is not None:
@@ -735,7 +740,8 @@ def expand(
                             if joined
                             else (digitizer,),
                             # 1: the attributes mode and source.
-                            version=1,
+                            # 2: automatic levels rounded away from baseline to three significant figures.
+                            version=2,
                         )
                     )
                     last = (trigger, digitizer)
@@ -790,7 +796,8 @@ def expand(
             new_events=False,
             needs=tuple(coinc_digitizers),
             # 1: the attributes mode, require, slope, level_V, coincidence_window_s, slots, and stage datasets.
-            version=1,
+            # 2: automatic levels rounded as for single-channel edges.
+            version=2,
         )
         return (*pieces, *digitizers, trigger_slice, *others)
     if together:
@@ -1033,6 +1040,7 @@ class Chain(Experiment):
             nullable=nullable_of(devices, direct_edep, hits=declared),
             optional=(
                 RECORD_STEPS,
+                SMALL_SIGNAL,
                 *_slot_bounds(devices),
                 *digitizer_slot_keys(devices, direct_edep),
                 *_slot_reconstruction_thresholds(devices, direct_edep),

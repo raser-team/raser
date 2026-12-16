@@ -21,7 +21,7 @@
 
 | 键 | 单位 | 含义 | `coincidence` 的值 |
 | --- | --- | --- | --- |
-| `level_V` | $\text{V}$ | 幅度阈值。`null` 时各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平（$b \mp 5s$），真实数字化器再按该槽位量程的 `lsb_V` 码点中心网格向远离基线方向对齐（见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）；单值时各槽位共用；写成按槽位名的字典时各槽位分别设（每项可为数值或 `null`），如 `{"dut": 0.002, "ref": -0.005}`；字典须恰好含全部槽位，缺、多或空字典报错 | `-0.002` |
+| `level_V` | $\text{V}$ | 幅度阈值。`null` 时各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平（$b \mp 5s$），真实数字化器再向远离基线的方向取到 3 位有效数字（见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）；单值时各槽位共用；写成按槽位名的字典时各槽位分别设（每项可为数值或 `null`），如 `{"dut": 0.002, "ref": -0.005}`；字典须恰好含全部槽位，缺、多或空字典报错 | `-0.002` |
 | `slope` | 无 | 越过阈值的方向。`null` 时各槽位取各自 `digitizer.<槽位>.h5` 中由 `readout` 写出的 `pulse_edge`；`"falling"` 或 `"rising"` 时各槽位共用；写成按槽位名的字典时各槽位分别设（每项可为 `"falling"`、`"rising"` 或 `null`），支持负脉冲 `ref` 与正脉冲 `dut` 混合极性，如 `{"ref": "falling", "dut": "rising"}` | `"falling"` |
 | `require` | 无 | 符合条件的逻辑式 | `"all"` |
 | `coincidence_window_ns` | $\text{ns}$ | 符合时间窗，$\ge 0$；`null` 为不卡时间 | `null` |

@@ -178,8 +178,7 @@ def strip_bands_um(my_d):
     """The (start, end) [um] across the device of each read-out strip that the
     device file places.
 
-    With "resistive_layer" "strips", each strip runs from its first cell
-    times p_x to one past its last cell times p_x. Otherwise each strip is the
+    Resistive strips span cells of the centred RC array. Otherwise each strip is the
     "yl" to "yh" of the "2D_mesh" contact named in "read_out_contact". A
     device whose file gives neither, its mesh read from a TDR file or built by
     a gmsh script, does not place its strips: ValueError.
@@ -187,10 +186,7 @@ def strip_bands_um(my_d):
     resistive_layer = my_d.device_dict.get("resistive_layer")
     strips = resistive_layer.get("strips") if isinstance(resistive_layer, dict) else None
     if strips:
-        return [
-            (float(first * my_d.p_x), float((last + 1) * my_d.p_x))
-            for first, last in strips.values()
-        ]
+        return [electrode.extent_x for electrode in physical_electrodes(my_d)]
     mesh_section = my_d.device_dict.get("mesh")
     mesh_2d = mesh_section.get("2D_mesh") if isinstance(mesh_section, dict) else None
     contacts = {
@@ -295,17 +291,30 @@ def _window(my_d):
     if my_d.is_strip:
         bands = sorted(strip_bands_um(my_d))
         count = len(bands)
-        if count == 1 and not layer:
+        width = lx
+        if count == 1 and not layer and nx > 1:
             count = nx
+            shown = min(count, 6)
+            if count > shown:
+                width = shown * px
+            edge = first_edge(width, px, shown)
             start, end = bands[0]
-            bands = [(start + i * px, end + i * px) for i in range(min(count, 6))]
+            bands = [(edge + start + i * px, edge + end + i * px) for i in range(shown)]
         elif count > 6:
+            # Cut in the gaps between physical strips, independent of the RC pitch.
             first = (count - 6) // 2
-            offset = first_edge(lx, px, count) + first * px
-            bands = [(a - offset, b - offset) for a, b in bands[first:first + 6]]
-        width = 6 * px if count > 6 else lx
+            stop = first + 6
+            left = (bands[first - 1][1] + bands[first][0]) / 2 if first else 0
+            right = (bands[stop - 1][1] + bands[stop][0]) / 2
+            width = right - left
+            bands = [(a - left, b - left) for a, b in bands[first:stop]]
         height = min(width, py)
-        pads = [Rectangle((a, 0), b - a, height, facecolor=readout) for a, b in bands]
+        pads = []
+        for a, b in bands:
+            low, high = max(0, a), min(width, b)
+            if low > high:
+                raise ValueError(f"{my_d.det_name}: strip {a:g}..{b:g} µm outside the window")
+            pads.append(Rectangle((low, 0), high - low, height, facecolor=readout))
         pitch = "RC pitch" if layer else "pitch"
         detail = f"{count} strips  ·  {pitch} {px:g} µm  ·  length {py / 1000:g} mm"
     elif "pads" in layer:
@@ -363,8 +372,12 @@ def _volume(axis, width, height, depth, contacts, back):
         edgecolors=_INK, linewidths=0.7, alpha=0.35 if back is None else 1,
     ))
     if back is not None:
+        # The opaque front and right faces hide any inset bottom contact.
         x, y = back.get_corners()[:3].T
-        axis.plot(x, y, depth, color=back.get_facecolor(), linewidth=3)
+        if y[0] == 0:
+            axis.plot(x[:2], y[:2], depth, color=back.get_facecolor(), linewidth=3)
+        if x[1] == width:
+            axis.plot(x[1:], y[1:], depth, color=back.get_facecolor(), linewidth=3)
         axis.add_collection3d(Poly3DCollection(
             [np.column_stack((p.get_corners(), np.zeros(4))) for p in contacts],
             facecolors=[p.get_facecolor() for p in contacts], edgecolors="white", linewidths=0.5,
@@ -614,6 +627,7 @@ def draw_inputs(my_d) -> dict[str, Any]:
         ]
     return {
         "kind": "device_draw",
+        "geometry_version": 2,
         "material": my_d.device_dict.get("material"),
         "rows": (my_d.device_dict.get("layout") or {}).get("rows"),
         **{

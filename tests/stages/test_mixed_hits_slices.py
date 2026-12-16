@@ -191,9 +191,9 @@ def test_a_declared_signal_reconstruction_is_not_taken_from_a_node_written_befor
     assert all(piece.version == 2 for piece in plain.slices if piece.name == "reconstruction")
     assert {piece.name: piece.version for piece in plain.slices if piece.version} == {
         "current": 3,
-        "readout": 4,
-        "digitizer": 5,
-        "trigger": 1,
+        "readout": 5,
+        "digitizer": 6,
+        "trigger": 2,
         "reconstruction": 2,
     }
     for prior in (0, 1):
@@ -365,6 +365,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
         "field.mode": "full", "deposit.g4setup": "device_alone", "deposit.require": "any",
         "deposit.events_per_job": 1, "deposit.generated_limit": 1000, "deposit.fano": True, "deposit.plots": 0,
         "current.plots": 0, "readout.amplifier": "Termination50", "readout.pre_window_ns": 15.0,
+        "readout.small_signal": False,
         "readout.max_post_window_ns": 1000.0, "digitizer.device": "MXR608A", "digitizer.sampling_rate_GSps": 16,
         "digitizer.full_scale_V": 0.04, "digitizer.offset_V": -0.01, "digitizer.plots": 0, "trigger.device": None,
         "reconstruction.threshold": 0.3, "reconstruction.amplitude_threshold": 1.0,
@@ -404,7 +405,7 @@ def test_a_run_written_before_the_2d_clusters_runs_its_signal_reconstruction_aga
     # Raising only an upstream slice version must rerun downstream slices too.
     ran.clear()
     prev = {name: node for name, (_, node) in planned.items()}
-    bumped = at(1, trigger=2)
+    bumped = at(1, trigger=_of(real.slices)["trigger"].version + 1)
     lifecycle.execute(bumped, dict(kwargs))
     assert ran == ["trigger", "reconstruction"]
     record2 = json.loads((folder / "runs" / "default" / "seed_1" / "run.json").read_text())

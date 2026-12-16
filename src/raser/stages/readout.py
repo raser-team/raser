@@ -124,6 +124,9 @@ def waveforms(kwargs, position=None):
     With a position, the slice readout.<position> on the file of
     current.<position>; a position that left no currents leaves no file and
     {"events": 0} with its mark."""
+    small_signal = kwargs.get("small_signal", False)
+    if not isinstance(small_signal, bool):
+        raise ValueError("readout.small_signal must be a boolean")
     current = "current" if position is None else f"current.{position}"
     device = kwargs.get("_files", {}).get("device")
     my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
@@ -183,6 +186,7 @@ def waveforms(kwargs, position=None):
         part_of=part_of,
         pre_window_s=pre_ns * 1e-9,
         post_window_s=post_s,
+        small_signal=small_signal,
     )
     _draw_runtime_circuit_plots(
         kwargs,

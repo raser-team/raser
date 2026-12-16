@@ -5,7 +5,9 @@ import json
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import AsinhNorm
+from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 from matplotlib.patches import Circle
 
@@ -20,6 +22,7 @@ from raser.core.device.draw import doping_section
 from raser.core.device.draw import draw_inputs
 from raser.core.device.draw import geometry
 from raser.core.device.draw import strip_bands_um
+from raser.core.device.geometry import physical_electrodes
 from raser.supports import figures
 
 
@@ -177,6 +180,19 @@ def test_geometry_uses_physical_scales_and_marks_both_ends(
             assert plan.patches[0].get_width() == device.e_width_x
 
 
+def test_inset_readout_is_visible_only_in_the_cross_section(drawn):
+    fig = drawn(geometry, Detector("Su2020-Diamond"))
+    canvas = FigureCanvasAgg(fig)
+    canvas.draw()
+    rgb = np.asarray(canvas.buffer_rgba())[::-1, :, :3]
+    readout = np.round(255 * np.array(to_rgb(figures.ELECTRON)))
+    blue = np.all(rgb == readout, axis=2)
+    volume, section = fig.axes
+    for axis, visible in ((volume, False), (section, True)):
+        x0, y0, x1, y1 = map(round, axis.bbox.extents)
+        assert bool(blue[y0:y1, x0:x1].any()) == visible
+
+
 def test_column_dimensions_follow_the_file_and_change_the_draw_node(drawn):
     device = Detector("3d_column_series")
     original = draw_inputs(device)
@@ -215,6 +231,49 @@ def _device_file_like_itk(tmp_path, change):
     path = tmp_path / "strip.json"
     path.write_text(json.dumps(content), encoding="utf-8")
     return Detector(str(path))
+
+
+def test_repeated_strip_windows_include_the_die_margin(drawn, tmp_path):
+    device = _device_file_like_itk(
+        tmp_path, lambda data: data.update(read_ele_num=3, l_x=300)
+    )
+    plan = drawn(geometry, device).axes[1]
+    expected = [e.extent_x for e in physical_electrodes(device)]
+    assert expected[0] == pytest.approx((66.5, 82.5))
+    for patch, extent in zip(plan.patches, expected, strict=True):
+        assert patch.get_bbox().intervalx == pytest.approx(extent)
+
+
+@pytest.mark.parametrize(
+    "starts,cells,die_width,offset,width",
+    [
+        ([1, 6, 11], 15, 350, 0, 350),
+        ([1, 6, 11, 16, 21, 26, 31], 35, 700, 0, 600),
+        ([1, 6, 10, 15, 21, 26, 32, 37], 41, 820, 100, 620),
+    ],
+)
+def test_resistive_window_follows_physical_strips_instead_of_rc_pitch(
+    drawn, tmp_path, starts, cells, die_width, offset, width
+):
+    data = json.loads(device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text())
+    data.update(l_x=die_width, read_ele_num=cells)
+    layer = data["resistive_layer"]
+    layer["strips"] = {
+        f"pad{i}": [start, start + 2] for i, start in enumerate(starts, 1)
+    }
+    layer["grounded"]["right"] = [cells - 1] * 2
+    path = tmp_path / "device.json"
+    path.write_text(json.dumps(data))
+    device = Detector(str(path))
+    volume, plan = drawn(geometry, device).axes
+    assert volume.get_xlim() == pytest.approx((0, width))
+    assert plan.get_xlim() == pytest.approx((0, width))
+    first = max(0, (len(starts) - 6) // 2)
+    electrodes = physical_electrodes(device)[first : first + 6]
+    for patch, electrode in zip(plan.patches, electrodes, strict=True):
+        low, high = patch.get_bbox().intervalx
+        assert 0 <= low < high <= width
+        assert (low + offset, high + offset) == pytest.approx(electrode.extent_x)
 
 
 def test_the_strip_of_a_single_read_out_electrode_is_that_electrode() -> None:

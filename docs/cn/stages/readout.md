@@ -8,6 +8,10 @@
 
 ### 器件等效电路与前端波形
 
+`readout.small_signal` 是选填布尔值，缺省或 `false` 时按原方式逐事例求解瞬态。`true` 时用 `ngspice` 在静态工作点测量冲激响应，再对事例分批卷积。器件电路线性时，使用 `BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52` 和 `Termination50` 这些线性时不变组件的卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，卷积只适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
+
+省略该键时，旧配置的节点输入保持不变。显式写入的值进入每个 `readout` 切片的节点指纹，`false` 和 `true` 各自复用自己的节点及下游结果，共用上游电流。
+
 本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，在确定性参数树上由主种子、作业号、走到本环节为止实际读过的扫描参数和环节名经 `numpy.random.SeedSequence` 派生（明文记入 `run.json` 的 `job_seeds` 与 `node.json` 的 `inputs.seed`、`job.seed`，见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），管 NGspice 的噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。读出阶段沿用沉积事例的相对时间；准直源重放保留同一次衰变中各粒子的时间差，源出射概率只用于计数率换算，不改变单条波形的幅度。
 
 例如在 `HPK-Si-PiN` 上把 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `200`（改的是 `./HPK-Si-PiN/signal/config.json`），运行：
@@ -219,7 +223,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-window is <T_post> ns (readout.max_post_window_ns)
      ```
 
-7. **求解并写出（`write_waveforms`）**：检查设置后写入文件头和空数据集，再逐事例求瞬态电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 为总箱数；接了线缆时在网表末级负载前插无损 `T` 元件、按 $\tau_{\max}$ 在最后再加长 $n_{\text{extra}}$ 个时间箱、在频域乘 $H_r(f)$ 并把噪声谱密度乘 $|H_r(f)|$）、先按未加噪、尚未做线缆损耗的电压筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道（`largest > 0` 才保留任何通道），对留下的通道应用线缆损耗，再按种子叠加时域热噪声，然后写出。电流文件不含事例时也写出文件头，带种子时也写出噪声谱，`digitizer` 从它给这个位置补纯噪声窗。
+7. **求解并写出（`write_waveforms`）**：检查设置后写入文件头和空数据集，再按所选方式计算各事例的电压（在 `current` 的窗前补 $n_{\text{pre}}$ 个、后补 $n_{\text{post}}$ 个零电流时间箱，写出的 `t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}$ `dt`，`count` 按最长电流记录和全部输出的最大线缆延迟统一向上分档，末尾添加零电流箱，见[读出的时间窗](../core/readout.md#读出的时间窗)）。使用线缆时，程序在网表末级负载前插入无损 `T` 元件。程序先按未加噪、尚未做线缆损耗的电压筛掉最大绝对摆幅 `< 1e-3 * largest` 的通道（`largest > 0` 才保留任何通道），对保留通道的电压频谱和噪声谱密度分别乘以 $H_r(f)$ 和 $|H_r(f)|$。两种模式都按统一窗长合成噪声。程序对每种经过线缆损耗修正的频谱仅计算一次 `band_power`，再按种子为各事例的每个通道独立生成时域热噪声，叠加到波形后写入文件。电流文件不含事例时也写出文件头，带种子时也写出噪声谱，`digitizer` 从它给这个位置补纯噪声窗。
 8. **1:1 写出本节点前端电路图（`_draw_runtime_circuit_plots`）**：在 `write_waveforms` 之后，每个新写出的 `readout` 节点都会在其 `nodes/readout/<节点号>/plots/` 下产出与 `--draw` 同源的电路图：按本次实际生效放大器链（含元件覆写，且核验 `.cir` 摘要与节点快照一致）画出 `schematic.png`/`.pdf`，按本次实际生效器件电容（常规器件取电极最大结电容，阻性层器件取单格点电容）画出 `impulse_response.png`/`.pdf` 与 `impulse_response_<安全器件名>.png`/`.pdf`；阻性层器件额外画出物理布局 `network_layout.png`/`.pdf`，电路未超过 `MAX_SCHEMATIC_*` 上限时再画出 `network_schematic.png`。同一作业多槽位共用相同放大器链、`.cir` 摘要、器件名与电容时（如 `cflm` 的 24 块焊盘），通过单作业私有容器 `_job_cache` 缓存图件字节流（并可只读复用当前目录下 `stage == "afe"` 且 `state == "done"` 的同指纹 `./afe/<链名>/nodes/<节点号>/plots/`；读取期间发生并发换图缺文件时静默退回本节点重画，不影响主作业），同一作业内只执行 1 批 `impulse_responses`（即空载与带载共 2 次 `ngspice` 求解，而非 24 批 48 次），其余槽位直接写出缓存图件且绝不向本节点外写文件。已完成的旧 `readout` 节点在按指纹复用时会跳过 `waveforms()`、不会自动回补 `plots/`；如需为既有旧节点补看前端电路图，可单独运行 `raser readout --draw schematic|impulse_response` 或在新节点中重跑。
 
 ## 软件实现
@@ -239,6 +243,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | --- | --- | --- | --- |
 | `"det_name"` | `str` | 无 | 当前器件名称 |
 | `"_files"` | `dict` | 随器件键 | 组件文件内容，`_files["device"]` 是已写入本次偏压的器件配置字典；由生命周期调度时 `_files["afe"]` 还带放大器链快照（`name`、`sha256`、`stages`、`load`） |
+| `"small_signal"` | `bool` | 无 | 是否使用小信号卷积，缺省为 `False` |
 | `"amplifier"` | `str` | 无 | 以 `"+"` 连接的前端放大器与末级负载子电路链 |
 | `"sheet_resistance"` | `float \| None` | $\Omega$ | 阻性层器件的方阻覆盖值 |
 | `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | 本次运行的辐照注量（`field.irradiation_flux`，$1\ \text{MeV}$ 中子等效注量）；为 `None` 时取 `my_d.irradiation_flux` |
@@ -270,6 +275,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
 | `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载；也可写成带 `"name"` 的对象以 `readout.amplifier.<级名>.<元件名>` 覆盖或扫描主子电路内元件的国际单位制数值（扫描链名列表时不可同时在对象内写元件覆盖） |
+| `readout.small_signal` | 省略（默认 `false`） | 无 | 仅接受布尔值，`true` 启用小信号卷积。字符串、数字和 `null` 均引发 `ValueError` |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
 | `readout.cable.length_m` | 接 `readout.cable` 时必选（如 `{"top": 1.5}`，条形器件 `{"strip1": 2.0, "strip2": 2.0, ...}`） | $\text{m}$ | “通道名 $\to$ 线长”对象；`readout.cable` 不为 `null` 时必须覆盖电路全部输出通道，不能含电路里没有的通道名，值须为非负有限数 |
@@ -306,7 +312,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
   | 数据集（`datasets`） | `noise_frequency` | `(frequencies,)`，`float64` | $\text{Hz}$ | 噪声谱的频率点 |
   | 数据集（`datasets`） | `noise_density` | `(outputs, frequencies)`，`float64` | $\text{V}/\sqrt{\text{Hz}}$ | 各输出的噪声幅度谱密度，含电缆，即给存了的波形加噪声所用的谱；`digitizer` 从它抽未命中事例的纯噪声窗 |
-  `readout` 采用节点版本 `4`（事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长）。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
+  `readout` 采用节点版本 `5`，每个作业在同一位置共用标准记录窗长。版本 `4` 中，事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 - **写：`nodes/readout/<节点号>/plots/`**。每个写出的 `readout` 节点 1:1 自带本次实际生效的前端电路图：`schematic.png`（与 `.pdf`）、`impulse_response.png`（与 `.pdf`）与 `impulse_response_<安全器件名>.png`（与 `.pdf`，文件名按 `device_figure_stem` 扁平编码并在过长时截断加摘要，图例保留原器件名）；阻性层器件额外含 `network_layout.png`（与 `.pdf`）及未超上限时的 `network_schematic.png`。
 - **写：`./afe/<链名>/nodes/<节点号>/`**（只在 `--draw schematic` 或 `--draw impulse_response` 时；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`）。含 `node.json` 与 `plots/` 下的 `schematic.png`/`.pdf`（`--draw schematic`）或 `impulse_response.png`/`.pdf` 及有器件时的 `impulse_response_<安全器件名>.png`/`.pdf`（`--draw impulse_response`）。

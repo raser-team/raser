@@ -122,8 +122,10 @@ def test_the_range_comes_from_all_sampled_extrema_without_clipping(tmp_path, cap
     upper = max(maxima)
     lower = min(minima)
     codes = 1 << settings.bits
-    expected_lsb = (upper - lower) / (codes - 1)
-    expected_offset = (upper + lower) / 2
+    # The half-code margins push the required span just past the 1 V step.
+    assert 1.0 < (upper - lower) * codes / (codes - 1) < 1.01
+    expected_lsb = 2.0 / codes
+    expected_offset = 0.5
 
     result = read_digitized(output)
     assert result.range_from == "waveforms"
@@ -131,6 +133,9 @@ def test_the_range_comes_from_all_sampled_extrema_without_clipping(tmp_path, cap
     assert result.lsb_V == pytest.approx(expected_lsb, rel=1e-12, abs=0)
     assert result.offset_V == pytest.approx(expected_offset, rel=1e-12, abs=0)
 
+    expected = _settings(2.0, 0.5)
+    for event, values in zip(result.events, sampled, strict=True):
+        np.testing.assert_array_equal(event.code, quantize(values, expected)[0])
     clipped = [int(event.clipped[0]) for event in result.events]
     assert all(count == 0 for count in clipped)
     assert "0 of 11 events go beyond it" in capsys.readouterr().out
@@ -153,6 +158,40 @@ def test_a_given_range_is_used_as_it_is(tmp_path):
     for event, values in zip(result.events, sampled, strict=True):
         codes, _ = quantize(values, settings)
         np.testing.assert_array_equal(event.code, codes)
+
+
+@pytest.mark.parametrize(
+    "lower,upper,full_scale,offset",
+    [
+        (-0.237, 0.2, 0.5, -0.025),
+        (-0.2, 0.237, 0.5, 0.025),
+        (-0.2, 0.225, 0.5, 0.025),  # exactly half a centre step
+        (-0.25, 0.245, 0.5, 0.0),  # inclusive lower rail
+        (-0.245, 0.25, 0.8, 0.0),  # exclusive upper rail after rounding
+        (-0.26, 0.24, 0.8, 0.0),  # one code of margin needs the next step
+        (0.117, 0.198, 0.1, 0.16),
+    ],
+)
+def test_standard_range_holds_both_extrema_after_rounding_the_centre(
+    lower, upper, full_scale, offset
+):
+    assert range_from_waveforms([upper], [lower], 8) == (
+        full_scale, offset, lower, upper, 0
+    )
+    settings = _settings(full_scale, offset)
+    values = np.array([[lower, upper]])
+    raw = np.floor((values - offset) / settings.lsb_V) + 128
+    assert 0 <= raw.min() <= raw.max() < 256
+    codes, clipped = quantize(values, settings)
+    np.testing.assert_array_equal(codes, raw)
+    assert clipped.tolist() == [0]
+
+
+def test_scale_advances_even_when_one_twentieth_underflows():
+    lower = float(np.nextafter(0.0, -np.inf))
+    span, offset, _, _, beyond = range_from_waveforms([0.0], [lower], 1)
+    assert span == 2e-323 and offset - span / 2 <= lower < 0 < offset + span / 2
+    assert beyond == 0
 
 
 # Deliberate change: the both-or-neither check accepting one unset value.
@@ -379,7 +418,8 @@ def test_narrow_fixed_range_clips_large_outliers_and_auto_range_holds_all_extrem
     assert result.range_from == "waveforms"
     assert result.range_beyond == 0
     assert all(int(ev.clipped.sum()) == 0 for ev in result.events)
-    assert result.events[-1].code.tolist() == [[0] * 3, [255] * 3]
+    assert result.lsb_V == 0.05 / 256
+    assert result.events[-1].code.tolist() == [[25] * 3, [230] * 3]
 
     fixed_out = tmp_path / "fixed-digitizer.h5"
     with warnings.catch_warnings(record=True) as caught_fixed:
