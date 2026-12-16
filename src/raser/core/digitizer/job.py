@@ -59,6 +59,7 @@ class DigitizerRange:
 
 _SampledPower = Callable[[np.ndarray], np.ndarray]
 _SpoolRow = tuple[int, np.ndarray, np.ndarray, np.ndarray]
+_SamplePlot = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]
 
 
 def _write_spool_row(
@@ -290,7 +291,7 @@ def _write_ideal(
     )
     create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
     window = RecordWindow(readout.dt)
-    drawn = []
+    drawn: list[_SamplePlot] = []
     sampled_cache = {}
     for event, dt in events:
         places = [readout.electrodes.index(name) for name in event.electrodes]
@@ -554,7 +555,7 @@ def _write(
             digitizer_path, readout.electrodes, attributes, readout.pulse_edge
         )
         window = RecordWindow(readout.dt)
-        drawn = []
+        drawn: list[_SamplePlot] = []
         all_codes = []
         sampled_cache: dict[int, _SampledPower] = {}
         spool_key = str(readout_path)

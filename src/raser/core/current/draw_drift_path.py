@@ -8,6 +8,7 @@
 """
 
 import itertools
+from typing import Any
 
 from matplotlib import patheffects
 from matplotlib.collections import LineCollection
@@ -172,10 +173,10 @@ def draw_drift_path(my_d, deposits, my_f, my_current, path, event, track_ids=Non
         p[0] for paths, _, _, style in species if style is multiplied for p in paths
     ]
     if starts:
-        starts = np.unique(np.asarray(starts)[:, :2], axis=0)
+        unique_starts = np.unique(np.asarray(starts)[:, :2], axis=0)
         plan.scatter(
-            starts[:, 0],
-            starts[:, 1],
+            unique_starts[:, 0],
+            unique_starts[:, 1],
             color=GAIN_START,
             s=12,
             edgecolors="white",
@@ -185,7 +186,7 @@ def draw_drift_path(my_d, deposits, my_f, my_current, path, event, track_ids=Non
     tracks = [] if track_ids is None else _tracks(points, track_ids)
     # a white edge keeps the deposits apart from the paths they lie on
     edge = [patheffects.withStroke(linewidth=2.4, foreground="white")]
-    deposit_line = {
+    deposit_line: dict[str, Any] = {
         "colors": figures.DEPOSIT,
         "linewidths": 1.2,
         "zorder": DEPOSIT_LAYER,

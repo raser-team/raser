@@ -1149,24 +1149,26 @@ def deposits_in(record, detector):
         [column[k] for k in kept]
         for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
     )
-    optional = {
-        name: None if column is None else [column[k] for k in kept]
-        for name, column in (
-            ("pairs", record.pairs),
-            ("x_start", record.x_start),
-            ("y_start", record.y_start),
-            ("z_start", record.z_start),
-            ("t_fwhm", record.t_fwhm),
-            ("track_id", record.track_id),
-            ("parent_id", record.parent_id),
-            ("pdg", record.pdg),
-        )
-    }
+    def optional(column):
+        return None if column is None else [column[k] for k in kept]
+
     return EventDeposits(
         record.event,
-        names, x, y, z, t, e,
+        names,
+        x,
+        y,
+        z,
+        t,
+        e,
         event_seed=record.event_seed,
-        **optional,
+        pairs=optional(record.pairs),
+        x_start=optional(record.x_start),
+        y_start=optional(record.y_start),
+        z_start=optional(record.z_start),
+        t_fwhm=optional(record.t_fwhm),
+        track_id=optional(record.track_id),
+        parent_id=optional(record.parent_id),
+        pdg=optional(record.pdg),
     )
 
 

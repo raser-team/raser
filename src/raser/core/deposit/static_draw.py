@@ -13,13 +13,14 @@ from __future__ import annotations
 import math
 import textwrap
 from collections.abc import Mapping
+from typing import Any, cast
 
 import matplotlib.colors as mcolors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
-from mpl_toolkits.mplot3d import proj3d
+from mpl_toolkits.mplot3d import Axes3D, proj3d
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
@@ -1221,7 +1222,7 @@ def draw_layout(
 
     main_arrow = None  # (tail, head) of the direction arrow [mm]
     main_axis = None  # the nominal beam axis inside the view [mm]
-    main_anchor = marker  # what the source label points at
+    main_anchor: np.ndarray | None = marker  # what the source label points at
     main_note = label
     if has_source and kind == "laser":
         main_arrow = (arrow_to - 0.44 * half * direction, arrow_to)
@@ -1273,8 +1274,11 @@ def draw_layout(
     gs = figure.add_gridspec(
         2, 3, width_ratios=[1.2, 1.0, 0.56], height_ratios=[1.0, 0.8]
     )
-    ax_main = figure.add_subplot(
-        gs[:, 0], projection="3d", computed_zorder=False, label="main"
+    ax_main = cast(
+        Axes3D,
+        figure.add_subplot(
+            gs[:, 0], projection="3d", computed_zorder=False, label="main"
+        ),
     )
     ax_side = figure.add_subplot(
         gs[0, 1] if zoom_record is not None else gs[:, 1], label="side"
@@ -1440,7 +1444,7 @@ def draw_layout(
             zorder=8,
         )
     if has_source:
-        note_style = {
+        note_style: dict[str, Any] = {
             "ha": "right",
             "va": "top",
             "fontsize": 8.5,
