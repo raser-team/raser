@@ -35,7 +35,7 @@ flowchart TD
     end
 ```
 
-- **Single distribution**: `pip install raser` installs all three packages `raser`, `raser_bench`, and `raser_app` together. The main package installs the pure-Python core, DEVSIM, and Gmsh; Geant4 transport is enabled by the optional `raser[geant4]` extra (`g4ppyy`), and `ngspice` is an external executable; both are optional advanced extensions.
+- **Single distribution**: `pip install raser` installs all three packages `raser`, `raser_bench`, and `raser_app` together. The main package installs the pure-Python core, DEVSIM, and Gmsh (except on Linux `aarch64`); Geant4 transport is enabled by the optional `raser[geant4]` extra (`g4ppyy`), and `ngspice` is an external executable; both are optional advanced extensions.
 - **One-way dependency**: `raser_bench` and `raser_app` import `raser`; `raser` contains only the library and mechanisms, while concrete benchmarks and applications live in the two parallel packages. Layering is checked by the `import-linter` contracts in `pyproject.toml`.
 - **Full names of benchmarks and applications**: Among benchmark classes, `timeres` is Time Resolution and `tct` is Transient Current Technique; among application classes, `bmos` is Beam Monitor Online System, `cflm` is CEPC Fast Luminosity Monitor, `hbf` is Hydrogen–Boron Fusion (p–¹¹B), and `pimg` is Proton Imaging.
 

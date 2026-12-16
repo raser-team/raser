@@ -74,6 +74,20 @@ def _number(value) -> str:
         return str(value)
 
 
+def _custom_unit(source: Mapping, *keys: str) -> str | None:
+    units = source.get("units")
+    if isinstance(units, Mapping):
+        for key in keys:
+            raw = units.get(key)
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+    for key in keys:
+        raw = source.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
 def _source_lines(source: Mapping | None, setup: Mapping | None = None) -> list[str]:
     if not source:
         return []
@@ -104,7 +118,9 @@ def _source_lines(source: Mapping | None, setup: Mapping | None = None) -> list[
             if low == high:
                 energy_text = f"{low:g} MeV"
             elif len(effective_energies) > 2:
-                energy_text = f"{low:.3g}–{high:.3g} MeV ({len(effective_energies)} values)"
+                energy_text = (
+                    f"{low:.3g}–{high:.3g} MeV ({len(effective_energies)} values)"
+                )
             else:
                 energy_text = f"{low:.3g}–{high:.3g} MeV"
         else:
@@ -149,23 +165,28 @@ def _source_lines(source: Mapping | None, setup: Mapping | None = None) -> list[
                 )
     else:
         describe = name or "custom source"
+        energy_unit = _custom_unit(source, "energy_unit", "par_energy_unit", "energy")
+        position_unit = _custom_unit(
+            source, "position_unit", "par_in_unit", "position", "length"
+        )
+        unit_suffix = f" {energy_unit}" if energy_unit else ""
         bits = []
         if source.get("par_type"):
             types = [str(v) for v in _list_join(source["par_type"])]
             bits.append("/".join(dict.fromkeys(types)))
+        custom_energies: list[float] = []
         if source.get("par_energy") is not None:
-            energies = []
             for value in _list_join(source["par_energy"]):
                 try:
-                    energies.append(float(value))
+                    custom_energies.append(float(value))
                 except (TypeError, ValueError):
                     pass
-            if energies:
-                low, high = min(energies), max(energies)
+            if custom_energies:
+                low, high = min(custom_energies), max(custom_energies)
                 if low == high:
-                    bits.append(f"{low:g} MeV")
+                    bits.append(f"{low:g}{unit_suffix}")
                 else:
-                    bits.append(f"{low:.3g}–{high:.3g} MeV")
+                    bits.append(f"{low:.3g}–{high:.3g}{unit_suffix}")
         if source.get("NumofGun"):
             bits.append(f"{source['NumofGun']} particles per event")
         lines.append(f"source: {describe}" + (f" ({', '.join(bits)})" if bits else ""))
@@ -178,6 +199,45 @@ def _source_lines(source: Mapping | None, setup: Mapping | None = None) -> list[
             )
             if source.get("pads_from_z_mm") is not None:
                 lines.append(f"pads from z = {_number(source['pads_from_z_mm'])} mm")
+        positions = source.get("par_in")
+        directions = source.get("par_direct")
+        if isinstance(positions, (list, tuple)) or isinstance(
+            directions, (list, tuple)
+        ):
+            count = max(
+                len(positions) if isinstance(positions, (list, tuple)) else 0,
+                len(directions) if isinstance(directions, (list, tuple)) else 0,
+            )
+            pos_suffix = f" {position_unit}" if position_unit else ""
+            if count > 0 and setup is None:
+                lines.append("source trajectory omitted (no g4setup coordinate map)")
+            limit = min(count, 6)
+            for idx in range(limit):
+                parts = []
+                if idx < len(custom_energies):
+                    parts.append(f"{_number(custom_energies[idx])}{unit_suffix}")
+                if isinstance(positions, (list, tuple)) and idx < len(positions):
+                    pos = positions[idx]
+                    if isinstance(pos, (list, tuple)) and len(pos) == 3:
+                        parts.append(
+                            f"at ({_number(pos[0])}, {_number(pos[1])}, {_number(pos[2])}){pos_suffix}"
+                        )
+                if isinstance(directions, (list, tuple)) and idx < len(directions):
+                    vec = directions[idx]
+                    if isinstance(vec, (list, tuple)) and len(vec) == 3:
+                        parts.append(
+                            f"dir ({_number(vec[0])}, {_number(vec[1])}, {_number(vec[2])})"
+                        )
+                if parts:
+                    lines.extend(
+                        textwrap.wrap(
+                            f"  particle {idx + 1}: " + ", ".join(parts),
+                            width=44,
+                            subsequent_indent="    ",
+                        )
+                    )
+            if count > limit:
+                lines.append(f"  ... ({count} particles total)")
 
     collimator = source.get("collimator")
     if isinstance(collimator, Mapping):
@@ -242,7 +302,9 @@ def _hull(points):
         return unique
 
     def cross(origin, a, b):
-        return (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
+        return (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (
+            b[0] - origin[0]
+        )
 
     lower: list[tuple[float, float]] = []
     for point in unique:
@@ -261,7 +323,9 @@ def _polygon_patch(points, **style):
     return mpatches.Polygon(points, closed=True, **style)
 
 
-def _slot_points(slot: PlacedSlot, active: bool = False) -> list[tuple[float, float, float]]:
+def _slot_points(
+    slot: PlacedSlot, active: bool = False
+) -> list[tuple[float, float, float]]:
     if active:
         z0, z1 = 0.0, float(slot.l_z)
     else:
@@ -283,6 +347,53 @@ def _project(points, view: str):
     return [(x, y) for x, y, _ in points]
 
 
+def _clip_ray_to_box(
+    origin_z: float,
+    origin_y: float,
+    dir_z: float,
+    dir_y: float,
+    t_min: float,
+    z0: float,
+    z1: float,
+    y0: float,
+    y1: float,
+) -> tuple[tuple[float, float], tuple[float, float], float, float] | None:
+    """Clip the 2D ray (z, y)(t) = (origin_z, origin_y) + t * (dir_z, dir_y) for
+    t >= t_min to the axis-aligned box [z0, z1] x [y0, y1].
+
+    Returns ((z_enter, y_enter), (z_exit, y_exit), t_enter, t_exit), or None when
+    the ray misses the box.
+    """
+    t_enter = float(t_min)
+    t_exit = math.inf
+    for p, q in (
+        (-dir_z, origin_z - z0),
+        (dir_z, z1 - origin_z),
+        (-dir_y, origin_y - y0),
+        (dir_y, y1 - origin_y),
+    ):
+        if abs(p) <= 1e-15:
+            if q < 0.0:
+                return None
+            continue
+        ratio = q / p
+        if p < 0.0:
+            if ratio > t_enter:
+                t_enter = ratio
+        elif ratio < t_exit:
+            t_exit = ratio
+        if t_enter > t_exit:
+            return None
+    if not math.isfinite(t_exit):
+        return None
+    return (
+        (origin_z + t_enter * dir_z, origin_y + t_enter * dir_y),
+        (origin_z + t_exit * dir_z, origin_y + t_exit * dir_y),
+        t_enter,
+        t_exit,
+    )
+
+
 def _source_geometry(
     source: Mapping | None,
     setup: Mapping | None,
@@ -293,7 +404,11 @@ def _source_geometry(
     """Projected source marker, arrow and collimator geometry [mm]."""
     if laser is not None and not source:
         device = next(iter(devices.values()))
-        lx, ly, lz = float(device.l_x) * MM, float(device.l_y) * MM, float(device.l_z) * MM
+        lx, ly, lz = (
+            float(device.l_x) * MM,
+            float(device.l_y) * MM,
+            float(device.l_z) * MM,
+        )
         fx = (float(laser.get("fx_rel", 0.5)) - 0.5) * lx
         fy = (float(laser.get("fy_rel", 0.5)) - 0.5) * ly
         fz = float(laser.get("fz_rel", 0.0)) * lz
@@ -320,9 +435,9 @@ def _source_geometry(
             "laser_direction": laser_direction,
         }
 
-    if not source:
+    if not source or setup is None:
         return None
-    points = source_points(setup) if setup is not None else None
+    points = source_points(setup)
     at = tuple(v * MM for v in points[0]) if points else (0.0, 0.0, 0.0)
     if points:
         towards = tuple(v * MM for v in points[1])
@@ -344,14 +459,20 @@ def _source_geometry(
         outer = float(collimator["outer_side"]) * MM
         marker = tuple(at[i] - length * direction[i] for i in range(3))
         arrow_start = marker
-        arrow_end = tuple(at[i] + 0.15 * max(length, 1.0) * direction[i] for i in range(3))
+        arrow_end = tuple(
+            at[i] + 0.15 * max(length, 1.0) * direction[i] for i in range(3)
+        )
     else:
         items: list[PlacedObject | PlacedSlot] = [*layout.slots, *layout.objects]
         if items:
             front = min(float(item.z) * MM for item in items)
             distance = (front - at[2]) / direction[2] if direction[2] > 1e-9 else 0.0
             span = max(float(item.z + item.thickness) * MM for item in items) - front
-            arrow_len = distance if 0 < distance < 0.35 * max(span, 1e-6) else max(0.12 * span, 1e-3)
+            arrow_len = (
+                distance
+                if 0 < distance < 0.35 * max(span, 1e-6)
+                else max(0.12 * span, 1e-3)
+            )
         else:
             arrow_len = 1.0
         arrow_start = at
@@ -379,7 +500,11 @@ def _collimator_polygons(source_geom):
     outer = source_geom["outer"]
     radius = source_geom["radius"]
     # transverse axes perpendicular to the beam direction
-    helper = np.array([1.0, 0.0, 0.0]) if abs(direction[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    helper = (
+        np.array([1.0, 0.0, 0.0])
+        if abs(direction[0]) < 0.9
+        else np.array([0.0, 1.0, 0.0])
+    )
     first = helper - direction * float(np.dot(helper, direction))
     first /= np.linalg.norm(first)
     second = np.cross(direction, first)
@@ -398,7 +523,9 @@ def _collimator_polygons(source_geom):
     for u in (-radius, radius):
         start = entrance + u * bore_vector
         end = exit_center + u * bore_vector
-        bore_side.append((float(start[2]), float(start[1]), float(end[2]), float(end[1])))
+        bore_side.append(
+            (float(start[2]), float(start[1]), float(end[2]), float(end[1]))
+        )
     return {
         "side": side_points,
         "top": top_points,
@@ -416,7 +543,11 @@ def _visible_labels(requests, z_range, panel_width_pt=610.0, fontsize=7.5):
     lane_end: list[float] = []  # right edge fraction of the label in axis z units
     for z_center, anchor_y, text in sorted(requests, key=lambda item: item[0]):
         width_fraction = len(text) * fontsize * 0.60 / panel_width_pt
-        left = (z_center - z_range[0]) / (z_range[1] - z_range[0]) if z_range[1] > z_range[0] else 0.0
+        left = (
+            (z_center - z_range[0]) / (z_range[1] - z_range[0])
+            if z_range[1] > z_range[0]
+            else 0.0
+        )
         lane = 0
         while lane < len(lane_end) and left < lane_end[lane] + 0.008:
             lane += 1
@@ -541,7 +672,11 @@ def draw_layout(
         raw_color = body.get("colour")
         object_color: tuple[float, float, float] | str
         if isinstance(raw_color, (list, tuple)) and len(raw_color) == 3:
-            object_color = (float(raw_color[0]), float(raw_color[1]), float(raw_color[2]))
+            object_color = (
+                float(raw_color[0]),
+                float(raw_color[1]),
+                float(raw_color[2]),
+            )
         else:
             object_color = ELLIPSOID_COLOR if shape == "ellipsoids" else SUPPORT_COLOR
         center = (float(obj.offset[0]) * MM, float(obj.offset[1]) * MM)
@@ -563,7 +698,11 @@ def draw_layout(
         }
         if shape == "ellipsoids":
             shells = body.get("shells") or []
-            outer = shells[0]["semi_axes"] if shells else (side_x / 2.0 / MM, side_y / 2.0 / MM, thickness_mm / 2.0 / MM)
+            outer = (
+                shells[0]["semi_axes"]
+                if shells
+                else (side_x / 2.0 / MM, side_y / 2.0 / MM, thickness_mm / 2.0 / MM)
+            )
             record["shells_mm"] = [
                 (
                     float(shell["semi_axes"][0]) * MM,
@@ -591,7 +730,12 @@ def draw_layout(
         else:
             x0, x1 = center[0] - side_x / 2.0, center[0] + side_x / 2.0
             y0, y1 = center[1] - side_y / 2.0, center[1] + side_y / 2.0
-            record["side"] = [(z_mm, y0), (record["z_end"], y0), (record["z_end"], y1), (z_mm, y1)]
+            record["side"] = [
+                (z_mm, y0),
+                (record["z_end"], y0),
+                (record["z_end"], y1),
+                (z_mm, y1),
+            ]
             record["top"] = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
             record["hole"] = float(body.get("hole", 0.0)) * MM
         object_records.append(record)
@@ -632,7 +776,12 @@ def draw_layout(
     for record in object_records:
         intervals.append((record["z"], record["z_end"]))
     for record in slot_records:
-        intervals.append((min(p[0] for p in record["side_envelope"]), max(p[0] for p in record["side_envelope"])))
+        intervals.append(
+            (
+                min(p[0] for p in record["side_envelope"]),
+                max(p[0] for p in record["side_envelope"]),
+            )
+        )
     if intervals:
         item_z0 = min(lo for lo, _ in intervals)
         item_z1 = max(hi for _, hi in intervals)
@@ -653,17 +802,24 @@ def draw_layout(
     else:
         gap = 0.0
 
-    cropped = bool(source_geom is not None and source_upstream and gap > 2.5 * item_span)
+    cropped = bool(
+        source_geom is not None and source_upstream and gap > 2.5 * item_span
+    )
     side_polygons = []
     for record in object_records:
         if record["shape"] == "ellipsoids":
             zc = (record["z"] + record["z_end"]) / 2.0
-            side_polygons.append((zc - record["thickness"] / 2.0, zc + record["thickness"] / 2.0))
+            side_polygons.append(
+                (zc - record["thickness"] / 2.0, zc + record["thickness"] / 2.0)
+            )
         else:
             side_polygons.append((record["z"], record["z_end"]))
     for record in slot_records:
         side_polygons.append(
-            (min(p[0] for p in record["side_envelope"]), max(p[0] for p in record["side_envelope"]))
+            (
+                min(p[0] for p in record["side_envelope"]),
+                max(p[0] for p in record["side_envelope"]),
+            )
         )
     if collimator_geom is not None and not cropped:
         side_polygons.append(
@@ -698,8 +854,14 @@ def draw_layout(
             top_xs += [record["center"][0] - a, record["center"][0] + a]
             top_ys += [record["center"][1] - b, record["center"][1] + b]
         elif record["shape"] == "tube":
-            top_xs += [record["center"][0] - record["outer_r"], record["center"][0] + record["outer_r"]]
-            top_ys += [record["center"][1] - record["outer_r"], record["center"][1] + record["outer_r"]]
+            top_xs += [
+                record["center"][0] - record["outer_r"],
+                record["center"][0] + record["outer_r"],
+            ]
+            top_ys += [
+                record["center"][1] - record["outer_r"],
+                record["center"][1] + record["outer_r"],
+            ]
         else:
             xs = [p[0] for p in record["top"]]
             ys = [p[1] for p in record["top"]]
@@ -710,12 +872,12 @@ def draw_layout(
         ys = [p[1] for p in record["top"]]
         top_xs += [min(xs), max(xs)]
         top_ys += [min(ys), max(ys)]
-    if collimator_geom is not None:
+    if collimator_geom is not None and not cropped:
         xs = [p[0] for p in collimator_geom["top"]]
         ys = [p[1] for p in collimator_geom["top"]]
         top_xs += [min(xs), max(xs)]
         top_ys += [min(ys), max(ys)]
-    if source_geom is not None:
+    if source_geom is not None and not cropped:
         top_xs.append(source_geom["marker"][0])
         top_ys.append(source_geom["marker"][1])
     if not top_xs:
@@ -735,7 +897,10 @@ def draw_layout(
             b = record["shells_mm"][0][1]
             side_ys += [record["center"][1] - b, record["center"][1] + b]
         elif record["shape"] == "tube":
-            side_ys += [record["center"][1] - record["outer_r"], record["center"][1] + record["outer_r"]]
+            side_ys += [
+                record["center"][1] - record["outer_r"],
+                record["center"][1] + record["outer_r"],
+            ]
         else:
             ys = [p[1] for p in record["side"]]
             side_ys += [min(ys), max(ys)]
@@ -753,6 +918,23 @@ def draw_layout(
     sy_span = max(sy1 - sy0, 1e-3)
     side_y0 = sy0 - 0.16 * sy_span
     side_y1 = sy1 + 0.38 * sy_span
+
+    clipped_side = None
+    if cropped and source_geom is not None:
+        at_mm = source_geom["at"]
+        dir_mm = source_geom["direction"]
+        t_min = -float(source_geom["length"]) if collimator_geom is not None else 0.0
+        clipped_side = _clip_ray_to_box(
+            float(at_mm[2]),
+            float(at_mm[1]),
+            float(dir_mm[2]),
+            float(dir_mm[1]),
+            t_min,
+            side_z0,
+            side_z1,
+            side_y0,
+            side_y1,
+        )
 
     figure = plt.figure(figsize=(15.8, 6.0), layout="constrained")
     gs = figure.add_gridspec(1, 3, width_ratios=[1.7, 1.0, 0.62])
@@ -799,7 +981,12 @@ def draw_layout(
                 ha="center",
                 va="center",
                 fontsize=8,
-                bbox={"facecolor": "white", "alpha": 0.65, "edgecolor": "none", "pad": 1.0},
+                bbox={
+                    "facecolor": "white",
+                    "alpha": 0.65,
+                    "edgecolor": "none",
+                    "pad": 1.0,
+                },
                 zorder=5,
             )
         elif record["shape"] == "tube":
@@ -929,14 +1116,33 @@ def draw_layout(
                 arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 1.7},
                 zorder=6,
             )
-        else:
-            edge_z = side_z0 + 0.03 * side_span
-            y_mark = source_geom["marker"][1]
-            if collimator_geom is not None:
-                y_mark = 0.0
+        elif clipped_side is not None:
+            (z_in, y_in), (z_out, y_out), t_enter, t_exit = clipped_side
+            at_mm = source_geom["at"]
+            dir_mm = source_geom["direction"]
+            t_span = t_exit - t_enter
+            if t_span > 1e-12:
+                t_start = t_enter + 0.03 * t_span
+                t_end = t_enter + 0.13 * t_span
+            else:
+                t_start = t_enter
+                t_end = t_enter
+            z_start = float(at_mm[2]) + t_start * float(dir_mm[2])
+            y_start = float(at_mm[1]) + t_start * float(dir_mm[1])
+            z_end = float(at_mm[2]) + t_end * float(dir_mm[2])
+            y_end = float(at_mm[1]) + t_end * float(dir_mm[1])
             ax_side.plot(
-                edge_z,
-                y_mark,
+                [z_in, z_out],
+                [y_in, y_out],
+                color=DIRECTION_COLOR,
+                lw=1.0,
+                ls=":",
+                alpha=0.75,
+                zorder=5.5,
+            )
+            ax_side.plot(
+                z_start,
+                y_start,
                 marker="*",
                 markersize=13,
                 color=SOURCE_COLOR,
@@ -947,8 +1153,8 @@ def draw_layout(
             )
             ax_side.annotate(
                 "",
-                xy=(edge_z + 0.10 * side_span, y_mark),
-                xytext=(edge_z, y_mark),
+                xy=(z_end, y_end),
+                xytext=(z_start, y_start),
                 arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 1.7},
                 zorder=6,
             )
@@ -968,7 +1174,11 @@ def draw_layout(
     for record in object_records:
         if record["shape"] != "ellipsoids":
             label_requests.append(
-                ((record["z"] + record["z_end"]) / 2.0, max(p[1] for p in record["side"]), record["name"])
+                (
+                    (record["z"] + record["z_end"]) / 2.0,
+                    max(p[1] for p in record["side"]),
+                    record["name"],
+                )
             )
     for record in slot_records:
         text = record["name"]
@@ -1001,7 +1211,19 @@ def draw_layout(
     if cropped:
         distance_mm = gap
         prefix = "source + collimator" if collimator_geom is not None else "source"
-        label = f"{prefix} {distance_mm:.4g} mm upstream\n(beam enters from the left)"
+        if clipped_side is None:
+            entry_note = "(beam misses visible window)"
+        else:
+            (z_in, y_in), _, _, _ = clipped_side
+            if abs(z_in - side_z0) <= 1e-6 * max(side_span, 1e-6):
+                entry_note = "(beam enters from the left)"
+            elif abs(z_in - side_z1) <= 1e-6 * max(side_span, 1e-6):
+                entry_note = "(beam enters from the right)"
+            elif y_in >= side_y1 - 1e-6 * max(sy_span, 1e-6):
+                entry_note = "(beam enters from above)"
+            else:
+                entry_note = "(beam enters from below)"
+        label = f"{prefix} {distance_mm:.4g} mm upstream\n{entry_note}"
         ax_side.text(
             0.01,
             0.97,
@@ -1051,7 +1273,12 @@ def draw_layout(
                 ha="center",
                 va="center",
                 fontsize=8,
-                bbox={"facecolor": "white", "alpha": 0.65, "edgecolor": "none", "pad": 1.0},
+                bbox={
+                    "facecolor": "white",
+                    "alpha": 0.65,
+                    "edgecolor": "none",
+                    "pad": 1.0,
+                },
                 zorder=5,
             )
         elif record["shape"] == "tube":
@@ -1214,7 +1441,12 @@ def draw_layout(
                     xytext=(6, -10),
                     textcoords="offset points",
                     fontsize=7.5,
-                    bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 0.5},
+                    bbox={
+                        "facecolor": "white",
+                        "alpha": 0.8,
+                        "edgecolor": "none",
+                        "pad": 0.5,
+                    },
                     arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
                     zorder=7,
                 )
@@ -1227,7 +1459,12 @@ def draw_layout(
                     xytext=(6, -10),
                     textcoords="offset points",
                     fontsize=7.5,
-                    bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 0.5},
+                    bbox={
+                        "facecolor": "white",
+                        "alpha": 0.8,
+                        "edgecolor": "none",
+                        "pad": 0.5,
+                    },
                     arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
                     zorder=7,
                 )
@@ -1238,7 +1475,12 @@ def draw_layout(
                     xytext=(6, -10),
                     textcoords="offset points",
                     fontsize=7.5,
-                    bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 0.5},
+                    bbox={
+                        "facecolor": "white",
+                        "alpha": 0.8,
+                        "edgecolor": "none",
+                        "pad": 0.5,
+                    },
                     arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
                     zorder=7,
                 )
@@ -1289,7 +1531,10 @@ def draw_layout(
         if setup.get("description"):
             notes.extend(textwrap.wrap(str(setup["description"]), width=42))
     else:
-        notes.append("custom deposit (no g4setup): device + source schematic")
+        if source_geom is not None:
+            notes.append("custom deposit (no g4setup): device + source schematic")
+        else:
+            notes.append("custom deposit (no g4setup): device + source notes")
     notes.extend(_source_lines(source, setup))
     notes.extend(_laser_lines(laser, laser_name))
     if layout.slots:
@@ -1319,7 +1564,9 @@ def draw_layout(
                     f"({record['side_x']:g}×{record['side_y']:g}×{record['thickness']:g} mm) "
                     f"z={record['z']:.4g} mm"
                 )
-    ax_notes.text(0.0, 1.0, "\n".join(notes), ha="left", va="top", fontsize=7.6, linespacing=1.25)
+    ax_notes.text(
+        0.0, 1.0, "\n".join(notes), ha="left", va="top", fontsize=7.6, linespacing=1.25
+    )
 
     # shared legend
     handles: list[object] = []
@@ -1334,7 +1581,9 @@ def draw_layout(
             )
         )
     if layout.objects:
-        has_ellipsoid = any(record["shape"] == "ellipsoids" for record in object_records)
+        has_ellipsoid = any(
+            record["shape"] == "ellipsoids" for record in object_records
+        )
         if has_ellipsoid:
             handles.append(
                 mpatches.Patch(
@@ -1377,7 +1626,9 @@ def draw_layout(
                 label=source_label,
             )
         )
-        direction_label = "laser beam" if source_geom["kind"] == "laser" else "emission direction"
+        direction_label = (
+            "laser beam" if source_geom["kind"] == "laser" else "emission direction"
+        )
         handles.append(
             Line2D([0], [0], color=DIRECTION_COLOR, lw=1.7, label=direction_label)
         )

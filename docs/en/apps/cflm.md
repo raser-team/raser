@@ -176,7 +176,7 @@ The main configuration keys users can set in the `cflm` workflow (not a complete
 | `pipe`, `vacuum`, `world` (`cflm_p1.json`) | `G4_Cu` ($R_{\min}=28$, $R_{\max}=31$, $Z=700\ \text{mm}$), `G4_Galactic`, `"G4_AIR"` | $\text{mm}$, $\text{deg}$ | Copper beam pipe, interior vacuum cylinder, and world material definitions |
 | `pads_from_z_mm` (`cflm_p1.json`) | `225` | $\text{mm}$ | Starting $z$ coordinate of the 24 pads along the beam direction |
 | `BeamOn`, `NumofGun` (`cflm_p1.json`) | `1`, `3` | bunches, particles | Number of bunches simulated per job and number of lost electrons emitted simultaneously per bunch |
-| `par_type`, `par_energy`, `par_in`, `par_direct`, `maxStep` (`cflm_p1.json`) | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 origin/direction sets, `2` | None, $\text{GeV}$, $\text{mm}$, dimensionless, $\mu\text{m}$ | Lost-electron particle type, per-particle kinetic energies, starting coordinates, momentum directions, and maximum step size inside pads |
+| `par_type`, `par_energy`, `par_in`, `par_direct`, `energy_unit`, `position_unit`, `maxStep` (`cflm_p1.json`) | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 origin/direction sets, `"GeV"`, `"mm"`, `2` | None, $\text{GeV}$, $\text{mm}$, dimensionless, None, None, $\mu\text{m}$ | Lost-electron particle type, per-particle kinetic energies, starting coordinates, momentum directions, energy/position unit metadata, and maximum step size inside pads |
 
 All other parameters (Fano sampling switch `fano = True`, drift time-window and time-step profiles, `ngspice` noise-analysis frequency range and front-end temperature of `27 °C`) are hardcoded in the source code.
 

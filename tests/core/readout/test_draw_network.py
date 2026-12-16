@@ -247,7 +247,9 @@ def test_layout_moves_a_readout_label_away_from_the_impulse_star(tmp_path, monke
 
 
 def test_schematic_labels_all_real_outputs_and_spaces_columns(tmp_path, monkeypatch):
-    content = json.loads(device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8"))
+    content = json.loads(
+        device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8")
+    )
     my_d = Detector("Virtual-HEPHY-SiC-AC-LGAD", content)
     circuit, _ = device_row(
         my_d,
@@ -481,3 +483,93 @@ def test_replacing_the_figures_never_loses_the_old_ones(tmp_path, monkeypatch):
     assert all(path.read_text() == "new" for path in plots.iterdir())
     assert not (plots.parent / "plots.part").exists()
     assert not (plots.parent / "plots.old").exists()
+
+
+@pytest.mark.parametrize(
+    "point_um",
+    [
+        (
+            250.0,
+            325.0,
+        ),  # edge-adjacent above pad1: previously overlapped star concentrically
+        (250.0, 250.0),  # pad1 center
+        (250.0, 300.0),  # pad1 top border
+        (250.0, 200.0),  # pad1 bottom border
+        (200.0, 250.0),  # pad1 left border
+        (300.0, 250.0),  # pad1 right border
+        (200.0, 200.0),  # pad1 bottom-left corner
+        (750.0, 225.0),  # inside pad2
+        (750.0, 750.0),  # center of pad3
+    ],
+)
+def test_lbnl_layout_pad_labels_never_overlap_impulse_star_or_other_pads(
+    tmp_path, monkeypatch, point_um
+):
+    from matplotlib.transforms import Bbox
+    from raser.supports import figures
+
+    my_d = Detector("LBNL-SiC-AC-LGAD", _device("LBNL-SiC-AC-LGAD"))
+    geom = layout_geometry(my_d)
+    captured = {}
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        figure.canvas.draw()
+        renderer = figure.canvas.get_renderer()
+        axis = figure.axes[0]
+        axes_box = axis.get_window_extent(renderer)
+        star_lines = [line for line in axis.get_lines() if line.get_marker() == "*"]
+        assert len(star_lines) == 1
+        sx_px, sy_px = axis.transData.transform(
+            (float(star_lines[0].get_xdata()[0]), float(star_lines[0].get_ydata()[0]))
+        )
+        star_r_px = (6.0 + 0.8) * figure.dpi / 72.0
+        star_box = Bbox.from_extents(
+            sx_px - star_r_px, sy_px - star_r_px, sx_px + star_r_px, sy_px + star_r_px
+        )
+        pad_boxes = {}
+        for pad_name, (x0, x1, y0, y1) in geom["readouts"].items():
+            p0 = axis.transData.transform((x0, y0))
+            p1 = axis.transData.transform((x1, y1))
+            pad_boxes[pad_name] = Bbox.from_extents(
+                min(p0[0], p1[0]),
+                min(p0[1], p1[1]),
+                max(p0[0], p1[0]),
+                max(p0[1], p1[1]),
+            )
+        label_boxes = {}
+        for text in axis.texts:
+            label = text.get_text()
+            if label in geom["readouts"]:
+                patch = text.get_bbox_patch()
+                assert patch is not None
+                label_boxes[label] = patch.get_window_extent(renderer)
+        captured["axes_box"] = axes_box
+        captured["star_box"] = star_box
+        captured["pad_boxes"] = pad_boxes
+        captured["label_boxes"] = label_boxes
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+    png = layout(my_d, tmp_path, point_um=point_um)
+    _assert_figure(png, tmp_path / "network_layout.pdf")
+
+    label_boxes = captured["label_boxes"]
+    assert set(label_boxes) == set(geom["readouts"])
+    axes_box = captured["axes_box"]
+    star_box = captured["star_box"]
+    pad_boxes = captured["pad_boxes"]
+    for name, lbox in label_boxes.items():
+        assert not lbox.overlaps(star_box), f"{name} overlaps star at {point_um}"
+        assert lbox.x0 >= axes_box.x0 and lbox.x1 <= axes_box.x1
+        assert lbox.y0 >= axes_box.y0 and lbox.y1 <= axes_box.y1
+        for other_name, pbox in pad_boxes.items():
+            if other_name != name:
+                assert not lbox.overlaps(pbox), (
+                    f"{name} overlaps {other_name} at {point_um}"
+                )
+        for other_name, other_lbox in label_boxes.items():
+            if other_name != name:
+                assert not lbox.overlaps(other_lbox), (
+                    f"{name} label overlaps {other_name} label at {point_um}"
+                )

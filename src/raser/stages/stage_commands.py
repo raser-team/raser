@@ -30,9 +30,15 @@ STAGES = {
     "deposit": ("dep", "the energy deposited by the source"),
     "current": ("cur", "the induced currents, after the deposits and the field"),
     "readout": ("rdo", "the waveforms of the electronics, after all before them"),
-    "digitizer": ("digi", "the waveforms sampled and quantized by the digitizer, after all before them"),
+    "digitizer": (
+        "digi",
+        "the waveforms sampled and quantized by the digitizer, after all before them",
+    ),
     "trigger": ("trig", "the events the trigger records, after all before them"),
-    "reconstruction": ("reco", "every event of the waveforms as a row of its table, after all before them"),
+    "reconstruction": (
+        "reco",
+        "every event of the waveforms as a row of its table, after all before them",
+    ),
     "analysis": ("ana", "the results of the points, after all before them"),
 }
 
@@ -52,7 +58,11 @@ _DISALLOWED_DRAW_OPTIONS = {
         ("wf", "-wf", bool),
         ("umf", "-umf", bool),
         ("bias", "-bias", lambda value: value is not None),
-        ("irradiation_flux", "-irr/--irradiation_flux", lambda value: value is not None),
+        (
+            "irradiation_flux",
+            "-irr/--irradiation_flux",
+            lambda value: value is not None,
+        ),
         ("mode", "--mode", lambda value: value is not None),
         ("input", "-ext/--extract", lambda value: value is not None),
         ("flip", "-flip", bool),
@@ -86,11 +96,22 @@ _DISALLOWED_DRAW_OPTIONS = {
 def disallowed_draw_flags(kwargs, draw):
     """Active options that this draw command refuses, in diagnostic order."""
     return [
-        flag for key, flag, active in _DISALLOWED_DRAW_OPTIONS[draw] if active(kwargs.get(key))
+        flag
+        for key, flag, active in _DISALLOWED_DRAW_OPTIONS[draw]
+        if active(kwargs.get(key))
     ]
 
 
 READOUT_DRAW_MODES = ("schematic", "impulse_response", "impulse", "network")
+
+
+def _readout_shape_parser() -> argparse.ArgumentParser:
+    parser = _stage_parser("readout")
+    parser.add_argument("-h", "--help", action="store_true")
+    for action in parser._actions:
+        if action.type is not None:
+            action.type = str
+    return parser
 
 
 def normalize_readout_draw_args(argv: list[str]) -> list[str]:
@@ -112,44 +133,39 @@ def normalize_readout_draw_args(argv: list[str]) -> list[str]:
         break
     if command_at is None:
         return args
-    for index in range(command_at + 1, len(args)):
-        token = args[index]
+    tail = args[command_at + 1 :]
+    probe_parser = _readout_shape_parser()
+    for offset, token in enumerate(tail):
         if token == "--":
             break
         if token.startswith("--draw="):
             value = token.split("=", 1)[1]
-            if value in READOUT_DRAW_MODES:
+            if not value or value in READOUT_DRAW_MODES:
                 break
-            rest = args[index + 1 :]
-            if not any(not item.startswith("-") for item in rest):
-                args[index : index + 1] = ["--draw", "schematic", value]
-            break
+            probe = [*tail[:offset], "--draw", "schematic", value, *tail[offset + 1 :]]
+            try:
+                probe_parser.parse_args(probe)
+            except ValueError:
+                break
+            return [*args[: command_at + 1], *probe]
         if token != "--draw":
             continue
-        if index + 1 >= len(args) or args[index + 1].startswith("-"):
-            args.insert(index + 1, "schematic")
-            break
-        value = args[index + 1]
+        if offset + 1 >= len(tail) or tail[offset + 1].startswith("-"):
+            return [
+                *args[: command_at + 1],
+                *tail[: offset + 1],
+                "schematic",
+                *tail[offset + 1 :],
+            ]
+        value = tail[offset + 1]
         if value in READOUT_DRAW_MODES:
             break
-        skip = False
-        has_positional = False
-        for item in args[index + 2 :]:
-            if skip:
-                skip = False
-                continue
-            if item in ("--at", "--set"):
-                skip = True
-                continue
-            if item.startswith("--at=") or item.startswith("--set="):
-                continue
-            if item.startswith("-"):
-                continue
-            has_positional = True
+        probe = [*tail[: offset + 1], "schematic", *tail[offset + 1 :]]
+        try:
+            probe_parser.parse_args(probe)
+        except ValueError:
             break
-        if not has_positional:
-            args.insert(index + 1, "schematic")
-        break
+        return [*args[: command_at + 1], *probe]
     return args
 
 
@@ -159,7 +175,9 @@ def _experiment(target):
     template when it is not there: an application when the project holds a
     config.json, else a device whose experiment is <project>/signal."""
     bare = not is_path_input(target)
-    folder = named_project(target) if bare else calling_folder() / Path(target).expanduser()
+    folder = (
+        named_project(target) if bare else calling_folder() / Path(target).expanduser()
+    )
     config = folder / "config.json"
     if config.is_file():
         record = json.loads(config.read_text())
@@ -190,15 +208,25 @@ def _attach_stage_arguments(parser, stage: str) -> None:
             action="store_true",
             help="draw the static layout of the setup and source from config.json",
         )
-        parser.add_argument("-t", "--test", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        parser.add_argument(
+            "-t",
+            "--test",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help=argparse.SUPPRESS,
+        )
         parser.add_argument("--run-job", nargs="?", const=True, help=argparse.SUPPRESS)
         parser.set_defaults(mem=None)  # distinguish an explicit -mem 1 from no option
     if stage == "readout":
         parser.add_argument(
             "--draw",
+            nargs="?",
+            const="schematic",
+            metavar="MODE",
             choices=READOUT_DRAW_MODES,
-            help="draw the amplifier chain's schematic (default), its response to a 1 fC impulse "
-            "(impulse or impulse_response), or the device's resistive-layer network",
+            help="draw the amplifier chain's schematic (MODE may be omitted, default schematic; "
+            "choices: schematic, impulse_response, impulse, network), its response to a 1 fC "
+            "impulse, or the device's resistive-layer network (e.g. raser readout --draw HPK-Si-PiN)",
         )
         parser.add_argument(
             "--at",
@@ -224,7 +252,9 @@ def _stage_parser(stage: str) -> argparse.ArgumentParser:
     return parser
 
 
-def _replace_stage_target(argv: list[str], stage: str, target: str | None, folder: Path) -> list[str]:
+def _replace_stage_target(
+    argv: list[str], stage: str, target: str | None, folder: Path
+) -> list[str]:
     """Rewrite only the positional stage target token to `folder` without altering option values."""
     commands = {stage, STAGES[stage][0]}
     at = next((index for index, word in enumerate(argv) if word in commands), None)
@@ -271,7 +301,9 @@ def run(stage, kwargs):
         if draw:
             flags = disallowed_draw_flags(kwargs, "deposit")
             if flags:
-                raise SystemExit(f"raser deposit --draw: does not support {', '.join(flags)}")
+                raise SystemExit(
+                    f"raser deposit --draw: does not support {', '.join(flags)}"
+                )
         elif kwargs.get("run_job") is not None:
             raise SystemExit("raser deposit: does not support --run-job")
         if kwargs.get("mem") is None:
@@ -291,11 +323,17 @@ def run(stage, kwargs):
     if stage == "readout" and draw:
         flags = [
             f
-            for f, on in (("-b/--batch", kwargs.get("batch")), ("-t/--test", kwargs.get("test")), ("--dry-run", kwargs.get("dry_run")))
+            for f, on in (
+                ("-b/--batch", kwargs.get("batch")),
+                ("-t/--test", kwargs.get("test")),
+                ("--dry-run", kwargs.get("dry_run")),
+            )
             if on
         ]
         if flags:
-            raise SystemExit(f"raser readout --draw: does not support {', '.join(flags)}")
+            raise SystemExit(
+                f"raser readout --draw: does not support {', '.join(flags)}"
+            )
     if target is None:
         if not (Path.cwd() / "config.json").is_file():
             raise SystemExit(
@@ -320,7 +358,9 @@ def run(stage, kwargs):
     config = read_config(workflow, folder)
     workflow = of_run(workflow, config.get("set", {}))
     names = [piece.name for piece in workflow.slices]
-    stages = {name.split(".")[0] for name in names} | ({"analysis"} if workflow.analysis else set())
+    stages = {name.split(".")[0] for name in names} | (
+        {"analysis"} if workflow.analysis else set()
+    )
     if stage not in stages:
         raise SystemExit(
             f"{folder}: the experiment {' '.join(words)} has no {stage} slice; its slices: {names}"
@@ -351,7 +391,9 @@ def run(stage, kwargs):
 def register(subparsers):
     for stage, (short, does) in STAGES.items():
         parser = subparsers.add_parser(
-            stage, aliases=[short], help=f"stage: {does}, in an experiment or a device's signal"
+            stage,
+            aliases=[short],
+            help=f"stage: {does}, in an experiment or a device's signal",
         )
         _attach_stage_arguments(parser, stage)
         parser.set_defaults(_run=partial(run, stage))
