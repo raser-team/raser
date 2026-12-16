@@ -47,14 +47,20 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 )
 def test_preview_rejects_job_options_before_copying_a_template(args, flag):
     with pytest.raises(SystemExit) as stopped:
-        main(["dep", "--draw", "HPK-Si-PiN", "--seed", "3", *args])
+        main(["dep", "--draw", "HPK-Si-PiN", *args])
     assert str(stopped.value) == f"raser deposit --draw: does not support {flag}"
     assert not Path("HPK-Si-PiN").exists()
 
 
-def test_driver_requires_a_preview():
-    with pytest.raises(SystemExit, match="--driver can only be used with --draw"):
+def test_deposit_draw_rejects_seed_and_no_driver_option(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        main(["deposit", "--draw", "HPK-Si-PiN", "--seed", "3"])
+    assert str(stopped.value) == "raser deposit --draw: does not support --seed"
+    with pytest.raises(SystemExit) as driver:
         main(["deposit", "--driver", "OGL", "HPK-Si-PiN"])
+    assert driver.value.code == 2
+    assert "unrecognized arguments: --driver" in capsys.readouterr().err
+    assert not Path("HPK-Si-PiN").exists()
 
 
 def test_field_and_network_draw_report_their_own_run_options() -> None:

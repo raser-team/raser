@@ -56,21 +56,18 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 
 当单个作业录得的有效事例数为 `0`（例如用 `deposit.generated_per_job` 生成少量事例且无一击中器件或落入能量窗）时，`deposit` 环节仍会在节点内写出记录了 `generated_events` 的 `deposit.h5`，随后抛出 `Ended` 提前结束本作业。生命周期捕获该异常后记录该次提前结束状态，下游环节随之跳过对该作业的计算。
 
-### 预览 Geant4 装置与径迹
+### 静态布局图（`--draw`）
 
-`raser deposit --draw [experiment] [--driver ...] [--seed ...]` 单独预览装置。省略目标时，命令读取当前实验目录的 `config.json`。也可以指定实验目录、器件名或应用名。首次使用内置模板名时，命令把模板复制到当前目录。器件名默认选择其 `signal` 实验。
+`raser deposit --draw [实验]` 只凭配置画装置与源的静态布局图，不启动 Geant4、不读取随机种子。省略目标时，命令读取当前实验目录的 `config.json`。也可以指定实验目录、器件名或应用名。首次使用内置模板名时，命令把模板复制到当前目录。器件名默认选择其 `signal` 实验。
 
 ```bash
 raser deposit --draw HPK-Si-PiN
-raser deposit --draw HPK-Si-PiN/signal --seed 2
-raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
+raser dep --draw HPK-Si-PiN/timeres
 ```
 
-预览要求实验具有使用 `g4setup` 的 `deposit` 切片和 `beam` 或 `decay_source` 源。激光、`toy_mip`、装置或源的扫描、槽位器件设置的扫描以及 `deposit.plots` 扫描都会报错。预览按 `deposit.plots` 生成事例，不筛选命中。该值为零时生成一个事例，负数和非整数会报错。随机种子默认为 `1`，`--seed` 直接指定从 `1` 到 `4294967295` 的整数。对带 `collimator` 的源，`view_geometry` 从出口面直接模拟 `events` 次全空间核素衰变。圆心和轴向由 `at` 和 `towards` 确定。预览只展示下游几何与示意径迹，省略准直孔输运，不生成出射块，不读写 `emission.h5`，也不写入 `deposit.h5`。查看真实重放径迹时，请设置 `deposit.plots > 0` 并运行 `raser deposit`。
+命令读取 `config.json`、`deposit` 段用到的 `g4setup`（`along_beam` 中各槽位的位置、朝向与倾角、器件几何与前后金属层，`objects` 中的 `box`/`tube`/`ellipsoids` 支撑与头模几何，以及 `source.at`/`source.towards` 放置）与解析后的 `source` 组件；`beam`、`decay_source`、`toy_mip` 均可画出，`cflm` 的自定义源与 `tct` 的激光配置也按其源配置绘制（不依赖 `g4setup`）。图由 matplotlib 画成左右两幅：左为沿束流的 `y-z` 侧视图，右为 `x-y` 横截面图，坐标轴均为 `mm`，底部有图例、右侧有 setup 与源信息注记（粒子类型与能量、核素、准直器尺寸、GDML 文件与摘要、槽位与物体清单）。侧视图画出每个槽位与物体、准直器外框与孔径、源位置星标和发射方向箭头；源到首个装置的距离超过装置跨度 `2.5` 倍时（如 `pimg` 的 `5 m`、`hbf` 的 `1 m`、`signal` 的 `17 mm`），侧视图截取装置区并在图内标出上游来源距离和入束方向，横截面图也标出上游来源。`ellipsoids`（如 `head_phantom` 的头模）画成椭圆并画出内层壳；`gdml_import` 装置在绘制前读取并校验 GDML 摘要，图和注记标明 GDML 文件，器件框表示包络。
 
-默认驱动 `TSG_OFFSCREEN` 与 `TSG`、`TSG_FILE` 都将图片写入 `<实验>/nodes/deposit_vis/<节点号>/plots/g4_geometry.png`，并打印路径。节点号取规范 JSON 的 SHA-256 前 12 位。`node.json` 中的 `inputs` 包含 `slice="deposit_vis"`、`version=1`、`settings` 中的生成事例数与大写驱动名、`components` 中按位置记录的全部器件快照、装置快照（包括脚本摘要和适用时的 `gdml.sha256`）、覆盖后的源快照，以及 `seed`。完整指纹匹配、状态为 `done` 且 PNG 文件非空时直接复用。否则程序等待节点锁，再次检查后才绘制，校验图片后发布节点。渲染失败会清理本次的 `.part` 目录。
-
-`--driver TSG_QT_GLES` 或 `--driver OGL` 打开交互窗口，关闭窗口后正常返回，不写节点。`DAWNFILE`、`VRML2FILE` 等不能按指定路径输出 PNG 的非交互驱动会报错。预览不创建运行记录、扫描点视图或常规沉积节点。`--driver` 只能配合 `--draw` 使用。预览拒绝 `-b/--batch`、`-t/--test`、`--dry-run`、`-s/--jobs`、`-mem` 和 `--run-job`。
+图写入 `<实验>/nodes/deposit_vis/<节点号>/plots/g4_geometry.png`，并打印路径。节点号取 `inputs` 规范 JSON 的 SHA-256 前 12 位；`inputs` 包含 `slice="deposit_vis"`、`version=2` 与 `components` 中按位置记录的全部器件快照、装置快照（含脚本摘要和适用时的 `gdml.sha256`）、解析后的源快照（激光或自定义源时含其配置快照）。完整指纹匹配、状态为 `done` 且 PNG 文件非空时直接复用；否则等待节点锁，再次检查后才绘制，校验图片后发布节点；渲染失败会清理本次的 `.part` 目录。预览不启动任何仿真、不生成能量沉积、不读写 `emission.h5` 或 `deposit.h5`，也不读取 `deposit.plots`。装置、源、激光、`field.device` 或器件设置的扫描，以及装置或源的多值列表都会报错（`raser deposit --draw requires a single value for <键>, not a scan`）；`deposit --draw` 拒绝 `-b/--batch`、`-t/--test`、`--dry-run`、`-s/--jobs`、`--seed`、`-mem` 和 `--run-job`，也不再接受 `--driver` 选项。查看带记录事例径迹的 Geant4 图时，请设置 `deposit.plots > 0` 并运行 `raser deposit`。
 
 ## 规则
 
@@ -158,9 +155,10 @@ raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
 
 ### 源文件分工
 
-- `src/raser/stages/deposit.py` 中的 `draw` 预览几何与径迹。常规作业通过 `deposits` 调用 `write_simulated_deposits`，没有记录事例时抛出 `Ended`。
+- `src/raser/stages/deposit.py` 中的 `draw` 读取配置快照并调用静态布局绘图 `core/deposit/static_draw.py:draw_layout`。常规作业通过 `deposits` 调用 `write_simulated_deposits`，没有记录事例时抛出 `Ended`。
+- `src/raser/core/deposit/static_draw.py` 只按配置画静态布局图（`y-z` 侧视与 `x-y` 横截面，`mm` 坐标、图例与注记），不启动 Geant4。
 - `src/raser/stages/chain.py` 定义 `DEPOSIT_KEYS`、`COMPONENTS` 和 `READERS`，通过 `_deposits` 调度常规作业。
-- `src/raser/stages/stage_commands.py` 注册 `raser deposit`（短命令 `dep`）、`--draw` 和 `--driver`，解析实验并选择预览或常规运行。
+- `src/raser/stages/stage_commands.py` 注册 `raser deposit`（短命令 `dep`）与 `--draw`，解析实验并选择静态布局预览或常规运行。
 - `src/raser/stages/files.py`：实现 `output(kwargs, name)` 与 `plots(kwargs, name)`，返回 `deposit` 环节节点内 `deposit.h5` 与图像的输出路径。
 
 ### 核心数据结构
@@ -198,8 +196,7 @@ raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
 | `deposit.coincidence_window_ns` | `null`（不卡时间） | `ns` | 时间窗宽度（正数，`null` 表示不卡时间）；仅将命中时刻落在同一长度为该值的区间 $[t_0, t_0 + W]$ 内的槽位算作命中时 `deposit.require` 为真才记录 |
 | `deposit.fano` | `true` | 无 | 控制电离电子-空穴对数是否开启 Fano 涨落抽样，取 `true` 或 `false`（`false` 时直接取平均电离对数） |
 | `deposit.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例 | 每个作业画 `deposit` 自己的图：大于 `0` 时，Geant4 源在常规运行里离屏绘制几何和前 `N` 个记录事例的径迹（`g4_geometry.png`）；`0` 表示不画。`current` 的图由 `current.plots` 管，见[载流子输运与感应电流环节（`stages/current`）](current.md) |
-| `--draw` | 关闭 | 无 | 独立预览几何与生成事例的径迹，`--seed` 默认为 `1` |
-| `--driver` | `TSG_OFFSCREEN` | 无 | 选择预览驱动，仅限 `--draw` |
+| `--draw` | 关闭 | 无 | 只按配置画装置与源的静态布局图，不启动 Geant4，不接受 `--seed` 与 `--driver` |
 
 `deposit` 环节目前不从实验类读取或转发 `observers`，也不把回调文件的内容摘要纳入 `deposit` 节点的指纹。实验脚本若需使用 `observers`（例如 `WatchedEnergy`、`PrimaryStart`），需直接调用核心入口 `simulate_deposits` 或 `write_simulated_deposits`（见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#实验脚本的入口)）；观察者的写法见该页“实验脚本的入口”一节。
 
@@ -247,11 +244,8 @@ raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
 - **`config.json` 缺少必填设置键或记录条件设置非法**：
   - `config.json` 缺少 `deposit` 段中要用的键（如 `deposit.require`、`deposit.coincidence_window_ns`、`deposit.edep_min`、`deposit.edep_max` 等）时抛 `ValueError`，报错指出缺少的“段.键”（如 `<config_path> has no deposit.require`）。
   - 某槽位能量窗下限大于上限、`deposit.require` 语法错误、出现非槽位名操作数或有槽位没用到、`deposit.coincidence_window_ns` 非正数时抛 `ValueError`，报错格式见 [能量沉积与电离（`core/deposit`）](../core/deposit.md#simulate_deposits-的分支)。
-- **`--driver` 驱动不受当前环境支持或缺少图形会话**：
-  ```text
-  RuntimeError: Geant4 refused the command '<text>' (status <status>)
-  ```
-  驱动未编译或缺少图形会话时，可使用默认离屏驱动 `TSG_OFFSCREEN`。
+- **`--draw` 不接受运行或驱动选项**：传入 `--seed`、`-b/--batch`、`-t/--test`、`--dry-run`、`-s/--jobs`、`-mem` 或 `--run-job` 时以 `raser deposit --draw: does not support <选项>` 退出；`--driver` 已从命令行移除，传入时由参数解析报错。
+- **GDML 文件被改动或不可读**：预览绘制前重新读取 `gdml.file` 并核对摘要，摘要不一致抛 `ValueError`（`GDML SHA-256 mismatch ...`），文件缺失抛 `FileNotFoundError`。
 
 ### 读写的文件
 
@@ -263,4 +257,4 @@ raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
 - **`nodes/deposit/<节点号>/deposit.h5`（输出，写它的环节：`deposit`）**：由 `deposit` 环节在常规模式下调用 `write_simulated_deposits` 写出（录得 `0` 个事例时也写出），文件里只有通过记录条件的事例（被记录的事例保留所有槽位的沉积步），通过视图软链接 `points/latest/<点名>/deposit/<作业号>` 供下游 [载流子输运与感应电流环节（`stages/current`）](current.md) 与 [统计分析环节（`stages/analysis`）](analysis.md) 读取。文件为 HDF5 格式：属性包含 `generated_events`（`int`，单位：事例）、`recorded_events`（`int`，单位：事例）、直接发射的 `generated_fraction` 或重放的 `emission_probability`（`float`，无量纲，直接发射时束流、toy MIP 与无锥源为 `1.0`，带 `par_cone` 的核素源为 $(1 - \cos(\texttt{par\_cone})) / 2$）、`dropped_primaries`（`int`，单位：粒子）、`vetoed_events`（`int`，单位：事例）、`require`（`str`，无量纲）、设置了对应槽位能量窗时的 `edep_min.<槽位>`、`edep_max.<槽位>`（`float`，单位：`MeV`）以及设置了时间窗时的 `coincidence_window_ns`（`float`，单位：`ns`）；数据集包含形状为 `(recorded_events,)` 的 `event`（`int64`，无量纲）和 `count`（`int64`，单位：步），以及形状为 `(sum(count),)` 的 `detector`（变长 `str`，无量纲，单器件写 `"Device"`，多器件写槽位名）、`x`/`y`/`z`（`float64`，单位：`μm`，标准 Geant4 为步中点局部坐标，`cflm` 为步起点局部坐标）、`t`（`float64`，单位：`s`）、`e`（`float64`，单位：`MeV`）、`pairs`（`float64`，单位：对），当所有记录事例均含步起点、产生时间展宽或轨迹标识时另写出形状为 `(sum(count),)` 的可选数据集 `x_start`/`y_start`/`z_start`（`float64`，单位：`μm`）、`t_fwhm`（`float64`，单位：`s`）与 `track_id`/`parent_id`/`pdg`（`int64`，无量纲；Geant4 步默认带出）。该文件的底层读写函数 `write_deposits` / `read_deposits` 规范见 [能量沉积与电离（`core/deposit`）](../core/deposit.md)。
 - **`nodes/deposit/<节点号>/node.json`、`points.json` 与 `points/<代>/<点名>/deposit/<作业号>`（节点记录、参数表与视图软链接，写它的模块：生命周期框架）**：`node.json` 把生成该节点的输入（本环节用到的设置值、组件文件里用到的部分、上游节点号、随机种子，指纹由它们算出）原样记下，并另记代码版本和运行状态。一代视图里的 `points.json` 链到参数表节点 `nodes/table/<节点号>/points.json`，按行记录各扫描点的扫描轴取值以及 `deposit` 等各环节使用的节点号；`points/<代>/<点名>/deposit/<作业号>` 为指向 `../../../../nodes/deposit/<节点号>` 的软链接。
 - **`nodes/deposit/<节点号>/plots/g4_geometry.png`（输出图像，写它的环节：`deposit`）**：在常规 Geant4 运行期间（`deposit.plots` 大于 `0` 且 `source["kind"]` 为 `"beam"` 或 `"decay_source"`）由 `deposit` 环节用离屏驱动 `TSG_OFFSCREEN` 写出，存放在该环节自己的节点输出里，内容为器件、周围装置和前 `deposit.plots` 个记录事例径迹的 PNG 视图：白底；普通装置视角 $(70^\circ, 25^\circ)$，镜头对到器件与周围装置的包围盒中心（不含源到首层的空束流段），周围物体以线框绘制；`gdml_import` 装置沿用 `vis.mac` 的视角 $(150^\circ, 140^\circ)$ 与全场景。
-- `nodes/deposit_vis/<节点号>/plots/g4_geometry.png` 与同一节点的 `node.json` 保存离屏预览和输入记录。
+- **`nodes/deposit_vis/<节点号>/plots/g4_geometry.png` 与同一节点的 `node.json`**（输出图像与节点记录，写它的模块：`stages/deposit` 与 `core/deposit/static_draw`）：`raser deposit --draw` 按配置指纹写出静态布局图；`node.json` 的 `inputs` 为 `slice="deposit_vis"`、`version=2` 与 `components` 中的器件、装置、源（激光或自定义源含其快照）快照，不含种子、驱动或事例数，完整指纹一致且 PNG 非空时复用。

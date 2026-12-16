@@ -67,6 +67,7 @@ _DISALLOWED_DRAW_OPTIONS = {
         _TEST,
         _DRY_RUN,
         ("jobs", "-s/--jobs", lambda v: v is not None),
+        ("seed", "--seed", lambda v: v is not None),
         ("mem", "-mem", lambda v: v is not None),
         ("run_job", "--run-job", lambda v: v is not None),
     ),
@@ -121,8 +122,11 @@ def _attach_stage_arguments(parser, stage: str) -> None:
     )
     run_arguments(parser)
     if stage == "deposit":
-        parser.add_argument("--draw", action="store_true", help="preview Geant4 geometry and tracks")
-        parser.add_argument("--driver", default=None, help="Geant4 driver for --draw (default: TSG_OFFSCREEN)")
+        parser.add_argument(
+            "--draw",
+            action="store_true",
+            help="draw the static layout of the setup and source from config.json",
+        )
         parser.add_argument("-t", "--test", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         parser.add_argument("--run-job", nargs="?", const=True, help=argparse.SUPPRESS)
         parser.set_defaults(mem=None)  # distinguish an explicit -mem 1 from no option
@@ -201,8 +205,6 @@ def run(stage, kwargs):
     target = kwargs["target"]
     draw = kwargs.get("draw")
     if stage == "deposit":
-        if kwargs.get("driver") is not None and not draw:
-            raise SystemExit("--driver can only be used with --draw")
         if draw:
             flags = disallowed_draw_flags(kwargs, "deposit")
             if flags:

@@ -101,7 +101,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | field | `trapping_rate_<V>V` | 电子和空穴的俘获率沿深度的剖面 | 有辐照时每个偏压一张 |
 | field | `device_circuit_<V>V` | 器件侧等效电路原理图与溯源参数表：按实际 SPICE 网表支路生成，为指向不可变电路指纹产物 `device_circuit_<V>V_<C[:12]>.{png,pdf}`（附 `.json`）的软链接；复用场节点但电路参数变化时新建 `<C[:12]>` 并更新软链接、不覆盖旧图且不改变场节点指纹（显式跳过 `direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层及重复条带 TCAD 导入） | 权重场电容与所需未耗尽层就绪后每个适用偏压一张 |
 | deposit | `g4_geometry` | Geant4 装置几何和前 `deposit.plots` 个记录事例的径迹，白底 | 使用 Geant4 源且 `deposit.plots > 0` 时每个沉积节点一张 PNG |
-| deposit_vis | `g4_geometry` | Geant4 装置几何和生成事例的径迹（对带准直孔的源在出口直接生成示意径迹以预览下游装置，不读取或生成出射块，也不写沉积文件；绘制经过准直孔输运的重放径迹请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 离屏输出 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`，交互窗口不写图 |
+| deposit_vis | `g4_geometry` | 只凭配置画出的装置与源静态布局图：`y-z` 侧视与 `x-y` 横截面，`mm` 坐标，槽位/物体/头模/准直器/源位置与发射方向箭头、图例与注记；不启动 Geant4，不写沉积或出射文件（带记录事例径迹的 Geant4 图请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 写出 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png` |
 | deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
 | current | `drift_path_<事例号>` | 上：器件三维边界和电子、空穴的漂移轨迹；下：在 $x$-$z$ 平面的投影 | 单事例 |
 | current | `current_<事例号>` | 读出电极上电子、空穴、雪崩倍增载流子和总的感应电流；多个电极时每个电极一张，后接 `_electrode_<编号>` | 单事例 |
