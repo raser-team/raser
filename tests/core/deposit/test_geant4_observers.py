@@ -381,7 +381,9 @@ def refused_move_primary():
     "order",
     [["keep_first", "primary_start"], ["primary_start", "keep_first"]],
 )
-def test_a_primary_observer_drops_particles_and_they_are_counted(order, refused_move_primary):
+def test_a_primary_observer_drops_particles_and_they_are_counted(
+    order, refused_move_primary
+):
     setup = _setup(["source", {"gap": 500}, {"slot": "ref"}])
     source = _beam(
         "pi-",
