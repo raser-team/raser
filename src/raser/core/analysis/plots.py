@@ -35,7 +35,9 @@ def draw_efficiencies(efficiencies, folder):
 
 def draw_amplitudes(amplitudes, amplitude_threshold, events, folder):
     """Distribution of the amplitude of the events above the amplitude
-    threshold [V], out of `events` events."""
+    threshold [V], out of `events` events. A sample of fewer than two events
+    has no distribution; the analysis stage draws this figure from two
+    selected events on."""
     figure, axis = figures.new()
     counts, _, _ = axis.hist(
         np.asarray(amplitudes) / figures.UNIT["mV"], bins=60, histtype="stepfilled",

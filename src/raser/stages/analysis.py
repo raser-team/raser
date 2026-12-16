@@ -829,7 +829,10 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
     if position is not None:
         result["timing"]["windows"] = _windows(tables, position, summaries)
     result["energy_resolution"]["amplitude"] = energy_resolution(times["amplitude"])
-    plots.draw_amplitudes(times["amplitude"], tables[0][3].amplitude_threshold, count, pictures)
+    if len(times["amplitude"]) >= 2:
+        plots.draw_amplitudes(
+            times["amplitude"], tables[0][3].amplitude_threshold, count, pictures
+        )
     try:
         widths = time_widths(times)
     except TooFewValues as too_few:
