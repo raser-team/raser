@@ -382,13 +382,15 @@ def _draw_runtime_circuit_plots(
     sheet_ohm,
     plots_dir: Path,
 ) -> None:
-    """Write 1:1 runtime circuit figures into ``<readout_node>/plots/``:
+    """Write the runtime circuit figures into ``<readout_node>/plots/``:
     active amplifier ``schematic`` and ``impulse_response`` (plus device curve
     at effective ``farad``), and for resistive-layer devices ``network_layout``
-    (and ``network_schematic`` within size limits). Reuses rendered bytes across
-    positions of the same job via ``_job_cache`` (and read-only from completed
-    matching ``./afe/<chain>/nodes/<P[:12]>/`` nodes when present) so 24-pad
-    jobs never re-run ngspice 1 fC impulse responses 24 times."""
+    (and ``network_schematic`` within size limits). Positions of one job that
+    share the chain, its ``.cir`` digests, the device and its capacitance have
+    the same figures: they are drawn once, into the node of the first of those
+    positions, as ``_job_cache`` notes, and the other nodes get no copy (24
+    pads leave one set, not 24). A completed matching
+    ``./afe/<chain>/nodes/<P[:12]>/`` node is read instead of solving again."""
     capacitance_pf = float(farad) * 1e12
     job_cache = kwargs.get("_job_cache")
     digests: dict[str, str] | None = None
@@ -444,37 +446,30 @@ def _draw_runtime_circuit_plots(
             }
         ),
     )
-    if isinstance(job_cache, dict) and afe_cache_key in job_cache:
-        _write_plot_bytes(plots_dir, cast("dict[str, bytes]", job_cache[afe_cache_key]))
-    else:
-        collected: dict[str, bytes] = {}
-        schem_bytes = _read_existing_afe_node_plots(chain_name, "schematic", amp_payload)
+    # The figures this job has drawn already, each with the plots/ that holds it.
+    drawn = job_cache if isinstance(job_cache, dict) else {}
+    if afe_cache_key not in drawn:
+        schem_bytes = _read_existing_afe_node_plots(
+            chain_name, "schematic", amp_payload
+        )
         if schem_bytes is not None:
             _write_plot_bytes(plots_dir, schem_bytes)
-            collected.update(schem_bytes)
+        elif hints_by_part is not None:
+            draw_chain.schematic(
+                chain_name, plots_dir, chain=chain, hints_by_part=hints_by_part
+            )
         else:
-            if hints_by_part is not None:
-                draw_chain.schematic(
-                    chain_name, plots_dir, chain=chain, hints_by_part=hints_by_part
-                )
-            else:
-                draw_chain.schematic(chain_name, plots_dir, chain=chain)
-            for name in draw_chain.chain_figures("schematic"):
-                collected[name] = (plots_dir / name).read_bytes()
+            draw_chain.schematic(chain_name, plots_dir, chain=chain)
         ir_bytes = _read_existing_afe_node_plots(
             chain_name, "impulse_response", amp_payload, my_d.det_name, capacitance_pf
         )
         if ir_bytes is not None:
             _write_plot_bytes(plots_dir, ir_bytes)
-            collected.update(ir_bytes)
         else:
             draw_chain.impulse_responses(
                 chain_name, plots_dir, my_d.det_name, capacitance_pf, chain=chain
             )
-            for name in draw_chain.chain_figures("impulse_response", my_d.det_name):
-                collected[name] = (plots_dir / name).read_bytes()
-        if isinstance(job_cache, dict):
-            job_cache[afe_cache_key] = collected
+        drawn[afe_cache_key] = str(plots_dir)
 
     if "resistive_layer" in my_d.device_dict:
         net_cache_key = (
@@ -489,22 +484,10 @@ def _draw_runtime_circuit_plots(
                 }
             ),
         )
-        if isinstance(job_cache, dict) and net_cache_key in job_cache:
-            _write_plot_bytes(
-                plots_dir, cast("dict[str, bytes]", job_cache[net_cache_key])
-            )
-        else:
-            net_collected: dict[str, bytes] = {}
+        if net_cache_key not in drawn:
             network_plots.layout(my_d, plots_dir, sheet_ohm=sheet_ohm)
-            for name in ("network_layout.png", "network_layout.pdf"):
-                net_collected[name] = (plots_dir / name).read_bytes()
-            drawn_net_schem = network_plots.schematic(circuit, plots_dir)
-            if drawn_net_schem is not None:
-                net_collected["network_schematic.png"] = (
-                    plots_dir / "network_schematic.png"
-                ).read_bytes()
-            if isinstance(job_cache, dict):
-                job_cache[net_cache_key] = net_collected
+            network_plots.schematic(circuit, plots_dir)
+            drawn[net_cache_key] = str(plots_dir)
 
 
 def _parse_amplifier_spec(amplifier):
