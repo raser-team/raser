@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,9 @@ def test_parse_collected_nodeids_accepts_minute_timedelta_suffix() -> None:
     ]
 
 
-def test_parse_collected_nodeids_handles_blank_line_between_nodes_and_wrapped_summary() -> None:
+def test_parse_collected_nodeids_handles_blank_line_between_nodes_and_wrapped_summary() -> (
+    None
+):
     mod = _load_module()
     stdout = "tests/core/a.py::test_one\n\ntests/core/b.py::test_two\n\n2 tests\ncollected in 0.10s\n"
     assert mod.parse_collected_nodeids(stdout) == [
@@ -112,54 +115,130 @@ def test_parse_collected_nodeids_rejects_duplicates() -> None:
 def test_build_work_units_splits_whitelisted_files_and_keeps_others_by_file() -> None:
     mod = _load_module()
     nodeids = [
-        "tests/raser_app/hemt/test_hemt.py::test_example_sweep_crosses_the_constant_current_threshold",
-        "tests/raser_app/hemt/test_hemt.py::test_a_sweep_solved_is_done_and_another_sweep_is_another_field",
-        "tests/core/field/test_field_hptm.py::test_a",
-        "tests/core/field/test_field_hptm.py::test_b",
-        "tests/brand_new/test_future.py::test_x",
+        "tests/raser_app/hemt/test_hemt.py::test_a",
+        "tests/raser_app/hemt/test_hemt.py::test_b",
+        "tests/core/field/test_itk_section_reuse.py::test_a",
+        "tests/core/field/test_itk_section_reuse.py::test_b",
+        "tests/stages/test_trigger_stage.py::test_a",
+        "tests/stages/test_trigger_stage.py::test_b",
     ]
     units = mod.build_work_units(nodeids)
     targets = {unit.target: unit for unit in units}
-    assert set(targets) == {
-        "tests/raser_app/hemt/test_hemt.py::test_example_sweep_crosses_the_constant_current_threshold",
-        "tests/raser_app/hemt/test_hemt.py::test_a_sweep_solved_is_done_and_another_sweep_is_another_field",
-        "tests/core/field/test_field_hptm.py",
-        "tests/brand_new/test_future.py",
-    }
-    assert targets["tests/core/field/test_field_hptm.py"].node_count == 2
-    assert targets["tests/brand_new/test_future.py"].weight >= mod.DEFAULT_NODE_WEIGHT
-
-
-def test_assign_shards_partitions_all_units_mutually_exclusively_and_balances_hemt() -> None:
-    mod = _load_module()
-    nodeids = [
-        "tests/raser_app/hemt/test_hemt.py::test_example_sweep_crosses_the_constant_current_threshold",
-        "tests/raser_app/hemt/test_hemt.py::test_a_sweep_solved_is_done_and_another_sweep_is_another_field",
-        "tests/core/field/test_field_hptm.py::test_a",
-        "tests/core/deposit/test_geant4_slots.py::test_b",
-        "tests/core/deposit/test_geant4_observers.py::test_c",
-        "tests/brand_new/test_unlisted.py::test_d",
-    ]
-    units = mod.build_work_units(nodeids)
+    assert targets["tests/raser_app/hemt/test_hemt.py"].node_count == 2
+    assert targets["tests/core/field/test_itk_section_reuse.py::test_a"].node_count == 1
+    assert targets["tests/core/field/test_itk_section_reuse.py::test_b"].node_count == 1
+    assert "tests/stages/test_trigger_stage.py::test_a" in targets
+    assert "tests/stages/test_trigger_stage.py::test_b" in targets
     buckets = mod.assign_shards(units, shards=3)
+    assigned = [u.target for bucket in buckets for u in bucket]
+    assert sorted(assigned) == sorted(targets)
+    assert len(set(assigned)) == len(units)
 
-    assigned = [unit.target for bucket in buckets for unit in bucket]
-    assert len(assigned) == len(units)
-    assert set(assigned) == {unit.target for unit in units}
-    for i in range(len(buckets)):
-        for j in range(i + 1, len(buckets)):
-            assert {u.target for u in buckets[i]}.isdisjoint({u.target for u in buckets[j]})
 
-    hemt_shards = [
-        idx
-        for idx, bucket in enumerate(buckets)
-        for unit in bucket
-        if unit.target.startswith("tests/raser_app/hemt/test_hemt.py::")
+def test_assign_shards_partitions_all_units_mutually_exclusively_and_balances_hemt() -> (
+    None
+):
+    mod = _load_module()
+    units = [
+        mod.WorkUnit("tests/raser_app/hemt/test_hemt.py", 608, 2),
+        mod.WorkUnit("tests/core/field/test_itk_section_reuse.py::test_heavy", 656, 1),
+        mod.WorkUnit("tests/other.py", 100, 1),
     ]
-    assert len(set(hemt_shards)) == 2
+    buckets = mod.assign_shards(units, 3)
+    assigned = [u.target for bucket in buckets for u in bucket]
+    assert sorted(assigned) == sorted(u.target for u in units)
+    assert len(set(assigned)) == len(units)
+    assert (
+        len(
+            {
+                index
+                for index, bucket in enumerate(buckets)
+                for u in bucket
+                if u.weight > 600
+            }
+        )
+        == 2
+    )
 
 
-def test_empty_shard_exits_zero_without_running_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_split_files_keep_each_heavy_node_standalone_with_positive_weights() -> None:
+    mod = _load_module()
+    nodes = [
+        "tests/stages/test_trigger_stage.py::test_a",
+        "tests/stages/test_trigger_stage.py::test_b",
+    ]
+    units = mod.build_work_units(nodes)
+    assert {u.target for u in units} == set(nodes)
+    assert all(u.node_count == 1 and u.weight > 0 for u in units)
+    assert len([b for b in mod.assign_shards(units, 2) if b]) == 2
+
+
+def test_parallel_runs_all_files_and_reports_failures(monkeypatch, capsys) -> None:
+    mod = _load_module()
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+    lock = threading.Lock()
+
+    def fake_run(cmd, *, stdout, stderr, env, check):
+        with lock:
+            seen.append((cmd, env["MPLCONFIGDIR"], env["RASER_LOCAL_WORKERS"]))
+        barrier.wait()
+        stdout.write("complete output " + cmd[-1])
+        stdout.flush()
+        stdout.buffer.write(b"\xff")
+        return subprocess.CompletedProcess(cmd, 3 if cmd[-1].endswith("b.py") else 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    units = [mod.WorkUnit("tests/a.py", 1, 1), mod.WorkUnit("tests/b.py", 1, 1)]
+    assert mod.run_parallel(sys.executable, "slow", [], units) == 1
+    assert len(seen) == 2
+    assert len({env for _, env, _ in seen}) == 2
+    assert len({cmd[cmd.index("--basetemp") + 1] for cmd, _, _ in seen}) == 2
+    output = capsys.readouterr().out
+    assert "complete output tests/a.py" in output
+    assert "complete output tests/b.py" in output
+    assert "exit=3" in output
+    assert "\ufffd" in output
+    assert {workers for _, _, workers in seen} == {"1"}
+
+
+def test_parallel_runs_split_nodes_in_separate_processes(monkeypatch, capsys) -> None:
+    mod = _load_module()
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+    lock = threading.Lock()
+
+    def fake_run(cmd, *, stdout, stderr, env, check):
+        with lock:
+            seen.append(cmd[-1])
+        barrier.wait()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    targets = [
+        "tests/stages/test_trigger_stage.py::test_a",
+        "tests/stages/test_trigger_stage.py::test_b",
+    ]
+    assert (
+        mod.run_parallel(
+            sys.executable, "slow", [], [mod.WorkUnit(t, 1, 1) for t in targets]
+        )
+        == 0
+    )
+    assert sorted(seen) == targets
+    assert capsys.readouterr().out.count("exit=0") == 2
+
+
+def test_node_weight_hints_belong_only_to_split_files() -> None:
+    mod = _load_module()
+    for nodeid in mod.NODE_WEIGHT_HINTS:
+        file_path, sep, _ = nodeid.partition("::")
+        assert sep and file_path in mod.NODE_SPLIT_FILES
+
+
+def test_empty_shard_exits_zero_without_running_pytest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     mod = _load_module()
     monkeypatch.setattr(
         mod,
@@ -179,7 +258,9 @@ def test_empty_shard_exits_zero_without_running_pytest(monkeypatch: pytest.Monke
     assert called == []
 
 
-def test_main_forwards_marker_and_extra_pytest_args(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_forwards_marker_and_extra_pytest_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     mod = _load_module()
     monkeypatch.setattr(
         mod,
@@ -193,19 +274,18 @@ def test_main_forwards_marker_and_extra_pytest_args(monkeypatch: pytest.MonkeyPa
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    rc = mod.main(["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-q", "-rs"])
+    rc = mod.main(
+        ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-q", "-rs"]
+    )
     assert rc == 0
-    assert recorded == [
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-m",
-            mod.SUITE_MARKERS["tests"],
-            "-q",
-            "-rs",
-            "tests/core/test_a.py",
-        ]
+    assert len(recorded) == 1
+    assert recorded[0][:3] == [sys.executable, "-m", "pytest"]
+    assert recorded[0][-5:] == [
+        "-m",
+        mod.SUITE_MARKERS["tests"],
+        "-q",
+        "-rs",
+        "tests/core/test_a.py",
     ]
 
 
@@ -224,14 +304,53 @@ def test_main_propagates_collection_error(monkeypatch: pytest.MonkeyPatch) -> No
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-m", "root"],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-mroot"],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--markexpr=root"],
-        ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-k", "test_empty_shard"],
+        [
+            "--suite",
+            "tests",
+            "--shard",
+            "0",
+            "--shards",
+            "1",
+            "--",
+            "-k",
+            "test_empty_shard",
+        ],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--collect-only"],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "tests/ci"],
-        ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-qktest_empty_shard"],
+        [
+            "--suite",
+            "tests",
+            "--shard",
+            "0",
+            "--shards",
+            "1",
+            "--",
+            "-qktest_empty_shard",
+        ],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--fixtures"],
-        ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "-o", "addopts=-k foo"],
+        [
+            "--suite",
+            "tests",
+            "--shard",
+            "0",
+            "--shards",
+            "1",
+            "--",
+            "-o",
+            "addopts=-k foo",
+        ],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--durations"],
-        ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--tb", "-qktest_empty_shard"],
+        [
+            "--suite",
+            "tests",
+            "--shard",
+            "0",
+            "--shards",
+            "1",
+            "--",
+            "--tb",
+            "-qktest_empty_shard",
+        ],
         ["--suite", "tests", "--shard", "0", "--shards", "1", "--", "--tb=-short"],
     ],
 )

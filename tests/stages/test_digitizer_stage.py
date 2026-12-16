@@ -93,16 +93,15 @@ def make_kwargs(tmp_path: Path, *names: str) -> dict:
         "_node_paths": paths,
         "_files": {
             "digitizer": json.loads(
-                (SOURCE / "components/digitizer/toy.json").read_text(
-                    encoding="utf-8"
-                )
+                (SOURCE / "components/digitizer/toy.json").read_text(encoding="utf-8")
             )
         },
         "device": "toy",
         "sampling_rate_GSps": 20,
         "full_scale_V": 1.0,
         "offset_V": 0.0,
-        "plots": 2,
+        # Tests that assert drawn pictures set plots > 0 themselves.
+        "plots": 0,
         "seed": 7,
         "job_index": 0,
     }
@@ -114,6 +113,7 @@ def test_the_digitized_file_and_pictures_are_written_into_the_node_of_the_slice(
     tmp_path: Path,
 ) -> None:
     kwargs = make_kwargs(tmp_path)
+    kwargs["plots"] = 2
     write_readout(
         tmp_path / "readout" / "readout.h5", {3: PULSE_V, 5: FLAT_V, 8: PULSE_V}
     )
@@ -155,6 +155,7 @@ def test_the_ideal_component_passes_the_readout_through_without_codes(
     tmp_path: Path,
 ) -> None:
     kwargs = make_kwargs(tmp_path)
+    kwargs["plots"] = 2
     kwargs["device"] = "ideal"
     kwargs["_files"]["digitizer"] = json.loads(
         (SOURCE / "components/digitizer/ideal.json").read_text(encoding="utf-8")
@@ -198,9 +199,7 @@ def test_a_scan_point_digitizes_every_job_with_one_range(
         kwargs = make_kwargs(root)
         kwargs["full_scale_V"] = None
         kwargs["offset_V"] = None
-        write_readout(
-            root / "readout" / "readout.h5", {1: amplitude, 2: FLAT_V}
-        )
+        write_readout(root / "readout" / "readout.h5", {1: amplitude, 2: FLAT_V})
         jobs.append(kwargs)
 
     resolved = digitized_point(jobs)
@@ -239,13 +238,14 @@ def test_digitized_point_preserves_per_job_plots_and_supports_ideal(
 
     assert digitized_point(jobs) is None
     assert not (tmp_path / "ideal_job0" / "digitizer" / "plots").exists()
-    assert (
-        tmp_path / "ideal_job1" / "digitizer" / "plots" / "samples_1.png"
-    ).exists()
+    assert (tmp_path / "ideal_job1" / "digitizer" / "plots" / "samples_1.png").exists()
     for index in range(2):
-        assert read_digitized(
-            tmp_path / f"ideal_job{index}" / "digitizer" / "digitizer.h5"
-        ).ideal is True
+        assert (
+            read_digitized(
+                tmp_path / f"ideal_job{index}" / "digitizer" / "digitizer.h5"
+            ).ideal
+            is True
+        )
 
 
 def _digitizer_bits() -> int:
@@ -269,6 +269,7 @@ def test_a_position_without_a_readout_returns_no_events_and_writes_nothing(
 # digitizer.h5.
 def test_a_position_reads_and_writes_the_files_named_with_it(tmp_path: Path) -> None:
     kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A")
+    kwargs["plots"] = 2
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: PULSE_V})
 
     assert digitized(kwargs, "A") is None
@@ -429,14 +430,22 @@ def test_digitized_point_refuses_missing_readout_when_position_is_none(
 def test_the_events_a_position_missed_are_windows_of_its_noise_where_another_position_has_them(
     tmp_path: Path,
 ) -> None:
-    kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+    kwargs = make_kwargs(
+        tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: PULSE_V, 2: PULSE_V})
     for number, t0 in ((2, 0.0), (3, 7e-9), (4, 9e-9)):
         append_waveforms(
-            tmp_path / "readout.B" / "readout.B.h5", ["a"], DT_S, 10 * DT_S,
-            EventWaveforms(number, t0, np.zeros((1, 2 * BINS))), pulse_edge=["falling"],
+            tmp_path / "readout.B" / "readout.B.h5",
+            ["a"],
+            DT_S,
+            10 * DT_S,
+            EventWaveforms(number, t0, np.zeros((1, 2 * BINS))),
+            pulse_edge=["falling"],
         )
-    write_noise_spectra(tmp_path / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [3 * WHITE_V])
+    write_noise_spectra(
+        tmp_path / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [3 * WHITE_V]
+    )
 
     digitized({**kwargs, "plots": 0}, "A")
 
@@ -448,11 +457,19 @@ def test_the_events_a_position_missed_are_windows_of_its_noise_where_another_pos
         assert events[number].noise_only.tolist() == [True]
         assert t0 <= events[number].t0[0] < t0 + 50e-12
         assert events[number].code.shape == (1, 2 * BINS)
-    noise = np.concatenate([to_volts(events[number].code[0], file.bits, file.lsb_V, file.offset_V) for number in (3, 4)])
+    noise = np.concatenate(
+        [
+            to_volts(events[number].code[0], file.bits, file.lsb_V, file.offset_V)
+            for number in (3, 4)
+        ]
+    )
     with h5py.File(tmp_path / "digitizer.A" / "digitizer.A.h5") as written:
         # the windows of the events stored there, and of those drawn
         assert written.attrs["noise_count"].tolist() == [BINS, 2 * BINS]
-        sigma, correlation = written.attrs["noise_rms_V"][0], written.attrs["noise_correlation"][1, 0]
+        sigma, correlation = (
+            written.attrs["noise_rms_V"][0],
+            written.attrs["noise_correlation"][1, 0],
+        )
     assert sigma == pytest.approx(1e-7 * np.sqrt(10e9), rel=0.02)
     assert np.std(noise) == pytest.approx(sigma, rel=0.1)
     # white to the Nyquist frequency: neighbouring samples do not correlate
@@ -583,14 +600,24 @@ def test_missed_window_uses_the_first_donor_with_the_event(
 # Deliberate changes, each red: the readout files of the other positions read
 # whole (read_waveforms) to find the windows of the events this position
 # missed; read_windows reading voltage besides, by indexing or read_direct.
-def test_the_other_positions_give_their_windows_without_their_voltages(tmp_path: Path, monkeypatch) -> None:
-    kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+def test_the_other_positions_give_their_windows_without_their_voltages(
+    tmp_path: Path, monkeypatch
+) -> None:
+    kwargs = make_kwargs(
+        tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: PULSE_V})
     append_waveforms(
-        tmp_path / "readout.B" / "readout.B.h5", ["a"], DT_S, 10 * DT_S,
-        EventWaveforms(3, 7e-9, np.zeros((1, 2 * BINS))), pulse_edge=["falling"],
+        tmp_path / "readout.B" / "readout.B.h5",
+        ["a"],
+        DT_S,
+        10 * DT_S,
+        EventWaveforms(3, 7e-9, np.zeros((1, 2 * BINS))),
+        pulse_edge=["falling"],
     )
-    write_noise_spectra(tmp_path / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [WHITE_V])
+    write_noise_spectra(
+        tmp_path / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [WHITE_V]
+    )
     voltages = []
 
     def watch(read):
@@ -608,7 +635,10 @@ def test_the_other_positions_give_their_windows_without_their_voltages(tmp_path:
 
     # the samples of A are read, those of B are not; its shape may be
     assert voltages == ["readout.A.h5"]
-    events = {event.event: event for event in read_digitized(tmp_path / "digitizer.A" / "digitizer.A.h5").events}
+    events = {
+        event.event: event
+        for event in read_digitized(tmp_path / "digitizer.A" / "digitizer.A.h5").events
+    }
     assert events[3].noise_only.tolist() == [True]
     assert 7e-9 <= events[3].t0[0] < 7e-9 + 50e-12
     assert events[3].code.shape == (1, 2 * BINS)
@@ -644,7 +674,9 @@ def _wrapping_count(file) -> None:
         ("voltage", np.zeros(1000)),
     ):
         del file[name]
-        file[name] = np.asarray(values, dtype="float64" if name in ("t0", "voltage") else "int64")
+        file[name] = np.asarray(
+            values, dtype="float64" if name in ("t0", "voltage") else "int64"
+        )
 
 
 def _uint64_count(file) -> None:
@@ -685,7 +717,10 @@ def _null_stored(file) -> None:
         (_short_index, "adds up to 1 traces, index has 0"),
         (_wrapping_count, "give 18446744073709552616 samples, voltage has 1000"),
         (_uint64_count, "column count holds values beyond 9223372036854775807"),
-        (_empty_2d_index, r"column index is of the shape \(1, 0\), not one-dimensional"),
+        (
+            _empty_2d_index,
+            r"column index is of the shape \(1, 0\), not one-dimensional",
+        ),
         (_scalar_index, r"column index is of the shape \(\), not one-dimensional"),
         (_null_stored, "column stored is empty, of no shape, not one-dimensional"),
     ],
@@ -735,7 +770,9 @@ def test_baseline_rms_uses_the_pre_window_after_bandwidth_limiting(
     bandwidth = 6e9
     lag = np.arange(1, points)
     covariance = WHITE_V[0] ** 2 * bandwidth * np.sinc(2 * bandwidth * period * lag)
-    variance = points * WHITE_V[0] ** 2 * bandwidth + 2 * np.dot(points - lag, covariance)
+    variance = points * WHITE_V[0] ** 2 * bandwidth + 2 * np.dot(
+        points - lag, covariance
+    )
     with h5py.File(tmp_path / "digitizer" / "digitizer.h5") as file:
         sigma_b = file.attrs["noise_baseline_rms_V"][0, 0]
     assert sigma_b == pytest.approx(np.sqrt(variance) / points, rel=1e-7)
@@ -746,7 +783,9 @@ def test_baseline_rms_uses_the_pre_window_after_bandwidth_limiting(
 def test_slot_full_scale_override_combines_with_sb_noise_windows_and_adc_entry(
     tmp_path: Path,
 ) -> None:
-    kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+    kwargs = make_kwargs(
+        tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     kwargs.update(full_scale_V=0.08, offset_V=0.0, plots=0, **{"B.full_scale_V": 0.02})
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: PULSE_V, 2: PULSE_V})
     write_readout(tmp_path / "readout.B" / "readout.B.h5", {1: PULSE_V})
@@ -760,14 +799,31 @@ def test_slot_full_scale_override_combines_with_sb_noise_windows_and_adc_entry(
     assert written.events[1].noise_only.tolist() == [True]
     assert written.lsb_V == pytest.approx(0.02 / (1 << written.bits))
     with h5py.File(digitizer_b) as file:
-        for attr in ("noise_rms_V", "noise_count", "noise_correlation", "noise_baseline_rms_V"):
+        for attr in (
+            "noise_rms_V",
+            "noise_count",
+            "noise_correlation",
+            "noise_baseline_rms_V",
+        ):
             assert attr in file.attrs
     # -0.025 V fits common 0.08 V rails [-0.04, 0.04] but lies outside B's 0.02 V rails [-0.01, 0.01].
     cond = TriggerConditions.from_settings(
-        {"mode": "edge", "source": "CH1", "slope": "falling", "level_V": -0.025, "channels": None}
+        {
+            "mode": "edge",
+            "source": "CH1",
+            "slope": "falling",
+            "level_V": -0.025,
+            "channels": None,
+        }
     )
     with pytest.raises(ValueError, match="outside the -0.01 V to 0.01 V"):
-        write_triggered(digitizer_b, tmp_path / "trigger.B.h5", cond, tmp_path / "plots", slot="digitizer.B")
+        write_triggered(
+            digitizer_b,
+            tmp_path / "trigger.B.h5",
+            cond,
+            tmp_path / "plots",
+            slot="digitizer.B",
+        )
 
 
 @pytest.mark.parametrize("through_slice", [True, False], ids=("slice", "direct"))
@@ -840,9 +896,7 @@ def _slot_range(tmp_path: Path, common: tuple, slot_keys: dict, device="toy"):
     kwargs = make_kwargs(tmp_path, "readout.front1", "digitizer.front1")
     kwargs["device"] = device
     kwargs["_files"]["digitizer"] = json.loads(
-        (SOURCE / f"components/digitizer/{device}.json").read_text(
-            encoding="utf-8"
-        )
+        (SOURCE / f"components/digitizer/{device}.json").read_text(encoding="utf-8")
     )
     kwargs["full_scale_V"], kwargs["offset_V"] = common
     kwargs.update({f"pCT_tracker.{key}": value for key, value in slot_keys.items()})
@@ -1131,7 +1185,9 @@ def test_together_spool_samples_once_includes_pure_noise_and_cleans_temp_files(
     monkeypatch.setattr(digitizer_job.tempfile, "TemporaryFile", tracked_temp_file)
 
     # Two positions: A has weak pulse on event 1; B misses event 1 and draws stronger noise.
-    kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+    kwargs = make_kwargs(
+        tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     kwargs.update(full_scale_V=None, offset_V=None, plots=0)
     kwargs["_slice_seeds"] = {"digitizer.A": 101, "digitizer.B": 202}
     rdo_a = tmp_path / "readout.A" / "readout.A.h5"
@@ -1212,12 +1268,22 @@ def test_together_spool_samples_once_includes_pure_noise_and_cleans_temp_files(
     digitizer_stage._clear_ranges_together()
     err_dir = tmp_path / "err_run"
     err_dir.mkdir()
-    err_kwargs = make_kwargs(err_dir, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+    err_kwargs = make_kwargs(
+        err_dir, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     err_kwargs.update(full_scale_V=None, offset_V=None, plots=0)
     err_kwargs["_slice_seeds"] = {"digitizer.A": 101, "digitizer.B": 202}
     write_readout(err_dir / "readout.A" / "readout.A.h5", {1: -0.002})
-    create_waveforms(err_dir / "readout.B" / "readout.B.h5", ["top"], DT_S, 10 * DT_S, pulse_edge=["falling"])
-    write_noise_spectra(err_dir / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [WHITE_V * 20.0])
+    create_waveforms(
+        err_dir / "readout.B" / "readout.B.h5",
+        ["top"],
+        DT_S,
+        10 * DT_S,
+        pulse_edge=["falling"],
+    )
+    write_noise_spectra(
+        err_dir / "readout.B" / "readout.B.h5", FREQUENCIES_HZ, [WHITE_V * 20.0]
+    )
 
     def boom(*args, **kwargs_in):
         raise RuntimeError("injected write failure")
@@ -1363,7 +1429,9 @@ def test_spool_closes_immediately_on_print_error(
         return s
 
     monkeypatch.setattr(digitizer_job.tempfile, "TemporaryFile", track_temp)
-    kwargs = make_kwargs(tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B")
+    kwargs = make_kwargs(
+        tmp_path, "readout.A", "digitizer.A", "readout.B", "digitizer.B"
+    )
     kwargs.update(full_scale_V=None, offset_V=None, plots=0)
     kwargs["_slice_seeds"] = {"digitizer.A": 101, "digitizer.B": 202}
     write_readout(tmp_path / "readout.A" / "readout.A.h5", {1: -0.01})
@@ -1430,7 +1498,9 @@ def test_digitized_point_shared_target_path_keeps_per_job_others_and_resolve_poi
         dig1 = read_digitized(j1_dir / "digitizer.A" / "digitizer.A.h5")
         return resolved, dig0, dig1, job0, rdo_a0, j0_dir / "readout.B" / "readout.B.h5"
 
-    res_shared, dig0_s, dig1_s, job0_s, rdo_a0, rdo_b0 = _run_pair(True, tmp_path / "shared")
+    res_shared, dig0_s, dig1_s, job0_s, rdo_a0, rdo_b0 = _run_pair(
+        True, tmp_path / "shared"
+    )
     res_indep, dig0_i, dig1_i, _, _, _ = _run_pair(False, tmp_path / "indep")
 
     assert res_shared is not None and res_indep is not None
@@ -1448,8 +1518,14 @@ def test_digitized_point_shared_target_path_keeps_per_job_others_and_resolve_poi
         np.testing.assert_array_equal(ev_s.t0, ev_i.t0)
 
     # Low-level resolve_point_range: explicit others_per_file vs legacy omitted call & length check.
-    r_explicit = resolve_point_range([str(rdo_a0)], job0_s, others_per_file=[[str(rdo_b0)]])
-    assert r_explicit is not None and r_explicit.events_seen == 2 and r_explicit.beyond == 0
+    r_explicit = resolve_point_range(
+        [str(rdo_a0)], job0_s, others_per_file=[[str(rdo_b0)]]
+    )
+    assert (
+        r_explicit is not None
+        and r_explicit.events_seen == 2
+        and r_explicit.beyond == 0
+    )
     r_legacy = resolve_point_range([str(rdo_a0)], job0_s)
     assert r_legacy is not None and r_legacy.events_seen == 1
     with pytest.raises(ValueError, match="each readout file needs one others list"):
