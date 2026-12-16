@@ -181,21 +181,52 @@ def test_parallel_runs_all_files_and_reports_failures(monkeypatch, capsys) -> No
 
     def fake_run(cmd, *, stdout, stderr, env, check):
         with lock:
-            seen.append((cmd, env["MPLCONFIGDIR"]))
+            seen.append((cmd, env["MPLCONFIGDIR"], env["RASER_LOCAL_WORKERS"]))
         barrier.wait()
         stdout.write("complete output " + cmd[-1])
+        stdout.flush()
+        stdout.buffer.write(b"\xff")
         return subprocess.CompletedProcess(cmd, 3 if cmd[-1].endswith("b.py") else 0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     units = [mod.WorkUnit("tests/a.py", 1, 1), mod.WorkUnit("tests/b.py", 1, 1)]
     assert mod.run_parallel(sys.executable, "slow", [], units) == 1
     assert len(seen) == 2
-    assert len({env for _, env in seen}) == 2
-    assert len({cmd[cmd.index("--basetemp") + 1] for cmd, _ in seen}) == 2
+    assert len({env for _, env, _ in seen}) == 2
+    assert len({cmd[cmd.index("--basetemp") + 1] for cmd, _, _ in seen}) == 2
     output = capsys.readouterr().out
     assert "complete output tests/a.py" in output
     assert "complete output tests/b.py" in output
     assert "exit=3" in output
+    assert "\ufffd" in output
+    assert {workers for _, _, workers in seen} == {"1"}
+
+
+def test_parallel_runs_split_nodes_in_separate_processes(monkeypatch, capsys) -> None:
+    mod = _load_module()
+    barrier = threading.Barrier(2, timeout=5)
+    seen = []
+    lock = threading.Lock()
+
+    def fake_run(cmd, *, stdout, stderr, env, check):
+        with lock:
+            seen.append(cmd[-1])
+        barrier.wait()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    targets = [
+        "tests/stages/test_trigger_stage.py::test_a",
+        "tests/stages/test_trigger_stage.py::test_b",
+    ]
+    assert (
+        mod.run_parallel(
+            sys.executable, "slow", [], [mod.WorkUnit(t, 1, 1) for t in targets]
+        )
+        == 0
+    )
+    assert sorted(seen) == targets
+    assert capsys.readouterr().out.count("exit=0") == 2
 
 
 def test_node_weight_hints_belong_only_to_split_files() -> None:

@@ -328,7 +328,9 @@ def run_parallel(
     """Run each file in one isolated process, collecting every result and log."""
     grouped: dict[str, list[WorkUnit]] = defaultdict(list)
     for unit in units:
-        grouped[unit.target.partition("::")[0]].append(unit)
+        file_path = unit.target.partition("::")[0]
+        key = unit.target if file_path in NODE_SPLIT_FILES else file_path
+        grouped[key].append(unit)
     groups = sorted(
         grouped.items(), key=lambda item: (-sum(u.weight for u in item[1]), item[0])
     )
@@ -343,6 +345,7 @@ def run_parallel(
             work_dir.mkdir()
             environment = dict(os.environ)
             environment["MPLCONFIGDIR"] = str(work_dir / "mpl")
+            environment["RASER_LOCAL_WORKERS"] = "1"
             cmd = [
                 python_exe,
                 "-m",
@@ -356,7 +359,9 @@ def run_parallel(
                 *pytest_args,
                 *(u.target for u in work),
             ]
-            with (work_dir / "output.log").open("w+", encoding="utf-8") as log:
+            with (work_dir / "output.log").open(
+                "w+", encoding="utf-8", errors="replace"
+            ) as log:
                 result = subprocess.run(
                     cmd,
                     stdout=log,
