@@ -88,7 +88,9 @@ def test_the_pictures_drawn_again_are_those_of_this_run_only(tmp_path) -> None:
     assert (stale.parent / "current_4.pdf").exists()
 
 
-def test_the_current_figures_of_a_node_share_one_time_axis(tmp_path, monkeypatch) -> None:
+def test_the_current_figures_of_a_node_share_one_time_axis(
+    tmp_path, monkeypatch
+) -> None:
     # one deposit near the surface at t = 0 and one deep, 1 ns later: their
     # currents end at different times, yet both figures have the same axis
     # from zero to the later end, so the axis does not slide between events
@@ -103,12 +105,23 @@ def test_the_current_figures_of_a_node_share_one_time_axis(tmp_path, monkeypatch
             "any",
             None,
             [
-                EventDeposits(1, ["d"], [50.0], [50.0], [5.0], [0.0], [0.01], pairs=[100.0]),
-                EventDeposits(2, ["d"], [50.0], [50.0], [45.0], [1e-9], [0.01], pairs=[100.0]),
+                EventDeposits(
+                    1, ["d"], [50.0], [50.0], [5.0], [0.0], [0.01], pairs=[100.0]
+                ),
+                EventDeposits(
+                    2, ["d"], [50.0], [50.0], [45.0], [1e-9], [0.01], pairs=[100.0]
+                ),
             ],
         ),
     )
-    device = SimpleNamespace(**{**vars(_lgad()), "has_avalanche": False, "is_strip": False, "is_pixel": False})
+    device = SimpleNamespace(
+        **{
+            **vars(_lgad()),
+            "has_avalanche": False,
+            "is_strip": False,
+            "is_pixel": False,
+        }
+    )
     seen = {}
     real = draw.draw_currents
 
@@ -118,7 +131,14 @@ def test_the_current_figures_of_a_node_share_one_time_axis(tmp_path, monkeypatch
 
     monkeypatch.setattr(draw, "draw_currents", spy)
 
-    write_induced_currents(str(deposits), str(tmp_path / "current.h5"), device, _UniformField(), 2, str(tmp_path / "plots"))
+    write_induced_currents(
+        str(deposits),
+        str(tmp_path / "current.h5"),
+        device,
+        _UniformField(),
+        2,
+        str(tmp_path / "plots"),
+    )
 
     assert seen[1][0] == seen[2][0]
     start, stop = seen[1][0]
@@ -250,7 +270,9 @@ def test_the_current_curves_keep_their_bins_and_the_axis_runs_from_zero_to_their
     assert widths[0] == 1.5 and widths[1:] == [3, 3, 3, 3]
     _, _, total, edges = drawn["curves"][0]
     # zero from time zero to the record at 1 ns, then every bin of 10 ps, in μA
-    np.testing.assert_allclose(edges, np.concatenate(([0.0], 1.0 + 0.01 * np.arange(101))))
+    np.testing.assert_allclose(
+        edges, np.concatenate(([0.0], 1.0 + 0.01 * np.arange(101)))
+    )
     assert total[0] == 0.0
     np.testing.assert_allclose(total[41:46], 3.0)
     np.testing.assert_allclose(total[46:51], 1.0)
@@ -345,7 +367,7 @@ def test_the_electron_charge_is_the_codata_2018_value() -> None:
 @pytest.mark.parametrize(
     "lengths", [(50,), (1, 2, 5, 28, 50)], ids=["equal", "unequal"]
 )
-def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(
+def test_the_legend_of_the_drift_paths_lies_above_the_frames_the_paths_fill(
     monkeypatch, tmp_path, with_gain, lengths
 ) -> None:
     my_d = SimpleNamespace(l_x=100.0, l_y=100.0, l_z=50.0)
@@ -370,13 +392,13 @@ def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(
             hole_system=SimpleNamespace(paths=hole_paths[::2]),
             electron_system=SimpleNamespace(paths=electron_paths[::2]),
         )
-        entries += ["gain holes", "gain electrons"]
+        entries += ["gain holes", "gain electrons", "gain starts"]
     recorded: dict[str, Any] = {}
     save = figures.save
 
     def record(figure, folder, name, *suffixes):
         figure.canvas.draw()
-        projection, space = figure.axes
+        projection, space, plan = figure.axes
         groups = [hole_paths, electron_paths]
         if with_gain:
             groups.extend([hole_paths[::2], electron_paths[::2]])
@@ -392,11 +414,11 @@ def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(
                 u, v, _ = proj3d.proj_transform(*xyz.T, matrix)
                 np.testing.assert_allclose(xy, np.column_stack((u, v)), atol=1e-12)
                 np.testing.assert_array_equal(xz, xyz[:, [0, 2]])
-        legend = projection.get_legend()
-        frame = projection.get_window_extent()
+        (legend,) = figure.subfigs[1].legends
+        left, right = projection.get_window_extent(), plan.get_window_extent()
         box = legend.get_window_extent()
-        recorded["above"] = box.y0 >= frame.y1 - 1
-        recorded["inside"] = frame.x0 - 1 <= box.x0 and box.x1 <= frame.x1 + 1
+        recorded["above"] = box.y0 >= max(left.y1, right.y1) - 1
+        recorded["inside"] = left.x0 - 1 <= box.x0 and box.x1 <= right.x1 + 1
         recorded["entries"] = [text.get_text() for text in legend.get_texts()]
         recorded["rows"] = len(
             {round(text.get_window_extent().y0) for text in legend.get_texts()}
@@ -424,7 +446,7 @@ def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(
 
 def _look_at_the_saved_drift_path(monkeypatch, look) -> None:
     """Call `look(projection, space, pixels)` on the drift-path figure as it
-    is saved, drawn at the saved resolution; `pixels(axes)` are the RGB of
+    is saved (the x-y top view is `projection.get_figure(root=True).axes[2]`), drawn at the saved resolution; `pixels(axes)` are the RGB of
     the frame of `axes`, 0 to 1, and `pixels(axes, point)` those at a point
     of its data."""
     save = figures.save
@@ -445,7 +467,8 @@ def _look_at_the_saved_drift_path(monkeypatch, look) -> None:
                 column, row = axes.transData.transform(point)
                 return image[int(row), int(column)]
 
-            look(*figure.axes, pixels)
+            projection, space, _ = figure.axes
+            look(projection, space, pixels)
         return save(figure, folder, name, *suffixes)
 
     monkeypatch.setattr(figures, "save", record)
@@ -518,7 +541,7 @@ def test_the_deposits_of_a_track_are_joined_in_the_order_of_its_steps_and_tracks
         ]
         (points,) = _deposit_points(projection)
         seen["points"] = np.asarray(points.get_offsets())
-        handle = projection.get_legend().legend_handles[0]
+        handle = projection.figure.legends[0].legend_handles[0]
         seen["handle"] = (handle.get_linestyle(), handle.get_marker())
         seen["depth"] = projection.get_ylim()
         seen["notes"] = [text.get_text() for text in projection.texts]
@@ -558,7 +581,7 @@ def test_deposits_without_the_track_of_each_stay_points(monkeypatch, tmp_path) -
         (points,) = _deposit_points(projection)
         seen["points"] = np.asarray(points.get_offsets())
         seen["in space"] = len(_deposit_points(space))
-        handle = projection.get_legend().legend_handles[0]
+        handle = projection.figure.legends[0].legend_handles[0]
         seen["handle"] = (handle.get_linestyle(), handle.get_marker())
 
     _look_at_the_saved_drift_path(monkeypatch, look)
@@ -589,6 +612,18 @@ def test_the_deposits_lie_above_the_carriers_and_those_above_the_gain_carriers(
     def close_to(colour):
         return lambda rgb: np.abs(rgb - to_rgba(colour)[:3]).max(axis=-1) < 0.02
 
+    def through(colour):
+        # the half-transparent colour over white, once or many times over
+        ink = 1 - np.asarray(to_rgba(colour)[:3])
+        # the channels the colour darkens enough to tell how much it covers
+        strong = ink > 0.2
+
+        def test(rgb):
+            cover = (1 - rgb[..., strong]) / ink[strong]
+            return (np.ptp(cover, axis=-1) < 0.08) & (cover.mean(axis=-1) > 0.3)
+
+        return test
+
     def look(projection, space, pixels):
         on_track = [*deposits, *between]
         seen["projected"] = [pixels(projection, (x, z)) for x, _, z in on_track]
@@ -598,8 +633,12 @@ def test_the_deposits_lie_above_the_carriers_and_those_above_the_gain_carriers(
         for name, axes in (("projection", projection), ("space", space)):
             frame = pixels(axes)
             seen[name] = {
-                colour: int(np.count_nonzero(close_to(colour)(frame)))
-                for colour in (figures.ELECTRON, figures.GAIN_ELECTRON)
+                figures.ELECTRON: int(
+                    np.count_nonzero(close_to(figures.ELECTRON)(frame))
+                ),
+                figures.GAIN_ELECTRON: int(
+                    np.count_nonzero(through(figures.GAIN_ELECTRON)(frame))
+                ),
             }
 
     _look_at_the_saved_drift_path(monkeypatch, look)
@@ -624,6 +663,92 @@ def test_the_deposits_lie_above_the_carriers_and_those_above_the_gain_carriers(
     for view in ("projection", "space"):
         assert seen[view][figures.ELECTRON] > 100
         assert seen[view][figures.GAIN_ELECTRON] > 10 * seen[view][figures.ELECTRON]
+    plt.close("all")
+
+
+@pytest.mark.parametrize(
+    "x, expected",
+    [(500.0, (442.25, 562.25)), (5.0, (0.0, 120.0)), (995.0, (880.0, 1000.0))],
+    ids=["middle", "left edge", "right edge"],
+)
+def test_the_drift_paths_are_drawn_to_true_scale_in_a_slice_around_the_event(
+    monkeypatch, tmp_path, x, expected
+) -> None:
+    # a device far wider than it is thick, and an event 10 um across
+    my_d = SimpleNamespace(l_x=1000.0, l_y=1000.0, l_z=120.0)
+    deposits = [(x, 500.0, 30.0), (x + 0.5, 500.5, 60.0)]
+    electrons = [
+        [(dx, dy, dz, 0.0), (dx + 4.0, dy - 4.0, 0.0, 1.0)] for dx, dy, dz in deposits
+    ]
+    electrons = [
+        [(min(max(a, 0.0), 1000.0), b, c, t) for a, b, c, t in p] for p in electrons
+    ]
+    # the gain carriers start where the electrons cross the gain layer
+    gain = [
+        [(*path[-1][:2], 1.0, 0.0), (path[-1][0], path[-1][1], 120.0, 1.0)]
+        for path in electrons
+    ]
+    seen: dict[str, Any] = {}
+    save = figures.save
+
+    def record(figure, folder, name, *suffixes):
+        figure.canvas.draw()
+        projection, space, plan = figure.axes
+        seen["limits"] = (space.get_xlim3d(), space.get_ylim3d(), space.get_zlim3d())
+        seen["box"] = space.get_box_aspect()
+        seen["aspects"] = (projection.get_aspect(), plan.get_aspect())
+        seen["projection"] = (projection.get_xlim(), projection.get_ylim())
+        seen["plan"] = (plan.get_xlim(), plan.get_ylim())
+        seen["note"] = [text.get_text() for text in space.texts]
+        lines = [c for c in projection.collections if isinstance(c, LineCollection)]
+        seen["widths"] = {
+            tuple(np.round(c.get_edgecolor()[0][:3], 3)): (
+                c.get_linewidth()[0],
+                c.get_alpha(),
+            )
+            for c in lines
+        }
+        dots = [
+            c
+            for c in plan.collections
+            if not isinstance(c, LineCollection)
+            and np.allclose(c.get_facecolor()[0], to_rgba("black"))
+        ]
+        seen["starts"] = np.asarray(dots[0].get_offsets()) if dots else None
+        return save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", record)
+    draw_drift_path(my_d, deposits, None, _carriers(electrons, gain=gain), tmp_path, 1)
+
+    (x0, x1), (y0, y1), (z0, z1) = seen["limits"]
+    # the slice is as wide as the device is thick, around the event and
+    # inside the device, over the whole depth
+    np.testing.assert_allclose((x0, x1), expected)
+    assert 0.0 <= y0 < 500.0 - 4.0 and 500.5 < y1 <= 1000.0
+    assert (z0, z1) == (0.0, 120.0)
+    everything = np.concatenate([np.asarray(p)[:, :3] for p in electrons + gain])
+    assert np.all((everything[:, 0] >= x0) & (everything[:, 0] <= x1))
+    # true scale: the box has the proportions of the slice
+    box = np.asarray(seen["box"])
+    np.testing.assert_allclose(
+        box / box[2], np.array([x1 - x0, y1 - y0, 120.0]) / 120.0
+    )
+    assert seen["note"] and seen["note"][0].startswith("Slice x")
+    # both lower panels are to scale; x-z spans the slice and the depth, and
+    # x-y the lateral envelope of the event only
+    assert seen["aspects"] == (1.0, 1.0)
+    np.testing.assert_allclose(seen["projection"], ((x0, x1), (0.0, 120.0)))
+    (u0, u1), (v0, v1) = seen["plan"]
+    assert u1 - u0 == pytest.approx(v1 - v0) and u1 - u0 < 20.0
+    # one dot at the start of every gain path, where its electron ended
+    np.testing.assert_allclose(
+        sorted(map(tuple, seen["starts"])), sorted(tuple(p[-1][:2]) for p in electrons)
+    )
+    # the primary carriers are drawn wider than the gain carriers, which are
+    # half transparent
+    primary = seen["widths"][tuple(np.round(to_rgba(figures.ELECTRON)[:3], 3))]
+    multiplied = seen["widths"][tuple(np.round(to_rgba(figures.GAIN_ELECTRON)[:3], 3))]
+    assert primary[0] > multiplied[0] and multiplied[1] == 0.5 and primary[1] is None
     plt.close("all")
 
 
