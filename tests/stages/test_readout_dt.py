@@ -10,8 +10,17 @@ from raser.core.current import currents as currents_mod
 from raser.stages import readout
 
 
+@pytest.mark.parametrize("value", [None, 0, 1, 0.0, "true", "false"])
+def test_small_signal_requires_a_boolean(value):
+    with pytest.raises(ValueError, match=r"readout\.small_signal"):
+        readout.waveforms({"small_signal": value})
+
+
+@pytest.mark.parametrize(
+    "options", [{}, {"small_signal": False}, {"small_signal": True}]
+)
 def test_readout_waveforms_reads_only_dt_without_calling_read_currents(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options
 ) -> None:
     dt = 2e-11
     with h5py.File(tmp_path / "current.h5", "w") as file:
@@ -49,13 +58,13 @@ def test_readout_waveforms_reads_only_dt_without_calling_read_currents(
         seen_dt.append(step_dt)
         return 1e-8
 
-    written: list[tuple[str, str]] = []
+    written: list[tuple[str, str, bool]] = []
     monkeypatch.setattr(readout, "post_window", record_post_window)
     monkeypatch.setattr(
         readout,
         "write_waveforms",
         lambda currents_path, out_path, *args, **kwargs: written.append(
-            (currents_path, out_path)
+            (currents_path, out_path, kwargs["small_signal"])
         ),
     )
     monkeypatch.setattr(
@@ -70,6 +79,12 @@ def test_readout_waveforms_reads_only_dt_without_calling_read_currents(
         "pre_window_ns": 0.0,
         "max_post_window_ns": 100.0,
     }
-    assert readout.waveforms(kwargs) is None
+    assert readout.waveforms({**kwargs, **options}) is None
     assert seen_dt == [dt]
-    assert written == [(str(tmp_path / "current.h5"), str(tmp_path / "readout.h5"))]
+    assert written == [
+        (
+            str(tmp_path / "current.h5"),
+            str(tmp_path / "readout.h5"),
+            options.get("small_signal", False),
+        )
+    ]

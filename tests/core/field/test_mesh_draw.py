@@ -6,6 +6,7 @@ from pathlib import Path
 import devsim
 import numpy as np
 import pytest
+from matplotlib.colors import AsinhNorm
 from matplotlib.figure import Figure
 
 from raser.core.device.build_device import Detector
@@ -181,6 +182,48 @@ def test_the_net_doping_of_the_one_dimensional_pin_changes_sign_at_its_junction(
     assert len(data["net"]) == _node_count(device)
 
 
+def test_runtime_profile_and_mesh_scatter_keep_devsim_concentrations(
+    tmp_path, monkeypatch
+):
+    import matplotlib.pyplot as plt
+
+    device = Detector("HPK-Si-PiN")
+    saved: dict[str, Figure] = {}
+    monkeypatch.setattr(
+        figures, "save", lambda fig, folder, name: saved.setdefault(name, fig)
+    )
+    mesh = DevsimMesh(device, {"weightfield": False})
+    mesh.mesh_define(write=False)
+    try:
+        mesh.drawDoping(tmp_path)
+        profile = saved["doping"].axes[0]
+        assert profile.get_ylim() == pytest.approx((1e11, 10**19.5))
+        for index, field in enumerate(("Donors", "Acceptors")):
+            values = devsim.get_node_model_values(
+                device=device.device, region=device.region, name=field
+            )
+            np.testing.assert_array_equal(profile.lines[index].get_ydata(), values)
+        axis, bar = saved["mesh_doping"].axes
+        assert axis.get_yscale() == "asinh"
+        expected = devsim.get_node_model_values(
+            device=device.device, region=device.region, name="NetDoping"
+        )
+        scatter = axis.collections[0]
+        np.testing.assert_array_equal(np.asarray(scatter.get_offsets())[:, 1], expected)
+        colors = scatter.get_array()
+        assert colors is not None
+        np.testing.assert_array_equal(colors, expected)
+        assert axis.get_ylim()[0] < min(expected) < max(expected) < axis.get_ylim()[1]
+        assert isinstance(scatter.norm, AsinhNorm)
+        assert scatter.norm.linear_width == 1e11
+        np.testing.assert_array_equal(axis.get_yticks(), bar.get_yticks())
+    finally:
+        devsim.delete_device(device=device.device)
+        devsim.delete_mesh(mesh=device.device)
+        for fig in saved.values():
+            plt.close(fig)
+
+
 def test_the_two_dimensional_strip_has_donors_under_the_strip_band():
     device = Detector("ITk-Si-strip")
     ((start, end),) = strip_bands_um(device)
@@ -279,7 +322,9 @@ def test_mesh_doping_raster_is_face_interpolation_and_constant_across_x(monkeypa
     _, _, depth_high, depth_low = axis.images[0].get_extent()
     depth_spacing = (depth_high - depth_low) / raster.shape[0]
     depth = depth_low + depth_spacing * (np.arange(raster.shape[0]) + 0.5)
-    expected = np.broadcast_to(1.0 + depth[:, None], raster.shape)
+    assert isinstance(axis.images[0].norm, AsinhNorm)
+    interpolated = np.interp(depth, [0, 1, 2], [10, 100, 1000])
+    expected = np.broadcast_to(interpolated[:, None], raster.shape)
     assert np.ma.filled(raster, np.nan) == pytest.approx(expected, abs=1e-12)
     for row in np.ma.filled(raster, np.nan):
         assert np.ptp(row) == pytest.approx(0.0, abs=1e-12)
@@ -287,11 +332,11 @@ def test_mesh_doping_raster_is_face_interpolation_and_constant_across_x(monkeypa
         rows = np.flatnonzero(np.isclose(depth, node_depth, atol=1e-12, rtol=0.0))
         assert len(rows)
         assert np.ma.filled(raster, np.nan)[rows, 0] == pytest.approx(
-            1.0 + node_depth, abs=1e-12
+            10 ** (1.0 + node_depth), abs=1e-12
         )
 
 
-def test_mesh_doping_2d_raster_interpolates_signed_log_and_draws_zero_crossing(
+def test_mesh_doping_2d_raster_interpolates_net_concentration_and_draws_zero_crossing(
     monkeypatch,
 ):
     saved: dict[str, Figure] = {}
@@ -331,7 +376,8 @@ def test_mesh_doping_2d_raster_interpolates_signed_log_and_draws_zero_crossing(
     _, _, depth_high, depth_low = axis.images[0].get_extent()
     depth_spacing = (depth_high - depth_low) / raster.shape[0]
     image_depth = depth_low + depth_spacing * (np.arange(raster.shape[0]) + 0.5)
-    expected = 16.0 - 16.0 * image_depth
+    assert isinstance(axis.images[0].norm, AsinhNorm)
+    expected = 1e16 * (1.0 - image_depth)
     assert raster == pytest.approx(
         np.broadcast_to(expected[:, None], raster.shape), abs=1e-12
     )
@@ -339,7 +385,7 @@ def test_mesh_doping_2d_raster_interpolates_signed_log_and_draws_zero_crossing(
         assert np.ptp(row) == pytest.approx(0.0, abs=1e-12)
     zero_rows = np.flatnonzero(np.isclose(image_depth, 1.0, atol=1e-12, rtol=0.0))
     assert len(zero_rows)
-    assert np.max(np.abs(raster[zero_rows])) < 0.05 * 16.0
+    assert np.max(np.abs(raster[zero_rows])) == 0.0
 
 
 def test_mesh_doping_2d_rows_are_finer_than_the_flattest_triangle(monkeypatch):
@@ -422,12 +468,12 @@ def test_mesh_doping_2d_grid_beyond_the_pixel_limit_is_an_error(monkeypatch):
     regions = [(lateral.ravel(), depth.ravel(), triangles, values)]
 
     monkeypatch.setattr(mesh_draw, "RASTER_PIXEL_LIMIT", 2000)
-    image = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, 16.0)
+    image = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, AsinhNorm())
     assert np.ma.asarray(image.get_array()).shape == (201, 5)
 
     monkeypatch.setattr(mesh_draw, "RASTER_PIXEL_LIMIT", 1000)
     with pytest.raises(ValueError, match=r"needs 201×5 pixels, more than 1000"):
-        mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, 16.0)
+        mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, AsinhNorm())
 
 
 def test_mesh_of_cleans_up_devsim_when_doping_fails(tmp_path: Path) -> None:
@@ -526,7 +572,7 @@ def test_mesh_of_reads_multiregion_hemt_and_draws_each_region(monkeypatch) -> No
         raster = np.ma.asarray(saved["mesh_doping"].axes[0].images[0].get_array())
         assert raster.count() == raster.size
         assert float(raster.min()) == pytest.approx(0.0, abs=1e-12)
-        assert float(raster.max()) == pytest.approx(15.0, abs=1e-12)
+        assert float(raster.max()) == pytest.approx(1e15, abs=1e-12)
     finally:
         for fig in saved.values():
             plt.close(fig)
@@ -564,8 +610,8 @@ def test_lateral_2d_mesh_draws_xy_plane(monkeypatch) -> None:
             assert axis.get_ylabel() == figures.label("y", "um")
         raster = np.ma.asarray(saved["mesh_doping"].axes[0].images[0].get_array())
         assert raster.count() == raster.size
-        assert float(raster[0, 0]) == pytest.approx(19.0, abs=1e-9)
-        assert float(raster[-1, -1]) == pytest.approx(-19.0, abs=1e-9)
+        assert float(raster[0, 0]) == pytest.approx(1e19, abs=1e-9)
+        assert float(raster[-1, -1]) == pytest.approx(-1e19, abs=1e-9)
     finally:
         for fig in saved.values():
             plt.close(fig)
@@ -623,7 +669,7 @@ def test_draw_regions_on_grid_checks_pixel_limit_before_triangulation(
         mesh_draw._draw_regions_on_grid(
             Figure().subplots(),
             [(lateral.ravel(), depth.ravel(), triangles, values)],
-            16.0,
+            AsinhNorm(),
         )
 
 
@@ -635,10 +681,14 @@ def test_draw_regions_on_grid_row_blocks_match_single_block_output(monkeypatch) 
     regions = [(h, v, tris, vals)]
 
     monkeypatch.setattr(mesh_draw, "_RASTER_BLOCK_PIXELS", 10**6)
-    img_full = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, 5.0).get_array()
+    img_full = mesh_draw._draw_regions_on_grid(
+        Figure().subplots(), regions, AsinhNorm()
+    ).get_array()
 
     monkeypatch.setattr(mesh_draw, "_RASTER_BLOCK_PIXELS", 8)
-    img_blocked = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, 5.0).get_array()
+    img_blocked = mesh_draw._draw_regions_on_grid(
+        Figure().subplots(), regions, AsinhNorm()
+    ).get_array()
 
     assert np.array_equal(np.ma.getmaskarray(img_full), np.ma.getmaskarray(img_blocked))
     assert np.allclose(np.ma.getdata(img_full)[~np.ma.getmaskarray(img_full)], np.ma.getdata(img_blocked)[~np.ma.getmaskarray(img_blocked)])

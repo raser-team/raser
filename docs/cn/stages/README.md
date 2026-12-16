@@ -153,6 +153,7 @@ raser readout HPK-Si-PiN/signal
 | `current.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例/作业 | 每个作业 `current` 画前若干个记录事例的漂移路径和电流图（$\le 0$ 不画） |
 | `current.record_steps` | 不写（可选，只能写 `true` 或 `null`） | 无 | 每个作业 `current` 另写逐步漂移记录 `drift_steps.h5`；不写这个键时不记录、节点指纹不变 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 用 `+` 串起的前端放大器级与末级负载 SPICE 组件名 |
+| `readout.small_signal` | 可选，默认 `false` | 无 | 仅接受布尔值。`true` 启用[小信号卷积](readout.md)，省略或填写 `false` 时逐事例求解瞬态 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆写阻性层（AC-LGAD）方块电阻；器件没有阻性层时给非 `null` 值抛 `ValueError` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 取过阈时间（`ToA`、`ToT`、`CoG`）、主瓣面积（`area`）和团簇邻近通道的阈值 |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的幅度阈值；被 `trigger` 记录的事例里找到种子的记为选中（`selected`），`analysis` 的时间统计用选中事例 |

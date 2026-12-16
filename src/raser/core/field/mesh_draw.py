@@ -11,9 +11,11 @@ from typing import Any, cast
 import matplotlib.pyplot
 import matplotlib.tri
 import numpy as np
+from matplotlib.ticker import LogFormatterMathtext
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
+from raser.core.device.draw import NET_DOPING_LABEL, net_doping_colorbar, net_doping_norm
 from raser.core.device.geometry import mesh_axes
 from raser.core.field.devsim_draw import _axis_label
 from raser.core.field.reading import Reading
@@ -51,12 +53,6 @@ def _section_axes(axis, horizontal, vertical, h_name="x", v_name="z", *, invert_
     axis.set_ylim((high, low) if invert_vertical else (low, high))
     axis.set_xlabel(_axis_label(h_name))
     axis.set_ylabel(_axis_label(v_name))
-
-
-def _signed_log(net):
-    """sign(net) log10(max(|net|, 1)) of the net doping, its unit dropped."""
-    net = np.asarray(net, dtype=float)
-    return np.sign(net) * np.log10(np.maximum(np.abs(net), 1.0))
 
 
 def _limits(axis, points):
@@ -379,7 +375,7 @@ def _mesh_regions(mesh_data):
     return mesh_data.get("regions") or [mesh_data]
 
 
-def _draw_regions_on_grid(axis, regions, limit, *, invert_vertical=True):
+def _draw_regions_on_grid(axis, regions, norm, *, invert_vertical=True):
     """Draw node values over one or more triangular regions onto a shared regular
     grid finer than the smallest triangle; raise ValueError past RASTER_PIXEL_LIMIT."""
     prepared = []
@@ -443,8 +439,7 @@ def _draw_regions_on_grid(axis, regions, limit, *, invert_vertical=True):
         extent=extent,
         aspect="auto",
         cmap="RdBu_r",
-        vmin=-limit,
-        vmax=limit,
+        norm=norm,
     )
 
 
@@ -542,7 +537,7 @@ def mesh_doping(mesh_data, folder, name):
     name : str
         The device name in the title.
 
-    Each node is coloured by sign(N_D - N_A) log10|N_D - N_A| on a symmetric
+    Each node is coloured by N_D - N_A [cm^-3] on a symmetric asinh
     scale: a scatter against the depth in one dimension; in two and three the
     values linearly interpolated over triangles onto a regular grid with
     RASTER_SAMPLES_PER_SPACING points per smallest extent of a triangle along
@@ -558,26 +553,20 @@ def mesh_doping(mesh_data, folder, name):
         raise ValueError(f"{name}: NetDoping has no values")
     if not np.all(np.isfinite(net)):
         raise ValueError(f"{name}: NetDoping values must be finite")
-    signed = _signed_log(net)
-    limit = float(np.abs(signed).max())
-    label = "sign(N_D - N_A) log10|N_D - N_A|"
-    title = name
+    norm = net_doping_norm(net)
 
     if mesh_data["dimension"] == 1:
         figure, axis = figures.new()
-        drawn = axis.scatter(
-            points[:, 0],
-            signed,
-            c=signed,
-            cmap="RdBu_r",
-            vmin=-limit,
-            vmax=limit,
-            s=12,
-        )
+        drawn = axis.scatter(points[:, 0], net, c=net, cmap="RdBu_r", norm=norm, s=12)
+        axis.set_yscale("asinh", linear_width=norm.linear_width)
+        # Leave space for markers at either extreme of the colour scale.
+        axis.set_ylim(norm.inverse([-0.025, 1.025]))
         axis.set_xlabel(_axis_label(axes[0]))
-        axis.set_ylabel(label)
-        axis.set_title(title)
-        figure.colorbar(drawn, ax=axis).set_label(label)
+        axis.set_ylabel(NET_DOPING_LABEL)
+        axis.set_title(name)
+        axis.set_yticks(net_doping_colorbar(figure, axis, drawn))
+        axis.yaxis.set_major_formatter(LogFormatterMathtext())
+        axis.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     elif mesh_data["dimension"] == 2:
         h_col, v_col, h_name, v_name, invert_v = _planar_axes(axes)
         region_inputs = [
@@ -585,14 +574,14 @@ def mesh_doping(mesh_data, folder, name):
                 np.asarray(block["points"], dtype=float)[:, h_col],
                 np.asarray(block["points"], dtype=float)[:, v_col],
                 np.asarray(block["elements"], dtype=int),
-                _signed_log(block["net"]),
+                block["net"],
             )
             for block in _mesh_regions(mesh_data)
         ]
         figure, axis = figures.new()
         try:
             drawn = _draw_regions_on_grid(
-                axis, region_inputs, limit, invert_vertical=invert_v
+                axis, region_inputs, norm, invert_vertical=invert_v
             )
             _section_axes(
                 axis,
@@ -602,8 +591,8 @@ def mesh_doping(mesh_data, folder, name):
                 v_name,
                 invert_vertical=invert_v,
             )
-            axis.set_title(title)
-            figure.colorbar(drawn, ax=axis).set_label(label)
+            axis.set_title(name)
+            net_doping_colorbar(figure, axis, drawn)
         except Exception:
             matplotlib.pyplot.close(figure)
             raise
@@ -631,11 +620,11 @@ def mesh_doping(mesh_data, folder, name):
             triangles = triangles.reshape(-1, 3)
             lateral = points[node_indices, h_idx]
             depth = points[node_indices, v_idx]
-            slice_values = signed[node_indices]
+            slice_values = net[node_indices]
             slice_note = f"nodes at y = {layer:.4g} um"
         else:
             slice_y = layer if len(triangles) else middle
-            lateral, depth, triangles, slice_net = slice_tetrahedra_on_plane(
+            lateral, depth, triangles, slice_values = slice_tetrahedra_on_plane(
                 points, elements, net, normal, slice_y, h_idx, v_idx
             )
             if not len(triangles):
@@ -644,17 +633,16 @@ def mesh_doping(mesh_data, folder, name):
                     f"{layer:.4g} um, and slicing y = {slice_y:.4g} um produced no "
                     "non-degenerate 2D cross-section"
                 )
-            slice_values = _signed_log(slice_net)
             slice_note = f"slice at y = {slice_y:.4g} um"
         figure, axis = figures.new()
         try:
             drawn = _draw_regions_on_grid(
-                axis, [(lateral, depth, triangles, slice_values)], limit
+                axis, [(lateral, depth, triangles, slice_values)], norm
             )
             _section_axes(axis, lateral, depth)
-            axis.set_title(title)
+            axis.set_title(name)
+            net_doping_colorbar(figure, axis, drawn)
             figures.in_frame_note(axis, slice_note)
-            figure.colorbar(drawn, ax=axis).set_label(label)
         except Exception:
             matplotlib.pyplot.close(figure)
             raise

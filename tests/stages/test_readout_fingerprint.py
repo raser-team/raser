@@ -146,6 +146,38 @@ def _run_signal(flow: Any) -> None:
     )
 
 
+def test_small_signal_is_optional_and_only_invalidates_readout_and_below(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+) -> None:
+    key = "readout.small_signal"
+    for wf in (SIGNAL, TCT, CFLM):
+        assert key in wf.keys and key in wf.optional
+        for piece in wf.slices:
+            assert (key in piece.keys) == (piece.name.split(".")[0] == "readout")
+    flow, exp_root, ran = _setup_signal_workflow(
+        tmp_path, monkeypatch, signal_config, "Termination50"
+    )
+    path = exp_root / "config.json"
+    cfg = json.loads(path.read_text())
+    _run_signal(flow)
+    original, record = _readout_node(flow, exp_root)
+    assert key not in record["inputs"]["settings"]
+    modes: dict[bool, str] = {}
+    for mode in (False, True, False, True):
+        cfg["readout"]["small_signal"] = mode
+        path.write_text(json.dumps(cfg))
+        ran.clear()
+        _run_signal(flow)
+        node, record = _readout_node(flow, exp_root)
+        assert record["inputs"]["settings"][key] is mode
+        if mode in modes:
+            assert not ran and node == modes[mode]
+        else:
+            assert ran == ["readout", "digitizer", "trigger", "reconstruction"]
+            modes[mode] = node
+    assert modes[True] not in (original, modes[False])
+
+
 def test_single_stage_cir_content_change_invalidates_and_revert_reuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
 ) -> None:

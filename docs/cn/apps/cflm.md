@@ -164,6 +164,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `deposit.source` | `"cflm_p1"` | 无 | 铜束流管与丢失电子配置的组件名（`components/source/<名字>.json`），必填；缺了报 `config.json has no deposit.source` |
 | `current.plots` | `0` | 束团 | 每个焊盘位置画载流子漂移路径图与电流图的前若干个有沉积束团数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
+| `readout.small_signal` | 省略（默认 `false`） | 无 | 设为 `true` 时使用[小信号卷积](../stages/readout.md)，大脉冲经过非线性电路时可能出现偏差 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 焊盘器件的阻性层方阻 |
 | `digitizer.device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V` | `"MXR608A"`, `16`, `null`, `null` | 无, GSa/s, V, V | 数字化器型号（10 位）、采样率、满量程与偏置（均为 `null` 时按全作业 24 焊盘采样极值自动共定量程） |
 | `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | 无, 无, 无, V | 每个焊盘在 `CH1` 上使用边沿触发。`slope` 和 `level_V` 均为 `null` 时，触发方向由 `pulse_edge` 决定。程序汇总 24 个焊盘的脉冲前样点，计算共用的 5σ 电平，再向远离基线的方向取整到 3 位有效数字。取整规则与量程无关 |
