@@ -67,34 +67,9 @@ def activated_profiles(doping: dict[str, Any]) -> dict[str, str]:
     return totals
 
 
-def validate_outer_edge(definition: dict[str, Any]) -> dict[str, Any]:
-    """Validate explicit outer-edge geometry, process, and port wiring.
-
-    Raises ValueError when any caller-supplied geometry, doping, contact, or
-    measurement-mode boundary condition is missing, out of order, or
-    inconsistent with ``mesh.gmsh_mesh``, ``bias``, or ``read_out_contact``.
-    """
+def mesh_geometry(definition: dict[str, Any]) -> dict[str, Any]:
+    """Validate just the dimensions and divisions used to construct the mesh."""
     det_name = _nonempty_str(definition.get("det_name"), "det_name")
-    if definition.get("material") != "Si":
-        raise ValueError(f"{det_name}: material must be 'Si', got {definition.get('material')!r}")
-    dimension = definition.get("field_dimension", definition.get("default_dimension"))
-    if dimension != 2:
-        raise ValueError(f"{det_name}: outer-edge section requires 2D field_dimension, got {dimension!r}")
-    if definition.get("mesh", {}).get("plugin"):
-        raise ValueError("outer-edge mesh axes must be depth and lateral position")
-
-    doping = definition.get("doping")
-    if not isinstance(doping, dict):
-        raise ValueError(f"{det_name}: explicit doping mapping is required")
-    activated_profiles(doping)
-    for key in ("temperature", "l_y", "area_factor"):
-        finite_number(definition.get(key), key, positive=True)
-    _nonempty_str(definition.get("mobility_model"), "mobility_model")
-    if not isinstance(definition.get("enable_gain"), bool):
-        raise ValueError("enable_gain must explicitly select the avalanche calculation")
-    if definition["enable_gain"]:
-        _nonempty_str(definition.get("avalanche_model"), "avalanche_model")
-
     section = definition.get("outer_edge_section")
     if not isinstance(section, dict):
         raise ValueError(f"{det_name}: outer_edge_section mapping is required")
@@ -182,6 +157,62 @@ def validate_outer_edge(definition: dict[str, Any]) -> dict[str, Any]:
         key: finite_number(raw_lspacing.get(key), f"mesh_lateral_spacing_um.{key}", positive=True)
         for key in LATERAL_SPACING_KEYS
     }
+
+    return {
+        "det_name": det_name,
+        "active_thickness_um": active_um,
+        "nominal_silicon_thickness_um": nominal_um,
+        "buried_oxide_thickness_um": buried_ox_um,
+        "support_wafer_thickness_um": support_um,
+        "optical_opening_radius_um": r_open,
+        "bias_ring_contact_um": (bias_in, bias_out),
+        "gain_half_width_um": gain_hw,
+        "jte_outer_um": jte_out,
+        "active_half_width_um": active_hw,
+        "p_stop_interval_um": (pstop_in, pstop_out),
+        "p_stop_center_um": pstop_center,
+        "guard_ring_implant_um": (gr_imp_in, gr_imp_out),
+        "guard_ring_contact_um": (gr_cnt_in, gr_cnt_out),
+        "channel_stop_implant_um": (cs_imp_in, cs_imp_out),
+        "channel_stop_contact_um": cs_cnt,
+        "cut_edge_um": cut_edge_um,
+        "depths_um": depths,
+        "depth_spacing_um": depth_spacing,
+        "lateral_spacing_um": lateral_spacing,
+    }
+
+
+def validate_outer_edge(definition: dict[str, Any]) -> dict[str, Any]:
+    """Validate explicit outer-edge geometry, process, and port wiring.
+
+    Raises ValueError when any caller-supplied geometry, doping, contact, or
+    measurement-mode boundary condition is missing, out of order, or
+    inconsistent with ``mesh.gmsh_mesh``, ``bias``, or ``read_out_contact``.
+    """
+    det_name = _nonempty_str(definition.get("det_name"), "det_name")
+    if definition.get("material") != "Si":
+        raise ValueError(f"{det_name}: material must be 'Si', got {definition.get('material')!r}")
+    dimension = definition.get("field_dimension", definition.get("default_dimension"))
+    if dimension != 2:
+        raise ValueError(f"{det_name}: outer-edge section requires 2D field_dimension, got {dimension!r}")
+    if definition.get("mesh", {}).get("plugin"):
+        raise ValueError("outer-edge mesh axes must be depth and lateral position")
+
+    doping = definition.get("doping")
+    if not isinstance(doping, dict):
+        raise ValueError(f"{det_name}: explicit doping mapping is required")
+    activated_profiles(doping)
+    for key in ("temperature", "l_y", "area_factor"):
+        finite_number(definition.get(key), key, positive=True)
+    _nonempty_str(definition.get("mobility_model"), "mobility_model")
+    if not isinstance(definition.get("enable_gain"), bool):
+        raise ValueError("enable_gain must explicitly select the avalanche calculation")
+    if definition["enable_gain"]:
+        _nonempty_str(definition.get("avalanche_model"), "avalanche_model")
+
+    geometry = mesh_geometry(definition)
+    active_um = geometry["active_thickness_um"]
+    cs_cnt = geometry["channel_stop_contact_um"]
 
     # Explicit boundary conditions and IV / CV / beam wiring checks.
     bc = definition.get("boundary_conditions")
@@ -322,29 +353,10 @@ def validate_outer_edge(definition: dict[str, Any]) -> dict[str, Any]:
         )
 
     return {
-        "det_name": det_name,
         "measurement_mode": mode,
         "polarity_convention": polarity,
         "back_contact_model": back_model,
-        "active_thickness_um": active_um,
-        "nominal_silicon_thickness_um": nominal_um,
-        "buried_oxide_thickness_um": buried_ox_um,
-        "support_wafer_thickness_um": support_um,
-        "optical_opening_radius_um": r_open,
-        "bias_ring_contact_um": (bias_in, bias_out),
-        "gain_half_width_um": gain_hw,
-        "jte_outer_um": jte_out,
-        "active_half_width_um": active_hw,
-        "p_stop_interval_um": (pstop_in, pstop_out),
-        "p_stop_center_um": pstop_center,
-        "guard_ring_implant_um": (gr_imp_in, gr_imp_out),
-        "guard_ring_contact_um": (gr_cnt_in, gr_cnt_out),
-        "channel_stop_implant_um": (cs_imp_in, cs_imp_out),
-        "channel_stop_contact_um": cs_cnt,
-        "cut_edge_um": cut_edge_um,
-        "depths_um": depths,
-        "depth_spacing_um": depth_spacing,
-        "lateral_spacing_um": lateral_spacing,
+        **geometry,
         "ports": validated_ports,
         "connected_contacts": sorted(expected_contacts),
         "cut_edge_bc": cut_edge_bc,

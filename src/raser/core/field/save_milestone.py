@@ -408,7 +408,7 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
             data['metadata'] = metadata
             pickle.dump(data, file)
 
-def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trapping_rates=None):
+def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trapping_rates=None, shared_section=False):
     if is_tcad:
         U = "ElectrostaticPotential"
         Doping = "DopingConcentration"
@@ -508,22 +508,22 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y])
-    boundaries = _depth_boundaries(axes, points, points, NetDoping)
+    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
+    peak = devsim_draw.section_peak(points, strength) if shared_section else None
+    boundaries = _depth_boundaries(axes, points, points, NetDoping, None if peak is None else peak[None, :])
     devsim_draw.draw_field_map(
         points, elements, Potential, axes, figures.label("Potential", "V"), path, "potential", (v, "V"),
-        boundaries=boundaries)
-    # the same for the DEVSIM and the TCAD field: the modulus of the gradient of the potential
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
+        boundaries=boundaries, section_peak=peak)
     devsim_draw.draw_field_map(
         points, elements, _electric_field_kv_per_cm(strength), axes,
-        figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"), boundaries=boundaries)
+        figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"), boundaries=boundaries, section_peak=peak)
     if save_trapping and (TrappingRate_n.any() or TrappingRate_p.any()):
         devsim_draw.draw_depth_profiles(
             points, elements,
             [(TrappingRate_n / figures.UNIT["s-1"], figures.ELECTRON, "electrons"),
              (TrappingRate_p / figures.UNIT["s-1"], figures.HOLE, "holes")],
             axes, figures.label("Trapping rate", "s-1"), path, "trapping_rate", (v, "V"), log=True,
-            boundaries=boundaries)
+            boundaries=boundaries if peak is None else _depth_boundaries(axes, points, points, NetDoping))
 
     metadata = {}
     metadata['voltage'] = v
@@ -554,7 +554,7 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
             pickle.dump(data, file)
 
 
-def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, cells_either_side=None, axes=None):
+def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, cells_either_side=None, axes=None, shared_section=False):
     _axes_required(axes)
     save_wf_path = os.path.join(path,contact_name)
     create_path(save_wf_path)
@@ -586,15 +586,16 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     # `path` is the weightingfield folder of the field folder, which holds the plots
     field_path = os.path.dirname(os.path.normpath(path))
     electrode = re.sub(r"[^a-z0-9_]", "_", contact_name.lower())
+    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
+    peak = devsim_draw.section_peak(points, strength) if shared_section else None
     boundaries = _stored_doping_boundaries(field_path, axes, points, electrode_points)
     devsim_draw.draw_field_map(
         points, elements, Potential, axes, "Weighting potential", field_path,
-        "weighting_potential", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
+        "weighting_potential", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries, section_peak=peak)
     devsim_draw.draw_field_map(
         points, elements, strength * 1e2 / figures.UNIT["cm-1"], axes,
         figures.label("Weighting field", "cm-1"), field_path,
-        "weighting_field", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
+        "weighting_field", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries, section_peak=peak)
 
     metadata = {}
     metadata['voltage'] = v
@@ -866,6 +867,7 @@ def save_milestone(
     cells_either_side=None,
     axes=None,
     trapping_rates=None,
+    shared_section=False,
 ):
     if dimension not in (1, 2, 3):
         return
@@ -879,9 +881,11 @@ def save_milestone(
             milestone_save_1D(device, v, path, is_tcad, trapping_rates=trapping_rates)
     if dimension == 2:
         if is_wf:
-            milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes)
+            milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip, cells_either_side, axes=axes,
+                                 shared_section=shared_section)
         else:
-            milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes, trapping_rates=trapping_rates)
+            milestone_save_2D(device, v, path, is_tcad, is_flip, axes=axes, trapping_rates=trapping_rates,
+                              shared_section=shared_section)
     if dimension == 3:
         if is_wf:
             milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=is_flip, axes=axes)

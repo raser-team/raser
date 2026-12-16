@@ -340,7 +340,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 `src/raser/core/field/gmsh_mesh/` 提供纯网格生成与发布前校验能力，不导入 `stages` 或 `lifecycle`，不操作缓存目录、文件锁或 `node.json`：
 
-1. **显式生成器注册表（`src/raser/core/field/gmsh_mesh/__init__.py`）**：模块级字典 `GENERATORS: dict[str, MeshGenerator]` 以 `mesh.gmsh_mesh.file` 的裸文件名作为字面注册键映射到 `MeshGenerator` 描述符（目前仅注册 `3d_column_series.msh`，对应生成器模块 `column_series_3d.py`；`SCIPP-DJ-LGAD-3x3-pixel.msh` 未注册，仅走外部文件）。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
+1. **显式生成器注册表（`src/raser/core/field/gmsh_mesh/__init__.py`）**：模块级字典 `GENERATORS: dict[str, MeshGenerator]` 以 `mesh.gmsh_mesh.file` 的裸文件名作为字面注册键映射到 `MeshGenerator` 描述符（注册 `CNM-Run9088-S1M-2.msh`（深度、横向两轴）及 `3d_column_series.msh`，对应生成器模块 `column_series_3d.py`；`SCIPP-DJ-LGAD-3x3-pixel.msh` 未注册，仅走外部文件）。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
 2. **生成器模块定义与参数投影（`MeshGenerator`）**：每个生成器模块须在 `MeshGenerator` 描述符中声明以下字段与函数，并登记进 `__init__.py` 的 `GENERATORS`：
    - `filename: str`：注册的裸文件名；
    - `geometry_keys: tuple[str, ...]`：读取的器件几何键清单；
@@ -463,6 +463,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
     每列按第 9 步在电场变号或经过零场时分段，取所有段中最大的 $I_{\text{bd}}$。非规则三维网格上恢复场在单元内变号时在零点切开；恢复场的深度分量在某段端点恰为零时（如相邻两段在公共端点同为零），在该处插入宽度为零的零场区，两侧同号也分为两段，积分长度不变。积分为 `NaN` 或最大值 $\ge 1$ 时抛出 `ValueError`，写明列坐标。结果与失败消息按材料、雪崩模型和温度缓存。重新加载电势时清除该缓存与平面增益。
 
 11. `AssembledField.from_central_section` 核对场节点的求解条件，按排放置同一份场。`section_at` 对未覆盖的位置报告 `OutsideSection`。在名义分区的端点或已知覆盖范围之外，异常会指出对应端部缺少的资料。外端引用布局的 `outer_pad_provenance`，排间引用相应边界的 `provenance`。重复条的电容按名义条长换算，同排相邻条之间使用条间电容，跨排的通道分开。
+
+启用局部截面后，`AssembledField` 在重叠区按三次函数 w=t²(3−2t) 混合电势。电场取混合电势的负梯度，包含 −(V₂−V₁)∇w。排间坐标为 y 减排界再加半截面长度。外端及两侧使用距相应切边的距离，反向放置时法向场反号。先处理纵向，再处理横向，角部以横截面为主。权重势在排间按条端接触和横向条位置分配。二维近似无法恢复三维角场或焊盘细节。
 
 ### TCAD 场的导入
 
@@ -638,7 +640,7 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 
 2D、3D 图的切面与剖面按 `mesh_axes` 取，轴标题写器件的轴：横向为 `x [μm]`、`y [μm]`，深度为 `Depth [μm]`。“中点”指该坐标在网格上的最小值与最大值的平均。
 
-- 深度与 $x$ 的网格 `("z", "x")`：切面为整张网格；深度剖面取在 $x$ 的中点，横向剖面沿 $x$、取在深度的中点。
+- 深度与 $x$ 的网格 `("z", "x")`：切面为整张网格；深度剖面取在 $x$ 的中点，横向剖面沿 $x$、取在深度的中点。 共享中央条截面和配套的局部截面按实际场强选取横向剖面。绘图时排除靠近正反表面各 1% 的厚度，避免选中接触层，在剩余节点中选择场强最大处。电势与电场共用该节点的横向和深度坐标。权重势与权重场按各自电极的权重场强度选择剖面深度，纵向剖面仍通过电极中心。二维图用虚线标出剖面位置。选择仅影响图件，不改变求解或漂移。
 - 横截面网格 `("x", "y")`：切面为整张网格；没有深度，两条剖面分别沿 $x$（取在 $y$ 的中点）、沿 $y$（取在 $x$ 的中点）。
 - 3D：切面为过 $y$ 中点的 $x$-$z$ 平面；深度剖面取在 $x$、$y$ 的中点，横向剖面沿 $x$、取在 $y$ 与深度的中点。
 - 权重势、权重场：深度剖面取在该读出电极各节点横向坐标的平均处，即电极正下方；拼成一行单元时即中间单元的电极。

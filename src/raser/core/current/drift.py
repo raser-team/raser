@@ -195,7 +195,7 @@ def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=Tr
     if remaining_time <= 0:
         cluster.reason = "time_out"
         return
-    if cluster.t == cluster.start and layout_rows(my_d):
+    if cluster.t == cluster.start and layout_rows(my_d) and getattr(my_f, "joined", None) is None:
         try:
             name = my_f.section_at(*position)
         except OutsideSection:

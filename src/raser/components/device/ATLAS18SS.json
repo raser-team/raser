@@ -38,6 +38,13 @@
         "outer_near_pad_um": 675.0,
         "pad_spacing_um": 350.0,
         "sections": {
+            "local": {
+                "comment": "Idealized independent 2D cuts. Only the SS unrailed gap is measured. Rail, LS gap, edge termination and contact depths are assumptions.",
+                "gap_um": 70.0,
+                "rail_gap_um": 56.0,
+                "rail_width_um": 16.0,
+                "overlap_um": 80.0
+            },
             "central": {
                 "name": "ATLAS18-central-strip-305um",
                 "depth_um": 305.0,

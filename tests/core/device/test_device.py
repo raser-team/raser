@@ -112,6 +112,10 @@ def test_every_device_file_gives_mesh_boxes_from_low_to_high_and_doping_the_fiel
                 for axis in "xyz":
                     if axis + "l" in box:
                         assert box[axis + "l"] <= box[axis + "h"], f"{path.name}: {box}"
+        if "outer_edge_section" in device:
+            assert set(device["doping"]) == {"profiles_cm3", "provenance"}
+            assert set(Detector(path).doping) == {"profiles_cm3", "provenance", "Donors", "Acceptors"}
+            continue
         assert set(device.get("doping", {})) <= {"Acceptors", "Donors", "Acceptors_ir", "Donors_ir", "by_region"}, path.name
 
 

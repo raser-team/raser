@@ -443,7 +443,12 @@ def main(kwargs):
     if field_directory is None:
         raise ValueError("Field execution requires a configuration directory")
     path = str(create_path(field_directory))
-    save_milestone.save_record(path, axes=mesh_axes(MyDetector))
+    axes = mesh_axes(MyDetector)
+    save_milestone.save_record(path, axes=axes)
+    plot_options = dict(
+        device=device, dimension=default_dimension, is_wf=is_wf, axes=axes,
+        shared_section=kwargs.get("_shared_section", False),
+    )
 
     loop=loop_section.loop_section(paras=paras,device=device,region=region,solve_model=solve_model,irradiation=irradiation,path=path,)
    
@@ -513,7 +518,10 @@ def main(kwargs):
 
             # Stored as the weighting field of the bias, as Potential_<bias>V.pkl.
             if not has_potential:
-                save_milestone.save_milestone(device=device, v=float(v_goal), path=folder_path,dimension=default_dimension,contact_name=contact,is_wf=is_wf,cells_either_side=cells_either_side or None,axes=mesh_axes(MyDetector),)
+                save_milestone.save_milestone(
+                    **plot_options, v=float(v_goal), path=folder_path, contact_name=contact,
+                    cells_either_side=cells_either_side or None,
+                )
                 devsim.write_devices(file=os.path.join(folder_path,"weightingfield.dat"), type="tecplot")
             if has_capacitance:
                 continue
@@ -556,7 +564,7 @@ def main(kwargs):
                 f"{MyDetector.det_name}: the solve at 0 V failed and is not retried: {error}; the state at "
                 f"the error is in {os.path.join(path, 'last_solvable.dd')}"
             ) from error
-        save_milestone.save_milestone(device=device, v=0, path=path, dimension=default_dimension, contact_name=bias_contact, is_wf=is_wf, axes=mesh_axes(MyDetector),)
+        save_milestone.save_milestone(**plot_options, v=0, path=path, contact_name=bias_contact)
         save_milestone.save_solved(path, "potential", 0.0)
         dd = os.path.join(path, bias_file_name(0.0, ".dd"))
         devsim_device = os.path.join(path, bias_file_name(0.0, ".devsim"))
@@ -597,7 +605,7 @@ def main(kwargs):
                     curve_points.pop(0)
                 print("=========RASER info===========\nConvergence success, voltage = {}, increased voltage step = {}\n================".format(v_trial, voltage_step))
                 if (paras['milestone_mode']) and (milestone_flag or goal_flag):
-                    save_milestone.save_milestone(device=device, v=v_trial, path=path, dimension=default_dimension, contact_name=bias_contact, is_wf=is_wf, axes=mesh_axes(MyDetector),)
+                    save_milestone.save_milestone(**plot_options, v=v_trial, path=path, contact_name=bias_contact)
                     save_milestone.save_solved(path, "potential", float(v_trial))
                     dd = os.path.join(path, bias_file_name(v_trial, ".dd"))
                     devsim_device = os.path.join(path, bias_file_name(v_trial, ".devsim"))

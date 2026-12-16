@@ -39,7 +39,7 @@ def _ready_device_draw(folder: Path, inputs: dict) -> list[Path] | None:
         raise RuntimeError(
             f"{folder} is not a completed device_draw node: remove {folder} and run again"
         )
-    stems = ("geometry", "doping")
+    stems = ("geometry",) if inputs.get("direct_edep") else ("geometry", "doping")
     missing = [
         f"plots/{stem}{ext}"
         for stem in stems
@@ -65,6 +65,8 @@ def draw(device_name: str) -> list[Path]:
         else project_of(device_name).resolve()
     )
     my_d = Detector(device_file(device_name).resolve())
+    if my_d.direct_edep:
+        print(f"raser: {my_d.det_name} uses direct_edep and has no doping profile. Drawing geometry only.")
     inputs = device_draw.draw_inputs(my_d)
     node_folder = project / "device_draw" / nodes.node_of(inputs)
     held = cast("IO[str] | None", nodes.lock(node_folder, wait=True))

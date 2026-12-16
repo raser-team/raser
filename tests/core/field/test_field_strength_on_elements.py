@@ -240,3 +240,60 @@ def test_a_line_in_a_row_of_cells_takes_the_doping_of_its_place_in_the_cell():
     )
     (depth,) = boundaries_on_line(points, doping, ("z", "x"), start, end, "z")
     assert depth == pytest.approx(1.0, abs=0.5)
+
+
+def test_shared_strip_profiles_sample_the_interior_field_instead_of_the_neutral_bulk():
+    points, elements = _square(41)
+    points *= [305e-4, 75.5e-4]
+    z, x = points.T
+    potential = 5 * np.maximum(1 - z / 45e-4, 0) ** 2 * np.sin(np.pi * x / 75.5e-4)
+    strength = field_strength_at_nodes(points, elements, potential)
+    assert np.max(strength[z == z.max() / 2]) == 0
+    peak = devsim_draw.section_peak(points, strength)
+    assert 3.05e-4 <= peak[0] < 45e-4
+    depth, lateral = profile_positions(("z", "x"), points, section_peak=peak)
+    assert depth[1][1] == depth[2][1] == peak[1]
+    assert lateral[1][0] == lateral[2][0] == peak[0]
+    _, profile = devsim_draw._along_line(
+        points, elements, strength, ("z", "x"), *lateral[1:]
+    )
+    assert np.max(profile) > 1000
+    electrode = np.array([[0, 29e-4], [0, 31e-4]])
+    depth, lateral = profile_positions(("z", "x"), points, electrode, section_peak=peak)
+    assert depth[1][1] == pytest.approx(30e-4)
+    assert lateral[1][0] == peak[0]
+
+
+def test_shared_section_map_marks_both_profiles_on_the_plotted_grid(
+    monkeypatch, tmp_path
+):
+    points, elements = _square(41)
+    points *= [305e-4, 75.5e-4]
+    z, x = points.T
+    potential = 5 * np.maximum(1 - z / 45e-4, 0) ** 2 * np.sin(np.pi * x / 75.5e-4)
+    strength = field_strength_at_nodes(points, elements, potential)
+    peak = devsim_draw.section_peak(points, strength)
+
+    def verify(fig, folder, name):
+        surface, depth, lateral = fig.axes[:3]
+        try:
+            assert surface.yaxis_inverted()
+            assert surface.lines[0].get_xdata() == pytest.approx([1e4 * peak[1]] * 2)
+            assert surface.lines[1].get_ydata() == pytest.approx([1e4 * peak[0]] * 2)
+            assert np.max(lateral.lines[0].get_ydata()) > 1
+            assert depth.get_title() == profile_title(("z", "x"), peak, "z")
+            assert lateral.get_title() == profile_title(("z", "x"), peak, "x")
+        finally:
+            devsim_draw.figures.plt.close(fig)
+
+    monkeypatch.setattr(devsim_draw.figures, "save", verify)
+    devsim_draw.draw_field_map(
+        points,
+        elements,
+        strength / 1000,
+        ("z", "x"),
+        "Electric field [kV/cm]",
+        tmp_path,
+        "electric_field",
+        section_peak=peak,
+    )
