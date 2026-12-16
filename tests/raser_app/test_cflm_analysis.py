@@ -721,15 +721,15 @@ def test_cflm_collect_single_point_and_multi_point_end_to_end(
     assert workflow_mod.complete_points(root, gen) == ["voltage_-300", "voltage_-500"]
     cflm_analysis.analyse(root, gen)
 
-    gen_dir = root / "points" / gen
+    gen_dir = root / ".views" / gen
     across = gen_dir / "analysis"
     assert across.is_symlink()
     assert (across / "points.json").is_file()
-    assert (across / "trend.png").is_file() and (
-        across / "trend.png"
+    assert (across / "plots" / "trend.png").is_file() and (
+        across / "plots" / "trend.png"
     ).stat().st_size > 0
-    assert (across / "trend.pdf").is_file() and (
-        across / "trend.pdf"
+    assert (across / "plots" / "trend.pdf").is_file() and (
+        across / "plots" / "trend.pdf"
     ).stat().st_size > 0
 
     rows = json.loads((across / "points.json").read_text(encoding="utf-8"))
@@ -744,18 +744,18 @@ def test_cflm_collect_single_point_and_multi_point_end_to_end(
     ] == [[2, 1], [3, 1]]
 
     # Published latest view and top-level <root>/analysis symlink work end to end
-    assert os.readlink(root / "points" / "latest") == gen
+    assert os.readlink(root / ".views" / "current") == gen
     assert (root / "analysis" / "points.json").is_file()
     for point_name in ("voltage_-300", "voltage_-500"):
-        pt_view = root / "points" / "latest" / point_name / "analysis"
+        pt_view = root / "points" / point_name / "analysis"
         assert (pt_view / "result.json").is_file()
         assert (pt_view / "events.h5").is_file()
         assert (pt_view / "plots" / "pad_edep.png").is_file()
 
     # Re-running with same config reuses analysis nodes; changing threshold creates a new node
-    old_node = (gen_dir / "voltage_-500" / "analysis").resolve()
+    old_node = (gen_dir / "points" / "voltage_-500" / "analysis").resolve()
     cflm_analysis.analyse(root, gen)
-    assert (gen_dir / "voltage_-500" / "analysis").resolve() == old_node
+    assert (gen_dir / "points" / "voltage_-500" / "analysis").resolve() == old_node
 
     # a finished across node whose points.json holds a number that is not
     # finite is not reused, whether written as a constant or too large, and
@@ -772,7 +772,7 @@ def test_cflm_collect_single_point_and_multi_point_end_to_end(
                 ValueError, match=rf"points\.json: {written} is not a finite number"
             ):
                 cflm_analysis.analyse(root, gen)
-            assert os.readlink(root / "points" / "latest") == gen
+            assert os.readlink(root / ".views" / "current") == gen
             assert (gen_dir / "analysis").resolve() == across
     table.write_text(kept)
 
@@ -787,7 +787,9 @@ def test_cflm_collect_single_point_and_multi_point_end_to_end(
         seed_label="seed_2",
     )
     cflm_analysis.analyse(root, gen2)
-    new_node = (root / "points" / gen2 / "voltage_-500" / "analysis").resolve()
+    new_node = (
+        root / ".views" / gen2 / "points" / "voltage_-500" / "analysis"
+    ).resolve()
     assert new_node != old_node
     assert (
         json.loads((new_node / "result.json").read_text())["current_threshold_scan"][1][
@@ -896,8 +898,8 @@ def test_an_across_node_finished_while_waiting_for_its_lock_is_checked(
         cflm_analysis.analyse(root, gen)
     other[0].join(10)
     assert not other[0].is_alive()
-    assert not (root / "points" / "latest").exists()
-    assert not (root / "points" / gen / "analysis").exists()
+    assert not (root / ".views" / "current").exists()
+    assert not (root / ".views" / gen / "analysis").exists()
 
 
 def test_cflm_collect_single_point_links_point_without_across(
@@ -942,10 +944,10 @@ def test_cflm_collect_single_point_links_point_without_across(
     gen = _publishable(root, [("default", {}, [job])], cfg, seed_label="seed_1")
     cflm_analysis.analyse(root, gen)
 
-    gen_dir = root / "points" / gen
-    assert not (gen_dir / "analysis").exists()
-    assert os.readlink(root / "points" / "latest") == gen
-    analysis = (root / "points" / "latest" / "default" / "analysis").resolve()
+    gen_dir = root / ".views" / gen
+    assert not (gen_dir / "analysis" / "points.json").exists()
+    assert os.readlink(root / ".views" / "current") == gen
+    analysis = (root / "analysis").resolve()
     result = json.loads((analysis / "result.json").read_text())
     assert result["voltage_threshold_scan"] == []
     assert result["pads"]["I_0_0"]["max_voltage_V"] == pytest.approx(0.015)
@@ -969,7 +971,7 @@ def test_cflm_collect_single_point_links_point_without_across(
         is None
     )
     cflm_analysis.analyse(root, gen)
-    assert (gen_dir / "default" / "analysis").resolve() == analysis
+    assert (gen_dir / "analysis").resolve() == analysis
 
 
 def test_mismatched_current_dt_across_jobs_is_refused(tmp_path: Path) -> None:
@@ -1191,8 +1193,8 @@ def test_form_4_recounts_noise_triggers_after_a_lost_table_is_restored(
         old.setattr(cflm_analysis, "RESULT_FORM", 3)
         gen = _publishable(root, points, config)
         cflm_analysis.analyse(root, gen)
-    latest = root / "points/latest"
-    previous = (latest / "default/analysis").resolve()
+    latest = root / ".views" / "current"
+    previous = (root / "analysis").resolve()
     original = (previous / "result.json").read_bytes()
     assert json.loads(original)["pads"][pad]["reconstructed_events"] == 0
 
@@ -1205,15 +1207,15 @@ def test_form_4_recounts_noise_triggers_after_a_lost_table_is_restored(
     for part in ("job 0", pad, str(trigger), str(table)):
         assert part in str(error.value)
     assert os.readlink(latest) == gen
-    assert not os.path.lexists(root / "points" / new / "default/analysis")
+    assert not os.path.lexists(root / ".views" / new / "analysis")
 
     shutil.copyfile(_pad_file(job, "reconstruction"), table)
     cflm_analysis.analyse(root, new)
-    current = (latest / "default/analysis").resolve()
+    current = (root / "analysis").resolve()
     assert nodes_mod.read(current)["inputs"]["form"] == 4
     result = json.loads((current / "result.json").read_text())
     assert result["pads"][pad]["reconstructed_events"] == 2
-    assert (root / "points" / gen / "default/analysis").resolve() == previous
+    assert (root / ".views" / gen / "analysis").resolve() == previous
     assert (previous / "result.json").read_bytes() == original
 
     hit = "I_0_0"
@@ -1606,7 +1608,7 @@ def _one_published_point(
     )
     gen = _publishable(root, [("default", {}, [job])], cfg, seed_label="seed_1")
     cflm_analysis.analyse(root, gen)
-    node = (root / "points" / gen / "default" / "analysis").resolve()
+    node = (root / ".views" / gen / "analysis").resolve()
     return root, gen, node
 
 
@@ -1920,7 +1922,7 @@ def test_a_form_2_node_is_left_and_a_form_3_node_is_published(
             written, old, settings=cflm_analysis.settings_of(root)
         )
     cflm_analysis.analyse(root, gen)
-    new = (root / "points" / gen / "default" / "analysis").resolve()
+    new = (root / ".views" / gen / "analysis").resolve()
     assert new != old and (old / "result.json").is_file()
     assert json.loads((new / "node.json").read_text())["inputs"]["form"] == 3
     published = json.loads((new / "result.json").read_text())
@@ -2026,11 +2028,7 @@ def test_eight_jobs_of_24_pads_are_found_and_published_by_their_nodes(
     assert [len(chain) for _, chain in jobs] == [1 + 5 * len(PADS)] * 8
 
     cflm_analysis.analyse(root, gen)
-    result = json.loads(
-        (
-            root / "points" / "latest" / "default" / "analysis" / "result.json"
-        ).read_text()
-    )
+    result = json.loads((root / "analysis" / "result.json").read_text())
     assert result["bunches"] == {"total_bunches": 16, "recorded": 8, "empty": 8}
     assert [result["pads"][PADS[3 * job]]["hit_bunches"] for job in range(8)] == [1] * 8
     # the job j carries (j + 1) μA, so the 3 μA and 5 μA thresholds keep 5 and 3 bunches
@@ -2044,9 +2042,7 @@ def test_eight_jobs_of_24_pads_are_found_and_published_by_their_nodes(
     ]
 
     # a job number below 0 belongs to no job of the window, even as the first row
-    events = (
-        root / "points" / "latest" / "default" / "analysis"
-    ).resolve() / "events.h5"
+    events = (root / "analysis").resolve() / "events.h5"
     with h5py.File(events, "a") as file:
         job = file["job"][()]
         assert job[:2].tolist() == [0, 0]
@@ -2142,7 +2138,7 @@ def test_a_readout_scan_of_24_pads_is_run_found_and_analysed_point_by_point(
     monkeypatch.chdir(root)
     with project_root_context(root, Cflm.components):
         execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 1, "dry_run": False})
-    gen = os.readlink(root / "points" / "latest")
+    gen = os.readlink(root / ".views" / "current")
     names = workflow_mod.complete_points(root, gen)
     assert len(names) == 2
 
@@ -2170,7 +2166,7 @@ def test_a_readout_scan_of_24_pads_is_run_found_and_analysed_point_by_point(
     triggered = {}
     for name in names:
         result = json.loads(
-            (root / "points" / "latest" / name / "analysis" / "result.json").read_text()
+            (root / "points" / name / "analysis" / "result.json").read_text()
         )
         assert result["bunches"] == {"total_bunches": 2, "recorded": 1, "empty": 1}
         assert result["pads"]["I_0_0"]["max_current_A"] == 4.0e-6

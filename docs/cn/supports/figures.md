@@ -79,12 +79,12 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | 环节的图 | 本环节节点里的 `plots/`：`<实验>/nodes/<环节>/<节点号>/plots/` |
 | 器件的场的图 | `./<器件>/field/nodes/<节点号>/plots/`（Gmsh 网格资产纯网格图在 `./<器件>/field/mesh/<M>/plots/mesh.{png,pdf}`） |
 | 单个扫描点的统计图 | 这个点的 `analysis` 节点里的 `plots/` |
-| 跨扫描点的趋势图 | `<实验>/analysis/` |
-| 前端电路的原理图和冲击响应（`--draw`） | `./afe/<链名>/nodes/<节点号>/plots/`（正常仿真写入 `nodes/readout/<节点号>/plots/`） |
-| 材料模型的曲线（`raser model --draw <材料>`） | `./model/<材料>/<M>/plots/`（`node.json` 位于其上一级节点目录 `./model/<材料>/<M>/`） |
-| 纯画图子命令节点（`--draw`，无裸 `plots/`） | `raser field --draw` 写入 `<project>/field/mesh_check/<P>/plots/`，`raser device --draw` 写入 `<project>/device_draw/<D>/plots/`，`raser deposit --draw` 离屏写入 `nodes/deposit_vis/<节点号>/plots/`（`node.json` 均保存在各节点根目录、`plots/` 上一级） |
+| 跨扫描点的趋势图 | `<实验>/analysis/plots/` |
+| 前端电路的原理图和冲击响应（`--draw`） | `./afe/<链名>/plots/`（正常仿真写入 `nodes/readout/<节点号>/plots/`） |
+| 材料模型的曲线（`raser model --draw <材料>`） | `./model/<材料>/plots/`（`node.json` 位于指纹节点根目录 `./model/<材料>/<M>/`） |
+| 独立绘图命令的链接（`--draw`） | `raser field --draw` 写入 `<project>/field/mesh_check/plots/`，`raser device --draw` 写入 `<project>/device_draw/plots/`，`raser deposit --draw` 写入 `deposit_vis/plots/`（`node.json` 均保存在各指纹节点根目录） |
 
-按扫描点看图时，从视图 `<实验>/points/latest/<点名>/<环节>/<作业号>/plots/` 进去，它指向的就是上表的节点；field 和 analysis 每个点只有一个节点，视图是 `<实验>/points/latest/<点名>/field/plots/` 和 `<实验>/points/latest/<点名>/analysis/plots/`。
+不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。 不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。 独立绘图命令在绘图完成或复用节点后，通过相对软链接展示结果并打印公开路径。读出绘图在 `plots/` 下为每张图建立链接，其他独立绘图节点通过 `plots/` 目录链接展示。图和 `node.json` 仍保存在指纹节点中。
 
 ## 各环节的图
 
@@ -92,7 +92,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |
-| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 不画 `mesh`，同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/<M>/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/<P>/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
+| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 不画 `mesh`，同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/<M>/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
 | field | `doping` | 掺杂浓度沿深度的剖面 | 每个节点一张 |
 | field | `iv` | 漏电流随反向偏压 | 每个节点一张 |
 | field | `cv` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压 | 每个节点一张 |
@@ -101,13 +101,13 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | field | `trapping_rate_<V>V` | 电子和空穴的俘获率沿深度的剖面 | 有辐照时每个偏压一张 |
 | field | `device_circuit_<V>V` | 器件侧等效电路原理图与溯源参数表：按实际 SPICE 网表支路生成，为指向不可变电路指纹产物 `device_circuit_<V>V_<C[:12]>.{png,pdf}`（附 `.json`）的软链接；复用场节点但电路参数变化时新建 `<C[:12]>` 并更新软链接、不覆盖旧图且不改变场节点指纹（显式跳过 `direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层及重复条带 TCAD 导入） | 权重场电容与所需未耗尽层就绪后每个适用偏压一张 |
 | deposit | `g4_geometry` | Geant4 装置几何和前 `deposit.plots` 个记录事例的径迹，白底 | 使用 Geant4 源且 `deposit.plots > 0` 时每个沉积节点一张 PNG |
-| deposit_vis | `g4_geometry` | 只凭配置画出的装置与源静态布局图：`y-z` 侧视与 `x-y` 横截面，`mm` 坐标，槽位/物体/头模/准直器/源位置与发射方向箭头、图例与注记；不启动 Geant4，不写沉积或出射文件（带记录事例径迹的 Geant4 图请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 写出 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png` |
+| deposit_vis | `g4_geometry` | 只凭配置画出的装置与源静态布局图：等比例三维斜视图与 `y-z` 侧视图，`mm` 坐标，槽位/物体/头模/准直器/源位置与发射方向箭头、图例与注记；不启动 Geant4，不写沉积或出射文件（带记录事例径迹的 Geant4 图请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 写出 `deposit_vis/plots/g4_geometry.png` |
 | deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
 | current | `drift_path_<事例号>` | 上：器件三维边界和电子、空穴的漂移轨迹；下：在 $x$-$z$ 平面的投影 | 单事例 |
 | current | `current_<事例号>` | 读出电极上电子、空穴、雪崩倍增载流子和总的感应电流；多个电极时每个电极一张，后接 `_electrode_<编号>` | 单事例 |
 | current | `charge_per_electrode_<事例号>` | 条形、像素器件各电极收集的电荷 | 单事例 |
 | current | `collected_charge` | 本节点全部事例收集的总电荷分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
-| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，同一作业内链、器件与电容相同的槽位只画一份、写进第一个槽位的节点（由 `_job_cache` 记下，其余槽位不留副本），并优先取用已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw`（默认 `schematic`）或 `--draw impulse\|impulse_response` 按指纹节点写入 `./afe/<链名>/nodes/<节点号>/plots/` | 每个作业每组相同的链、器件与电容一份 / 每组指纹输入一个节点 |
+| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，同一作业内链、器件与电容相同的槽位只画一份、写进第一个槽位的节点（由 `_job_cache` 记下，其余槽位不留副本），并优先取用已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw`（默认 `schematic`）或 `--draw impulse\|impulse_response` 按指纹节点写入 `./afe/<链名>/plots/` | 每个作业每组相同的链、器件与电容一份 / 每组指纹输入一个节点 |
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |

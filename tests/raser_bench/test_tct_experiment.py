@@ -218,7 +218,7 @@ def test_a_pulse_runs_the_chain_and_a_faint_pulse_is_recorded_but_not_selected(
     )
 
     def node(point: str, name: str) -> Path:
-        return experiment / "points" / "latest" / point / name / "0" / f"{name}.h5"
+        return experiment / "points" / point / name / f"{name}.h5"
 
     # the bright pulse: its groups drifted from deposit.h5 collect its pairs at the pad
     deposits = read_deposits(str(node("E_1e-11", "deposit")))

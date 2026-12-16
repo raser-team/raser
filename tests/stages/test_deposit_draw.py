@@ -73,14 +73,19 @@ def test_device_template_then_folder_then_current_directory_reuse(
     png = node / "plots/g4_geometry.png"
     assert png.read_bytes() == b"preview"
     before = png.stat()
-    assert str(png) in capsys.readouterr().out
+    view = folder / "deposit_vis" / "plots"
+    assert view.is_symlink() and view.resolve(strict=True) == node / "plots"
+    public = view / png.name
+    assert str(public) in capsys.readouterr().out
+    view.unlink()
     monkeypatch.setattr(
         nodes, "lock", Mock(side_effect=AssertionError("locked reusable node"))
     )
     assert main(["dep", str(folder), "--draw"]) == 0
     monkeypatch.chdir(folder)
     assert main(["deposit", "--draw"]) == 0
-    assert capsys.readouterr().out.splitlines() == [str(png), str(png)]
+    assert capsys.readouterr().out.splitlines() == [str(public), str(public)]
+    assert public.samefile(png)
     assert (png.stat().st_ino, png.stat().st_mtime_ns) == (
         before.st_ino,
         before.st_mtime_ns,
@@ -343,5 +348,7 @@ def test_real_static_draw_needs_no_g4ppyy_and_writes_a_png(tmp_path):
     record = nodes.read(node)
     assert record["inputs"]["version"] == 3
     assert "seed" not in record["inputs"] and "settings" not in record["inputs"]
-    assert str(image) in result.stdout
+    public = tmp_path / "HPK-Si-PiN/signal/deposit_vis/plots/g4_geometry.png"
+    assert public.samefile(image)
+    assert str(public) in result.stdout
     assert not list(tmp_path.rglob("*.part"))

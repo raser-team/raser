@@ -51,7 +51,7 @@ def scanned_options(points):
     return [key for key in keys if len({json.dumps(options.get(key)) for _, options in points}) > 1]
 
 
-def write_points(points, results, folder):
+def write_points(points, results, folder, *, position=None):
     """Write points.json into `folder`: one row per point with its scanned
     options and, from its result.json, the number of events of the efficiency
     and of those left out of it (`left_out`), the efficiency
@@ -61,13 +61,17 @@ def write_points(points, results, folder):
     (`resolution`) and of their core (`core_resolution`). A point without a time resolution has
     no times in its row, one without an efficiency None for it and its error.
 
-    With one scanned option that is a number, also trend.png and trend.pdf: the
+    With one scanned option that is a number, also plots/trend.png and plots/trend.pdf: the
     efficiency and the sigma of each CFD fraction against it.
 
     points  : (folder name, options) of each point
     results : the content of result.json of each point
     """
     folder = Path(folder)
+    pictures = folder / "plots"
+    if position is not None:
+        folder = folder / position
+        pictures = pictures / position
     folder.mkdir(parents=True, exist_ok=True)
     scanned = scanned_options(points)
     rows = []
@@ -168,7 +172,7 @@ def write_points(points, results, folder):
             right.set_ylim(bottom=0)
         if names:
             right.legend(loc="upper center", ncol=min(len(names), 3))
-    figures.save(figure, folder, "trend")
+    figures.save(figure, pictures, "trend")
 
     figure, axes = figures.new(1, 2)
     for axis, name in zip(axes, ("charge", "amplitude")):
@@ -183,7 +187,7 @@ def write_points(points, results, folder):
         axis.set_ylabel(figures.label(f"Energy resolution of the {name}"))
         axis.set_ylim(bottom=0)
         axis.legend()
-    figures.save(figure, folder, "energy_resolution")
+    figures.save(figure, pictures, "energy_resolution")
 
 
 def write_signals(points, point_files, folder, position=None):

@@ -20,7 +20,7 @@
 raser signal ./my-PiN/signal -s 2 --seed 1
 ```
 
-当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，实验文件夹是 `./HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，在 `200 V` 下使用权重场给出的结电容（本例约 `3.60790 pF`）。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/latest/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
+当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，实验文件夹是 `./HPK-Si-PiN/signal`。`HPK-Si-PiN` 是常规单电极平面器件，在 `200 V` 下使用权重场给出的结电容（本例约 `3.60790 pF`）。`voltage_200` 点用示例里的放大器链 `SantaCruz+Gali52+Termination50`，`points/voltage_200/readout/0` 指向的节点里，作业 `0` 的 `readout.h5` 属性（`attrs`）为：
 
 - `dt = 5e-12`（单位 `s`）
 - `pre_window = 1.5e-08`（单位 `s`）
@@ -65,6 +65,10 @@ raser rdo ./my-PiN/signal -s 2 --seed 1
 ### 画原理图和冲击响应
 
 `raser readout --draw [<实验文件夹>]` 默认画放大器链上各部件的静态原理图（等价于 `--draw schematic`），不需要 `ngspice`；`raser readout --draw impulse [<实验文件夹>]`（别名 `--draw impulse_response`）画放大器链对 $1\ \text{fC}$ 冲击的确定性输出电压，需要 `ngspice`：在第一个时间箱置入非零电流，经 `spice.solve` 的箱中心 PWL 电流源在链输入端注入底宽 $20\ \text{ps}$、峰值 $100\ \mu\text{A}$、面积为 $1\ \text{fC}$ 的对称三角电流脉冲，时间箱宽 $10\ \text{ps}$、共 $2000$ 箱，不加噪声。换句话说，默认为不启动仿真程序的静态前端原理图，冲激响应是同一放大器链在 `ngspice` 可用时的确定性数值曲线，二者分属不同的节点模式（`schematic` 与 `impulse_response`）。放大器链取实验文件夹 `config.json` 里的 `readout.amplifier`（支持单一链名字符串或单值元件覆写对象，对象内取 `null` 的元件校验地址合法后保留组件文件默认值；多链列表或元件多值扫描报错退出、不取第一项），没写时报错退出；省略实验文件夹时的规则同其他环节命令（见 [命令行接口](../cli.md)）。图按指纹节点存进当前目录下的 `./afe/<链名>/nodes/<节点号>/plots/`（伴随 `node.json`，写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`，通过 `lifecycle/nodes.py` 的 `node_of`、`lock`、`start`、`finish` 原子落盘；所有配置、拓扑与原理图布局提示校验均在加锁建目录之前对同一份内存 `.cir` 快照完成，失败时不遗留 `.lock`/`.part` 且不改动已有节点与图件，后续绘图与求解全程使用该快照而不二次读盘）。`--draw schematic`（默认）的节点指纹覆盖放大器链各 `.cir` 字节流 SHA-256 摘要及应用 `readout.amplifier.<级名>.<元件名>` 覆写后的实际子电路定义（单级无负载组件如 `"SantaCruz"` 仅在单组件 `--draw schematic` 下允许，且支持合法 `null` 或数值元件覆写；多级链始终严格校验前级双端口、末级单端口负载拓扑），写出 `schematic.png` 与 `.pdf`；`--draw impulse_response`（或 `--draw impulse`）的节点指纹在此基础上额外覆盖器件名（`Detector.det_name`）、器件结电容（`Detector.capacitance`，优先取器件文件的 `capacitance_pF`，否则按平行板估算，见 [core/device.md](../core/device.md)；`det_model` 含 `3d` 且无 `capacitance_pF` 时为 `null`）以及 `bare_pf`、`dt`、`bins`、`charge`，一次调用对空载（$0.001\ \text{pF}$）与有电容器件各跑一次 `ngspice`（共 2 次求解；电容为 `null` 时只跑空载 1 次），写出只含空载曲线的 `impulse_response.png`/`.pdf`，有器件时再写出 `impulse_response_<安全器件名>.png`/`.pdf`（图例保留原 `det_name`，文件名经单一安全文件名规则规范化以防路径分隔符越界；电容非 `null` 时叠加器件曲线，电容为 `null` 时仅画空载曲线）。修改任一元件覆写、`.cir` 内容或切换器件/电容时自动分叉新节点号而不覆盖旧图；同输入重跑直接复用已有节点；节点已有记录但缺少任一张图时，按与 `--draw network` 相同的 `plots.part/` → `plots.old/` 原子换图与恢复机制重画并复用该节点。
+
+`./afe/<链名>/plots/` 是普通目录。每次绘制、修复或复用后，命令为每张图建立指向对应节点文件的相对软链接，并打印公开路径。`schematic.{png,pdf}`、`impulse_response.{png,pdf}` 和各器件的 `impulse_response_<安全器件名>.{png,pdf}` 可以同时查看。再次绘图时，程序逐个原子替换同名链接，保留其他文件名的链接。换用器件后，空载图指向本次节点，原器件的专属图仍然可读。原节点可以继续复用。
+
+`--draw network` 在 `<project>/network/plots/` 下按相同规则发布图像。单点绘图会更新同名的布局图、波形图和适用的电路图，保留上一次扫描的 `network_sharing.{png,pdf}`。旧版指向绘图节点的 `plots` 目录链接会转换为逐文件链接。若目录内有普通文件或其他不属于绘图的内容，命令会报错并保留原内容。
 
 多部件原理图在同一张图中连接各级端口，左端的电流源与并联电容表示单通道等效输入。图中的符号不指定电容数值，也不代替阻性层器件的分布网络。`schematic` 绘图节点的输入包含 `layout: connected`，避免复用旧版分图。
 
@@ -319,5 +323,5 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 - **写：`nodes/readout/<节点号>/plots/`**。本次实际生效的前端电路图，同一作业内链、`.cir` 摘要、器件与电容相同的槽位只在第一个槽位的节点里留一份：`schematic.png`（与 `.pdf`）、`impulse_response.png`（与 `.pdf`）与 `impulse_response_<安全器件名>.png`（与 `.pdf`，文件名按 `device_figure_stem` 扁平编码并在过长时截断加摘要，图例保留原器件名）；阻性层器件额外含 `network_layout.png`（与 `.pdf`）及未超上限时的 `network_schematic.png`。
 - **写：`./afe/<链名>/nodes/<节点号>/`**（只在 `--draw schematic` 或 `--draw impulse_response` 时；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`）。含 `node.json` 与 `plots/` 下的 `schematic.png`/`.pdf`（`--draw schematic`）或 `impulse_response.png`/`.pdf` 及有器件时的 `impulse_response_<安全器件名>.png`/`.pdf`（`--draw impulse_response`）。
 - **写：`nodes/readout/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。其中 `inputs.components.afe` 由 `read_afe` 写入放大器链名 `"name"`、链上每个不重复 `.cir` 组件文件字节流的 SHA-256 摘要映射 `"sha256"` 与解析后的 `"stages"`、`"load"`（不含磁盘路径）；`inputs.components.cable` 由 `read_cable_snapshot` 写入线缆组件名 `"name"`、其 JSON 文件字节流的 SHA-256 摘要 `"sha256"` 与数据表键 `"impedance_ohm"`、`"velocity_factor"`、`"attenuation_db_per_m"`、`"source"`（不含磁盘路径；`readout.cable` 为 `null` 时没有这一项）。改动链中任意 `.cir` 文件或线缆 JSON 的内容、或用同名本地/`RASER_COMPONENT_PATH` 文件覆写时，`readout` 与下游节点都会算出新节点号并重算（内容未变时确定性复用原节点），上游 `deposit` 与 `current` 不读 `afe` 与 `cable`、照常复用。
-- **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/readout/<作业号>`**。参数表记各点 `readout` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。
+- 完整运行发布后，从 `readout/` 查看该环节的结果，扫描时使用 `points/<点名>/readout/`。只有多个作业才在环节下按作业号分目录。只运行到本环节时，程序保留原有的公开视图。
 - **写：`<project>/network/<节点号>/`**（只在 `--draw network` 时；器件目标时为 `<器件 project>`，实验目标时为实验自身的 `<project>`；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`，见[片与重跑](../lifecycle/slices.md#加锁)）。`network.h5`、`node.json`，以及 `plots/` 下的 `network_layout.png`（与 `.pdf`）、`network_waveforms.png`（与 `.pdf`）和扫描时的 `network_sharing.png`（与 `.pdf`），小网络的 `network_schematic.png`；`network.h5` 的属性 `dt`（$\text{s}$）、`charge`（$\text{C}$）、`electrodes` 与 `device_circuit`，数据集 `point` 形状为 `(points, 2)`，单位 $\mu\text{m}$，是各冲击点的 $(x, y)$，数据集 `voltage` 形状为 `(points, outputs, bins)`，单位 $\text{V}$，是冲击各点时各读出电极在时间箱中心的输出电压。

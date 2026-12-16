@@ -22,7 +22,9 @@ def test_the_drift_velocity_is_linear_at_low_field_and_saturates() -> None:
     assert velocity[3] / velocity[2] < 1.3
 
 
-def test_the_command_draws_what_each_material_has(tmp_path, monkeypatch) -> None:
+def test_the_command_draws_what_each_material_has(
+    tmp_path, monkeypatch, capsys
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
@@ -37,14 +39,18 @@ def test_the_command_draws_what_each_material_has(tmp_path, monkeypatch) -> None
     assert {path.name for path in paths} == {"drift_velocity.png"}
     assert (folder / "drift_velocity.png").is_file()
     assert not (folder / "ionization_coefficient.png").is_file()
-    assert not (tmp_path / "model" / "Diamond" / "plots").exists()
+    assert (tmp_path / "model" / "Diamond" / "plots").resolve(strict=True) == folder
 
     assert main(["model", "--draw", "Si"]) == 0
     (si_json,) = (tmp_path / "model" / "Si").glob("*/node.json")
     si_plots = si_json.parent / "plots"
     assert (si_plots / "drift_velocity.png").is_file()
     assert (si_plots / "ionization_coefficient.png").is_file()
-    assert not (tmp_path / "model" / "Si" / "plots").exists()
+    view = tmp_path / "model" / "Si" / "plots"
+    assert view.is_symlink() and view.resolve(strict=True) == si_plots
+    out = capsys.readouterr().out
+    assert str(view / "drift_velocity.png") in out and si_json.parent.name not in out
+    original = core_model_draw.DOPING["Si"]
 
     # Changing model drawing inputs creates a new node without overwriting the previous one.
     monkeypatch.setitem(core_model_draw.DOPING, "Si", 5e12)
@@ -52,6 +58,10 @@ def test_the_command_draws_what_each_material_has(tmp_path, monkeypatch) -> None
     si_nodes = sorted(p.parent for p in (tmp_path / "model" / "Si").glob("*/node.json"))
     assert len(si_nodes) == 2
     assert si_json.parent in si_nodes
+    assert view.resolve(strict=True) != si_plots
+    monkeypatch.setitem(core_model_draw.DOPING, "Si", original)
+    assert main(["model", "--draw", "Si"]) == 0
+    assert view.resolve(strict=True) == si_plots
 
     field = np.logspace(np.log10(3e5), np.log10(1e6), 60)
     for material, models in AVALANCHE_MODELS.items():

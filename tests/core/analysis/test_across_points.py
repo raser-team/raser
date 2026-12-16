@@ -45,8 +45,8 @@ def test_points_hold_both_resolutions_of_each_quantity_that_has_one(tmp_path) ->
     first, second = (row["energy_resolution"]["charge"] for row in rows)
     assert second["core_resolution"] > 1.5 * first["core_resolution"]
     assert first["resolution"] > 3 * first["core_resolution"]
-    assert (tmp_path / "energy_resolution.png").exists()
-    assert (tmp_path / "energy_resolution.pdf").exists()
+    assert (tmp_path / "plots" / "energy_resolution.png").exists()
+    assert (tmp_path / "plots" / "energy_resolution.pdf").exists()
 
 
 def test_scan_axis_label_and_gain_collection_label() -> None:

@@ -46,7 +46,7 @@ def example_location(tmp_path_factory) -> Path:
 
 def test_example_sweep_crosses_the_constant_current_threshold(example_location):
     location = example_location
-    field = location / "points" / "latest" / "default" / "field"
+    field = location / "field"
     with (field / "HEMT_TRANSPORT_IdVg.csv").open() as table:
         rows = list(csv.DictReader(table))
     currents = {float(row["Vg_V"]): float(row["Id_mA_per_mm"]) for row in rows}
@@ -73,7 +73,7 @@ def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
     def run(settings):
         (location / "config.json").write_text(json.dumps(settings))
         assert main(["hemt"]) == 0
-        return (location / "points" / "latest" / "default" / "field").resolve().name
+        return (location / "field").resolve().name
 
     first = run(config)
     capsys.readouterr()
