@@ -640,7 +640,7 @@ One-dimensional electric field sign convention: the DEVSIM field takes the edge 
 
 The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titles name the device axes: lateral `x [μm]`, `y [μm]`, depth `Depth [μm]`. The "middle" of a coordinate is the mean of its minimum and maximum on the mesh.
 
-- Mesh of depth and $x$, `("z", "x")`: the slice is the whole mesh; the depth profile is at the middle of $x$, the lateral profile runs along $x$ at the middle of the depth.
+- Mesh of depth and $x$, `("z", "x")`: the slice is the whole mesh; the depth profile is at the middle of $x$, the lateral profile runs along $x$ at the middle of the depth. For shared central strips and their local sections, choose the node with the strongest field after excluding 1% of the thickness at each face to avoid contact layers. Potential and electric field use that node for both profiles. Each weighting pair uses the strongest interior weighting field for the lateral cut and keeps the depth profile under the electrode center. Dashed guides mark the profiles on the map. This choice affects only plotting.
 - Cross-section mesh `("x", "y")`: the slice is the whole mesh; there is no depth, and the two profiles run along $x$ (at the middle of $y$) and along $y$ (at the middle of $x$).
 - 3D: the slice is the $x$-$z$ plane through the middle of $y$; the depth profile is at the middle of $x$ and $y$, the lateral profile runs along $x$ at the middle of $y$ and of the depth.
 - Weighting potential and weighting field: the depth profile is at the mean lateral coordinate of the nodes of the read-out electrode, right below it; in a row of cells, the electrode of the middle cell.

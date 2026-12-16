@@ -251,7 +251,19 @@ def interpolate_on_elements(points, elements, values, queries):
     return result
 
 
-def profile_positions(axes, points, electrode=None):
+def section_peak(points, strength):
+    """Strongest interior node (z, x) [cm] for a shared strip section."""
+    points = np.asarray(points, dtype=float)
+    strength = np.asarray(strength, dtype=float)
+    z = points[:, 0]
+    margin = 0.01 * np.ptp(z)
+    interior = (z >= z.min() + margin) & (z <= z.max() - margin)
+    if not interior.any() or not np.isfinite(strength).all():
+        raise ValueError("strip profiles need finite field values and interior depth nodes")
+    return points[interior][strength[interior].argmax()]
+
+
+def profile_positions(axes, points, electrode=None, *, section_peak=None):
     """The profile lines drawn of a 2D or 3D field.
 
     axes is the tuple of mesh_axes, points (N, d) the nodes in that order.
@@ -261,7 +273,8 @@ def profile_positions(axes, points, electrode=None):
 
     - with a depth ("z" in axes): "depth" along z, at the middle of the
       lateral coordinates, or at their mean over the electrode nodes (n, d)
-      when given; "lateral" along x, at the middle of the others;
+      when given; "lateral" along x, at the middle of the others.
+      A shared strip section uses its interior field peak instead of the middle;
     - a cross section ("x", "y"): "x" along x at the middle of y, "y" along
       y at the middle of x.
     """
@@ -282,6 +295,10 @@ def profile_positions(axes, points, electrode=None):
             raise ValueError(f"axes {axes} have neither a depth nor the cross section (x, y)")
         return [(name, *line(name, middle), name) for name in ("x", "y")]
 
+    if section_peak is not None:
+        if axes != ("z", "x"):
+            raise ValueError("a strip section must use the (z, x) axes")
+        middle = np.asarray(section_peak, dtype=float)
     depth_at = middle.copy()
     if electrode is not None:
         electrode = np.asarray(electrode, dtype=float)
@@ -392,7 +409,8 @@ def _should_use_equal_aspect(axes, dx, dy):
     )
 
 
-def draw_field_map(points, elements, values, axes, label, path, name, *suffixes, electrode=None, boundaries=()):
+def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
+                   electrode=None, boundaries=(), section_peak=None):
     """Draw a field of a 2D or 3D device into `<path>/plots`: the slice, the
     profile along the depth and the profile across it.
 
@@ -440,9 +458,15 @@ def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
     if _should_use_equal_aspect(axes, *_slice_spans(axes, points)):
         surface.set_aspect("equal", adjustable="box")
 
+    if section_peak is not None:
+        surface.invert_yaxis()
+        surface.set_title(f"{label}  /  section", fontsize=10)
     for axis, (_, start, end, along) in zip(
-        (first, second), profile_positions(axes, points, electrode)
+        (first, second), profile_positions(axes, points, electrode, section_peak=section_peak)
     ):
+        if section_peak is not None:
+            guide = surface.axvline if along == "z" else surface.axhline
+            guide(_um(start[1 if along == "z" else 0]), color="white", lw=1, ls="--")
         if along == "z":
             for depth in boundaries:
                 axis.axvline(depth, color="0.5", linestyle="--", linewidth=0.8)
