@@ -104,6 +104,13 @@ def test_singular_and_ill_conditioned_circuits_fail_explicitly(lines):
         circuit.transient([("0", "p")], 1e-11, np.ones((1, 2)))
 
 
+@pytest.mark.parametrize("delta", [0.0, np.finfo(float).eps])
+def test_equilibrated_solve_rejects_singular_and_ill_conditioned_matrix(delta):
+    matrix = np.array([[1e12, 1e12], [1, 1 + delta]])
+    with pytest.raises(RuntimeError, match="singular|ill-conditioned"):
+        linear_mna._solve(matrix, np.ones((2, 1)), "test", equilibrate=True)
+
+
 def test_unknown_source_node_has_a_diagnostic():
     circuit = linear_mna.assemble(["R1 p 0 50"], ["p"])
     with pytest.raises(ValueError, match="source.*missing"):
@@ -272,6 +279,41 @@ def test_fractional_line_delay_integrates_to_the_departure_time(delay):
     first = 50e-6 * (fraction + np.expm1(-fraction * h) / h)
     assert voltage[int(delay)] == pytest.approx(first, rel=1e-8, abs=0)
     np.testing.assert_allclose(voltage[: int(delay)], 0, atol=1e-18)
+
+
+@pytest.mark.parametrize("dt", [1e-12, 10e-12, 100e-12])
+@pytest.mark.parametrize(
+    "part", [1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 0.1, 1]
+)
+def test_cremat_cable_near_integer_substep(dt, part, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    component = read_cable("Belden8259")
+    cable = Cable(component, {"top": component.velocity * dt * (506 - part) / 100})
+    current = np.zeros(32)
+    current[5:15] = 1e-5
+    chain = named_chain("ChargeSensitiveCremat+Termination50")
+    circuit = planar_circuit("top", 1e-12)
+    (wave,) = spice.solve(chain, ["top"], dt, current, circuit, cable)
+    assert np.isfinite(wave).all()
+    assert np.abs(wave).max() > 0
+    monkeypatch.setattr(linear_mna, "LINE_STEPS", 1000)
+    (reference,) = spice.solve(chain, ["top"], dt, current, circuit, cable)
+    assert np.abs(wave - reference).max() < 1e-3 * np.abs(reference).max()
+
+
+def test_cremat_cable_near_integer_substep_matches_fine_reference(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    dt = 10e-12
+    component = read_cable("Belden8259")
+    cable = Cable(component, {"top": component.velocity * 5.059999e-11})
+    current = np.zeros(80)
+    current[5:15] = 1e-5
+    chain = named_chain("ChargeSensitiveCremat+Termination50")
+    circuit = planar_circuit("top", 1e-12)
+    (wave,) = spice.solve(chain, ["top"], dt, current, circuit, cable)
+    monkeypatch.setattr(linear_mna, "LINE_STEPS", 1000)
+    (reference,) = spice.solve(chain, ["top"], dt, current, circuit, cable)
+    assert np.abs(wave - reference).max() < 1e-3 * np.abs(reference).max()
 
 
 def test_mismatched_cable_echoes_with_the_product_of_reflection_coefficients():

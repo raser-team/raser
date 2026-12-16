@@ -372,7 +372,9 @@ class Circuit:
         for fraction in np.unique(part[part < 1]):
             which = part == fraction
             w = waves[which]
-            partial, start, end = _ramp(g, c, inputs, h * fraction, halves=4)
+            partial, start, end = _ramp(
+                g, c, inputs, h * fraction, halves=4, equilibrate=True
+            )
             a[which] = w.dot(partial)
             b[which] = w.dot(start + (1 - fraction) * end)
             d[which] = w.dot(fraction * end)
@@ -434,9 +436,19 @@ class Circuit:
         return signal
 
 
-def _solve(matrix, rhs, context):
+def _solve(matrix, rhs, context, *, equilibrate=False):
     """Check LAPACK's reciprocal condition estimate explicitly, without
     changing process-wide warning filters in concurrent event threads."""
+    if equilibrate:
+        row = np.max(np.abs(matrix), axis=1)
+        if np.any(row == 0):
+            raise RuntimeError(f"The linear {context} is singular")
+        matrix = matrix / row[:, None]
+        rhs = rhs / row[:, None]
+        col = np.max(np.abs(matrix), axis=0)
+        if np.any(col == 0):
+            raise RuntimeError(f"The linear {context} is singular")
+        matrix = matrix / col
     lu, pivots, info = linalg.lapack.dgetrf(matrix)
     if info:
         raise RuntimeError(f"The linear {context} is singular")
@@ -444,12 +456,14 @@ def _solve(matrix, rhs, context):
     if info or not rcond > np.finfo(float).eps:
         raise RuntimeError(f"The linear {context} is ill-conditioned (rcond={rcond:g})")
     result, info = linalg.lapack.dgetrs(lu, pivots, rhs)
+    if equilibrate:
+        result = result / col[:, None]
     if info or not np.isfinite(result).all():
         raise RuntimeError(f"Cannot solve linear {context}")
     return result
 
 
-def _ramp(g, c, inputs, dt, *, halves=10):
+def _ramp(g, c, inputs, dt, *, halves=10, equilibrate=False):
     """One bin of PWL drive: x[n] = A x[n-1] + L u[n-1] + R u[n].
 
     Apply two-stage Radau IIA at 1/3 and 1 of a short ramp. Its inverse
@@ -464,7 +478,7 @@ def _ramp(g, c, inputs, dt, *, halves=10):
     rhs = np.block(
         [[-g, 2 * inputs / 3, inputs / 3], [-g, np.zeros_like(inputs), inputs]]
     )
-    result = _solve(system, rhs, "Radau step")[len(g) :]
+    result = _solve(system, rhs, "Radau step", equilibrate=equilibrate)[len(g) :]
     step, left, right = np.split(result, [len(g), len(g) + inputs.shape[1]], axis=1)
     step[np.diag_indices(len(g))] += 1
     for _ in range(halves):
