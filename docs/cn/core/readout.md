@@ -29,7 +29,7 @@ $$I_k(t_{-1}) = 0, \qquad I_k(t_m) = \bar{I}_{k,m} \tag{2}$$
 
 `linear_mna.py` 将各通道的内部节点分开编号。令 $G$ 为电导与电压约束矩阵，$C$ 为储能矩阵，$B$ 为按注入方向排列的源矩阵，$P$ 为输出选择矩阵。连续频域传递函数为 $H(s)=P(G+sC)^{-1}B$，其中 $s=j2\pi f$。对于有噪电阻 $k$，取两端之间单位电流到输出 $o$ 的转阻 $Z_{o,k}$，单边电压噪声功率谱为 $\sum_k |Z_{o,k}|^2 4k_B T_k/R_k$。温度为 $300.15$ K 加各电阻的 `dtemp`，`noisy=0` 只排除该电阻的噪声。接口仍返回功率谱的平方根，单位为 $\text{V}/\sqrt{\text{Hz}}$。
 
-瞬态计算保留式 (1)–(2) 的分段线性输入。程序用 Radau IIA 积分和步长倍增求出一个时间箱内的状态转移，得到各源在箱中心的因果冲激响应。它将响应和电流都补零至至少 $2n_{\text{bin}}-1$ 点，按 FFT 频点相乘并对各源求和，用 `irfft` 还原前 $n_{\text{bin}}$ 个电压值。慢衰减的尾部不会循环回到起点。仅在首箱注入时，直接使用冲激响应，避免 FFT 舍入误差淹没极小的尾部。线缆电路逐箱计算反馈。无损传输线的两端通过延迟的行波相互作用，非整箱延迟按行波的实际出发时刻积分到箱内，入射波在相邻采样点间按直线变化。
+瞬态计算保留式 (1)–(2) 的分段线性输入。程序用 Radau IIA 积分和步长倍增求出一个时间箱内的状态转移，得到各源在箱中心的因果冲激响应。它将响应和电流都补零至至少 $2n_{\text{bin}}-1$ 点，按 FFT 频点相乘并对各源求和，用 `irfft` 还原前 $n_{\text{bin}}$ 个电压值。慢衰减的尾部不会循环回到起点。电流仅在一个时间箱非零时，程序按注入时刻平移冲激响应，避免 FFT 舍入误差影响注入前的静态电压和极小的尾部。线缆电路逐箱计算反馈。无损传输线的两端通过延迟的行波相互作用，非整箱延迟按行波的实际出发时刻积分到箱内，入射波在相邻采样点间按直线变化。
 
 感应电流注入器件电路节点后，在电极电容网络与偏置支路间分流，并经器件输出节点进入各级前端放大器子电路与末级终端负载。器件等效电路、各输出通道独立的放大级实例链与终端负载在同一张 SPICE 网表中联立，构成集总电路微分代数方程组。当电路需要 `ngspice` 时，程序在包含前置静默箱的瞬态区间 $[0, T_{\text{tran}}]$ 上求解输出节点电压，并按分段线性插值采样回各感应电流时间箱中心：
 
@@ -45,7 +45,22 @@ $$V_{r,m} = V_r(t_j) + \frac{t_m - t_j}{t_{j+1} - t_j}\bigl[V_r(t_{j+1}) - V_r(t
 - $V_r(t_j)$：第 $r$ 个读出通道输出节点（链中含放大级时为末级放大器输出与负载输入共用的节点 `out<r>`，无放大级仅含负载时为器件输出节点 `circuit.outputs`）在时刻 $t_j$ 的瞬态电压，$\text{V}$；
 - $V_{r,m}$：线性插值到第 $m$ 个时间箱中心 $t_m$ 处的通道输出电压，$\text{V}$。
 
-级联网表构建与瞬态求解由 `spice.py` 中的 `_chain`、`write_netlist`、`_transient`、`_run` 与 `solve` 实现；另由 `write_short_circuit_netlist` 与 `short_circuit_currents` 提供将器件各输出端经零电压源 `Vshort<r> <output> 0 0` 对地短路的瞬态短路电流求解（命令行流程不出短路电流，两函数留作脚本与物理契约测试直接使用）。前端放大器链由 `circuit.py` 的 `named_chain` 从 [前端读出电路组件](../components/readout.md) 加载，示例 `config.json` 里 `readout.amplifier` 写的放大器链为 `"SantaCruz+Gali52+Termination50"`（见 [../stages/readout.md](../stages/readout.md)）。SPICE 改进节点分析与瞬态数值积分见文献 [2, 3]。瞬态积分用 `ngspice` 的二阶 Gear 法（`.options method=gear`），不用默认的梯形法：耗尽电容接共用节点、该节点经电阻接地时，`ngspice` 41 的梯形法步长塌缩、求解不返回。最大步长取四分之一个时间箱：保留的 PWL 点可能是感应电流源的拐点，`ngspice` 在拐点后以低阶重新起步，求解的误差落在这些拐点上；以 $10\ \text{pF}$ 接 $1\ \text{k}\Omega$ 的单极点（时间常数 $10\ \text{ns}$）、$100\ \text{ps}$ 时间箱为例，按 `ngspice` 默认的一整个时间箱，输出与精确解之差最大为峰值的 $4\times10^{-4}$，取四分之一时为 $5\times10^{-5}$。
+级联网表构建与瞬态求解由 `spice.py` 中的 `_chain`、`write_netlist`、`_transient`、`_run` 与 `solve` 实现；另由 `write_short_circuit_netlist` 与 `short_circuit_currents` 提供将器件各输出端经零电压源 `Vshort<r> <output> 0 0` 对地短路的瞬态短路电流求解（命令行流程不出短路电流，两函数留作脚本与物理契约测试直接使用）。前端放大器链由 `circuit.py` 的 `named_chain` 从 [前端读出电路组件](../components/readout.md) 加载，示例 `config.json` 里 `readout.amplifier` 写的放大器链为 `"SantaCruz+Gali52+Termination50"`（见 [../stages/readout.md](../stages/readout.md)）。SPICE 改进节点分析与瞬态数值积分见文献 [2, 3]。需要 `ngspice` 时，瞬态积分使用其二阶 Gear 法（`.options method=gear`），不用默认的梯形法：耗尽电容接共用节点、该节点经电阻接地时，`ngspice` 41 的梯形法步长塌缩、求解不返回。最大步长取四分之一个时间箱：保留的 PWL 点可能是感应电流源的拐点，`ngspice` 在拐点后以低阶重新起步，求解的误差落在这些拐点上；以 $10\ \text{pF}$ 接 $1\ \text{k}\Omega$ 的单极点（时间常数 $10\ \text{ns}$）、$100\ \text{ps}$ 时间箱为例，按 `ngspice` 默认的一整个时间箱，输出与精确解之差最大为峰值的 $4\times10^{-4}$，取四分之一时为 $5\times10^{-5}$。
+
+### 可选的小信号卷积
+
+`write_waveforms(..., small_signal=False)` 默认对有电流的事例逐个求解瞬态。两种模式均通过 `solve` 自动选择求解器。线性电路的瞬态和探针响应由 SciPy MNA 计算，`SantaCruz` 等非线性电路的瞬态和探针响应由 `ngspice` 计算。显式启用 `readout.small_signal` 后，程序假设整个电路在静态工作点附近线性且时不变（LTI）。只含线性器件和 `BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52`、`Termination50` 这四种 LTI 组件的电路满足该假设，卷积在数学上精确，数值结果仍受瞬态积分、插值和浮点精度影响。`SantaCruz` 内的 BJT 和 ESD 二极管具有非线性，此时卷积只是工作点附近的小信号近似。大脉冲可能产生幅度和时间偏差，程序不会自动切换求解方式。
+
+对每个有电流的源电极 $k$，程序在前一个零电流时间箱测量各输出的静态电压 $V_{r,\mathrm{rest}}$，再向单个时间箱注入 $q=1\,\mathrm{fC}$，即电流 $q/\Delta t$。相邻箱中心之间沿用式 (1)、(2) 的分段线性插值。由此得到每安培输入的响应 $h_{r,k}$（V/A）和各事例的输出（V）：
+
+$$h_{r,k}[j]=\frac{V_{r,k}^{\mathrm{probe}}[j]-V_{r,\mathrm{rest}}}{q/\Delta t},\qquad
+V_r[m]=V_{r,\mathrm{rest}}+\sum_k\sum_{j=0}^{m}h_{r,k}[j]\,\bar I_{k,m-j}.$$
+
+正向 $1\,\mathrm{fC}$ 探针本身也会引起非线性响应。在 `SantaCruz` 的测试中（3.608 pF、5 ps 时间箱），即使反向脉冲很小，最大波形偏差与参考峰值之比仍有约 $2\times10^{-4}$ 的下限，对应的电压偏差低于电子学噪声。
+
+同一次写出中，完整电路对每个用到的源只求解一次探针响应，响应长度为统一记录窗扣除前段后的箱数。程序分批对事例执行 `rfft` 和 `irfft`，补零到至少 $N_{\mathrm{in}}+N_h-1$ 点，截取相同长度的因果区间，恢复一次静态电压。探针网表包含无损线缆的延迟与反射。条形扩展与 `PART_EDGE` 筛选、线缆损耗、同种子噪声合成及 HDF5 布局沿用原有流程。无电流事例不触发探针求解。若电流文件中有非零电流的电极在求解电路中没有对应的电流源，`small_signal=True` 会直接抛出 `ValueError`。默认逐事例模式只使用电路已有的源，因此可能写出没有通道的事例。
+
+条形行使用 `part_of` 时，主线程对每个局部电路的每个活跃源串行求解探针。事例少或命中位置分散时，这可能慢于最多使用四核并发的逐事例求解。只有大量事例反复命中相同局部电路和源，复用响应才有机会节省时间。每次写出最多缓存 64 个局部电路与源的组合（`PART_RESPONSES`）。缓存已满时，程序淘汰最久未使用的响应，再次需要时重新求解。每项的复数频谱占用 $16\times N_{\mathrm{out}}\times(\mathrm{nfft}/2+1)$ 字节，其中 $N_{\mathrm{out}}$ 是局部电路的输出数，`nfft` 是变换长度。完整电路不受此上限限制。
 
 ### 阻性层网络对一点冲击的响应
 
@@ -186,7 +201,7 @@ $$\text{edge} = \begin{cases} \text{"rising"}, & s_q \cdot s_{\text{chain}} > 0 
 
 ### 读出的时间窗
 
-[载流子漂移与感应电流](current.md) 写出的窗从最早产生时刻起、到最后一个团簇停下时止，前后不留空白（见其“感应电荷分箱”一节的式 (10)、(11)）。读出在这个窗的前后各补一段，电路求解和噪声合成都在补长后的整段上做。同一作业中，同一位置的所有事例共用一个记录窗长，包括没有信号的事例。
+[载流子漂移与感应电流](current.md) 写出的窗从最早产生时刻起、到最后一个团簇停下时止，前后不留空白（见其“感应电荷分箱”一节的式 (10)、(11)）。同一作业中，同一位置的所有事例共用一个记录窗长，包括没有信号的事例。读出在电流窗前后分别添加基线段和回落段，末尾还预留最大线缆延迟和向上分档所需的时间。默认模式的瞬态求解和两种模式的噪声合成都覆盖整个记录窗。小信号模式在零电流前段直接使用静态电压，从电流窗起点卷积到统一记录窗的末端。
 
 前段是信号前的基线段，长度 $T_{\text{pre}}$（$\text{ns}$）由 `readout` 段的键 `readout.pre_window_ns` 给出，是非负有限数，必填，没有默认值；这一段里感应电流为零，下游用它估基线，噪声在这一段同样合成。后段是放大器的回落段，长度 $T_{\text{post}}$（$\text{ns}$）取放大器链的回落时间 $T_{\text{settle}}$ 与 `readout.max_post_window_ns`（记为 $T_{\max}$，$\text{ns}$，正的有限数，必填，没有默认值）中较小的一个。$T_{\text{settle}}$ 是 $1\ \text{fC}$ 电荷在第一个时间箱注入探针电路后，放大器链输出偏离静止电平最后一次超过最大偏离 $10^{-3}$ 倍的时刻：
 
@@ -265,7 +280,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 含 `"gain"` 时写出 `E_<designator> <between...> <follows...> <gain:.9g>`；
      - 其余元件检查匹配的物理量键（`"ohm"`、`"farad"`、`"henry"`、`"volt"`）：若匹配数不等于 `1`，抛出 `ValueError("Element <designator> of <name> has to carry one of ['ohm', 'farad', 'henry', 'volt'], a gain or a model, not ...")`；若带有 `"noiseless": True` 但物理量不是 `"ohm"`，抛出 `ValueError("Element <designator> of <name> is noiseless: only a resistor can be")`。写出 `<LETTER>_<designator> <first> <second> <value:.9g>[ noisy=0]`。
    - 末尾写出 `.ends <name>`。
-4. **拼接完整瞬态网表（`_chain`、`_current_sources`、`_transient`、`write_netlist`）**：`write_netlist` 先调用 `_current_sources` 生成电流源行（其校验先于阶段名校验执行），再调用 `_chain` 生成放大级、负载与器件电路行，电流源行接在 `circuit.lines` 之后。
+4. **拼接完整瞬态网表（`_chain`、`_current_sources`、`_transient`、`write_netlist`）**：`write_netlist` 先调用 `_current_sources` 生成电流源行（其校验先于阶段名校验执行），再调用 `_chain` 生成放大级、负载与器件电路行，电流源行接在 `circuit.lines` 之后。`solve` 和 `output_noise_spectrum` 各自只组装一次电路。若需要 `ngspice`，程序复用选择求解器时已组装的电路，追加对应的源和控制命令。
    - **校验阶段名**：在 `_chain(chain, circuit)` 中，若 `"load" in chain["stages"]`，抛出 `ValueError('A stage cannot be named "load"')`。
    - **首行标题与外部模型去重**：首行写 `" > ".join(["device", *stages, "load"])`。按顺序收集各放大级与负载中的 `"models"` 块，完全相同的模型块只保留首次出现的一份，原样展开到网表顶部。
    - **子电路定义与通道串联实例**：依次写出各放大级的 `subcircuit(name, stage)` 与末级负载的 `subcircuit("load", chain["load"])`。随后对 `circuit.outputs.values()` 中的第 $k$ 个器件输出节点 `output`（$k = 1, \dots, N_{\text{out}}$）：
@@ -278,7 +293,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 若 `currents.shape[1] == 0`，抛出 `ValueError("The currents have no time bin")`；
      - 若 `len(electrodes) != len(currents)`，抛出 `ValueError("<len(currents)> currents for <len(electrodes)> electrodes")`；
      - 若 `sorted(electrodes) != sorted(circuit.sources)`，抛出 `ValueError("The currents are of the electrodes <electrodes>; the device has current sources for <sources>")`；
-     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_m:.9g> <i_m:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。只有 `job._solve` 求解事例电流时才通过 `solve` 和 `write_netlist` 传入 `compress_zeros=True`，合并连续零电流段。前置零点之后保留所有非零箱及其左右相邻箱。点间线性插值，末点之后保持末值，整个窗口内的注入电流保持不变。默认逐箱写入 PWL，回落和极性探针、阻性层冲激响应、放大器链绘图和短路电流求解都保留每个箱中心，避免改变探针的积分步序和后窗箱数。
+     - 按式 (1)、式 (2) 为第 $k$ 个电极（从 `1` 起）写出电流源：若电流至少有一箱非零，写出 `I<k> <source_from> <source_to> PWL(<dt/2:.9g> 0 <t_m:.9g> <i_m:.9g> ...)`；若全程为零，写出 `I<k> <source_from> <source_to> DC 0`。`job._solve` 和 `job._small_signals` 都向 `solve` 传入 `compress_zeros=True`。该选项只影响 `ngspice` 网表中事例电流与卷积探针的 PWL 写法，省略连续零电流段内的冗余点。卷积探针只保留注入箱及其相邻箱，避免让 `ngspice` 在长尾的每个时间箱重新起步。前置零点之后保留所有非零箱及其左右相邻箱。点间线性插值，末点之后保持末值，整个窗口内的注入电流保持不变。默认逐箱写入 PWL，回落和极性探针、阻性层冲激响应、放大器链绘图和短路电流求解都保留每个箱中心，避免改变探针的积分步序和后窗箱数。
    - **控制块（`_transient`）**：追加 `.save v(<node_1>) ...`（仅保存待导出的输出节点向量，避免多通道网表耗尽内存）、`.control`、`tran <dt:.9g> <dt * (bins + 1):.9g> 0 <dt / 4:.9g>`（依次为输出步长、终止时间、起始时间、最大步长）、`unset wr_singlescale wr_vecnames`、`wrdata <raw> v(<node_1>) ...`、`.endc`、`.end`。`wr_singlescale`（只写一列时间）与 `wr_vecnames`（加一行向量名）是 `ngspice` 里改变 `wrdata` 表格的两个变量，使用者的 `.spiceinit` 可能设了它们，这里取消。
 
 短路电流网表 `write_short_circuit_netlist` 只含器件电路与短路支路，首行写 `device > short`，在电流源后对每个器件输出节点接入零电压源 `Vshort<k> <output> 0 0`，并在 `_transient` 中保存和导出支路电流向量 `i(Vshort<k>)`（命令行不出短路电流，留作脚本与物理契约测试使用）。
@@ -336,12 +351,12 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - 调用 `read_currents(currents_path)` 读取整批感应电流。进入事例循环前，程序先按设置计算噪声谱、检查各通道的线缆长度并计算时间窗箱数。换算箱数前，`write_waveforms` 会检查 `pre_window_s` 和 `post_window_s`，任一时长为负或非有限值时抛出 `ValueError`，即使所有事例都没有信号。检查通过后，`write_waveforms` 打开 `waveforms_path`，替换原文件并写入文件头和空数据集。主线程在整个作业中复用同一个 HDF5 文件句柄，即使没有事例也会创建文件。
    - 对本作业的放大器链算一次回落时间 $T_{\text{settle}}$，按式 (20)、(21) 得后段长度 $T_{\text{post}}$ 与时间箱数 $n_{\text{pre}}$、$n_{\text{post}}$（见“读出的时间窗”）；链对 $1\ \text{fC}$ 没有响应时沿用 `chain_sign` 的报错，后段被 `readout.max_post_window_ns` 截断时打印 INFO。
    - 令 `events = currents.events`。每个作业进程最多同时计算 `min(len(events), available_cpus() // RASER_LOCAL_WORKERS, 4)` 个事例。这里的 `RASER_LOCAL_WORKERS` 是[本地作业](../lifecycle/jobs.md)的并发进程数，未设置或不是正整数时按 1 计算，超过可用核数时按可用核数计算。并发上限不超过 1 时直接串行执行，无需创建线程池。
-   - 不同事例可以同时运行独立的 `ngspice` 进程并合成噪声。以约 95 ns 的时间窗和 5 ps 的采样间隔为例，噪声 FFT 每个并发事例可能需要约 1 GiB 内存。安排多个作业时，应考虑所有作业同时计算的事例总数。
-   - 主线程严格按 `currents.events` 的原始顺序写入结果。某个事例计算失败时，主线程保留此前写入的事例并抛出异常，失败事例及后续事例均不写入。
+   - 默认模式下，不同事例可以并发求解瞬态并合成噪声。线性电路在进程内计算，需要 `ngspice` 的电路为每次求解启动独立进程。小信号模式下，主线程按电路分组计算响应和卷积，每批最多 32 个事例。工作线程在上述并发限制内完成通道筛选、线缆损耗和噪声合成。以约 95 ns 的时间窗和 5 ps 的采样间隔为例，噪声 FFT 每个并发事例可能需要约 1 GiB 内存。安排多个作业时，应考虑所有作业同时计算的事例总数。
+   - 主线程严格按 `currents.events` 的原始顺序写入结果。探针求解或卷积失败时，当前批次不写入。单个事例计算失败时，主线程保留此前写入的事例并抛出异常，失败事例及后续事例均不写入。
    - 每个事例 `event` 的处理步骤如下。
      - 找出存在非零电流的电极列表 `hit = [name for name, current in zip(currents.electrodes, event.current, strict=True) if np.any(current)]`；
      - 在感应电流前添加 $n_{\text{pre}}$ 个零电流箱，末尾按式 (22) 添加零电流箱，直到总箱数达到 $n_{\text{tot}}$。
-     - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；否则当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
+     - 若 `hit` 为空（无信号事例），令 `solved = {}`，保留时间窗长度和起点，无需分配补长后的电流数组；有信号时，小信号模式使用上述卷积结果，默认模式下当 `part_of is None` 时调用 `_solve` 求解全电路，当 `part_of` 非 `None` 时调用 `_solve_part` 求解局部扩展电路（均按补长后的总箱数 $n_{\text{tot}}$ 求解）；
      - 计算已求解通道的最大绝对电压摆幅 `swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}` 与最大值 `largest = max(swing.values(), default=0.0)`；
      - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装电压矩阵 `voltage`。所有事例的列数均为式 (22) 的 $n_{\text{tot}}$，矩阵形状为 `(len(names), n_tot)`。无信号事例的 `names = []`，矩阵形状为 `(0, n_tot)`。
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
@@ -381,7 +396,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 - `spice.py`：负责拼接完整网表、选择求解器并按需驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
 - `spectral_noise.py`：`fft_bin_edges` 生成频格边界，`band_power` 直接积分各格功率，`noise_from_spectrum` 抽取复高斯频谱并经 `irfft` 生成时域噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
-- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`write_waveforms` 完成逐事例求解、通道筛选、独立随机流噪声叠加与写出。
+- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`_small_signals` 分批计算小信号卷积，`write_waveforms` 选择求解方式并完成通道筛选、独立随机流噪声叠加与写出。
 - `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`create_waveforms`（写文件头和空数据集，`write_waveforms` 一开始就调用，电流文件不含事例时文件也在）、`append_waveforms`、`read_waveforms`、`read_windows`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取（其中 `read_circuit_values` 命令行不回读，留作脚本与测试读取器件电路取值），以及 `write_noise_spectra`、`read_noise_spectra`：写入与读回各输出在电缆之后的噪声幅度谱密度（数据集 `noise_frequency`、`noise_density`），供数字化给未命中的事例抽纯噪声。`create_waveforms`、`append_waveforms` 和 `write_noise_spectra` 的 `path` 参数只接受文件路径。
 - `schematic.py`：提供 `read_hints_text`、`read_hints`、`validate_stage`、`arrange`、`layout`、`value_text` 与 `draw`，支持直接基于内存 `.cir` 文本与预解析 `stage`/`hints` 校验排布并绘制原理图，不二次读盘。
 - `network.py`：计算阻性层网络对点冲击的响应，并将结果写入文件。`NETWORK_DT_S`、`NETWORK_BINS` 与 `NETWORK_CHARGE_C` 给出默认时间箱宽度、箱数与注入电荷量；`impulse_point` 与 `scan_points` 解析 `--at` 单点坐标并生成中线扫描点数组；`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`write_network_file` 将冲击点、输出电压与电路参数写出 `network.h5`；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）；命令行噪声谱不调 `admittance`，噪声按各通道自身谱独立抽取，该函数留作脚本与测试接口。

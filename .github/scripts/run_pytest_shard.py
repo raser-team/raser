@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import os
+import tempfile
 import re
 import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 SUITE_MARKERS: dict[str, str] = {
@@ -16,11 +20,9 @@ SUITE_MARKERS: dict[str, str] = {
     "marked-tests": "(root or devsim or geant4 or ngspice or slow) and not hardware",
 }
 
-# Verified to have no module/class/package-scoped fixtures; splitting them at
-# nodeid granularity prevents a single file from dominating shard wall time.
+# Split only files without shared expensive module fixtures.
 NODE_SPLIT_FILES: frozenset[str] = frozenset(
     {
-        "tests/raser_app/hemt/test_hemt.py",
         "tests/core/field/test_itk_section_reuse.py",
         "tests/core/field/test_field_hemt_read_of.py",
         "tests/stages/test_trigger_stage.py",
@@ -28,14 +30,14 @@ NODE_SPLIT_FILES: frozenset[str] = frozenset(
     }
 )
 
-# Measured durations (seconds) from cluster JUnit runs (4638757 & bc3c4b815)
+# Measured durations (seconds) from cluster JUnit runs (4638757 & bc3c4b815).
+# Whole-file hints for shared fixtures conservatively sum their old node timings;
+# the optimized timings must be refreshed from CI.
 # used strictly as LPT scheduling hints. Any unlisted test is still scheduled
 # with a positive default weight so coverage is always 100%.
 NODE_WEIGHT_HINTS: dict[str, float] = {
     "tests/core/field/test_itk_section_reuse.py::test_real_devsim_central_section_reuse_bias_resolve_and_multirow_channels": 656.2,
     "tests/core/field/test_itk_section_reuse.py::test_real_devsim_single_row_pitch_and_weighting": 439.3,
-    "tests/raser_app/hemt/test_hemt.py::test_example_sweep_crosses_the_constant_current_threshold": 364.7,
-    "tests/raser_app/hemt/test_hemt.py::test_a_sweep_solved_is_done_and_another_sweep_is_another_field": 243.8,
     "tests/core/field/test_field_hemt_read_of.py::test_bulk_generation_in_both_regions_gives_a_rising_transfer_curve": 181.1,
     "tests/stages/test_trigger_stage.py::test_a_scan_point_triggers_every_job_with_one_level": 27.3,
     "tests/stages/test_trigger_stage.py::test_a_missing_trigger_key_is_named_in_the_error": 27.0,
@@ -53,6 +55,7 @@ NODE_WEIGHT_HINTS: dict[str, float] = {
 }
 
 FILE_WEIGHT_HINTS: dict[str, float] = {
+    "tests/raser_app/hemt/test_hemt.py": 608.5,
     "tests/core/field/test_field_hptm.py": 124.6,
     "tests/core/deposit/test_geant4_slots.py": 114.2,
     "tests/core/deposit/test_geant4_observers.py": 91.2,
@@ -115,10 +118,8 @@ _ALLOWED_BOOL_FLAGS: frozenset[str] = frozenset(
 _ALLOWED_VALUE_FLAGS: frozenset[str] = frozenset(
     {
         "-W",
-        "--junitxml",
         "--durations",
         "--durations-min",
-        "--maxfail",
         "--tb",
         "--color",
         "--show-capture",
@@ -170,11 +171,18 @@ def validate_extra_pytest_args(pytest_args: Sequence[str]) -> None:
             continue
         if arg in _ALLOWED_VALUE_FLAGS:
             if idx + 1 >= len(pytest_args) or pytest_args[idx + 1].startswith("-"):
-                raise ValueError(f"extra pytest flag {arg!r} requires a non-option value")
+                raise ValueError(
+                    f"extra pytest flag {arg!r} requires a non-option value"
+                )
             idx += 2
             continue
         flag_name, has_eq, flag_val = arg.partition("=")
-        if has_eq and flag_name in _ALLOWED_VALUE_FLAGS and flag_val and not flag_val.startswith("-"):
+        if (
+            has_eq
+            and flag_name in _ALLOWED_VALUE_FLAGS
+            and flag_val
+            and not flag_val.startswith("-")
+        ):
             idx += 1
             continue
         raise ValueError(
@@ -219,7 +227,9 @@ def build_work_units(
         items = sorted(grouped[file_path])
         if file_path in split_files:
             for item in items:
-                units.append(WorkUnit(target=item, weight=_node_weight(item), node_count=1))
+                units.append(
+                    WorkUnit(target=item, weight=_node_weight(item), node_count=1)
+                )
         else:
             units.append(
                 WorkUnit(
@@ -277,8 +287,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument("--suite", choices=sorted(SUITE_MARKERS))
     selector.add_argument("--marker", help="Custom pytest -m expression.")
-    parser.add_argument("--shard", type=int, required=True, help="Zero-based shard index.")
-    parser.add_argument("--shards", type=int, required=True, help="Total number of shards.")
+    parser.add_argument(
+        "--shard", type=int, required=True, help="Zero-based shard index."
+    )
+    parser.add_argument(
+        "--shards", type=int, required=True, help="Total number of shards."
+    )
     parser.add_argument(
         "--python",
         default=sys.executable,
@@ -306,6 +320,66 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     except ValueError as exc:
         parser.error(str(exc))
     return args
+
+
+def run_parallel(
+    python_exe: str, marker: str, pytest_args: Sequence[str], units: Sequence[WorkUnit]
+) -> int:
+    """Run each file in one isolated process, collecting every result and log."""
+    grouped: dict[str, list[WorkUnit]] = defaultdict(list)
+    for unit in units:
+        file_path = unit.target.partition("::")[0]
+        key = unit.target if file_path in NODE_SPLIT_FILES else file_path
+        grouped[key].append(unit)
+    groups = sorted(
+        grouped.items(), key=lambda item: (-sum(u.weight for u in item[1]), item[0])
+    )
+    with tempfile.TemporaryDirectory(prefix="raser-pytest-shard-") as temp:
+        root = Path(temp)
+
+        def run_one(
+            entry: tuple[int, tuple[str, list[WorkUnit]]],
+        ) -> tuple[str, int, str]:
+            index, (file_path, work) = entry
+            work_dir = root / str(index)
+            work_dir.mkdir()
+            environment = dict(os.environ)
+            environment["MPLCONFIGDIR"] = str(work_dir / "mpl")
+            environment["RASER_LOCAL_WORKERS"] = "1"
+            cmd = [
+                python_exe,
+                "-m",
+                "pytest",
+                "-p",
+                "no:cacheprovider",
+                "--basetemp",
+                str(work_dir / "tmp"),
+                "-m",
+                marker,
+                *pytest_args,
+                *(u.target for u in work),
+            ]
+            with (work_dir / "output.log").open(
+                "w+", encoding="utf-8", errors="replace"
+            ) as log:
+                result = subprocess.run(
+                    cmd,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=environment,
+                    check=False,
+                )
+                log.seek(0)
+                return file_path, result.returncode, log.read()
+
+        failed = False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(run_one, entry) for entry in enumerate(groups)]
+            for future in concurrent.futures.as_completed(futures):
+                file_path, rc, output = future.result()
+                print(f"\n[pytest {file_path} exit={rc}]\n{output}", flush=True)
+                failed |= rc != 0
+        return 1 if failed else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -342,9 +416,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(target)
         return 0
 
-    cmd = [args.python, "-m", "pytest", "-m", marker, *args.pytest_args, *targets]
-    completed = subprocess.run(cmd, check=False)
-    return completed.returncode
+    return run_parallel(args.python, marker, args.pytest_args, chosen)
 
 
 if __name__ == "__main__":

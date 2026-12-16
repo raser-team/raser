@@ -310,7 +310,6 @@ def _ramp(g, c, inputs, dt):
 def _convolve(step, left, right, currents, outputs):
     """Finite causal transfer on the FFT grid, including the first ramp."""
     bins = currents.shape[1]
-    nfft = fft.next_fast_len(2 * bins - 1, real=True)
     # h[0]=R, h[1]=A R+L, h[k+1]=A h[k]. Generate consecutive powers
     # by doubling the known prefix instead of looping over time samples.
     # Propagate the smaller of the source and output bases. A grid can
@@ -342,10 +341,20 @@ def _convolve(step, left, right, currents, outputs):
     else:
         kernel = response[:, :, outputs].transpose(2, 1, 0)
     kernel[:, :, 0] = right[outputs]
-    # A single impulse already is the requested response. Avoid an FFT
-    # round trip that would replace tiny late samples by roundoff.
-    if not currents[:, 1:].any():
-        return np.einsum("ost,s->ot", kernel, currents[:, 0])
+    # Small-signal probes leave one bin at rest before the impulse. Shift
+    # the kernel directly so an FFT cannot contaminate that bin or the tail.
+    active = np.flatnonzero(currents.any(axis=0))
+    if active.size == 1:
+        start = active[0]
+        signal = np.zeros((len(outputs), bins))
+        np.einsum(
+            "ost,s->ot",
+            kernel[:, :, : bins - start],
+            currents[:, start],
+            out=signal[:, start:],
+        )
+        return signal
+    nfft = fft.next_fast_len(2 * bins - 1, real=True)
     transfer = fft.rfft(kernel, nfft)
     current = fft.rfft(currents, nfft)
     return fft.irfft(np.einsum("osf,sf->of", transfer, current), nfft)[:, :bins]

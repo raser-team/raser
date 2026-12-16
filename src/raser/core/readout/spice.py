@@ -223,8 +223,8 @@ def write_netlist(
         cable longer than zero has a lossless transmission line, the T
         element of its impedance and delay, between its last stage and its
         load. The losses of the cable are not in the netlist.
-    compress_zeros : omit redundant zero points only for event currents.
-        Probes keep every bin centre because ngspice restarts at PWL points,
+    compress_zeros : omit redundant zeros in events and convolution probes.
+        Settling probes keep every bin centre as ngspice restarts at PWL points,
         which can change the last bin above the settling threshold.
 
     The run starts one bin before the first bin, with the circuit at rest and
@@ -237,10 +237,12 @@ def write_netlist(
     )
 
     lines, outputs = _chain(chain, circuit, cable)
+    return _transient_netlist(lines, outputs, sources, dt, currents.shape[1], raw)
+
+
+def _transient_netlist(lines, outputs, sources, dt, bins, raw):
     lines.extend(sources)
-    lines.extend(
-        _transient(dt, currents.shape[1], raw, [f"v({node})" for node in outputs])
-    )
+    lines.extend(_transient(dt, bins, raw, [f"v({node})" for node in outputs]))
     return "\n".join(lines) + "\n"
 
 
@@ -258,15 +260,11 @@ def solve(
         return linear.transient(pairs, dt, currents)
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
-        netlist = write_netlist(
-            chain,
-            electrodes,
-            dt,
-            currents,
-            circuit,
-            raw,
-            cable,
-            compress_zeros=compress_zeros,
+        sources = _current_sources(
+            electrodes, dt, currents, circuit, compress_zeros=compress_zeros
+        )
+        netlist = _transient_netlist(
+            lines, outputs, sources, dt, currents.shape[1], raw
         )
         return _run(netlist, raw, dt, currents.shape[1], len(circuit.outputs))
 
@@ -313,6 +311,10 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
     those of write_netlist; raws are the files ngspice writes the spectra to,
     by the names of the outputs analysed."""
     lines, nodes = _chain(chain, circuit)
+    return _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws)
+
+
+def _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws):
     # the dtemp of the resistors of the device counts from it
     lines.append(f".temp {CIRCUIT_TEMPERATURE_C:g}")
     node_of = dict(zip(circuit.outputs, nodes))
@@ -365,7 +367,7 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
         }
         netlist = Path(folder) / "noise.cir"
         netlist.write_text(
-            write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws),
+            _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws),
             encoding="utf-8",
         )
         subprocess.run(

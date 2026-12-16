@@ -14,6 +14,7 @@ import numpy as np
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
+from ..device.draw import plot_doping_profile
 from ..device.outer_edge import audit_msh
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
 from raser.supports import figures
@@ -917,18 +918,13 @@ class DevsimMesh:
             x = np.array(devsim.get_node_model_values(device=self.device, region=self.region, name="x"))
             depth = x * 1e-2 / figures.UNIT["um"]  # cm to um
             figure, axis = figures.new()
-            colors = figures.series(2, False)
-            values = {}
-            for field, text, color in zip(("Donors", "Acceptors"), ("donors", "acceptors"), colors):
-                y = devsim.get_node_model_values(device=self.device, region=self.region, name=field)
-                values[field] = np.array(y)
-                axis.plot(depth, values[field] * 1e6 / figures.UNIT["cm-3"], color=color, label=text)
-            for boundary in devsim_draw.doping_boundaries(depth, values["Donors"] - values["Acceptors"]):
+            donors, acceptors = (
+                np.asarray(devsim.get_node_model_values(device=self.device, region=self.region, name=field))
+                for field in ("Donors", "Acceptors")
+            )
+            plot_doping_profile(axis, depth, donors, acceptors)
+            for boundary in devsim_draw.doping_boundaries(depth, donors - acceptors):
                 axis.axvline(boundary, color="0.5", linestyle="--", linewidth=0.8)
-            axis.set_yscale("log")
-            axis.set_xlabel(figures.label("Depth", "um"))
-            axis.set_ylabel(figures.label("Doping", "cm-3"))
-            axis.legend()
             figures.save(figure, plots_dir, "doping")
         if self.dimension in (1, 2, 3):
             mesh_draw.draw_devsim(raw, plots_dir)

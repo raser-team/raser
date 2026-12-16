@@ -398,9 +398,29 @@ def test_canonical_section_reuses_node_across_ss_and_ls_and_resolves_on_bias_cha
     node_ls_500 = (tmp_path / "field" / "points" / "voltage_-500").resolve()
     assert node_ls_500 == node_ss_500
 
+    # The legacy device has no shared-section declaration. Its own recorded
+    # inputs and node are different, even though its transverse profile is
+    # the basis for the ATLAS18 model.
+    legacy = device_json("ITk-Si-strip")
+    legacy_args = _parsed(legacy, "-bias", "-500", "-iv")
+    legacy_settings = field_stage._settings(legacy_args, legacy)
+    assert legacy_settings == field_stage._settings(
+        _parsed(ss_dict, "-bias", "-500"), ss_dict
+    )
+    assert field_stage._nodes(legacy) == field_stage._nodes(ss_dict)
+    assert field_stage.find(legacy_settings, legacy) is None
+    field_stage.solve(legacy_args)
+    assert len(solve_calls) == 2
+    legacy_node = (tmp_path / "field" / "points" / "voltage_-500").resolve()
+    assert legacy_node != node_ss_500
+    legacy_record, ss_record = nodes.read(legacy_node), nodes.read(node_ss_500)
+    assert legacy_record["fingerprint"] != ss_record["fingerprint"]
+    assert field_stage.find(legacy_settings, legacy) == legacy_node
+    assert field_stage.find(legacy_settings, ss_dict) == node_ss_500
+
     # 3rd solve: changing effective bias to -300 V -> triggers a new solve & new node
     field_stage.solve(_parsed(ls_dict, "-bias", "-300", "-iv"))
-    assert len(solve_calls) == 2
+    assert len(solve_calls) == 3
     assert solve_calls[-1][1] == -300.0
     node_ls_300 = (tmp_path / "field" / "points" / "voltage_-300").resolve()
     assert node_ls_300 != node_ss_500
