@@ -91,7 +91,7 @@ Front-end circuit components are `.cir` text files; users can define and modify 
 
 ### Subcircuit Ports and Element Line Syntax
 
-Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name matches the filename stem (`path.stem`), with the ground node fixed to `"0"`. Eight element line formats are supported inside the main subcircuit (`src/raser/core/readout/circuit.py`):
+Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name matches the filename stem (`path.stem`), with ground at node `"0"`. The circuit solvers also recognize `gnd` as global ground regardless of case. Eight element line formats are supported inside the main subcircuit (`src/raser/core/readout/circuit.py`):
 
 | SPICE Element Line Format | Default | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ Each `.cir` file must contain a `.subckt <name> <ports...>` block whose name mat
 | `E<name> <out+> <out-> <follows+> <follows-> <gain>` | None | dimensionless | Voltage-controlled voltage source (parsed as `{"between": [o+, o-], "follows": [f+, f-], "gain": G}`) |
 | `X<name> <nodes...> <subcircuit_model>` | None | None | Instance calling an external subcircuit defined outside the main subcircuit in the same file (parsed as `{"model": <model_name>, "nodes": [...]}`) |
 
-Element values support scientific notation and case-insensitive SPICE prefixes: `t` ($10^{12}$), `g` ($10^{9}$), `meg` ($10^{6}$), `k` ($10^{3}$), `m` ($10^{-3}$), `u` ($10^{-6}$), `n` ($10^{-9}$), `p` ($10^{-12}$), `f` ($10^{-15}$); unit letters immediately following the prefix are ignored.
+Element values support scientific notation and case-insensitive SPICE prefixes: `t` ($10^{12}$), `g` ($10^{9}$), `meg` ($10^{6}$), `k` ($10^{3}$), `mil` ($25.4\times 10^{-6}$), `m` ($10^{-3}$), `u` ($10^{-6}$), `n` ($10^{-9}$), `p` ($10^{-12}$), `f` ($10^{-15}$) and `a` ($10^{-18}$). Unit letters immediately following the prefix are ignored.
 
 ### Schematic Layout Hint Syntax
 

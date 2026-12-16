@@ -8,9 +8,9 @@
 
 ### 器件等效电路与前端波形
 
-程序根据器件与前端组成的完整电路自动选择求解器，无需增加配置。`Termination50` 单独使用或与 `BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道和阻性层 RC 网络均使用 SciPy 频域修正节点分析（MNA）。波形、热噪声谱、`--draw impulse_response` 和 `--draw network` 均无需 `ngspice`。含 `SantaCruz` 等非线性模型的电路仍调用 `ngspice`，缺少程序时会提示安装方法。
+程序根据器件与前端组成的完整电路自动选择求解器。`Termination50` 单独使用或与 `BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道、条形行和阻性层 RC 网络均可使用 SciPy 修正节点分析（MNA）。瞬态采用时域 Radau IIA 积分，无线缆时通过 FFT 卷积或直接平移冲激响应计算波形，有线缆时按子步计算延迟和反射。热噪声谱与端口导纳采用频域求解。含 `SantaCruz` 等非线性模型或超出[线性求解范围](../core/readout.md)的电路使用 `ngspice`，缺少程序时会提示安装方法。
 
-`readout.small_signal` 是选填布尔值。省略或设为 `false` 时，程序逐事例求解瞬态。设为 `true` 时，程序在静态工作点计算冲激响应，再对事例分批卷积。两种模式都根据电路选择求解器。线性时不变电路使用 SciPy，卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，程序使用 `ngspice` 求解瞬态或探针响应。它的卷积仅适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
+`readout.small_signal` 是选填布尔值。省略或设为 `false` 时，程序逐事例求解瞬态。设为 `true` 时，程序在静态工作点计算冲激响应，再对事例分批卷积。两种模式都根据电路选择求解器。对于线性时不变电路，卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，程序使用 `ngspice` 求解瞬态或探针响应。它的卷积仅适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
 
 省略该键时，`readout` 节点的设置中不包含它。显式写入的值进入每个 `readout` 切片的节点指纹。省略、`false` 和 `true` 三种配置共用上游电流，各自复用版本 `6` 的读出节点及其下游结果。
 

@@ -257,7 +257,9 @@ def solve(
     linear = linear_mna.assemble(lines[1:], outputs)
     if linear is not None:
         pairs = _sources(electrodes, dt, currents, circuit)
-        return linear.transient(pairs, dt, currents)
+        voltage = linear.transient(pairs, dt, currents)
+        if voltage is not None:
+            return voltage
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         sources = _current_sources(
@@ -295,7 +297,9 @@ def short_circuit_currents(electrodes, dt, currents, circuit):
     linear = linear_mna.assemble(circuit.lines, circuit.outputs.values(), ports=True)
     if linear is not None:
         pairs = _sources(electrodes, dt, currents, circuit)
-        return linear.transient(pairs, dt, currents)
+        shorts = linear.transient(pairs, dt, currents)
+        if shorts is not None:
+            return shorts
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         netlist = write_short_circuit_netlist(electrodes, dt, currents, circuit, raw)

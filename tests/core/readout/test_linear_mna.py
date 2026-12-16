@@ -2,12 +2,216 @@
 
 import numpy as np
 import pytest
+from scipy import signal, sparse
 from scipy.constants import Boltzmann
 
-from raser.core.field.device_circuit import DeviceCircuit, planar_circuit
-from raser.core.readout import spice
+from raser.core.field.device_circuit import (
+    DeviceCircuit,
+    planar_circuit,
+    row_of_electrodes,
+)
+from raser.core.readout import linear_mna, spice
 from raser.core.readout.cable import Cable, read_cable
 from raser.core.readout.circuit import named_chain
+from raser.supports.dependency import MissingDependency
+
+
+@pytest.mark.parametrize("ground", ["gnd", "GND"])
+@pytest.mark.parametrize("helper", [True, False])
+def test_ground_is_global_for_the_pulse_and_johnson_noise(ground, helper):
+    load = f"R1 pad {ground} 50"
+    if helper:
+        load = f".subckt term p\nR1 p {ground} 50\n.ends\nXload pad term"
+    circuit = linear_mna.assemble([load, "C1 pad 0 1p"], ["pad"])
+    current = np.zeros((1, 200))
+    current[0, 0] = 1e-4
+    (wave,) = circuit.transient([("0", "pad")], 1e-11, current)
+    # Exact voltage after the rising and falling ramps of one PWL impulse.
+    h = 1e-11 / (50 * 1e-12)
+    assert wave.max() == pytest.approx(50 * 1e-4 * np.expm1(-h) ** 2 / h)
+    assert abs(wave[-1]) < 1e-18
+    f = np.array([1e6, 1e10])
+    expected = 4 * Boltzmann * 300.15 * 50 / (1 + (2 * np.pi * f * 50e-12) ** 2)
+    np.testing.assert_allclose(circuit.spectrum(f, [0])[0] ** 2, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("value, farads", [("2000000a", 2e-12), ("1mil", 25.4e-6)])
+def test_helper_capacitance_uses_spice_scale_factors(value, farads):
+    helper = f".subckt cap n\nC1 n GND {value}\n.ends\nX1 pad cap"
+    circuit = linear_mna.assemble([helper], ["pad"], ports=True)
+    f = np.array([1e6, 1e9])
+    np.testing.assert_allclose(circuit.admittance(f)[:, 0, 0], 2j * np.pi * f * farads)
+
+
+@pytest.mark.parametrize(
+    "element",
+    [
+        ".model rmod r",
+        "R1 p 0 rmod 50",
+        "R1 p 0 50 tc1=0.1",
+        "R1 p 0 tc1=5",
+        "C1 p 0 ic=5",
+        "R1 p 0 noisy=0",
+        "R1 p 0 50 dtemp=10 dtemp=20",
+        "R1 p 0 50 m=2",
+        "C1 p 0 1p ic=1",
+        "L1 p 0 1n ic=1m",
+        "K1 L1 L2 0.5",
+        "F1 p 0 V1 2",
+        "G1 p 0 p 0 1m",
+        "H1 p 0 V1 2",
+        "B1 p 0 v=v(p)*2",
+        "E1 q 0 poly(1) p 0 0 2",
+        "E1 q 0 value={v(p)*2}",
+        "E1 q 0 p 0 2 max=5",
+        "V1 q 0 pulse(0 1 0 1n 1n 1n 2n)",
+        "V1 q 0 sin(0,1,1k)",
+        "V1 q 0 dc 1 ac 1",
+        ".ic v(p)=1",
+        ".nodeset v(p)=1",
+        ".param r=50",
+        ".temp 80",
+        ".options gmin=1e-9",
+        "D1 p 0 dmod",
+        "+ noisy=0",
+        "T1 p 0 q 0 z0=50 f=1g nl=0.25",
+        "T1 p 0 q 0 td=1n z0=50",
+        ".subckt s a b r=5\nR1 a b 50\n.ends\nX1 p 0 s",
+        ".subckt s a b\nR1 a b 50\n.ends\nX1 p 0 s r=5",
+        ".subckt outer a\n.subckt inner b\n.ends\nR9 p 0 1\n.ends",
+        "R0 p x 0\nR1 x 0 50",
+        "R0 p x -10\nR1 x 0 60",
+        "R9 u w 1k",
+    ],
+)
+def test_ngspice_handles_decks_outside_the_linear_subset(element):
+    assert linear_mna.assemble(["Rload p 0 50", element], ["p"]) is None
+
+
+def test_dc_bias_with_a_capacitively_isolated_pad_requires_ngspice():
+    lines = ["C1 pad 0 1p", "Cin pad x 1n", "Rin x 0 50", "Vbias rail 0 dc 1"]
+    assert linear_mna.assemble(lines, ["x"]) is None
+    # Without DC excitation the pad integrates the current from zero.
+    circuit = linear_mna.assemble(["C1 pad 0 1p"], ["pad"])
+    (wave,) = circuit.transient([("GND", "pad")], 1e-11, np.array([[1e-4, 0]]))
+    np.testing.assert_allclose(wave, [0.5e-3, 1e-3])
+
+
+@pytest.mark.parametrize("lines", [["V1 p 0 1", "V2 p 0 1"], ["R1 p 0 1e20"]])
+def test_singular_and_ill_conditioned_circuits_fail_explicitly(lines):
+    circuit = linear_mna.assemble(lines, ["p"])
+    with pytest.raises(RuntimeError, match="singular|ill-conditioned"):
+        circuit.transient([("0", "p")], 1e-11, np.ones((1, 2)))
+
+
+def test_unknown_source_node_has_a_diagnostic():
+    circuit = linear_mna.assemble(["R1 p 0 50"], ["p"])
+    with pytest.raises(ValueError, match="source.*missing"):
+        circuit.transient([("missing", "p")], 1e-11, np.ones((1, 2)))
+
+
+def test_nonfinite_port_solution_is_rejected(monkeypatch):
+    circuit = linear_mna.assemble(["C1 p 0 1p"], ["p"], ports=True)
+    monkeypatch.setattr(np.linalg, "solve", lambda a, b: np.full_like(b, np.nan))
+    with pytest.raises(RuntimeError, match="Nonfinite linear admittance"):
+        circuit.admittance(np.array([1e9]))
+
+
+@pytest.mark.parametrize("limit", ["order", "response", "history", "short"])
+def test_large_transients_select_ngspice_before_dense_allocation(limit, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    circuit = planar_circuit("top", 1e-12)
+    chain = named_chain("Termination50")
+    current = np.full(32, 1e-6)
+    cable = None
+    if limit == "order":
+        monkeypatch.setattr(linear_mna, "MAX_TRANSIENT_ORDER", 1)
+    elif limit == "history":
+        cable = Cable(read_cable("Belden8259"), {"top": 1.0})
+        monkeypatch.setattr(linear_mna, "MAX_ARRAY_BYTES", 4096)
+    else:
+        monkeypatch.setattr(linear_mna, "MAX_ARRAY_BYTES", 256)
+    with pytest.raises(MissingDependency, match="ngspice is not installed"):
+        if limit == "short":
+            spice.short_circuit_currents(["top"], 1e-11, current, circuit)
+        else:
+            spice.solve(chain, ["top"], 1e-11, current, circuit, cable)
+
+
+def test_strip_noise_keeps_sparse_coupling_and_symmetry_across_output_batches():
+    names = [f"s{k}" for k in range(32)]
+    row = row_of_electrodes(
+        [planar_circuit(s, 1.8e-12) for s in names], [0.7e-12, 0.1e-12]
+    )
+    chain = named_chain("BroadBandCividec+Termination50")
+    lines, outputs = spice._chain(chain, row)
+    circuit = linear_mna.assemble(lines[1:], outputs)
+    for matrix in (circuit.g, circuit.c):
+        assert sparse.isspmatrix_csc(matrix)
+        assert matrix.nnz < 10 * matrix.shape[0]
+    f = np.array([1e3, 1e9, 5e10])
+    noise = circuit.spectrum(f, range(len(names)))
+    np.testing.assert_allclose(noise, noise[::-1], rtol=1e-10)
+    assert noise[0, 1] != pytest.approx(noise[16, 1], rel=1e-3, abs=0)
+    np.testing.assert_allclose(circuit.spectrum(f, [16, 0]), noise[[16, 0]])
+
+
+def _capacitor_echoes(current, dt, capacitance, flight, load):
+    """Trapezoidal reference for Z C dV/dt + V = Z I + 2 V_back.
+
+    Advance one round trip at a time. The load returns gamma times
+    the previous outgoing voltage, V_fwd = V - V_back.
+    """
+    steps = 1000 if len(current) < 1000 else 200
+    lag = round(flight * steps)
+    assert lag == pytest.approx(flight * steps)
+    gamma = (load - 50) / (load + 50)
+    h = dt / steps / (2 * 50 * capacitance)
+    grid = np.arange(len(current) * steps + 1)
+    drive = 50 * np.interp(grid / steps, np.arange(len(current) + 1), np.r_[0, current])
+    forward = np.zeros_like(drive)
+    state = np.zeros(1)
+    for start in range(0, len(drive), 2 * lag):
+        pulse = drive[start : start + 2 * lag]
+        back = (
+            gamma * forward[start - 2 * lag : start - 2 * lag + len(pulse)]
+            if start
+            else 0
+        )
+        voltage, state = signal.lfilter(
+            [h, h], [1 + h, h - 1], pulse + 2 * back, zi=state
+        )
+        forward[start : start + len(pulse)] = voltage - back
+    return (1 + gamma) * np.interp(grid[steps::steps] - lag, grid, forward, left=0)
+
+
+@pytest.mark.parametrize(
+    "capacitance, flight, load, bins",
+    [
+        (1e-12, 3, 1e6, 300),
+        (1e-12, 3.37, 1e6, 300),
+        (1e-12, 3.375, 1e6, 300),  # fractional even on the substep grid
+        (10e-12, 33.7, 75, 600),
+        (1e-12, 505.4, 1e6, 4000),
+        (10e-12, 505.4, 75, 4000),
+    ],
+)
+def test_reflections_at_a_capacitor_and_a_mismatched_load(
+    capacitance, flight, load, bins, monkeypatch
+):
+    monkeypatch.setenv("PATH", "")
+    dt = 10e-12
+    component = read_cable("Belden8259")
+    cable = Cable(component, {"top": component.velocity * dt * flight})
+    chain = named_chain("Termination50")
+    chain["load"]["elements"]["R1"]["ohm"] = load
+    current = np.zeros(bins)
+    current[5:15] = 1e-5
+    expected = _capacitor_echoes(current, dt, capacitance, flight, load)
+    (wave,) = spice.solve(
+        chain, ["top"], dt, current, planar_circuit("top", capacitance), cable
+    )
+    assert np.abs(wave - expected).max() < 1e-3 * np.abs(expected).max()
 
 
 def test_pwl_on_a_slow_pole_has_no_wraparound():
@@ -53,7 +257,7 @@ def test_noiseless_resistor_still_loads_the_inductor_and_the_dc_source():
     )
 
 
-@pytest.mark.parametrize("delay", [0.25, 5.25])
+@pytest.mark.parametrize("delay", [0.0075, 0.25, 5.25, 5.2575])
 def test_fractional_line_delay_integrates_to_the_departure_time(delay):
     component = read_cable("Belden8259")
     dt = 10e-12
@@ -62,9 +266,10 @@ def test_fractional_line_delay_integrates_to_the_departure_time(delay):
     (voltage,) = spice.solve(
         named_chain("Termination50"), ["top"], dt, np.full(32, 1e-6), circuit, cable
     )
-    # First arrival is three quarters of the way through the rising ramp.
+    # Integrate the rising ramp up to the exact first departure.
     h = dt / (50 * 1e-12)
-    first = 50e-6 * (0.75 + np.expm1(-0.75 * h) / h)
+    fraction = 1 - delay % 1
+    first = 50e-6 * (fraction + np.expm1(-fraction * h) / h)
     assert voltage[int(delay)] == pytest.approx(first, rel=1e-8, abs=0)
     np.testing.assert_allclose(voltage[: int(delay)], 0, atol=1e-18)
 

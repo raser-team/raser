@@ -25,11 +25,15 @@ $$I_k(t_{-1}) = 0, \qquad I_k(t_m) = \bar{I}_{k,m} \tag{2}$$
 
 ### 器件电路与放大器链级联瞬态求解
 
-`solve` 和 `output_noise_spectrum` 按组合后的电路自动选择求解器。器件 RC 网络、独立电流源、线性前端与终端（电阻、电容、电感、直流电压源、压控电压源）以及读出线缆的无损传输线使用 SciPy 修正节点分析（MNA），无需安装或启动 `ngspice`。含非线性模型、未解析的子电路实例或行为源等超出这一集合的电路（如含晶体管和二极管的 `SantaCruz`）仍使用 `ngspice`。线性求解失败会直接报错。
+`solve` 和 `output_noise_spectrum` 按组合后的电路自动选择求解器。器件 RC 网络、独立电流源、线性前端与终端（正电阻、电容、电感、直流电压源、压控电压源）以及读出线缆的无损传输线使用 SciPy 修正节点分析（MNA）。含非线性模型、未解析的子电路实例或行为源等超出这一集合的电路（如含晶体管和二极管的 `SantaCruz`）仍使用 `ngspice`。电阻值非正、子电路定义嵌套、元件参数不受支持或电路存在悬浮孤岛时，程序也交给 `ngspice` 求解。有非零直流激励时，若焊盘仅通过电容连接，程序使用 `ngspice` 求解直流工作点和瞬态。没有直流激励时，电容可以从零电压开始积分。其余奇异或病态的瞬态方程、缺失的电流源节点以及非有限结果会明确报错。
 
-`linear_mna.py` 将各通道的内部节点分开编号。令 $G$ 为电导与电压约束矩阵，$C$ 为储能矩阵，$B$ 为按注入方向排列的源矩阵，$P$ 为输出选择矩阵。连续频域传递函数为 $H(s)=P(G+sC)^{-1}B$，其中 $s=j2\pi f$。对于有噪电阻 $k$，取两端之间单位电流到输出 $o$ 的转阻 $Z_{o,k}$，单边电压噪声功率谱为 $\sum_k |Z_{o,k}|^2 4k_B T_k/R_k$。温度为 $300.15$ K 加各电阻的 `dtemp`，`noisy=0` 只排除该电阻的噪声。接口仍返回功率谱的平方根，单位为 $\text{V}/\sqrt{\text{Hz}}$。
+`linear_mna.py` 将各通道的内部节点分开编号。顶层和子电路中的 `gnd`（不区分大小写）均为全局地节点 `0`。程序直接以稀疏格式装配矩阵。矩阵阶数超过 96 时，频域计算在每个频点进行一次稀疏 LU 分解，每批最多求解 8 个输出的伴随方程。整行条形器件的噪声计算保留所有条之间的耦合。令 $G$ 为电导与电压约束矩阵，$C$ 为储能矩阵，$B$ 为按注入方向排列的源矩阵，$P$ 为输出选择矩阵。连续频域传递函数为 $H(s)=P(G+sC)^{-1}B$，其中 $s=j2\pi f$。对于有噪电阻 $k$，取两端之间单位电流到输出 $o$ 的转阻 $Z_{o,k}$，单边电压噪声功率谱为 $\sum_k |Z_{o,k}|^2 4k_B T_k/R_k$。温度为 $300.15$ K 加各电阻的 `dtemp`，`noisy=0` 只排除该电阻的噪声。接口仍返回功率谱的平方根，单位为 $\text{V}/\sqrt{\text{Hz}}$。
 
-瞬态计算保留式 (1)–(2) 的分段线性输入。程序用 Radau IIA 积分和步长倍增求出一个时间箱内的状态转移，得到各源在箱中心的因果冲激响应。它将响应和电流都补零至至少 $2n_{\text{bin}}-1$ 点，按 FFT 频点相乘并对各源求和，用 `irfft` 还原前 $n_{\text{bin}}$ 个电压值。慢衰减的尾部不会循环回到起点。电流仅在一个时间箱非零时，程序按注入时刻平移冲激响应，避免 FFT 舍入误差影响注入前的静态电压和极小的尾部。线缆电路逐箱计算反馈。无损传输线的两端通过延迟的行波相互作用，非整箱延迟按行波的实际出发时刻积分到箱内，入射波在相邻采样点间按直线变化。
+瞬态计算保留式 (1)–(2) 的分段线性输入。没有线缆时，程序用 Radau IIA 积分和步长倍增求出一个时间箱内的状态转移，得到各源在箱中心的因果冲激响应。它将响应和电流都补零至至少 $2n_{\text{bin}}-1$ 点，按 FFT 频点相乘并对各源求和，用 `irfft` 还原前 $n_{\text{bin}}$ 个电压值。慢衰减的尾部不会循环回到起点。电流仅在一个时间箱非零时，程序按注入时刻平移冲激响应，避免 FFT 舍入误差影响注入前的静态电压和极小的尾部。
+
+含无损线缆时，程序把相邻箱中心之间的电流斜坡分为 100 个等长子步，用 Radau IIA 推进电路，在线缆两端交换延迟行波。延迟包含非整子步时，程序积分到行波实际出发的时刻，再在相邻子步之间线性插值入射波。延迟短于子步时，程序联立求解同一步内的入射波。输出仍取原时间箱中心。两端都反射时，误差会随往返次数累积。
+
+瞬态求解需要稠密状态转移矩阵。阶数超过 1024（包括地节点和支路未知量）或下列单个工作数组超过 256 MiB 时，程序在分配前改用 `ngspice`。设时间箱数为 $N$，阶数为 $d$，活跃源数为 $a$，输出数为 $o$，线缆端点数为 $e$。无线缆时，响应数组占用 $8Nd\min(a,o)$ 字节，卷积核占用 $8Nao$ 字节。有线缆时，行波历史占用 $8(100N+1)e$ 字节。该限制只适用于这些数组，FFT 临时数组及最多四个并发事例还会增加总内存。频域噪声与导纳计算不受瞬态限制。
 
 感应电流注入器件电路节点后，在电极电容网络与偏置支路间分流，并经器件输出节点进入各级前端放大器子电路与末级终端负载。器件等效电路、各输出通道独立的放大级实例链与终端负载在同一张 SPICE 网表中联立，构成集总电路微分代数方程组。当电路需要 `ngspice` 时，程序在包含前置静默箱的瞬态区间 $[0, T_{\text{tran}}]$ 上求解输出节点电压，并按分段线性插值采样回各感应电流时间箱中心：
 
@@ -49,7 +53,7 @@ $$V_{r,m} = V_r(t_j) + \frac{t_m - t_j}{t_{j+1} - t_j}\bigl[V_r(t_{j+1}) - V_r(t
 
 ### 可选的小信号卷积
 
-`write_waveforms(..., small_signal=False)` 默认对有电流的事例逐个求解瞬态。两种模式均通过 `solve` 自动选择求解器。线性电路的瞬态和探针响应由 SciPy MNA 计算，`SantaCruz` 等非线性电路的瞬态和探针响应由 `ngspice` 计算。显式启用 `readout.small_signal` 后，程序假设整个电路在静态工作点附近线性且时不变（LTI）。只含线性器件和 `BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52`、`Termination50` 这四种 LTI 组件的电路满足该假设，卷积在数学上精确，数值结果仍受瞬态积分、插值和浮点精度影响。`SantaCruz` 内的 BJT 和 ESD 二极管具有非线性，此时卷积只是工作点附近的小信号近似。大脉冲可能产生幅度和时间偏差，程序不会自动切换求解方式。
+`write_waveforms(..., small_signal=False)` 默认对有电流的事例逐个求解瞬态。两种模式均通过 `solve` 自动选择求解器。在上述范围内，线性电路的瞬态和探针响应由 SciPy MNA 计算，`SantaCruz` 等非线性电路的瞬态和探针响应由 `ngspice` 计算。显式启用 `readout.small_signal` 后，程序假设整个电路在静态工作点附近线性且时不变（LTI）。只含线性器件和 `BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52`、`Termination50` 这四种 LTI 组件的电路满足该假设，卷积在数学上精确，数值结果仍受瞬态积分、插值和浮点精度影响。`SantaCruz` 内的 BJT 和 ESD 二极管具有非线性，此时卷积只是工作点附近的小信号近似。大脉冲可能产生幅度和时间偏差，程序不会自动切换求解方式。
 
 对每个有电流的源电极 $k$，程序在前一个零电流时间箱测量各输出的静态电压 $V_{r,\mathrm{rest}}$，再向单个时间箱注入 $q=1\,\mathrm{fC}$，即电流 $q/\Delta t$。相邻箱中心之间沿用式 (1)、(2) 的分段线性插值。由此得到每安培输入的响应 $h_{r,k}$（V/A）和各事例的输出（V）：
 
@@ -246,7 +250,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `RECORD` | `256` | 无量纲 | `spectral_noise.py`，`noise_from_spectrum` 频域合成记录长度相对于波形箱数 `bins` 的倍数 |
 | `NO_ANSWER_V` | `1e-9` | $\text{V}$ | `pulse_edge.py`，`chain_sign` 判定放大器链对探针电荷有响应的最小输出摆幅阈值 |
 | `chain_sign` 探针参数 | `dt = 10e-12`, `bins = 2000`, 第 `5` 箱注入 `1e-15` $\text{C}$, 电容 `1e-12` $\text{F}$ | $\text{s}$, 箱, $\text{C}$, $\text{F}$ | `pulse_edge.py`，测试放大器链净极性的单电极平板探针输入 |
-| `SCALES` | `t`: `1e12`, `g`: `1e9`, `meg`: `1e6`, `k`: `1e3`, `m`: `1e-3`, `u`: `1e-6`, `n`: `1e-9`, `p`: `1e-12`, `f`: `1e-15` | 无量纲 | `circuit.py`，`spice_number` 解析 SPICE 元件数值词头的缩放因子 |
+| `SCALES` | `t`: `1e12`, `g`: `1e9`, `meg`: `1e6`, `k`: `1e3`, `mil`: `25.4e-6`, `m`: `1e-3`, `u`: `1e-6`, `n`: `1e-9`, `p`: `1e-12`, `f`: `1e-15`, `a`: `1e-18` | 无量纲 | `circuit.py`，`spice_number` 解析 SPICE 元件数值词头的缩放因子 |
 | `COLLECTOR`, `EMITTER` | `(2, 1)`, `(2, -1)` | 网格步 | `schematic.py`，NPN 晶体管集电极与发射极相对于基极坐标的网格偏移 |
 | 原理图排布与导出参数 | 默认跨度 `2.0`, 旁路横移步距 `1.5`, `dpi = 160` | 网格步, 网格步, $\text{dpi}$ | `schematic.py`，元件默认跨度、并联支路避碰平移步长及 `savefig` 导出分辨率 |
 | `MAX_SCHEMATIC_1D_NODES`, `MAX_SCHEMATIC_2D_NODES`, `MAX_SCHEMATIC_ELEMENTS` | `40`, `16`, `80` | 个 | `draw_network.py`，`schematic` 绘制器件网络电路图的 RC 格点数（一维条阵、二维网格，按是否含 `Rylayer_` 区分）与元件数上限；超过时打印一行 INFO 并跳过 |
@@ -266,7 +270,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `"R"` 且 `len(words) == 5` 且 `words[4].lower() == "noisy=0"`：`{"between": words[1:3], "ohm": spice_number(words[3]), "noiseless": True}`；
      - `"R"` 且 `len(words) == 5` 且 `words[4]` 以 `dtemp=` 开头（不分大小写）：`{"between": words[1:3], "ohm": spice_number(words[3]), "dtemp": spice_number(<等号后>)}`；
      - 首字母属于 `{"R": "ohm", "C": "farad", "L": "henry", "V": "volt"}` 且恰有四个词。`V` 也允许五个词，此时第四个词必须是 `dc`（不区分大小写）。解析结果为 `{"between": words[1:3], <quantity>: spice_number(words[-1])}`。程序拒绝 `V1 rail 0 DC 5 AC 1` 这样的混合源。
-     - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
+     - 其余行无法识别，立即抛出 `ValueError("Cannot read the element <line> of <path>")`；若数值不匹配正则 `([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|mil|[tgkmunpfa])?[a-z]*`，`spice_number` 抛出 `ValueError("<text> is not a SPICE number")`。
    - 读完文件后检查主子电路端口列表 `ports`：若未找到 `.subckt <name>` 或 `len(ports) not in (1, 2)`，抛出 `ValueError("<path> has to hold .subckt <name> with the nodes in, or in and out")`。将 `ports` 映射为 `dict(zip(("in", "out"), ports))` 返回。
 2. **组装放大级与末级负载链（`named_chain`、`read_chain`）**：
    - `named_chain(name)` 按 `"+"` 拆分链名，通过 `component_path("readout", f"{part}.cir")` 定位各文件路径后调用 `read_chain(paths)`。
