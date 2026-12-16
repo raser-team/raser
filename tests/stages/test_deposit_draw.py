@@ -180,7 +180,6 @@ def test_toy_mip_source_draws_a_layout(signal, viewer):
     [
         ("bmos", None),
         ("hbf", None),
-        ("cflm", None),
         ("NJU-PiN", "tct"),
         ("telescope", "TAICHU3"),
     ],
@@ -190,6 +189,16 @@ def test_builtin_templates_draw_layouts(template, sub, viewer):
     folder = project / sub if sub else project
     assert main(["deposit", "--draw", str(folder)]) == 0
     viewer.assert_called_once()
+
+
+def test_cflm_draws_its_own_whole_apparatus(viewer):
+    """cflm builds its own Geant4 world: its own layout draws the pipe and
+    the 24 pads in place of the general layout of a g4setup."""
+    folder = named_project("cflm")
+    assert main(["deposit", "--draw", str(folder)]) == 0
+    viewer.assert_not_called()
+    (picture,) = (folder / "nodes" / "deposit_vis").glob("*/plots/g4_geometry.png")
+    assert picture.stat().st_size > 10_000
 
 
 def test_workflow_without_a_deposit_slice_is_refused(viewer):

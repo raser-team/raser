@@ -103,6 +103,8 @@ The built-in constants in `cflm` are listed below:
 
 - [`deposit`](../stages/deposit.md): replaced by `src/raser_app/cflm/deposits.py`; see step 1 above.
 - [`field`](../stages/field.md): the single-pad field node shared by all pads.
+
+`raser deposit --draw cflm` starts no Geant4. From `source/cflm_p1.json` and the pad device file alone, `draw_layout` of `src/raser_app/cflm/layout.py` draws the whole apparatus in three panels, all at true scale (`mm`): on top the `x-z` side view of the whole copper beam pipe with the pads of both sides and the 3 lost electrons (straight lines from `par_in` along `par_direct` up to where they leave the outer surface or the end of the pipe, without the shower); at the lower left the `x-y` cross-section over the $z$ range of the pads, 6 pads per side; at the lower right an `x-z` zoom on the pads of side `II`. The picture is `nodes/deposit_vis/<node>/plots/g4_geometry.png`. With the starts of `cflm_p1.json`, all 3 lost electrons start inside the copper wall ($R = 28.00$–$28.05$ mm, between `Rmin` and `Rmax`) and run along the wall at grazing angles of $1.5$–$1.9$ mrad, passing beneath the pads.
 - [`current`](../stages/current.md), [`readout`](../stages/readout.md), [`digitizer`](../stages/digitizer.md), [`trigger`](../stages/trigger.md), [`reconstruction`](../stages/reconstruction.md): one slice `<stage>.<pos>` per pad position; see steps 3 and 4 above.
 - [`analysis`](../stages/analysis.md): implemented in `src/raser_app/cflm/analysis.py`; see step 5 above and "Output".
 

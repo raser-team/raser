@@ -221,6 +221,11 @@ class Workflow:
     # its options at the addresses <name>.device.... One device is the one the
     # command names, in files["device"].
     devices: Mapping = field(default_factory=dict)
+    # (the placed devices, the source snapshot, the picture path without
+    # .png) -> draws the static layout of an experiment whose deposits are its
+    # own Geant4 world, in place of the layout `raser deposit --draw` draws
+    # from a g4setup.
+    layout: Callable | None = None
     # The sections of config.json, for an experiment whose settings are
     # written whole in sections: its keys are then addresses <section>.<key>,
     # config.json holds every one of them, a key it lacks or does not know is
