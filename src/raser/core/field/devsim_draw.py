@@ -395,8 +395,7 @@ def boundaries_on_line(points, doping, axes, start, end, along):
 
 def _along_line(points, elements, values, axes, start, end, along):
     """The coordinate along the line [um] and the values on it."""
-    parameter = np.linspace(0.0, 1.0, PROFILE_POINTS)
-    line = start[None, :] + parameter[:, None] * (end - start)[None, :]
+    line = np.linspace(start, end, PROFILE_POINTS)
     return _um(line[:, axes.index(along)]), interpolate_on_elements(points, elements, values, line)
 
 
@@ -424,12 +423,14 @@ def peak_depth_cm(points, elements, strength, axes):
     """Depth of the strongest finite sample on the central field profile."""
     if "z" not in axes:
         return None
-    _, start, end, along = profile_positions(axes, points)[0]
-    depth, field = _along_line(points, elements, strength, axes, start, end, along)
+    _, start, end, _ = profile_positions(axes, points)[0]
+    # Keep both endpoints exactly on the mesh, even for a peak on the back face.
+    line = np.linspace(start, end, PROFILE_POINTS)
+    field = interpolate_on_elements(points, elements, strength, line)
     finite = np.isfinite(field)
     if not finite.any() or np.allclose(field[finite], field[finite][0], atol=0, rtol=1e-12):
         return None
-    return float(depth[finite][np.argmax(field[finite])] * 1e-4)
+    return float(line[finite, axes.index("z")][np.argmax(field[finite])])
 
 
 def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,

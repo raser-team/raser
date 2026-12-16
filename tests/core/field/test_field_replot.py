@@ -122,7 +122,7 @@ def test_solver_and_redraw_use_same_saved_profiles_and_circuit(tmp_path, monkeyp
     for file in plots.iterdir():
         if file.suffix in (".pdf", ".png"):
             file.unlink()
-    assert main(["field", "--redraw", str(node)]) == 0
+    assert main(["field", "--draw", str(node)]) == 0
     assert original == {f.name: f.read_bytes() for f in plots.glob("*.png")}
     assert (plots / "device_circuit_200V.pdf").is_symlink()
 
@@ -146,6 +146,20 @@ def test_multidimensional_overlay_uses_central_depth_line_and_gradient(
         )
     for line in saved["electric_field_by_bias"][0].lines:
         np.testing.assert_allclose(line.get_ydata(), 5)
+    assert saved["electric_field_by_bias"][0].get_ylim() == pytest.approx((0, 5.25))
+
+
+def test_peak_on_back_surface_keeps_entire_lateral_profile_finite(tmp_path, saved):
+    # 52 µm is one ULP beyond the back of this mesh after a cm → µm → cm round trip.
+    points = np.array(list(product([0.0, 0.0052], [0.0, 0.002])))
+    cells = Delaunay(points).simplices
+    field = 5 * points[:, 0] / 0.0052
+    devsim_draw.draw_field_map(
+        points, cells, field, ("z", "x"), "kV/cm", tmp_path, "electric_field"
+    )
+    lateral = saved["electric_field"][2].lines[0].get_ydata()
+    assert np.isfinite(lateral).sum() == devsim_draw.PROFILE_POINTS
+    np.testing.assert_allclose(lateral, 5)
 
 
 @pytest.mark.parametrize("axes", [("z", "x"), ("x", "z"), ("x", "y", "z")])
@@ -178,6 +192,9 @@ def test_redraw_cli_needs_only_saved_assets_and_does_not_import_devsim(tmp_path)
     node = tmp_path / "node"
     node.mkdir()
     _line_node(node)
+    point = tmp_path / "field" / "points" / "voltage_10"
+    point.parent.mkdir(parents=True)
+    point.symlink_to(node, target_is_directory=True)
     (node / "iv.csv").write_text("voltage_V,current_A\n0,0\n10,1e-9\n")
     (node / "cv.csv").write_text("voltage_V,capacitance_pF\n0,4\n10,2\n")
     before = {f.name: f.read_bytes() for f in node.iterdir()}
@@ -189,11 +206,12 @@ def test_redraw_cli_needs_only_saved_assets_and_does_not_import_devsim(tmp_path)
             "import sys; from raser.cli.raser import main; "
             "assert main(sys.argv[1:]) == 0; assert 'devsim' not in sys.modules",
             "field",
-            "--redraw",
-            str(node),
+            "--draw",
+            str(point.relative_to(tmp_path)),
             "--plot-dir",
-            str(destination),
+            destination.name,
         ],
+        cwd=tmp_path,
         check=True,
     )
     assert before == {f.name: f.read_bytes() for f in node.iterdir()}
@@ -221,16 +239,99 @@ def test_missing_recorded_bias_does_not_replace_existing_figures(tmp_path):
     original = plots / "potential_10V.png"
     original.write_bytes(b"previous")
     with pytest.raises(FileNotFoundError, match="Potential_0V.pkl"):
-        main(["field", "--redraw", str(tmp_path)])
+        main(["field", "--draw", str(tmp_path)])
     assert list(plots.iterdir()) == [original]
     assert original.read_bytes() == b"previous"
 
 
 @pytest.mark.parametrize(
-    "options",
-    [["-iv"], ["-bias", "50"], ["-b"], ["--dry-run"], ["--draw", "HPK-Si-PiN"]],
+    "options", [["-iv"], ["-bias", "50"], ["-b"], ["--dry-run"], ["HPK-Si-PiN"]]
 )
 def test_redraw_does_not_launch_a_solve_or_mesh_check(tmp_path, options):
+    _line_node(tmp_path)
+    original = set(tmp_path.iterdir())
     with pytest.raises(SystemExit):
-        main(["field", "--redraw", str(tmp_path), *options])
+        main(["field", "--draw", str(tmp_path), *options])
+    assert set(tmp_path.iterdir()) == original
+
+
+@pytest.mark.parametrize("args", [[], ["--draw", "HPK-Si-PiN"]])
+def test_plot_dir_requires_saved_fields(tmp_path, monkeypatch, args):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="--plot-dir.*saved field"):
+        main(["field", *args, "--plot-dir", "figures"])
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("only", ["record", "pickle", "transfer"])
+def test_incomplete_field_directory_reports_missing_input_not_mesh_error(
+    tmp_path, only
+):
+    if only == "record":
+        record = {"stage": "field", "axes": ["z"], "solved": {"potential": [10]}}
+        (tmp_path / "node.json").write_text(json.dumps(record))
+        missing = "Potential_10V.pkl"
+    elif only == "pickle":
+        _write(tmp_path, "Potential", 10, np.array([0, 0.005]), [0, 10])
+        missing = "node.json"
+    else:
+        (tmp_path / "HEMT_TRANSPORT_IdVg.csv").write_text("Vg_V,Id_mA_per_mm\n0,1\n")
+        missing = "HEMT_TRANSPORT_final_profile.csv"
+    original = set(tmp_path.iterdir())
+    with pytest.raises(FileNotFoundError, match=missing):
+        main(["field", "--draw", str(tmp_path)])
+    assert set(tmp_path.iterdir()) == original
+
+
+def test_partial_weighting_bias_names_the_missing_electrode(tmp_path):
+    record = _line_node(tmp_path)
+    record["solved"]["weighting"] = [10]
+    (tmp_path / "node.json").write_text(json.dumps(record))
+    top = tmp_path / "weightingfield" / "top"
+    top.mkdir(parents=True)
+    _write(top, "Potential", 10, np.array([0, 0.005, 0.01]), [1, 0.5, 0])
+    (top.parent / "bottom").mkdir()
+    with pytest.raises(FileNotFoundError, match="bottom/Potential_10V.pkl"):
+        field_plots.redraw(tmp_path)
+    assert not (tmp_path / "plots").exists()
+
+
+@pytest.mark.parametrize("marker", ["read", "inputs", "csv"])
+def test_missing_hemt_csv_does_not_create_output(tmp_path, marker):
+    record = {"stage": "field", "axes": ["z", "x"], "solved": {"potential": [0]}}
+    if marker == "csv":
+        (tmp_path / "HEMT_TRANSPORT_IdVg.csv").write_text("Vg_V,Id_mA_per_mm\n0,1\n")
+    else:
+        reading = {"keys": {"hemt_physics": {"transport_model": "drift_diffusion_v1"}}}
+        if marker == "inputs":
+            record["inputs"] = {"read": reading}
+        else:
+            record["read"] = reading
+    (tmp_path / "node.json").write_text(json.dumps(record))
+    name = "final_profile" if marker == "csv" else "IdVg"
+    for destination in (None, tmp_path / "new" / "figures"):
+        with pytest.raises(FileNotFoundError, match=f"HEMT_TRANSPORT_{name}.csv"):
+            field_plots.redraw(tmp_path, destination)
+    assert not (tmp_path / "plots").exists()
+    assert not (tmp_path / "new").exists()
+
+
+def test_missing_doping_triangles_reports_the_doping_file(tmp_path):
+    points = np.array(list(product([0.0, 0.0052], [0.0, 0.002])))
+    _write(tmp_path, "NetDoping", 0, points, np.full(4, -1e12))
+    _write(
+        tmp_path,
+        "Potential",
+        0,
+        points,
+        points[:, 0] * 1000,
+        triangles=Delaunay(points).simplices,
+    )
+    for carrier in ("n", "p"):
+        _write(tmp_path, "TrappingRate_" + carrier, 0, points, np.zeros(4))
+    (tmp_path / "node.json").write_text(
+        json.dumps({"axes": ["z", "x"], "solved": {"potential": [0]}})
+    )
+    with pytest.raises(ValueError, match="NetDoping_0V.pkl.*triangles"):
+        field_plots.redraw(tmp_path, tmp_path / "figures")
+    assert not (tmp_path / "figures").exists()

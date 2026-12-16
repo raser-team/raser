@@ -16,7 +16,41 @@ from raser.supports.paths import refuse_in_templates
 
 from . import circuit_draw, devsim_draw, hemt_plots, mesh_draw
 from .assets import field_pickle_path, voltage_label
-from .solved import NODE_RECORD, load_json_record, trapping_record_at
+from .solved import NODE_RECORD, record_of, trapping_record_at
+
+
+def _hemt_transport(folder, record):
+    return any(
+        isinstance(source.get("read", {}).get("keys", {}).get("hemt_physics"), dict)
+        for source in (record, record.get("inputs", {}))
+    ) or any(path.is_file() for path in folder.glob("HEMT_TRANSPORT_*.csv"))
+
+
+def is_saved_field(folder):
+    """Recognise field directories even when a required asset is missing."""
+    if not folder.is_dir():
+        return False
+    if folder.parent.parts[-2:] in (("field", "nodes"), ("field", "points")):
+        return True
+    record = record_of(folder)
+    prefixes = (
+        "Potential_",
+        "NetDoping_",
+        "Conductive_",
+        "TrappingRate_",
+        "Electrons_",
+        "Holes_",
+    )
+    return (
+        record.get("stage") == "field"
+        or "solved" in record
+        or _hemt_transport(folder, record)
+        or (folder / "mesh.pkl").is_file()
+        or any(
+            path.is_file() and path.name.startswith(prefixes)
+            for path in folder.glob("*_*V.pkl")
+        )
+    )
 
 
 def _load(file, axes):
@@ -38,14 +72,14 @@ def _load(file, axes):
     return points, values, data
 
 
-def _elements(data):
+def _elements(data, file):
     if data["metadata"]["dimension"] == 3:
         return data["elements"]
     metadata = data["metadata"]
     if "triangles" in metadata:
         return metadata["triangles"]
     if "plot_triangles" not in metadata:
-        raise ValueError("the saved 2D potential lacks mesh triangles for plotting")
+        raise ValueError(f"{file}: missing mesh triangles for plotting")
     return metadata["plot_triangles"]
 
 
@@ -106,7 +140,8 @@ def draw_bias(
     """Read one bias after its files close, also used during a solve or import."""
     weighting = contact is not None
     source = folder / "weightingfield" / contact if weighting else folder
-    points, potential, data = _load(field_pickle_path(source, "Potential", bias), axes)
+    file = field_pickle_path(source, "Potential", bias)
+    points, potential, data = _load(file, axes)
     metadata = data["metadata"]
     doping_points, doping, _ = _load(
         field_pickle_path(folder, "NetDoping", bias if imported else 0), axes
@@ -164,7 +199,7 @@ def draw_bias(
                 stacklevel=2,
             )
             return
-        elements = _elements(data)
+        elements = _elements(data, file)
         boundaries = _depth_boundaries(axes, points, doping_points, doping, electrode)
         strength = devsim_draw.field_strength_at_nodes(points, elements, potential)
         devsim_draw.draw_field_map(
@@ -218,11 +253,12 @@ def draw_bias(
 
 def _centre(folder, bias, axes, imported):
     """Potential and electric field profiles, each on its own abscissa in µm."""
-    points, values, data = _load(field_pickle_path(folder, "Potential", bias), axes)
+    file = field_pickle_path(folder, "Potential", bias)
+    points, values, data = _load(file, axes)
     if len(axes) == 1:
         x, field, _ = _line_field(points, values, data["metadata"], imported)
         return (devsim_draw._um(points), values), (devsim_draw._um(x), field * 1e-3)
-    cells = _elements(data)
+    cells = _elements(data, file)
     strength = devsim_draw.field_strength_at_nodes(points, cells, values)
     _, start, end, along = devsim_draw.profile_positions(axes, points)[0]
     return tuple(
@@ -268,8 +304,14 @@ def draw_by_bias(folder, output, record, *, staged_bias=None):
     ):
         fig, axis = figures.new()
         fig.set_size_inches(8, 4)
+        shown = []
         for potential, field, color, label in profiles:
-            axis.plot(*(potential, field)[index], color=color, label=label)
+            x, values = (potential, field)[index]
+            axis.plot(x, values, color=color, label=label)
+            shown.append(values)
+        limits = devsim_draw.value_limits(np.concatenate(shown))
+        if limits is not None:
+            axis.set_ylim(*limits)
         axis.set(xlabel=devsim_draw._axis_label(along), ylabel=ylabel)
         axis.legend(
             loc="center left", bbox_to_anchor=(1, 0.5), ncols=(len(biases) + 11) // 12
@@ -306,12 +348,29 @@ def _has_trapping(record, folder, bias):
     return False
 
 
+def _weighting_contacts(folder, biases):
+    if not biases:
+        return []
+    root = folder / "weightingfield"
+    contacts = sorted(path for path in root.iterdir() if path.is_dir())
+    if not contacts:
+        raise FileNotFoundError(f"{root}: no saved weighting electrodes")
+    for bias in biases:
+        for contact in contacts:
+            file = field_pickle_path(contact, "Potential", bias)
+            if not file.is_file():
+                raise FileNotFoundError(f"{file}: missing weighting potential")
+    return contacts
+
+
 def _redraw_fields(folder, output, record):
     axes = tuple(record["axes"])
     biases = record["solved"]["potential"]
     if not biases:
         raise ValueError(f"{folder}: no solved potential")
     imported = _imported(record)
+    weighting = record["solved"].get("weighting", [])
+    contacts = _weighting_contacts(folder, weighting)
     for bias in biases:
         draw_bias(
             folder,
@@ -344,22 +403,14 @@ def _redraw_fields(folder, output, record):
                 (output / "plots" / link.name).symlink_to(target)
     if imported:
         return
-    for bias in record["solved"].get("weighting", []):
-        contacts = sorted(
-            (folder / "weightingfield").glob(
-                "*/" + field_pickle_path(".", "Potential", bias).name
-            )
-        )
-        if not contacts:
-            raise FileNotFoundError(
-                f"{folder}: no saved weighting potential at {bias} V"
-            )
-        for file in contacts:
-            draw_bias(folder, bias, axes, output, contact=file.parent.name)
+    for bias in weighting:
+        for contact in contacts:
+            draw_bias(folder, bias, axes, output, contact=contact.name)
     if (folder / "mesh.pkl").is_file():
         mesh_draw.draw_saved(folder / "mesh.pkl", output / "plots")
     else:
-        points, net, data = _load(field_pickle_path(folder, "NetDoping", 0), axes)
+        file = field_pickle_path(folder, "NetDoping", 0)
+        points, net, data = _load(file, axes)
         if len(axes) == 1:
             warnings.warn(
                 f"{folder}: no separate donor and acceptor data, plotting net doping only",
@@ -369,7 +420,7 @@ def _redraw_fields(folder, output, record):
             elements = np.column_stack((edges, edges + 1))
             points = points[:, None]
         else:
-            elements = _elements(data)
+            elements = _elements(data, file)
         mesh = {
             "points": devsim_draw._um(points),
             "net": net,
@@ -384,17 +435,28 @@ def _redraw_fields(folder, output, record):
 
 def redraw(folder, plot_dir=None):
     """Render a trusted node into a private directory before replacing figures."""
-    folder = Path(folder)
-    record = load_json_record(folder / NODE_RECORD)
+    # Keep one node throughout the render even if a point link is republished.
+    folder = Path(folder).resolve()
+    record = record_of(folder)
     if record.get("stage", "field") != "field" or record.get("state", "done") != "done":
         raise ValueError(f"{folder}: expected a completed field node")
-    hemt = (folder / "HEMT_TRANSPORT_final_profile.csv").is_file()
+    hemt = _hemt_transport(folder, record)
+    if not hemt:
+        if not (folder / NODE_RECORD).is_file():
+            raise FileNotFoundError(f"{folder / NODE_RECORD}: missing field record")
+        if not isinstance(record.get("axes"), list) or not isinstance(
+            record.get("solved"), dict
+        ):
+            raise ValueError(
+                f"{folder / NODE_RECORD}: expected field axes and solved biases"
+            )
     destination = (
         Path(plot_dir) if plot_dir is not None else folder if hemt else folder / "plots"
     )
     refuse_in_templates(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination) as tmp:
+    # Stage on the destination filesystem. A failed read must leave no new directory.
+    parent = next(p for p in (destination, *destination.parents) if p.is_dir())
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
         output = Path(tmp)
         if hemt:
             hemt_plots.plot_transport(folder, output=output / "plots")
@@ -403,6 +465,7 @@ def redraw(folder, plot_dir=None):
         files = sorted((output / "plots").iterdir())
         for file in files:
             refuse_in_templates(destination / file.name)
+        destination.mkdir(parents=True, exist_ok=True)
         for file in files:
             os.replace(file, destination / file.name)
     return destination

@@ -6,8 +6,10 @@ import pytest
 from matplotlib.colors import AsinhNorm
 
 from raser.core.device.build_device import Detector
-from raser.core.device.draw import doping, doping_section
+from raser.core.device.draw import doping, doping_section, draw_inputs
 from raser.core.field import mesh_draw
+from raser.lifecycle import nodes
+from raser.stages.field import _mesh_check_inputs
 from raser.supports import figures
 
 
@@ -52,6 +54,16 @@ def test_front_implants_are_resampled_with_the_full_section_scale(capture, name)
     _, _, net = doping_section(device, end_um=end)
     np.testing.assert_array_equal(detail.get_array(), net)
     assert np.ptp(net) > 0
+
+
+def test_front_layout_invalidates_both_single_panel_caches():
+    device = Detector("ITk-Si-strip")
+    geometry = draw_inputs(device)
+    assert geometry["geometry_version"] == 2
+    for inputs in (geometry, _mesh_check_inputs(device, {})):
+        previous = inputs.copy()
+        assert previous.pop("doping_layout") == "front_implants"
+        assert nodes.node_of(previous) != nodes.node_of(inputs)
 
 
 @pytest.mark.parametrize("width", [0.15, 0.3])

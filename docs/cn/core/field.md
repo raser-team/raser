@@ -519,6 +519,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `simple.py`：解析 toy 场。
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
+- `field_plots.py` 读取保存的场文件，生成单偏压图和多偏压对比图。`redraw` 负责从可信目录重画场图、网格图、IV/CV 曲线和电路图，HEMT 输运图由 `hemt_plots.py` 读取 CSV 生成。
 - `devsim_draw.py`：IV/CV 曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`，先保存 `iv.csv`、`cv.csv`，再读取文件绘图）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
 - `mesh_draw.py`：支持三种无求解或运行期提取路径——对已建好的 DEVSIM 器件直接读取节点、单元与 `NetDoping` ，在 `DevsimMesh.drawDoping` 中先保存 `mesh.pkl`，再读取文件向 `field/nodes/<节点号>/plots/` 写出 `mesh.png` 与 `mesh_doping.png`（`mesh_data_from_devsim`、`draw_devsim`，入口自动解包 `Reading` 不记额外读取）；直接读取纯 Gmsh MSH 2.2 文件向 `field/mesh/<M[:12]>/plots/` 写出不含掺杂的 `mesh.png`（`mesh_data_from_msh`、`draw_msh`，核验所请求全部物理组并拒绝零面积/零体积退化单元）；以及对调用方给出的 `Detector`（不自行构造）不求解直接调用 `DevsimMesh` 提取网格与 `NetDoping` 节点值（`check_drawable`、`mesh_of`）、提取四面体表面、共面截面三角形与非规则四面体中面求交切片（`surface_facets`、`faces_on_plane`、`slice_tetrahedra_on_plane`，保留 `RASTER_PIXEL_LIMIT = 5e7` 上限不做静默降采样）并向[场环节](../stages/field.md#独立求解导入绘图与按实验补算)指定的节点 `plots/` 绘制 `mesh.png` 与 `mesh_doping.png`（`mesh`、`mesh_doping`、`draw`，供 `raser field --draw` 调用）。外部 TCAD 导入（`-ext`）与 `"mesher": "sde"` 器件显式跳过 `mesh_draw`。
 - `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py` 的分工见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。[扫描步骤](../apps/hemt.md#环节)说明了电势和电子准费米势的对数阻尼，以及达到迭代上限仍未收敛时求解器如何停止扫描并报错。二维电子浓度图根据末态 CSV 在两种材料内分别连续着色，共用对数色标。
@@ -622,6 +623,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。转交另一求解器的器件的输出见 [`apps/hemt`](../apps/hemt.md#输出)。
 
+`raser field --draw TARGET [--plot-dir DIR]` 接受已解场目录及其软链接，也接受用于求解前网格检查的器件。重画已解场时，程序不会导入 `devsim`。常规场需要 `node.json` 提供坐标轴和已解偏压。对每档已记录的权重场偏压，`weightingfield/` 下每个电极目录都必须包含对应的 `Potential_<V>V.pkl`。缺少电极目录或文件时，程序会抛出 `FileNotFoundError`。HEMT 重画需要 `HEMT_TRANSPORT_IdVg.csv` 和 `HEMT_TRANSPORT_final_profile.csv`。所有图片在临时目录中绘制成功后，程序才创建目标目录并逐个替换图片和电路图软链接。
+
 通用场图由 `field_plots.py` 读取已保存的场数据生成。每个节点按 `solved.potential` 汇总，不混合不同节点。至少两档偏压时，`plots/potential_by_bias` 和 `plots/electric_field_by_bias` 按偏压绝对值递增着色，图例保留正负号。二维和三维取中心深度剖面，横向截面取 $y$ 中点处的 $x$ 剖面。一维有非零俘获率时还生成 `plots/trapping_rate_by_bias`，电子与空穴分幅显示。每张图都有 PNG 和 PDF。
 
 | 文件 | 内容 | 坐标单位 |
@@ -651,7 +654,7 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 - 剖面和 3D 切面上的值在网格单元上线性插值得到。
 - 每条剖面有一行小标题，写它取在哪里，如 `x = 29.0 μm`、`Depth = 25.0 μm`；3D 的切面写 `y = <值> μm`。
 - 切面纵横比：横截面网格 `("x", "y")`，或绘图两轴跨度均为正时 `max(dx, dy) / min(dx, dy) <= 4` 的切面，设为等比例（`equal`）；更细长的纵深切面保持自动拉伸，避免器件厚度方向被压扁。
-- 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。
+- 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。多偏压电势和电场对比图按同一面板上全部曲线的有限值共同判定。
 
 ## 参考文献
 

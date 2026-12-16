@@ -628,6 +628,7 @@ def draw_inputs(my_d) -> dict[str, Any]:
     return {
         "kind": "device_draw",
         "geometry_version": 2,
+        "doping_layout": "front_implants",
         "material": my_d.device_dict.get("material"),
         "rows": (my_d.device_dict.get("layout") or {}).get("rows"),
         **{

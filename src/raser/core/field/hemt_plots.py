@@ -68,10 +68,9 @@ def interface_sheet_density(profile, interface_nm):
     return result
 
 
-def _density_map(ax, profile, interface_nm):
-    """Shade each material's own grid, keeping both values at the interface."""
-    positive = [row["electrons_cm3"] for row in profile if row["electrons_cm3"] > 0]
-    norm = LogNorm(min(positive), max(positive))
+def _density_map(ax, profile, interface_nm) -> bool:
+    """Shade each material's grid, returning False for an all-zero profile."""
+    grids = []
     for region in ("AlGaN_barrier", "GaN_buffer"):
         x, y, density = np.array(
             [
@@ -88,6 +87,16 @@ def _density_map(ax, profile, interface_nm):
             raise ValueError(
                 f"{region}: expected one finite density at each grid point"
             )
+        if (grid < 0).any():
+            raise ValueError(f"{region}: negative electron density")
+        grids.append((lateral, depth, grid))
+
+    # Zero is underflow. Clip only its colour, leaving the saved grid intact.
+    positive = [row["electrons_cm3"] for row in profile if row["electrons_cm3"] > 0]
+    if not positive:
+        return False
+    norm = LogNorm(min(positive), max(positive), clip=True)
+    for lateral, depth, grid in grids:
         image = ax.pcolormesh(
             lateral,
             depth,
@@ -101,6 +110,7 @@ def _density_map(ax, profile, interface_nm):
     ax.invert_yaxis()
     ax.set(xlabel="Lateral position (µm)", ylabel="Depth (nm)")
     ax.figure.colorbar(image, ax=ax, label="Electron concentration (cm⁻³)")
+    return True
 
 
 def plot_transport(folder, *, output=None):
@@ -147,9 +157,8 @@ def plot_transport(folder, *, output=None):
     ax.grid(alpha=0.3)
     save(fig, "IdVg")
 
-    if any(r["electrons_cm3"] > 0 for r in profile):
-        fig, ax = figure()
-        _density_map(ax, profile, interface_nm)
+    fig, ax = figure()
+    if _density_map(ax, profile, interface_nm):
         save(fig, "electron_density_2D")
 
     columns = _gan_columns(profile)
