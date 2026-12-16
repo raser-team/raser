@@ -30,7 +30,7 @@ def test_example_sweep_crosses_the_constant_current_threshold(tmp_path, monkeypa
     (tmp_path / "config.json").write_text(EXAMPLE.read_text())
     assert main(["hemt"]) == 0
 
-    field = tmp_path / "points" / "latest" / "default" / "field"
+    field = tmp_path / "field"
     with (field / "HEMT_TRANSPORT_IdVg.csv").open() as table:
         rows = list(csv.DictReader(table))
     currents = {float(row["Vg_V"]): float(row["Id_mA_per_mm"]) for row in rows}
@@ -58,7 +58,7 @@ def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
         config["field"]["gate_start"] = gate_start
         (location / "config.json").write_text(json.dumps(config))
         assert main(["hemt"]) == 0
-        return (location / "points" / "latest" / "default" / "field").resolve().name
+        return (location / "field").resolve().name
 
     first = run(-0.5)
     capsys.readouterr()

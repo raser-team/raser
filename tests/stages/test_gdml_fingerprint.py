@@ -157,7 +157,7 @@ def test_changed_board_cannot_publish_deposits(
     assert record["files"]["g4setup"]["gdml"]["sha256"] == expected
     assert not list((root / "nodes/deposit").glob("????????????/node.json"))
     assert not list(root.rglob("deposit.h5"))
-    assert not (root / "points/latest").is_symlink()
+    assert not (root / ".views" / "current").is_symlink()
 
 
 def test_gdml_dry_run_never_imports_transport_or_root(

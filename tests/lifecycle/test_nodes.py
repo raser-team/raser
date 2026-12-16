@@ -194,19 +194,35 @@ def test_the_view_of_a_point_links_each_job_to_its_node_and_follows_a_new_one(
     first = nodes.finish(nodes.start(nodes.node_dir(experiment, "deposit", "a" * 12), "deposit", {"seed": 1}, {}))
     other = nodes.finish(nodes.start(nodes.node_dir(experiment, "deposit", "b" * 12), "deposit", {"seed": 2}, {}))
     field = nodes.finish(nodes.start(tmp_path / "dev" / "field" / "nodes" / ("c" * 12), "field", {"voltage": 100}, {}))
-    view = experiment / "points" / ".seed_1.20261210_120000_abcdef" / "voltage_100"
+    view = (
+        experiment
+        / ".views"
+        / ".seed_1.20261210_120000_abcdef"
+        / "points"
+        / "voltage_100"
+    )
 
     nodes.link(view / "deposit" / "0", first)
     nodes.link(view / "deposit" / "1", first)
     nodes.link(view / "deposit" / "1", other)  # a link that was there follows the new node
     nodes.link(view / "field", field)
-    nodes.link(view.parent / "points.json", first / "node.json")  # a file in a node
+    nodes.link(
+        view.parent.parent / "points.json", first / "node.json"
+    )  # a file in a node
 
-    assert os.readlink(view / "deposit" / "0") == "../../../../nodes/deposit/" + "a" * 12
-    assert os.readlink(view / "deposit" / "1") == "../../../../nodes/deposit/" + "b" * 12
-    assert os.readlink(view / "field") == "../../../../field/nodes/" + "c" * 12
+    assert (
+        os.readlink(view / "deposit" / "0")
+        == "../../../../../nodes/deposit/" + "a" * 12
+    )
+    assert (
+        os.readlink(view / "deposit" / "1")
+        == "../../../../../nodes/deposit/" + "b" * 12
+    )
+    assert os.readlink(view / "field") == "../../../../../field/nodes/" + "c" * 12
     assert (view / "field").resolve() == field.resolve()
-    assert (view.parent / "points.json").resolve() == (first / "node.json").resolve()
+    assert (view.parent.parent / "points.json").resolve() == (
+        first / "node.json"
+    ).resolve()
     with pytest.raises(FileNotFoundError, match="no node to link"):
         nodes.link(view / "deposit" / "2", experiment / "nodes" / "deposit" / "missing")
     (view / "current").mkdir()

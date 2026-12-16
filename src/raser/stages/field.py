@@ -1310,7 +1310,7 @@ def _ready_mesh_check(folder: Path, inputs: dict) -> list[Path] | None:
 
 def _draw_mesh_check(drawn: str) -> list[Path]:
     """Run `raser field --draw <device>` into
-    `<project>/field/mesh_check/<P[:12]>/plots/{mesh,mesh_doping}.png`."""
+    `<project>/field/mesh_check/plots/{mesh,mesh_doping}.png`."""
     # devsim is imported only when a mesh is drawn.
     from raser.core.field import mesh_draw as draw_module
     from raser.lifecycle.workflow import _commit
@@ -1337,7 +1337,8 @@ def _draw_mesh_check(drawn: str) -> list[Path]:
         try:
             existing = _ready_mesh_check(node_folder, inputs)
             if existing is not None:
-                return existing
+                plots = nodes.publish_plots(node_folder, node_folder.parent)
+                return [plots / path.name for path in existing]
             part = nodes.start(
                 node_folder, "field_mesh_check", inputs, {"code": _commit()}, held
             )
@@ -1350,7 +1351,8 @@ def _draw_mesh_check(drawn: str) -> list[Path]:
             final = nodes.finish(part, notes=notes)
             verified = _ready_mesh_check(final, inputs)
             assert verified is not None
-            return verified
+            plots = nodes.publish_plots(node_folder, node_folder.parent)
+            return [plots / path.name for path in verified]
         finally:
             if held is not None:
                 held.close()
@@ -1646,7 +1648,7 @@ def register(subparsers):
         "--draw",
         metavar="DEVICE",
         help="draw the mesh of DEVICE and the net doping on its nodes into "
-        "<project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png; a built-in "
+        "<project>/field/mesh_check/plots/ (mesh.png, mesh_doping.png; a built-in "
         "template is copied to ./<device>/ first for bare names), and solve nothing",
     )
     parser.add_argument("-iv", help="the field and its IV", action="store_true")

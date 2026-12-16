@@ -93,7 +93,11 @@ raser pimg
 
 ## 输出
 
-结果存放在 `./pimg/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点按输入指纹存放在 `./pimg/nodes/<环节>/<节点号>/`（各带一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点命名的软链接视图位于 `./pimg/points/latest/<点名>/<环节>/<作业号>`（`points/latest/<点名>/analysis` 是一个软链接），参数表为 `./pimg/points.json`。分析节点由扫描点的作业和 `analysis` 段的两个设置共同命名，换箱宽或张数是另一个节点。`pimg` 不写跨扫描点的汇总，没有 `across` 节点和 `./pimg/analysis`；这次运行的每个点都有了分析节点，`points/latest` 就改指这一代。
+实验结果位于 `./pimg/`。`points.json` 记录各点使用的节点号。程序按输入指纹复用 `nodes/<环节>/<节点号>/` 里的结果，每个节点都有 `node.json`。详见[结果目录](../architecture.md#结果)。
+
+不扫描时，第一个前置跟踪层的重建结果位于 `reconstruction.front1/`，质子成像结果位于 `analysis/`。例如，`analysis/plots/wepl.png` 展示水等效路径长度。
+
+同一点有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。扫描时，程序在 `points/<点名>/` 下分别展示各环节和该点的 `analysis/`。`pimg` 没有跨点汇总，所有点分析完成后才更新视图。箱宽和绘图张数参与分析节点的指纹计算。
 
 输出的数据文件与图像如下表：
 

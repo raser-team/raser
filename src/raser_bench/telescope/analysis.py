@@ -442,7 +442,7 @@ def write_points(points, results: list[dict[str, Any]], folder: str | Path) -> N
             ax.legend()
             any_plotted = True
     if any_plotted:
-        figures.save(figure, out_dir, "trend")
+        figures.save(figure, out_dir / "plots", "trend")
     else:
         import matplotlib.pyplot as plt
 
@@ -455,8 +455,8 @@ def collect(root: str | Path, generation: str) -> None:
     are all done, in the analysis node of the point, nodes/analysis/<node>/,
     which the view of the point in the generation links to; and of several
     points side by side, points.json and the trend, in nodes/across/<node>/,
-    which points/<generation>/analysis links to. When every point of the run
-    has its result, the generation is published: points/latest links to it."""
+    which .views/<generation>/analysis links to. When every point of the run
+    has its result, the generation is published: .views/current links to it."""
     root = Path(root)
     drawn = settings_of(root)
     whole = complete_points(root, generation)

@@ -124,6 +124,10 @@ raser bmos
 
 ## 输出
 
-结果存放在 `./bmos/` 下（存放结构见[架构总纲](../architecture.md#结果)）：各环节节点在 `./bmos/nodes/<环节>/<节点号>/`（各含一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），按扫描点视图为 `./bmos/points/latest/<点名>/<环节>/<作业号>`（软链接，`points/latest/<点名>/field` 和 `points/latest/<点名>/analysis` 各是一个软链接），参数表为 `./bmos/points.json`，跨点统计与趋势图在 `./bmos/analysis/`，监测器件的场节点存放在 `./<器件>/field/nodes/<节点号>/`。
+实验结果位于 `./bmos/`。`points.json` 记录各点使用的节点号。程序按输入指纹复用 `nodes/<环节>/<节点号>/` 里的结果，每个节点都有 `node.json`。详见[结果目录](../architecture.md#结果)。
 
-每个作业各环节节点内写出的数据文件为 `deposit.h5`、`current.h5`、`readout.h5`、`digitizer.h5`（量化码，格式见[`stages/digitizer`](../stages/digitizer.md)）、`trigger.h5`（被记录事例的事例号数据集 `event`，`int64`，见[`stages/trigger`](../stages/trigger.md)）和 `reconstruction.h5`；各环节自己的图放在这一环节的节点里（如 `deposit.plots > 0` 时的 `nodes/deposit/<节点号>/plots/g4_geometry.png`，`current.plots > 0` 时 `nodes/current/<节点号>/plots/` 下的 `drift_path_<事例号>`、`current_<事例号>`，各有 `.png`、`.pdf`）。每个扫描点的 [`analysis`](../stages/analysis.md) 节点（经 `points/latest/<点名>/analysis/` 查看）内写出单点统计结果（`result.json`、`events.h5`）与单点图（`efficiency`、`amplitude`、`time_difference`、`resolution_of_fraction`，各有 `.png`、`.pdf`），跨点统计表 `points.json` 与趋势图 `trend.png`、`trend.pdf` 写在 `./bmos/analysis/`。各文件的字段与单位同 [`signal`](../bench/signal.md#输出)，其中每个记录事例对应一个束团。
+默认命令生成的触发图位于 `./bmos/trigger/plots/trigger_amplitude.png`。运行两个作业时，两个文件分别位于 `trigger/0/plots/` 和 `trigger/1/plots/`。`field/` 指向 `./<器件>/field/nodes/<节点号>/` 中的监测器件场。
+
+扫描时，程序在 `points/<点名>/` 下分别展示各环节和该点的 `analysis/`。多个点的汇总表位于 `analysis/points.json`，趋势图位于 `analysis/plots/`。
+
+每个作业各环节节点内写出的数据文件为 `deposit.h5`、`current.h5`、`readout.h5`、`digitizer.h5`（量化码，格式见[`stages/digitizer`](../stages/digitizer.md)）、`trigger.h5`（被记录事例的事例号数据集 `event`，`int64`，见[`stages/trigger`](../stages/trigger.md)）和 `reconstruction.h5`；各环节自己的图放在这一环节的节点里（如 `deposit.plots > 0` 时的 `nodes/deposit/<节点号>/plots/g4_geometry.png`，`current.plots > 0` 时 `nodes/current/<节点号>/plots/` 下的 `drift_path_<事例号>`、`current_<事例号>`，各有 `.png`、`.pdf`）。每个扫描点的 [`analysis`](../stages/analysis.md) 节点（经 `points/<点名>/analysis/` 查看）内写出单点统计结果（`result.json`、`events.h5`）与单点图（`efficiency`、`amplitude`、`time_difference`、`resolution_of_fraction`，各有 `.png`、`.pdf`），跨点统计表 `points.json` 与趋势图 `plots/trend.png`、`plots/trend.pdf` 写在 `./bmos/analysis/`。各文件的字段与单位同 [`signal`](../bench/signal.md#输出)，其中每个记录事例对应一个束团。

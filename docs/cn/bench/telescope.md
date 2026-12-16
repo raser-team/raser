@@ -178,7 +178,11 @@ raser telescope <器件>
 
 ## 输出
 
-测试结果存放在被测器件 project 下的 `<project>/telescope/`（如 `./<被测器件>/telescope/`），存放结构见[架构总纲](../architecture.md#结果)。各环节按输入指纹写入底层节点 `<project>/telescope/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层按扫描点在 `<project>/telescope/points/latest/<点名>/<环节>/<作业号>` 生成软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接），并在 `<project>/telescope/points.json` 记录参数表；各扫描点的单点统计汇总与分布图存放在各自的 `analysis` 节点（视图 `<project>/telescope/points/latest/<点名>/analysis/`）中，跨扫描点汇总与趋势图写在跨点的 `across` 节点 `<project>/telescope/nodes/across/<节点号>/` 里，这一代视图里的 `analysis` 链到它，最近一次完整运行的从 `<project>/telescope/analysis`（链到 `points/latest/analysis`）查看，每个环节自己的图放在该环节各自的节点输出里。
+实验结果位于 `<project>/telescope/`。`points.json` 记录各点使用的节点号。程序按输入指纹复用 `nodes/<环节>/<节点号>/` 里的结果，每个节点都有 `node.json`。详见[结果目录](../architecture.md#结果)。
+
+不扫描时，可通过 `reconstruction.<槽位>/` 查看各层的重建结果。有选中事例时，`analysis/plots/residual_<槽位>.png` 展示相应被测层的残差。
+
+同一点有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。扫描时，程序在 `points/<点名>/` 下分别展示各环节和该点的 `analysis/`。多个点的汇总表位于 `analysis/points.json`，趋势图位于 `analysis/plots/`。
 
 望远镜各层器件的共享场节点各自存放在对应器件 project 下的 `field/nodes/<节点号>/` 中（如 `./<被测器件>/field/nodes/<节点号>/` 与 `./TAICHU3/field/nodes/<节点号>/`）。
 

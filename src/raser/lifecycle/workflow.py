@@ -149,7 +149,7 @@ def _waiting_lock(folder) -> Path:
 @contextmanager
 def _record_lock(folder, root=None):
     """Serialize run.json switches and mark publication. Lock the views
-    second for runs whose generation can also change under points/."""
+    second for runs whose generation can also change under .views/."""
     held = _lock(_waiting_lock(folder), f"the run record of {folder}", wait=True)
     with held or nullcontext(), views_lock(root) if root is not None else nullcontext():
         yield
@@ -807,7 +807,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         _close(held)
         raise
     release()
-    # Only a run of the whole chain shows its points in points/latest.
+    # Only a run of the whole chain shows its points in the published view.
     whole = kwargs.get("until") in (None, "analysis")
     try:
         # On the cluster, a shared slice made for this command starts it again
@@ -878,9 +878,13 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
 
 def _table(root, generation=None) -> dict:
     """points.json of the generation `generation` of the experiment in
-    `root`, or that of points/latest."""
+    `root`, or that of the published view."""
     root = Path(root)
-    return _read(root / POINTS / generation / "points.json" if generation else root / "points.json")
+    return _read(
+        root / VIEWS / generation / "points.json"
+        if generation
+        else root / "points.json"
+    )
 
 
 def complete_points(root, generation=None, pieces=None) -> list[str]:
@@ -955,7 +959,14 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
                 nodes_of.setdefault(piece, []).append(node)
                 place = nodes.node_dir(root, stage_of(piece), node)
                 if (place / "node.json").is_file():
-                    links.append(((record["view"], piece, str(index)), place))
+                    links.append(
+                        (
+                            _job_parts(
+                                record["view"], piece, index, kwargs.get("jobs") or 1
+                            ),
+                            place,
+                        )
+                    )
         # The shared slices, a field, link the node the point takes, when it is there.
         for piece in workflow.slices:
             if piece.shared is None:
@@ -964,7 +975,7 @@ def _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=T
             place = point_snap.get(piece.name, (None, None))[0]
             if place is not None:
                 piece.shared.view_at(seen, record["files"], place)
-                links.append(((record["view"], piece.name), Path(place)))
+                links.append(((*_point_parts(record["view"]), piece.name), Path(place)))
                 nodes_of[piece.name] = Path(place).name
         measures = {
             piece: measured_thing(workflow, inputs) for piece, (inputs, _) in job_nodes(workflow, record, 0).items()
@@ -1402,7 +1413,7 @@ def measured_thing(workflow, inputs) -> str:
 
 def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Path, dict]], list[tuple[int, dict]]]]:
     """The points of the experiment in `root` as the run of `generation`, or
-    that of points/latest, left them in points.json (_table), each with its name, the values of its scanned options,
+    that of the published view, left them in points.json (_table), each with its name, the values of its scanned options,
     the finished jobs that measured it and, for the screen, the finished
     jobs that measured something no point of the experiment measures now:
     (how many, the settings they have otherwise). A job is (the experiment
@@ -2570,13 +2581,10 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         options.pop("_job_cache", None)
         # The view of this point holds the nodes of the slices another point
         # ran too, in the generation of its run while that is the active one.
-        made = [
-            ((view, name, str(index)), place)
-            for name, (_, node) in planned.items()
-            if ((place := nodes.node_dir(root, stage_of(name), node)) / "node.json").is_file()
-        ]
-        if view is not None and generation and made:
-            show(root, generation, made)
+        if view is not None and generation:
+            # The table lists this request's jobs. The run record may retain
+            # a larger count from an earlier request with the same seed.
+            show(root, generation, _table_links(root, generation, job=(view, index)))
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
     print(f"{JOB_ENDED}: {','.join(wanted)}")
     for name in now:  # its own legacy per-slice records: those of another generation have other names
@@ -2627,7 +2635,7 @@ def _new_label(root) -> str:
     """The label of a run given no --seed: the time it starts and a random
     suffix, and a number after it when that is taken. A label is taken when
     a point of the experiment has a run folder of it or its lock, or the
-    views have its pointer points/.<label>: a command makes the lock and the
+    views have its pointer .views/.<label>: a command makes the lock and the
     pointer before it lets go of the lock of the config, under which this
     is called, so two commands never take the same label."""
     root = Path(root)
@@ -2636,21 +2644,35 @@ def _new_label(root) -> str:
     while (
         any((root / RUNS).glob(f"*/{label}"))
         or any((root / RUNS).glob(f"*/.{label}.lock"))
-        or os.path.lexists(root / POINTS / f".{label}")
+        or os.path.lexists(root / VIEWS / f".{label}")
     ):
         number += 1
         label = f"{base}_{number}"
     return label
 
 
-POINTS = "points"  # the folder of the views of an experiment
-LATEST = "latest"  # points/latest: the generation of the last whole run
+VIEWS = ".views"
+CURRENT = "current"  # The single switch for the table, stages and scan points.
+
+
+def _point_parts(name) -> tuple[str, ...]:
+    """The public tree and the generation have exactly the same shape."""
+    return () if name == DEFAULT else ("points", name)
+
+
+def _job_parts(name, piece, index, count) -> tuple[str, ...]:
+    stage = (*_point_parts(name), piece)
+    return stage if count == 1 else (*stage, str(index))
+
+
+def _analysis_view(place, name) -> Path:
+    return place.joinpath(*_point_parts(name), "analysis")
 
 
 def views_lock(root) -> IO[str]:
     """The lock of the views of the experiment in `root`, runs/latest.lock,
     held until the handle is closed: what links into a generation, switches
-    points/latest or makes and retires generations holds it. A file system
+    the public view or makes and retires generations holds it. A file system
     that cannot lock refuses: views written without it could be rolled back."""
     path = Path(root) / RUNS / "latest.lock"
     resolved = refuse_in_templates(path)
@@ -2674,9 +2696,9 @@ def _tag_of(generation) -> str:
 
 def generation_active(root, generation) -> bool:
     """Whether `generation` is there and is the one its seed label runs now,
-    the one points/.<label> points to: a newer command of the label, or
+    the one .views/.<label> points to: a newer command of the label, or
     one that published another generation since, retires it."""
-    points = Path(root) / POINTS
+    points = Path(root) / VIEWS
     pointer = points / f".{_tag_of(generation)}"
     return pointer.is_symlink() and os.readlink(pointer) == generation and (points / generation).is_dir()
 
@@ -2740,11 +2762,11 @@ def _refresh_analyses(root, place, table, targets) -> None:
                 if view.is_symlink() and os.readlink(view) == relative:
                     continue
                 if not os.path.lexists(view):
-                    view.parent.mkdir(exist_ok=True)
+                    view.parent.mkdir(parents=True, exist_ok=True)
                     added.append(view)
                 _swap(view, relative)
             if place / "analysis" in added and not (root / "analysis").is_symlink():
-                _swap(root / "analysis", os.path.join(POINTS, LATEST, "analysis"))
+                _swap(root / "analysis", os.path.join(VIEWS, CURRENT, "analysis"))
                 added.append(root / "analysis")
             _swap(current, staged.name)
         except BaseException:
@@ -2755,7 +2777,7 @@ def _refresh_analyses(root, place, table, targets) -> None:
 
 def link_analyses(root, generation, point_nodes, across=None) -> bool:
     """Link the analysis node of every point in `point_nodes` (`(name, node)`)
-    and, when given, the cross-point node `across` into `points/<generation>`
+    and, when given, the cross-point node `across` into `.views/<generation>`
     together under views_lock, so a published generation never shows a point
     and a cross-point summary from different sets of jobs. Leaves every link
     untouched when `generation` is inactive, any point already links an analysis
@@ -2764,25 +2786,32 @@ def link_analyses(root, generation, point_nodes, across=None) -> bool:
     root = Path(root)
     if not point_nodes and across is None:
         return True
-    points = root / POINTS / generation
+    points = root / VIEWS / generation
     across_view = points / "analysis"
     with views_lock(root):
         if not generation_active(root, generation):
             print(f"{root}: {generation} is no longer the run of its seed label: its views are left as they are")
             return False
         for name, node in point_nodes:
-            view = points / name / "analysis"
+            view = _analysis_view(points, name)
             there = view.resolve() if view.is_symlink() else None
             if there is not None and there.name != Path(node).name:
                 if len(_inputs(there).get("jobs", [])) > len(_inputs(node).get("jobs", [])):
                     print(f"{view}: the analysis of more jobs, {there.name}, stays; {Path(node).name} goes no further")
                     return False
-        there_across = across_view.resolve() if across_view.is_symlink() else None
+        # For an unscanned experiment this very path is the point analysis.
+        table = _table(root, generation)
+        single = DEFAULT in table or any(name == DEFAULT for name, _ in point_nodes)
+        there_across = (
+            across_view.resolve() if not single and across_view.is_symlink() else None
+        )
         if there_across is not None and len(_inputs(there_across).get("points", [])) > len(point_nodes):
             other = Path(across).name if across is not None else f"{len(point_nodes)} points"
             print(f"{across_view}: the analysis of more points, {there_across.name}, stays; {other} goes no further")
             return False
-        targets = {points / name / "analysis": Path(node) for name, node in point_nodes}
+        targets = {
+            _analysis_view(points, name): Path(node) for name, node in point_nodes
+        }
         if across is not None:
             targets[across_view] = Path(across)
         for view, target in targets.items():
@@ -2790,7 +2819,6 @@ def link_analyses(root, generation, point_nodes, across=None) -> bool:
                 raise FileNotFoundError(f"{target}: no node to link {view} to")
             if os.path.lexists(view) and not view.is_symlink():
                 raise FileExistsError(f"{view} is not a link: a point view holds only links")
-        table = _table(root, generation)
         proposed = {name: Path(node).name for name, node in point_nodes}
         names = [name for name in (table or proposed) if name in proposed]
         if len(names) != len(point_nodes):
@@ -2800,14 +2828,14 @@ def link_analyses(root, generation, point_nodes, across=None) -> bool:
         if summary is not None and not _across_matches(summary, [(name, proposed[name]) for name in names]):
             print(f"{summary}: its rows do not name the point analyses in table order; the views stay as they are")
             return False
-        latest = root / POINTS / LATEST
+        latest = root / VIEWS / CURRENT
         if latest.is_symlink() and os.readlink(latest) == generation:
             if not table or (summary is not None and names != list(table)):
                 print(f"{points}: the analyses do not cover the published table; the views stay as they are")
                 return False
             # An analysis without a cross-point summary can update a subset.
             for name in table:
-                view = points / name / "analysis"
+                view = _analysis_view(points, name)
                 if view not in targets and view.is_symlink():
                     targets[view] = view.resolve(strict=True)
             if there_across is not None:
@@ -2821,12 +2849,12 @@ def link_analyses(root, generation, point_nodes, across=None) -> bool:
             for view, target in targets.items():
                 nodes.link(view, target)
     if across is not None:
-        print(f"{across_view} -> {across}")
+        print(f"{root}: cross-point analysis complete")
     return True
 
 
 def link_analysis(root, generation, name, node) -> bool:
-    """points/<generation>/<name>/analysis -> the analysis node `node` of
+    """Link the analysis node `node` of
     the point `name`, under views_lock, while the generation is active and
     the analysis linked there is not of more jobs; whether the collector
     goes on with the point. Two collectors of the same generation may find
@@ -2837,19 +2865,17 @@ def link_analysis(root, generation, name, node) -> bool:
 
 def _analyses(root, generation, names) -> list:
     """The analysis node each point of `names` links to in `generation`, or None."""
-    place = Path(root) / POINTS / generation
-    return [
-        (place / name / "analysis").resolve().name if (place / name / "analysis").is_symlink() else None
-        for name in names
-    ]
+    place = Path(root) / VIEWS / generation
+    views = (_analysis_view(place, name) for name in names)
+    return [view.resolve().name if view.is_symlink() else None for view in views]
 
 
 def _new_generation(root, tag) -> str:
-    """points/.<tag>.<time>_<random>/, made anew for one run of the seed
-    label `tag`, and points/.<tag> pointing to it; the caller holds
+    """.views/.<tag>.<time>_<random>/, made anew for one run of the seed
+    label `tag`, and .views/.<tag> pointing to it; the caller holds
     views_lock. Two runs in the same second that draw the same random part
     get a number after it."""
-    points = Path(root) / POINTS
+    points = Path(root) / VIEWS
     points.mkdir(parents=True, exist_ok=True)
     base = f".{tag}.{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
     name, number = base, 1
@@ -2867,13 +2893,13 @@ def _new_generation(root, tag) -> str:
 def show(root, generation, links, unpublished=()) -> bool:
     """Each (path inside the generation, node or file) of `links` linked
     there, while `generation` is active, and those of `unpublished` while
-    points/latest is not it either; whether it is active. A generation that
+    it is not yet published; whether it is active. A generation that
     is gone or retired gets no link, and is not made again."""
     with views_lock(root):
         if not generation_active(root, generation):
             return False
-        place = Path(root) / POINTS / generation
-        latest = Path(root) / POINTS / LATEST
+        place = Path(root) / VIEWS / generation
+        latest = Path(root) / VIEWS / CURRENT
         published = latest.is_symlink() and os.readlink(latest) == generation
         for parts, target in [*links, *(() if published else unpublished)]:
             nodes.link(place.joinpath(*parts), target)
@@ -2898,62 +2924,52 @@ def _table_node(root, rows) -> Path:
 
 
 def _check_layout(root) -> None:
-    """Refuse, before any shared slice or job runs, what this layout of the
-    views cannot take over: a non-link <root>/analysis, a folder
-    <root>/points.json, a file <root>/points, and points/latest or a pointer
-    points/.<label> that is no link. A file points.json and the views of the
-    older layout, folders of links under points/, are taken over when the run
-    publishes."""
+    """Refuse collisions before starting shared slices or jobs."""
     root = Path(root)
-    points = root / POINTS
+    views = root / VIEWS
     wrong: list[str] = []
     analysis = root / "analysis"
     if os.path.lexists(analysis) and not analysis.is_symlink():
         wrong.append(f"{analysis} is {'a folder' if analysis.is_dir() else 'not a link'}")
-    table_path = root / "points.json"
-    if table_path.is_dir() and not table_path.is_symlink():
-        wrong.append(f"{table_path} is a folder")
-    if points.is_symlink() or (points.exists() and not points.is_dir()):
-        wrong.append(f"{points} is not a folder")
-    elif points.is_dir():
+    table = root / "points.json"
+    if table.is_dir() and not table.is_symlink():
+        wrong.append(f"{table} is a folder")
+    scan = root / "points"
+    if scan.is_symlink():
+        if os.readlink(scan) != os.path.join(VIEWS, CURRENT, "points"):
+            wrong.append(f"{scan} is not a scan view")
+    elif scan.exists() and not scan.is_dir():
+        wrong.append(f"{scan} is not a folder")
+    if views.is_symlink() or (views.exists() and not views.is_dir()):
+        wrong.append(f"{views} is not a folder")
+    elif views.is_dir():
         wrong += [
-            f"{place} is not a link"
-            for place in sorted(points.iterdir())
-            if (place.name == LATEST or (place.name.startswith(".") and place.name.count(".") == 1))
-            and not place.is_symlink()
+            f"{path} is not a link"
+            for path in views.iterdir()
+            if (
+                path.name == CURRENT
+                or (path.name.startswith(".") and path.name.count(".") == 1)
+            )
+            and not path.is_symlink()
         ]
     if wrong:
         raise SystemExit(
-            f"{root}: {'; '.join(wrong)}. The results are in nodes/, the views of a run in points/.<label>.<time>/, "
-            "points/latest is a link to the last whole one, and points.json and analysis links through it: "
-            "move these away and run the command again"
+            f"{root}: {'; '.join(wrong)}. Move these away and run the command again"
         )
 
 
 def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -> bool:
-    """points/latest -> `generation`, with <root>/points.json ->
-    points/latest/points.json and, when it has the points side by side,
-    <root>/analysis -> points/latest/analysis; whether it was published.
-    Under views_lock it is checked first that the generation is active, that
-    every point of its table has its jobs finished and, when `analysed`, its
-    analysis linked and, for several points and an analysis that puts them
-    side by side (`side_by_side`), the points side by side of them all. `pieces`,
-    the slices of the experiment, or those of the workflow its config.json
-    names.
-
-    Switching points/latest is the one step that changes what is read:
-    <root>/points.json and <root>/analysis are made the fixed links through
-    it before, reading what they read so far (see _hold_older_layout), and
-    the generation points/latest pointed to loses its pointer before, so it
-    is never published again whatever fails after. Then a <root>/analysis
-    left with nothing to show goes, the old generation is retired (one
-    without --seed goes) and the views of the older layout go."""
+    """Publish only a complete, active generation. A scan exposes points/
+    and an optional summary. Without a scan the stages themselves are the
+    top-level entries. All links pass through one atomic switch under lock."""
     root = Path(root)
-    points = root / POINTS
+    points = root / VIEWS
     place = points / generation
     with views_lock(root):
         if not generation_active(root, generation):
-            print(f"{root}: {generation} is no longer the run of its seed label; {points / LATEST} stays")
+            print(
+                f"{root}: {generation} is no longer the run of its seed label; {points / CURRENT} stays"
+            )
             return False
         table = _read(place / "points.json")
         if not table or complete_points(root, generation, pieces) != list(table):
@@ -2963,7 +2979,7 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             if not (place.joinpath(*parts).is_symlink() and place.joinpath(*parts).resolve() == node.resolve()):
                 nodes.link(place.joinpath(*parts), node)
         if analysed:
-            states = [_state(place / name / "analysis") for name in table]
+            states = [_state(_analysis_view(place, name)) for name in table]
             # the points side by side are those the points link, analysis by analysis
             whole = (
                 not side_by_side
@@ -2977,34 +2993,92 @@ def publish_latest(root, generation, analysed, pieces=None, side_by_side=True) -
             # The analysis nodes are there: the table of the generation names
             # them, a node of its own, as it is when a point is analysed.
             nodes.link(place / "points.json", _table_node(root, with_analysis) / "points.json")
-        latest = points / LATEST
-        table_link, shown = root / "points.json", root / "analysis"
-        if across.is_dir() and not shown.is_symlink() and os.path.lexists(shown):
-            raise FileExistsError(f"{shown} is not a link: move it away before publishing analysis")
-        _hold_older_layout(root, os.readlink(latest) if latest.is_symlink() else None)
-        before = os.readlink(latest) if latest.is_symlink() else None
-        if not table_link.is_symlink():
-            _swap(table_link, os.path.join(POINTS, LATEST, "points.json"))
-        fixed = os.path.join(POINTS, LATEST, "analysis")
-        if across.is_dir() and not shown.is_symlink():
-            _swap(shown, fixed)  # nothing to read through it until points/latest is switched
-        if before and before != generation and before.startswith("."):
-            pointer = points / f".{_tag_of(before)}"
-            if pointer.is_symlink() and os.readlink(pointer) == before:
-                pointer.unlink()  # retired before points/latest leaves it: it is never published again
-        if before != generation:
-            _swap(latest, generation)
-        if not across.is_dir() and shown.is_symlink():
-            shown.unlink()
-        if before and before != generation and before.startswith("."):
-            _retire(points, before)
-        if before and not before.startswith(".") and (points / before / "points.json").is_file():
-            (points / before / "points.json").unlink()  # the copy of the table of the older layout
-        for old in sorted(points.iterdir()):
-            if not old.name.startswith(".") and old.name != LATEST:
-                _drop_old_view(old)
-    print(f"{latest} -> {generation}")
+        _publish_views(root, place, table)
+    print(
+        f"{root}: results published in {root / 'points' if DEFAULT not in table else root}"
+    )
     return True
+
+
+def _publish_views(root, place, table) -> None:
+    """Prepare fixed links before the switch. Remove only links we own
+    afterwards, including any left dangling by interrupted cleanup."""
+    views = root / VIEWS
+    current = views / CURRENT
+    names = {"points.json"}
+    field = root / "field"
+    field_store = not field.is_symlink() and (field / "nodes").is_dir()
+    if DEFAULT in table:
+        names.update(
+            piece for piece in table[DEFAULT]["nodes"] if (place / piece).is_dir()
+        )
+        # A standalone bench can own the shared field store. Its field/
+        # directory must stay in place, including the independent field scan.
+        if (
+            "field" in names
+            and field_store
+            and (place / "field").resolve().parent == field.resolve() / "nodes"
+        ):
+            names.remove("field")
+            if (place / "field" / "plots").is_dir():
+                names.add("field/plots")
+    else:
+        for name in table:
+            (place / "points" / name).mkdir(parents=True, exist_ok=True)
+        names.add("points")
+    if (place / "analysis").is_dir():
+        names.add("analysis")
+
+    for name in names | {"analysis"}:
+        path = root / name
+        if (
+            name not in ("points", "points.json")
+            and os.path.lexists(path)
+            and not path.is_symlink()
+        ):
+            raise FileExistsError(
+                f"{path} is not a link: move it away before publishing"
+            )
+    _hold_older_layout(root)
+    before = os.readlink(current) if current.is_symlink() else None
+    if before and (Path(before).name != before or before == ".."):
+        raise ValueError(f"{current}: invalid generation {before!r}")
+    added: list[Path] = []
+    try:
+        for name in sorted(names):
+            link = root / name
+            fixed = os.path.relpath(current / name, link.parent)
+            if link.is_symlink() and os.readlink(link) == fixed:
+                continue
+            if os.path.lexists(link):
+                raise FileExistsError(
+                    f"{link} is not a result link: move it away before publishing"
+                )
+            _swap(link, fixed)
+            added.append(link)
+        if before != place.name:
+            if before and before.startswith("."):
+                pointer = views / f".{_tag_of(before)}"
+                if pointer.is_symlink() and os.readlink(pointer) == before:
+                    pointer.unlink()  # a late job can never republish this run
+            _swap(current, place.name)
+    except BaseException:
+        for link in added:
+            link.unlink(missing_ok=True)
+        raise
+    candidates = [link for link in root.iterdir() if not link.name.startswith(".")]
+    if field_store:
+        candidates.append(field / "plots")
+    for link in candidates:
+        relative = str(link.relative_to(root))
+        if (
+            relative not in names
+            and link.is_symlink()
+            and os.readlink(link) == os.path.relpath(current / relative, link.parent)
+        ):
+            link.unlink()
+    if before and before != place.name and before.startswith("."):
+        _retire(views, before)
 
 
 def _table_with_analysis(place, table) -> dict:
@@ -3013,7 +3087,7 @@ def _table_with_analysis(place, table) -> dict:
     every stage, the analysis of a point too."""
     rows = {}
     for name, row in table.items():
-        view = place / name / "analysis"
+        view = _analysis_view(place, name)
         if not view.is_symlink():
             rows[name] = row
         else:
@@ -3021,58 +3095,66 @@ def _table_with_analysis(place, table) -> dict:
     return rows
 
 
-def _hold_older_layout(root, before) -> None:
-    """The views of the older layout put behind points/latest, so that the
-    fixed links <root>/points.json and <root>/analysis read through it what
-    they read before: the table, a file <root>/points.json, copied into the
-    folder points/latest points to (points/older_layout when there is none),
-    and the node <root>/analysis links to, linked there too. publish_latest
-    removes the copy once points/latest is switched."""
-    root = Path(root)
-    points = root / POINTS
-    table, shown = root / "points.json", root / "analysis"
-    fixed, fixed_table = os.path.join(POINTS, LATEST, "analysis"), os.path.join(POINTS, LATEST, "points.json")
-    older = table.is_file() and not (table.is_symlink() and os.readlink(table) == fixed_table)
-    loose = shown.is_symlink() and os.readlink(shown) != fixed
-    if not (older or loose):
+def _hold_older_layout(root) -> None:
+    """Keep the old table and analysis readable until the first switch.
+    Archive an old points directory at the same depth so its relative
+    links, seed history and any user files survive the migration."""
+    views = root / VIEWS
+    current = views / CURRENT
+    holder = views / "older_layout"
+    if current.is_symlink() and os.readlink(current) != holder.name:
         return
-    holder = points / (before if before and not before.startswith(".") else "older_layout")
-    holder.mkdir(parents=True, exist_ok=True)
-    if older:
-        part = holder / f".points.json.{secrets.token_hex(4)}.part"
+    table, analysis, scan = root / "points.json", root / "analysis", root / "points"
+    if not (table.is_file() or analysis.is_symlink() or scan.is_dir()):
+        return
+    holder.mkdir(exist_ok=True)
+    if not current.is_symlink():
+        if table.is_file():
+            part = holder / f".points.json.{secrets.token_hex(4)}.part"
+            try:
+                shutil.copyfile(table, part)
+                os.replace(part, holder / "points.json")
+            finally:
+                part.unlink(missing_ok=True)
+        if analysis.is_symlink() and analysis.exists():
+            nodes.link(holder / "analysis", analysis.resolve())
+        _swap(current, holder.name)
+    for link in (table, analysis):
+        fixed = os.path.join(VIEWS, CURRENT, link.name)
+        if os.path.lexists(link) and not (
+            link.is_symlink() and os.readlink(link) == fixed
+        ):
+            _swap(link, fixed)
+    if scan.is_dir() and not scan.is_symlink():
+        saved = root / f".points.{secrets.token_hex(6)}"
+        _swap(holder / "points", os.path.relpath(saved, holder))
+        scan.rename(saved)
         try:
-            shutil.copyfile(table, part)
-            os.replace(part, holder / "points.json")
+            _swap(scan, os.path.join(VIEWS, CURRENT, "points"))
         except BaseException:
-            part.unlink(missing_ok=True)
+            saved.rename(scan)
+            (holder / "points").unlink()
             raise
-    if loose:
-        if shown.exists():
-            _swap(holder / "analysis", os.path.relpath(shown.resolve(), holder))
-        elif (holder / "analysis").is_symlink():
-            (holder / "analysis").unlink()
-    if before != holder.name:
-        _swap(points / LATEST, holder.name)
-    if older:
-        _swap(table, fixed_table)
-    if loose:
-        _swap(shown, fixed)
 
 
-def _table_links(root, generation) -> list:
+def _table_links(root, generation, job=None) -> list:
     """(path inside the generation, node) for each node of a job that the
     table of `generation` lists and that is there: a point whose slices
     other points of the run made, as a point of two devices whose slices
     are made by the points of each, gets them when they are done."""
     links = []
     for name, row in _table(root, generation).items():
+        if job is not None and name != job[0]:
+            continue
         for piece, listed in row["nodes"].items():
             if isinstance(listed, str):
                 continue  # a shared slice: linked when the table is written
             for index, node in enumerate(listed):
+                if job is not None and index != job[1]:
+                    continue
                 place = nodes.node_dir(root, stage_of(piece), node)
                 if (place / "node.json").is_file():
-                    links.append(((name, piece, str(index)), place))
+                    links.append((_job_parts(name, piece, index, len(listed)), place))
     return links
 
 
@@ -3085,7 +3167,7 @@ def _inputs(node) -> dict:
 
 
 def _retire(points, generation) -> None:
-    """The generation points/latest no longer points to: its label's pointer
+    """The generation no longer published: its label's pointer
     to it goes, and so does the generation itself when it is of a run
     without --seed. Its links only go; the nodes stay."""
     tag = _tag_of(generation)
@@ -3094,19 +3176,6 @@ def _retire(points, generation) -> None:
         pointer.unlink()
     if not tag.startswith("seed_") and (points / generation).is_dir():
         shutil.rmtree(points / generation)
-
-
-def _drop_old_view(place) -> None:
-    """A view of the older layout under points/: a link, or a folder of
-    links only, goes; one that holds a file is left, and told."""
-    if place.is_symlink():
-        place.unlink()
-        return
-    files = [path for path in place.rglob("*") if not path.is_symlink() and not path.is_dir()]
-    if files:
-        print(f"{place}: a view of an older layout that holds {files[0]}: left as it is")
-        return
-    shutil.rmtree(place)
 
 
 def _job_seeds(workflow, record, count) -> dict:
@@ -3227,7 +3296,7 @@ def _slice_folders(workflow, record, folder) -> dict[str, Path]:
 
 def _submitted(folder, index, name, generation) -> Path:
     """The record that a job starting at slice `name` was submitted to the
-    cluster for `generation`, a folder name in points/, so one part of a path."""
+    cluster for `generation`, a folder name in .views/, so one part of a path."""
     tail = "" if generation is None else f".{generation}"
     return Path(folder) / "batch" / f"{name}_{index}{tail}.submitted"
 

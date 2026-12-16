@@ -21,7 +21,7 @@ raser reco [路径]
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
-当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，实验文件夹是 `./HPK-Si-PiN/signal`。在 `reconstruction` 之前，`digitizer` 按 `MXR608A` 的采样率、带宽和量程把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`。`voltage_100`、`voltage_200` 两个点都按示例里的参数 `threshold = 10.0` $\text{mV}$、`amplitude_threshold = 10.0` $\text{mV}$、9 个恒比比例 `[0.1, ..., 0.9]` 重建，沿用 `readout` 给出的 `pulse_edge = ['falling']`。`points/latest/voltage_200/reconstruction/0` 指向的节点里，`reconstruction.h5` 的属性为 `threshold = 0.01`（单位 $\text{V}$）、`amplitude_threshold = 0.01`（单位 $\text{V}$）、`edge = ['falling']`、`electrodes = ['top']`、`fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`，17 个数据集如下（每行是一个被 `trigger` 记录的事例，`recorded` 是这个作业 `trigger.h5` 里 `event` 的长度）：
+当前文件夹下没有 `HPK-Si-PiN` 时，命令先把内置模板 `HPK-Si-PiN` 复制成 `./HPK-Si-PiN/`，实验文件夹是 `./HPK-Si-PiN/signal`。在 `reconstruction` 之前，`digitizer` 按 `MXR608A` 的采样率、带宽和量程把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`。`voltage_100`、`voltage_200` 两个点都按示例里的参数 `threshold = 10.0` $\text{mV}$、`amplitude_threshold = 10.0` $\text{mV}$、9 个恒比比例 `[0.1, ..., 0.9]` 重建，沿用 `readout` 给出的 `pulse_edge = ['falling']`。`points/voltage_200/reconstruction/0` 指向的节点里，`reconstruction.h5` 的属性为 `threshold = 0.01`（单位 $\text{V}$）、`amplitude_threshold = 0.01`（单位 $\text{V}$）、`edge = ['falling']`、`electrodes = ['top']`、`fractions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]`，17 个数据集如下（每行是一个被 `trigger` 记录的事例，`recorded` 是这个作业 `trigger.h5` 里 `event` 的长度）：
 
 | 数据集名 | 示例形状 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
@@ -196,4 +196,4 @@ raser reco ./my-PiN/signal
 - **写：`nodes/reconstruction/<节点号>/reconstruction.h5`**（多位置实验里同节点下每个位置一个文件 `reconstruction.<位置>.h5`）。波形表的结构见[事件重建（`core/reconstruction`）](../core/reconstruction.md)。触发文件和数字化输入齐备时，零行表也写入相同的八个属性（含 `charge_threshold` 与 `seed_charge_threshold`）与各数据集。
 - **写：`nodes/reconstruction/<节点号>/plots/hitmap.png`、`.pdf`**（多位置/多槽位实验为同节点 `plots/` 下的 `hitmap_<位置>.png`、`.pdf`；触发条件、槽位名哈希与绘图规格见上文第 7 步）。
 - **写：`nodes/reconstruction/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
-- **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/reconstruction/<作业号>`**。参数表记各点 `reconstruction` 用的节点号；视图软链接指向该节点。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。
+- 完整运行发布后，从 `reconstruction/` 查看该环节的结果，扫描时使用 `points/<点名>/reconstruction/`。只有多个作业才在环节下按作业号分目录。只运行到本环节时，程序保留原有的公开视图。

@@ -340,7 +340,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 [沉积环节](../stages/deposit.md)的 `raser deposit --draw [experiment] [--driver ...] [--seed ...]` 调用 `view_geometry(devices, source, g4setup, events, g4_seed, driver, output)`，只生成预览事例，不写沉积文件。`events` 取 `deposit.plots`，零时取 `1`。种子默认为 `1`。预览拒绝批处理、测试、试运行、作业数、内存和单作业选项。 对带 `collimator` 的源，`view_geometry` 从出口面直接模拟 `events` 次全空间核素衰变。圆心和轴向由 `at` 和 `towards` 确定。预览只展示下游几何与示意径迹，省略准直孔输运，不生成出射块，不读写 `emission.h5`，也不写入 `deposit.h5`。查看真实重放径迹时，请设置 `deposit.plots > 0` 并运行 `raser deposit`。
 
-默认驱动 `TSG_OFFSCREEN` 将图片写入 `<实验>/nodes/deposit_vis/<节点号>/plots/g4_geometry.png`。环节根据全部槽位器件、装置（含 GDML 摘要）、源、生成事例数、驱动、种子及切片名和版本计算指纹。`node.json` 记录的完整指纹一致、状态为 `done` 且图片非空时，程序直接复用图片。`TSG` 与 `TSG_FILE` 使用 Geant4 注册的 `TSG_OFFSCREEN` 输出 PNG，节点保留请求的驱动名。`TSG_QT_GLES` 和 `OGL` 使用 `output=None`，只打开窗口。常规 Geant4 作业在 `deposit.plots > 0` 时将记录事例的径迹写入 `<实验>/nodes/deposit/<节点号>/plots/g4_geometry.png`。
+默认驱动 `TSG_OFFSCREEN` 将图片写入 `<实验>/deposit_vis/plots/g4_geometry.png`。环节根据全部槽位器件、装置（含 GDML 摘要）、源、生成事例数、驱动、种子及切片名和版本计算指纹。`node.json` 记录的完整指纹一致、状态为 `done` 且图片非空时，程序直接复用图片。`TSG` 与 `TSG_FILE` 使用 Geant4 注册的 `TSG_OFFSCREEN` 输出 PNG，节点保留请求的驱动名。`TSG_QT_GLES` 和 `OGL` 使用 `output=None`，只打开窗口。常规 Geant4 作业在 `deposit.plots > 0` 时将记录事例的径迹写入 `<实验>/nodes/deposit/<节点号>/plots/g4_geometry.png`。
 
 1. 记 `tsg` 为 `driver.upper()` 属于 `{"TSG", "TSG_FILE", "TSG_OFFSCREEN"}`。给了 `output` 而驱动既不是 TSG 也不以 `"OGL"` 开头时抛 `ValueError`。
 2. 以 `generated = events`、无能量窗合成配置并转动。

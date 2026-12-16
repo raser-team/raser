@@ -68,7 +68,7 @@ flowchart TD
 
 ## 结果
 
-一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、全是软链接的视图 `points/`（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，独立离屏预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
+一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、各环节和扫描点的软链接（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，独立离屏预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
 
 ```text
 ./HPK-Si-PiN/                      # 器件 project
@@ -80,8 +80,8 @@ flowchart TD
 │   └── runs/<点名>/                  # 运行记录；场不分种子
 └── signal/                           # 一个实验
     ├── config.json                   # 设置，按环节分段
-    ├── points.json -> points/latest/points.json
-    ├── analysis -> points/latest/analysis
+    ├── points.json -> .views/current/points.json
+    ├── analysis -> .views/current/analysis
     ├── nodes/                        # 节点，按环节分开；结果文件都在这里
     │   ├── deposit/<节点号>/          #   这一环节写出的文件，加一份 node.json
     │   ├── deposit_vis/<节点号>/      #   独立离屏预览 plots/g4_geometry.png，加一份 node.json
@@ -89,20 +89,20 @@ flowchart TD
     │   ├── …
     │   ├── across/<节点号>/          #   跨点的统计和趋势图
     │   └── table/<节点号>/           #   一次运行的参数表 points.json
-    ├── points/                       # 视图，全是软链接
-    │   ├── latest -> .seed_1.20261210_120000_3fa2c1
+    ├── points -> .views/current/points
+    │   ├── voltage_100/
+    │   │   ├── field/
+    │   │   ├── deposit/plots/
+    │   │   ├── trigger/plots/
+    │   │   └── analysis/plots/
+    │   └── voltage_200/
+    ├── .views/
+    │   ├── current -> .seed_1.20261210_120000_3fa2c1
     │   ├── .seed_1 -> .seed_1.20261210_120000_3fa2c1
-    │   └── .seed_1.20261210_120000_3fa2c1/   # 一代视图，一次运行一代
+    │   └── .seed_1.20261210_120000_3fa2c1/
     │       ├── points.json -> ../../nodes/table/<节点号>/points.json
     │       ├── analysis -> ../../nodes/across/<节点号>
-    │       ├── voltage_100/
-    │       │   ├── field -> ../../../../field/nodes/<节点号>
-    │       │   ├── deposit/          #   每个作业一个链接
-    │       │   │   ├── 0 -> ../../../../nodes/deposit/<节点号>
-    │       │   │   └── 1 -> ../../../../nodes/deposit/<节点号>
-    │       │   ├── …
-    │       │   └── analysis -> ../../../nodes/analysis/<节点号>
-    │       └── voltage_200/
+    │       └── points/
     └── runs/                         # 运行记录，每个点每个种子标签一个文件夹
         ├── latest.lock               #   视图锁
         └── voltage_100/seed_1/
@@ -123,23 +123,23 @@ flowchart TD
 
 ### 参数表
 
-每次运行时，程序从 `config.json` 算出这次运行的参数表 `points.json`：一行一个这次要的扫描点（多器件实验含交叉组合的每一个），写着各扫描轴的取值，以及每个环节用的节点号。表本身存成节点 `nodes/table/<节点号>/points.json`，节点号由表的内容定；这次运行的那一代视图里的 `points.json` 链接到它，`<实验>/points.json` 再经 `points/latest` 链到最近一次完整运行的那一张。`raser status` 不读这张表，它按 `config.json` 和 `runs/` 里的运行记录逐环节数作业，见 [lifecycle/slices.md](lifecycle/slices.md)。
+每次运行时，程序从 `config.json` 算出这次运行的参数表 `points.json`：一行一个这次要的扫描点（多器件实验含交叉组合的每一个），写着各扫描轴的取值，以及每个环节用的节点号。表本身存成节点 `nodes/table/<节点号>/points.json`，节点号由表的内容定；这次运行的那一代视图里的 `points.json` 链接到它，`<实验>/points.json` 再经 `.views/current` 链到最近一次完整运行的那一张。`raser status` 不读这张表，它按 `config.json` 和 `runs/` 里的运行记录逐环节数作业，见 [lifecycle/slices.md](lifecycle/slices.md)。
 
 ### 视图
 
-每跑一次命令（`raser signal`、`raser dep` 等），程序在 `points/` 下新建一代视图 `points/.<种子标签>.<时间>_<随机数>/`，建好后不改名，也不给别的运行用；种子标签和 `runs/` 里的一样：`seed_<N>`，不给 `--seed` 时是开跑时间加随机后缀。`points/.<种子标签>` 链到这个种子标签正在跑的那一代：同一个种子标签再跑一次，它就改指新的一代，旧一代里还没收尾的作业（如集群上晚到的作业）发现自己那一代已不是当前的，不再往任何一代里加链接。
+不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。
 
-一代视图里，`<点名>/<环节>/` 是一个文件夹，这个点的每个作业在里面有一个软链接，名字是作业号，指向这个作业在这一环节的节点；`field` 和 `analysis` 一个点只有一个节点，`<点名>/field`、`<点名>/analysis` 直接是软链接。作业节点的链接在作业做完时加上；一个点的环节由别的点算（如两块器件各扫各的偏压时，交叉组合的点），它的链接在命令结束、集群上每个作业结束和发布时按参数表补齐。有 `analysis` 节点的点多于一个、且这条链的分析把各点并排时，这一代的 `analysis` 链接到这组点的 `across` 节点；不到两个点或分析不把各点并排时不算 `across` 节点，也没有这个链接。
+不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。
 
-`points/latest` 链到最近一次完整运行的那一代。只有跑完整条链的命令（不带 `until` 的实验命令、`raser ana`）在每个点都做完后才会改它；只跑到中间环节的命令（如 `raser dep`、`raser reco`）不改它。改之前程序在 `runs/latest.lock` 下核对三件事：这一代仍是它种子标签当前的那一代；表里每个点的作业节点都在；有分析的链，每个点的 `analysis` 和（多于一个点、且分析把各点并排时）覆盖全部点的 `across` 都做完并链好。核对不过就不改，`points/latest` 仍指旧的那一代。`<实验>/points.json` 和 `<实验>/analysis` 是固定的软链接，经 `points/latest` 读，所以 `points/latest` 一改，它们跟着变，读到的始终是完整的一代。所在的文件系统加不了锁时，写视图的命令都报错停下，不在无锁的情况下改视图。
+每次运行在 `.views/` 下新建一代视图。程序在 `runs/latest.lock` 保护下核对种子标签、所有点的作业及所需的分析结果，再原子替换 `.views/current`。参数表、各环节和扫描目录共用这个指针。只运行到中间环节、运行失败或作业尚未完成时，已发布的结果保持不变。文件系统不支持加锁时，程序停止发布并报错。
 
-旧的那一代在 `points/latest` 改指之前先失去它的 `points/.<种子标签>`，此后不会再被发布，改指之后哪一步出错都不会让 `points/latest` 退回去；改指新的一代后，旧的那一代退役：不给 `--seed` 的那一代连同其中的链接一并删掉，给了 `--seed` 的留在原处但不再是当前的；节点都不删。不给 `--seed`、没跑完或失败而从未成为 `points/latest` 的那一代留着不删，便于查看跑到哪里。
+`.views/.<种子标签>` 指向该标签当前运行的一代。相同标签再次运行后，旧作业不能再更新视图。切换前程序先撤销上一代的发布资格。切换后，程序删除已被替换且没有指定 `--seed` 的那一代，保留指定种子的各代和未发布的各代。删除视图不会删除节点。
 
-点名按扫描轴的取值起，例如 `voltage_100`，是给人看的入口；改了设置或加了扫描轴，点名可能不变，指向的节点会跟着变，参数和结果始终对得上。每个点都按全部扫描轴的取值起名；不做扫描的实验只有一个点，叫 `default`，有扫描时没有这个点。
+扫描点名包含所有扫描轴的取值，例如 `voltage_100`。作业完成后，程序根据参数表为共用同一节点的其他点建立链接。重新统计已发布的一代时，所有点的分析、跨点汇总和参数表也一起切换。
 
-旧版布局（`<实验>/points.json` 是普通文件、`points/<点名>/` 直接是视图、`points/latest` 指向 `seed_7` 这样的文件夹）在下一次完整运行发布时接过来：先把旧表的内容复制进 `points/latest` 所指的旧文件夹（没有时新建 `points/older_layout`）、把旧的 `<实验>/analysis` 所指的节点也链进去，再把 `<实验>/points.json` 和 `<实验>/analysis` 换成经 `points/latest` 的固定链接，这时读到的仍是旧内容；然后一次改指 `points/latest`，这一步之前哪里出错，三个入口读到的都还是旧的那一代；最后删掉旧表的副本和 `points/` 下只含链接的旧视图，含有普通文件的旧文件夹留着并打印出来。旧版的 `<实验>/analysis` 若是真文件夹，实验命令和 `raser field <实验>` 在求场和跑任何作业之前就报错，请先挪走。
+旧目录在下一次完整运行发布时迁移。程序先保留原有参数表和分析结果，再切换视图。已有的普通文件或目录占用环节入口时，程序会报错并保留原内容。
 
-`runs/` 保存运行记录和作业日志；常规 Geant4 作业与独立离屏预览的 `g4_geometry.png` 分别保存在 `nodes/deposit/<节点号>/plots/` 与 `nodes/deposit_vis/<节点号>/plots/`。
+独立绘图命令会在绘图完成或复用已有节点后，更新相对软链接 `plots/` 并打印这个路径。图和 `node.json` 仍保存在指纹节点中。
 
 ### 复用
 
@@ -216,6 +216,6 @@ flowchart LR
 | 资产 | 谁算出来 | 取决于什么 | 放在哪 | 谁用 |
 | --- | --- | --- | --- | --- |
 | 器件参数电路图：结电容、耦合电容、未耗尽层，标上数值 | field | 器件和偏压 | `./<器件>/field/` | readout 接进器件电路 |
-| 前端电路图和冲击响应 | readout | 电路和它的参数 | `./<电路名>/` | 各实验的 readout |
-| 阻性层器件网络的响应：冲击器件上一点时各读出电极的波形 | readout | 器件、方阻和放大器链 | `./<器件>/network/<节点号>/` | 核对阻性层的电荷分配 |
+| 前端电路图和冲击响应 | readout | 电路和它的参数 | `./afe/<链名>/plots/` | 各实验的 readout |
+| 阻性层器件网络的响应：冲击器件上一点时各读出电极的波形 | readout | 器件、方阻和放大器链 | `./<器件>/network/plots/` | 核对阻性层的电荷分配 |
 | 放射源的出射分布 | deposit | 源组件、世界材料、出射版本、块大小与块种子 | `./<源名>/emission/<节点号>/emission.h5` | 带准直孔的核素源按需生成共享出射块，各实验从准直孔出口逐次重放衰变，保留同一衰变的多个粒子和相对时间 |

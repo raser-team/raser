@@ -69,7 +69,7 @@ readout 把感应电流送进器件的等效电路，再经过前端放大器，
 
 ![SantaCruz 放大器原理图](../images/readout/schematic-SantaCruz.png)
 
-放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN ./santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic ./santacruz-schematic/signal`，写入 `./afe/SantaCruz/nodes/<节点号>/plots/schematic.png`（不要改第 5 节用于仿真的 `./my-PiN`，仿真读出要求链末为终端负载）。直接对第 3 节建出的 project 运行 `raser readout --draw schematic ./HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `./afe/SantaCruz+Gali52+Termination50/nodes/<节点号>/plots/schematic.png`；此外，正常 `raser signal` 的 `readout` 节点 `plots/` 现亦 1:1 自带整条链的原理图与冲激响应。
+放大器的噪声也在这一步算出来，叠在输出波形上。上面这张单级 SantaCruz 原理图不是由 `raser signal` 产出的：可先用 `raser new --from HPK-Si-PiN ./santacruz-schematic` 建一个独立副本，把其中的 `readout.amplifier` 设为 `"SantaCruz"` 后运行 `raser readout --draw schematic ./santacruz-schematic/signal`，写入 `./afe/SantaCruz/plots/schematic.png`（不要改第 5 节用于仿真的 `./my-PiN`，仿真读出要求链末为终端负载）。直接对第 3 节建出的 project 运行 `raser readout --draw schematic ./HPK-Si-PiN/signal`，画出的是整条链 `SantaCruz+Gali52+Termination50` 三个并排的子电路，写入 `./afe/SantaCruz+Gali52+Termination50/plots/schematic.png`；此外，正常 `raser signal` 的 `readout` 节点 `plots/` 现亦 1:1 自带整条链的原理图与冲激响应。
 
 ### 4.4 digitizer
 
@@ -99,7 +99,7 @@ analysis 汇总所有事例。示例默认每个作业 `1` 个事例，上面的
 
 各种定时方法给出的时刻相对真实沉积时刻的差。仿真知道每个事例真实的沉积时刻，所以能这样算出时间分辨；实验里拿不到真实时刻，要测时间分辨得用参考器件，见 timeres。
 
-首次运行的每一步结果按扫描点放在 `./HPK-Si-PiN/signal/points/latest/<点名>/<环节>/` 下（不扫描时点名是 `default`），各点统计在 `points/latest/<点名>/analysis/` 下；上面三张分布图来自两点扫描副本的 `./my-PiN/signal/points/latest/voltage_200/analysis/plots/`，该次扫描的跨点趋势图位于 `./my-PiN/signal/analysis/`（这一代里至少两个扫描点完成 `analysis` 后才写跨点结果；经根下的 `analysis` 第一次看到它，要等这次请求的全部扫描点都完成、这一代发布），存放方式见 [architecture.md](architecture.md#结果)。
+首次运行后，从 `./HPK-Si-PiN/signal/trigger/plots/trigger_amplitude.png` 查看触发图，从 `./HPK-Si-PiN/signal/analysis/result.json` 查看统计结果。上面的分布图来自扫描副本的 `./my-PiN/signal/points/voltage_200/analysis/plots/`。
 
 ## 5. 建自己的 project
 
@@ -112,17 +112,17 @@ raser signal my-PiN
 
 只写名字的命令只在当前目录下找 project，`raser signal my-PiN` 要在 `my-PiN/` 所在的目录里运行。要换设置，直接改 project 里的 `config.json`；要用自己的器件，写成 `./my-PiN/components/device/<名字>.json`（格式见[器件定义](components/device.md)），放大器等其他组件同样放在 `./my-PiN/components/` 下，与内置组件同名时优先用 project 里的。
 
-单点运行后，结果存在 `./my-PiN/signal/` 里（下有 `nodes/`、`points/`、`runs/` 和指向 `points/latest/points.json` 的固定软链接 `points.json`；跨点结果 `./my-PiN/signal/analysis` 是指向 `points/latest/analysis` 的固定软链接，要在第 6 节展开扫描、这次请求的全部扫描点都完成 `analysis` 并发布后才有），器件场存在 `./my-PiN/field/` 里。
+在 `./my-PiN/signal/` 下，各环节和 `points.json` 一起指向最近一次完整运行的结果。器件共享场保存在 `./my-PiN/field/`。
 
 ## 6. 改点东西再跑
 
-把 `./my-PiN/signal/config.json` 里 `field` 段的 `voltage` 改为 `100` 再跑，新节点写入 `./my-PiN/signal/nodes/` 并新建一代视图，跑完后 `./my-PiN/signal/points/latest` 改指它，`./my-PiN/signal/points.json` 和 `./my-PiN/signal/points/latest/<点名>/` 随之更新：
+把 `./my-PiN/signal/config.json` 中的 `field.voltage` 改成 `100` 后再次运行。完成后各环节链接和参数表一起更新。
 
 ```bash
 raser signal my-PiN
 ```
 
-把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `./my-PiN/signal/points/latest/voltage_100/` 和 `./my-PiN/signal/points/latest/voltage_200/` 下按点看各环节结果，并在跨点结果目录 `./my-PiN/signal/analysis/` 下看趋势图 `trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
+把 `field` 段的 `voltage` 改成列表 `[100, 200]` 即展开偏压扫描；再次运行后可在 `./my-PiN/signal/points/voltage_100/` 和 `./my-PiN/signal/points/voltage_200/` 下按点看各环节结果，跨点趋势图位于 `./my-PiN/signal/analysis/plots/trend.png`；默认 1 个事例画不出时间分辨，要像第 4.7 节那样把 `deposit.events_per_job` 调大：
 
 ```bash
 raser signal my-PiN --seed 12345
@@ -130,7 +130,7 @@ raser signal my-PiN --seed 12345
 
 ![HPK-Si-PiN 电荷收集效率与时间分辨随偏压变化](../images/analysis/trend-HPK-Si-PiN.png)
 
-`100 V` 与 `200 V` 两点扫描（默认每点 `200` 事例、`--seed 12345`）的 `trend.png`：左图为电荷收集效率（`0.9423 ± 0.0087` 与 `0.9430 ± 0.0087`），右图为 `CFD10`–`CFD90` 时间分辨（浅灰竖虚线为真实偏压，各通道在其两侧对称横向错开以缓解遮挡）。
+`100 V` 与 `200 V` 两点扫描（默认每点 `200` 事例、`--seed 12345`）的 `plots/trend.png`：左图为电荷收集效率（`0.9423 ± 0.0087` 与 `0.9430 ± 0.0087`），右图为 `CFD10`–`CFD90` 时间分辨（浅灰竖虚线为真实偏压，各通道在其两侧对称横向错开以缓解遮挡）。
 
 打印 `./my-PiN` 的参数表（各实验、各扫描点、各环节的状态和节点号）：
 
@@ -138,7 +138,7 @@ raser signal my-PiN --seed 12345
 raser status ./my-PiN
 ```
 
-不跑仿真，只画器件本身的几何、电极和掺杂：俯视图 `geometry.png` 和掺杂图 `doping.png` 存进 `./HPK-Si-PiN/plots/`，图上画什么见 [core/device.md](core/device.md)：
+不跑仿真，只画器件本身的几何、电极和掺杂：俯视图 `geometry.png` 和掺杂图 `doping.png` 存进 `./HPK-Si-PiN/device_draw/plots/`，图上画什么见 [core/device.md](core/device.md)：
 
 ```bash
 raser device --draw HPK-Si-PiN

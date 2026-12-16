@@ -76,7 +76,11 @@ def test_device_template_then_folder_then_current_directory_reuse(
     png = node / "plots/g4_geometry.png"
     assert png.read_bytes() == b"preview"
     before = png.stat()
-    assert str(png) in capsys.readouterr().out
+    view = folder / "deposit_vis" / "plots"
+    assert view.is_symlink() and view.resolve(strict=True) == node / "plots"
+    public = view / png.name
+    assert str(public) in capsys.readouterr().out
+    view.unlink()
     monkeypatch.setattr(
         nodes, "lock", Mock(side_effect=AssertionError("locked reusable node"))
     )
@@ -86,7 +90,8 @@ def test_device_template_then_folder_then_current_directory_reuse(
     )
     monkeypatch.chdir(folder)
     assert main(["deposit", "--draw"]) == 0
-    assert capsys.readouterr().out.splitlines() == [str(png), str(png)]
+    assert capsys.readouterr().out.splitlines() == [str(public), str(public)]
+    assert public.samefile(png)
     assert (png.stat().st_ino, png.stat().st_mtime_ns) == (
         before.st_ino,
         before.st_mtime_ns,
@@ -339,6 +344,8 @@ def test_tsg_file_writes_inside_a_project_with_spaces(tmp_path):
     image = node / "plots/g4_geometry.png"
     assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert nodes.read(node)["inputs"]["settings"]["driver"] == "TSG_FILE"
-    assert str(image) in run.stdout
+    public = parent / "HPK-Si-PiN/signal/deposit_vis/plots/g4_geometry.png"
+    assert public.samefile(image)
+    assert str(public) in run.stdout
     assert not list(parent.rglob("*.part"))
     assert not (tmp_path / "my").exists()

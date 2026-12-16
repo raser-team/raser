@@ -93,7 +93,11 @@ The main configuration keys a user can set are listed below. "Example value" is 
 
 ## Output
 
-Results are stored under `./pimg/` (see [Architecture Overview](../architecture.md#results) for the storage layout): per-stage nodes are stored by input fingerprint under `./pimg/nodes/<stage>/<node>/` (each carrying a `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), symlink views named by scan point are placed at `./pimg/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/analysis` is a single symlink), and the parameter table is written to `./pimg/points.json`. The analysis node is named by the jobs of the scan point together with the two settings of the `analysis` section; another bin width or number of pictures is another node. `pimg` writes no summary across scan points, so there is no `across` node and no `./pimg/analysis`; once every point of the run has its analysis node, `points/latest` is switched to this generation.
+Results are under `./pimg/`. The table `points.json` identifies each point's nodes. Stages reuse results by input fingerprint under `nodes/<stage>/<node>/`. Each node has a `node.json` record. See [Results](../architecture.md#results).
+
+Without a scan, `reconstruction.front1/` holds the reconstruction for the first front tracking layer and `analysis/` holds the imaging results. For example, `analysis/plots/wepl.png` shows the water-equivalent path length.
+
+Only points with multiple jobs have numbered directories such as `0/` and `1/` under job-specific stages. In a scan, `points/<point>/` contains that point's stages and its `analysis/` link. `pimg` publishes the views once every point has an analysis and produces no cross-point summary. Bin width and plot count contribute to the analysis fingerprint.
 
 The output data files and images:
 

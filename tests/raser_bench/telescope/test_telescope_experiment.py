@@ -414,11 +414,11 @@ def test_telescope_analysis_handles_zero_selected_events_gracefully(
 def _generation(root, view=False):
     """The generation of the views of a run of the experiment `root`, made
     the first time; with `view`, its folder."""
-    pointer = root / "points" / ".seed_1"
+    pointer = root / ".views" / ".seed_1"
     if not pointer.is_symlink():
         with workflow.views_lock(root):
             workflow._new_generation(root, "seed_1")
-    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+    return root / ".views" / os.readlink(pointer) if view else os.readlink(pointer)
 
 
 def test_telescope_collect_multi_point_scan_writes_views_and_trend(
@@ -483,18 +483,19 @@ def test_telescope_collect_multi_point_scan_writes_views_and_trend(
     telescope_analysis.collect(experiment, generation)
 
     view = _generation(experiment, view=True)
-    latest = experiment / "points" / "latest"
+    latest = experiment / ".views" / "current"
     assert os.readlink(latest) == generation
     # the table of the published generation names the analysis node of each point
     published = json.loads((experiment / "points.json").read_text(encoding="utf-8"))
     assert {name: row["nodes"]["analysis"] for name, row in published.items()} == {
-        name: (view / name / "analysis").resolve().name for name in point_chains
+        name: (view / "points" / name / "analysis").resolve().name
+        for name in point_chains
     }
     assert (experiment / "points.json").resolve() != table.resolve()
     assert (experiment / "analysis").resolve() == (view / "analysis").resolve()
     for name in point_chains:
-        assert (view / name / "analysis" / "result.json").is_file()
-        assert (view / name / "analysis" / "events.h5").is_file()
+        assert (view / "points" / name / "analysis" / "result.json").is_file()
+        assert (view / "points" / name / "analysis" / "events.h5").is_file()
     # the points side by side are a node of their own, which the generation links to
     assert (view / "analysis").resolve().parent == (
         experiment / "nodes" / "across"
@@ -504,7 +505,7 @@ def test_telescope_collect_multi_point_scan_writes_views_and_trend(
     rows = json.loads(points_json.read_text(encoding="utf-8"))
     assert len(rows) == 2
     assert {row["field.dut1.voltage"] for row in rows} == {-50.0, -100.0}
-    assert (view / "analysis" / "trend.png").is_file()
+    assert (view / "analysis" / "plots" / "trend.png").is_file()
 
 
 def test_telescope_gaussian_cluster_residuals_match_analytic_extrapolation_formula(
@@ -611,7 +612,7 @@ def test_telescope_geant4_deposit_tier_end_to_end(
 
     assert main(["telescope", "TAICHU3", "-s", "1"]) == 0
 
-    analysis_view = exp_dir / "points" / "latest" / "default" / "analysis"
+    analysis_view = exp_dir / "analysis"
     assert (analysis_view / "events.h5").is_file()
     with h5py.File(analysis_view / "events.h5", "r") as events_file:
         for col in (
@@ -905,7 +906,7 @@ def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
     rows = json.loads((out / "points.json").read_text(encoding="utf-8"))
     assert rows[0]["residual"]["dut1"]["x"] == fitted
     assert rows[1]["residual"]["dut1"]["x"] == flat
-    assert (out / "trend.png").is_file()
+    assert (out / "plots" / "trend.png").is_file()
 
     none = {"events": 1, "error": "too few"}
     out = tmp_path / "unfitted"
@@ -919,7 +920,7 @@ def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
     )
     rows = json.loads((out / "points.json").read_text(encoding="utf-8"))
     assert rows[0]["residual"]["dut1"] == {"x": few, "y": none}
-    assert not (out / "trend.png").exists()
+    assert not (out / "plots" / "trend.png").exists()
 
     bare = {"events": 30, "sigma": 5.0, "sigma68": 5.0}
     out = tmp_path / "no_error_bar"
@@ -928,7 +929,7 @@ def test_points_json_keeps_unfitted_axes_and_the_trend_draws_only_fits(
         [{**result(bare), "residual": {"dut1": {"x": bare, "y": bare}}}] * 2,
         out,
     )
-    assert not (out / "trend.png").exists()
+    assert not (out / "plots" / "trend.png").exists()
 
 
 def test_telescope_second_collect_failing_midway_keeps_published_views_consistent(
@@ -990,10 +991,13 @@ def test_telescope_second_collect_failing_midway_keeps_published_views_consisten
     telescope_analysis.collect(experiment, generation)
 
     view = _generation(experiment, view=True)
-    assert os.readlink(experiment / "points" / "latest") == generation
-    first_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert os.readlink(experiment / ".views" / "current") == generation
+    first_ids = [(view / "points" / name / "analysis").resolve().name for name in names]
     first_across = (view / "analysis").resolve().name
-    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [
+        len(nodes.read(view / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
     assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == first_ids
 
     monkeypatch.setattr(telescope_analysis, "jobs_of_points", lambda root, gen: snapshot(2))
@@ -1008,17 +1012,27 @@ def test_telescope_second_collect_failing_midway_keeps_published_views_consisten
     with pytest.raises(RuntimeError, match="injected telescope point failure"):
         telescope_analysis.collect(experiment, generation)
 
-    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ] == first_ids
     assert (view / "analysis").resolve().name == first_across
-    assert [len(nodes.read(experiment / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [
+        len(nodes.read(experiment / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
     assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == first_ids
     assert workflow.publish_latest(experiment, generation, analysed=True)
 
     monkeypatch.setattr(telescope_analysis, "write_point", orig_write)
     telescope_analysis.collect(experiment, generation)
 
-    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    second_ids = [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ]
     assert second_ids != first_ids
-    assert [len(nodes.read(experiment / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert [
+        len(nodes.read(experiment / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [2, 2]
     assert [row[2] for row in nodes.read(experiment / "analysis")["inputs"]["points"]] == second_ids
     assert workflow.publish_latest(experiment, generation, analysed=True)

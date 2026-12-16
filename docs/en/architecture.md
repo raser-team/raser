@@ -80,8 +80,8 @@ The results of an experiment are stored in two layers: content-addressed nodes u
 │   └── runs/<point>/                 # run records; fields have no seeds
 └── signal/                           # an experiment
     ├── config.json                   # settings, sectioned by stage
-    ├── points.json -> points/latest/points.json
-    ├── analysis -> points/latest/analysis
+    ├── points.json -> .views/current/points.json
+    ├── analysis -> .views/current/analysis
     ├── nodes/                        # nodes, separated by stage; all result files are here
     │   ├── deposit/<node_id>/        #   files written by this stage, plus a node.json
     │   ├── deposit_vis/<node_id>/    #   independent offscreen preview plots/g4_geometry.png, plus a node.json
@@ -89,20 +89,20 @@ The results of an experiment are stored in two layers: content-addressed nodes u
     │   ├── …
     │   ├── across/<node_id>/         #   cross-point statistics and trend plots
     │   └── table/<node_id>/          #   the parameter table points.json of one run
-    ├── points/                       # views, all symlinks
-    │   ├── latest -> .seed_1.20261210_120000_3fa2c1
+    ├── points -> .views/current/points
+    │   ├── voltage_100/
+    │   │   ├── field/
+    │   │   ├── deposit/plots/
+    │   │   ├── trigger/plots/
+    │   │   └── analysis/plots/
+    │   └── voltage_200/
+    ├── .views/
+    │   ├── current -> .seed_1.20261210_120000_3fa2c1
     │   ├── .seed_1 -> .seed_1.20261210_120000_3fa2c1
-    │   └── .seed_1.20261210_120000_3fa2c1/   # a generation of views, one per run
+    │   └── .seed_1.20261210_120000_3fa2c1/
     │       ├── points.json -> ../../nodes/table/<node_id>/points.json
     │       ├── analysis -> ../../nodes/across/<node_id>
-    │       ├── voltage_100/
-    │       │   ├── field -> ../../../../field/nodes/<node_id>
-    │       │   ├── deposit/          #   one symlink per job
-    │       │   │   ├── 0 -> ../../../../nodes/deposit/<node_id>
-    │       │   │   └── 1 -> ../../../../nodes/deposit/<node_id>
-    │       │   ├── …
-    │       │   └── analysis -> ../../../nodes/analysis/<node_id>
-    │       └── voltage_200/
+    │       └── points/
     └── runs/                         # run records, one folder per point per seed label
         ├── latest.lock               #   the lock of the views
         └── voltage_100/seed_1/
@@ -123,23 +123,23 @@ A fingerprint is computed from these inputs, and that fingerprint is the node ID
 
 ### Parameter Table
 
-On each run, the program computes the parameter table `points.json` of the run from `config.json`: one row per scan point asked for (every cross combination in a multi-device experiment), listing the value of each scan axis and the node ID used for each stage. The table itself is stored as the node `nodes/table/<node_id>/points.json`, its node ID set by its content; `points.json` in the generation of views of the run links to it, and `<experiment>/points.json` links through `points/latest` to the one of the last whole run. `raser status` does not read this table: it counts the jobs of each slice from `config.json` and the run records in `runs/`, as [lifecycle/slices.md](lifecycle/slices.md) describes.
+On each run, the program computes the parameter table `points.json` of the run from `config.json`: one row per scan point asked for (every cross combination in a multi-device experiment), listing the value of each scan axis and the node ID used for each stage. The table itself is stored as the node `nodes/table/<node_id>/points.json`, its node ID set by its content; `points.json` in the generation of views of the run links to it, and `<experiment>/points.json` links through `.views/current` to the one of the last whole run. `raser status` does not read this table: it counts the jobs of each slice from `config.json` and the run records in `runs/`, as [lifecycle/slices.md](lifecycle/slices.md) describes.
 
 ### Views
 
-Each command run (`raser signal`, `raser dep` and so on) makes a new generation of views under `points/`, `points/.<seed_label>.<time>_<random>/`; once made it is never renamed or used by another run. The seed label is the same as in `runs/`: `seed_<N>`, or without `--seed` the start time with a random suffix. `points/.<seed_label>` links to the generation the seed label runs now: when the same seed label runs again it points to the new generation, and a job of the old generation that ends late (such as a late job on the cluster) finds its generation is no longer the current one and adds no link to any generation.
+Without a scan, open `<experiment>/<stage>/` directly, for example `trigger/plots/trigger_amplitude.png` or `analysis/result.json`. A scan puts each stage under `points/<point>/<stage>/`, for example `points/voltage_100/current/`. Only multiple jobs add `0/`, `1/` and so on under job-specific stages. Shared fields and point analyses have no job index. Slot names remain part of the stage name, as in `reconstruction.front1`.
 
-Inside a generation, `<point>/<stage>/` is a folder containing one symlink per job at that scan point, named by the job index and pointing to that job's node at that stage; `field` and `analysis` have only one node per point, so `<point>/field` and `<point>/analysis` are symlinks directly. The link to a job node is added when the job is done; a point whose slices other points make (such as a cross combination when two devices scan their biases each) gets its links from the parameter table when the command ends, when each job ends on the cluster, and when the generation is published. When more than one point has an `analysis` node and the analysis of the chain puts the points side by side, the `analysis` of the generation links to the `across` node of this set of points; with fewer than two points, or an analysis that does not put them side by side, there is no `across` node and no such link.
+Without a scan, `analysis/` links to the point analysis. In a scan, each point has its own `points/<point>/analysis/`. Only experiments that aggregate several scan points publish a cross-point `analysis/` at the root, with the summary in `points.json` and trend figures in `plots/`.
 
-`points/latest` links to the generation of the last whole run. Only a command that runs the whole chain (an experiment command without `until`, or `raser ana`) changes it, once every point is done; a command that stops at a stage in between (such as `raser dep` or `raser reco`) leaves it as it is. Before changing it the program checks three things under `runs/latest.lock`: the generation is still the current one of its seed label; the job nodes of every point of the table are there; for a chain with an analysis, the `analysis` of every point and (for more than one point, when the analysis puts them side by side) the `across` of all the points are done and linked. If a check fails, `points/latest` keeps pointing to the old generation. `<experiment>/points.json` and `<experiment>/analysis` are fixed symlinks read through `points/latest`, so they follow it as soon as it changes, and always show a whole generation. On a file system that cannot lock, every command that writes the views stops with an error rather than change them without the lock.
+Each run builds a generation under `.views/`. Under `runs/latest.lock`, the program checks the active seed label, every point's jobs and the required analyses, then atomically replaces `.views/current`. The parameter table, stage links and scan directory follow this one pointer. Partial, failed and unfinished runs leave the published results unchanged. Publication fails if the file system cannot lock.
 
-The old generation loses its `points/.<seed_label>` before `points/latest` is switched, so it is never published again and nothing that fails after the switch can bring `points/latest` back to it; once `points/latest` points to the new generation, the old one is retired: a generation without `--seed` is removed with its links, one with `--seed` stays where it is but is no longer current; no node is removed. A generation without `--seed` that never became `points/latest`, because the run is not finished or failed, is kept, so that one can see how far it got.
+`.views/.<seed_label>` points to the active generation of that label. Starting the same label again prevents late jobs from changing the views. The previous generation loses its right to publish before the switch. After the switch, superseded generations without an explicit `--seed` are removed. Seeded generations, unpublished generations and all nodes remain.
 
-Point names are derived from scan-axis values, such as `voltage_100`, serving as human-readable entry points; if settings change or a scan axis is added, the point name may stay the same while the node it points to updates accordingly, so parameters and results always match. Every point is named by the values of all scan axes; an experiment that scans nothing has one point, named `default`, and with a scan there is no such point.
+Point names include the values of all scan axes, for example `voltage_100`. As jobs finish, the table supplies links for other points sharing their nodes. Reanalysis of a published generation switches the point analyses, summary and table together.
 
-An older layout (`<experiment>/points.json` a plain file, `points/<point>/` the views themselves, `points/latest` pointing to a folder such as `seed_7`) is taken over when the next whole run publishes: the content of the old table is first copied into the old folder `points/latest` points to (`points/older_layout` is made when there is none) and the node the old `<experiment>/analysis` links to is linked there too; then `<experiment>/points.json` and `<experiment>/analysis` become the fixed links through `points/latest`, still reading the old content; then `points/latest` is switched at once, and whatever fails before that step, the three entries still read the old generation; last the copy of the old table and the old views under `points/` that hold only links are removed, and an old folder that holds a plain file is kept and printed. If the older `<experiment>/analysis` is a real folder, an experiment command and `raser field <experiment>` stop with an error before any field is solved or job runs: move it away first.
+The next complete run migrates an older layout. The program preserves the old table and analysis until the switch. A regular file or directory occupying a stage link causes an error and keeps its contents.
 
-`runs/` holds only run records and job logs; the `g4_geometry.png` images of regular Geant4 jobs and independent offscreen previews are stored under `nodes/deposit/<node_id>/plots/` and `nodes/deposit_vis/<node_id>/plots/`, respectively.
+After drawing or reusing a complete node, each standalone drawing command updates a relative `plots/` symlink and prints the public path. Figures and `node.json` stay in the fingerprinted node.
 
 ### Reuse
 
@@ -217,6 +217,6 @@ Some results do not belong to a single experiment, but are referenced repeatedly
 | Asset | Computed by | Depends on | Stored at | Used by |
 | --- | --- | --- | --- | --- |
 | Device parameter circuit diagram: junction capacitance, coupling capacitance, and undepleted layer, labeled with values | field | Device and bias voltage | `./<device>/field/` | readout, connected into the device circuit |
-| Front-end circuit schematic and impulse response | readout | Circuit and its parameters | `./<circuit_name>/` | readout of each experiment |
-| Response of the network of a device with a resistive layer: the waveforms of the read-out electrodes for an impulse on a point of the device | readout | Device, sheet resistance and amplifier chain | `./<device>/network/<node>/` | Checking the charge sharing of the resistive layer |
+| Front-end circuit schematic and impulse response | readout | Circuit and its parameters | `./afe/<chain>/plots/` | readout of each experiment |
+| Response of the network of a device with a resistive layer: the waveforms of the read-out electrodes for an impulse on a point of the device | readout | Device, sheet resistance and amplifier chain | `./<device>/network/plots/` | Checking the charge sharing of the resistive layer |
 | Emission distribution of the radioactive source | deposit | Source component, world material, emission version, block size, and block seed | `./<source_name>/emission/<node_id>/emission.h5` | Collimated nuclide sources generate shared exit blocks on demand; each experiment replays one decay at a time at the exit plane, keeping all particles from that decay and their relative times together |

@@ -8,10 +8,9 @@ it reads and its seed. The commit of the code and the state
 are in node.json and not in the name.
 
 A node is written as <node>.<process>_<random>.part/, one per writer, and
-takes its name when it is whole. The
-points of an experiment are views: in a generation of the views of a run,
-<root>/points/<generation>/<point>/<stage>/<job> is a link to the node of that
-job, <root>/points/<generation>/points.json a link to the table of them.
+takes its name when it is whole. An experiment publishes the stage links and points.json of
+one complete generation. Only scans add points/<point>/ and only stages
+with multiple jobs add a job number.
 """
 
 from __future__ import annotations
@@ -345,10 +344,21 @@ def link(place, target) -> None:
     if os.path.lexists(link) and not link.is_symlink():
         raise FileExistsError(f"{link} is not a link: a point view holds only links")
     link.parent.mkdir(parents=True, exist_ok=True)
-    part = link.with_name(link.name + ".part")
-    part.unlink(missing_ok=True)
+    # Different drawing nodes have independent locks but share a public link.
+    part = link.with_name(f".{link.name}.{secrets.token_hex(4)}.part")
     part.symlink_to(os.path.relpath(target, link.parent))
-    os.replace(part, link)
+    try:
+        os.replace(part, link)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def publish_plots(node: Path, folder: Path) -> Path:
+    """Expose the plots of a completed drawing without moving its files."""
+    refuse_in_templates(folder)
+    view = folder / "plots"
+    link(view, node / "plots")
+    return view
 
 
 def write_points(root, rows) -> Path:

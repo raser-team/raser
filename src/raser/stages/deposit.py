@@ -133,7 +133,8 @@ def draw(folder, workflow, device, kwargs):
         }
         node = nodes.node_dir(folder, "deposit_vis", nodes.node_of(inputs))
         _draw_node(node, inputs, render)
-        print(node / "plots" / "g4_geometry.png")
+        plots = nodes.publish_plots(node, folder / "deposit_vis")
+        print(plots / "g4_geometry.png")
     return 0
 
 

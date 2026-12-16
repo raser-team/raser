@@ -87,7 +87,9 @@ def test_a_device_whose_mesh_is_a_tdr_file_does_not_place_its_strips(tmp_path) -
         strip_bands_um(device)
 
 
-def test_the_command_draws_the_geometry_and_the_doping(tmp_path, monkeypatch) -> None:
+def test_the_command_draws_the_geometry_and_the_doping(
+    tmp_path, monkeypatch, capsys
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
@@ -101,6 +103,10 @@ def test_the_command_draws_the_geometry_and_the_doping(tmp_path, monkeypatch) ->
     plots = node_json.parent / "plots"
     assert (plots / "geometry.png").is_file()
     assert (plots / "doping.png").is_file()
+    public = tmp_path / "HPK-Si-PiN" / "device_draw" / "plots"
+    assert public.is_symlink() and public.resolve(strict=True) == plots
+    out = capsys.readouterr().out
+    assert str(public / "geometry.png") in out and node_json.parent.name not in out
     assert not (tmp_path / "HPK-Si-PiN" / "plots").exists()
 
     depth_um, donors, acceptors = doping_profile(Detector("HPK-Si-PiN"))
@@ -134,6 +140,12 @@ def test_device_draw_diverging_inputs_and_external_path_stay_isolated(
     )
     assert len(nodes_after) == 2
     assert first_json.parent in nodes_after
+    public = supplier / "device_draw" / "plots"
+    (second,) = set(nodes_after) - {first_json.parent}
+    assert public.resolve(strict=True) == second / "plots"
+    dev_path.write_text(json.dumps(content), encoding="utf-8")
+    assert main(["device", "--draw", "./supplier/device.json"]) == 0
+    assert public.resolve(strict=True) == first_json.parent / "plots"
     for node_dir in nodes_after:
         assert (node_dir / "plots" / "geometry.png").is_file()
         assert (node_dir / "plots" / "doping.png").is_file()

@@ -64,7 +64,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 4. **前端电路读出（`readout`）**：`readout` 环节读取 `current` 节点的 `current.h5`，组装器件等效电路与 `amplifier` 子电路链，调用 `ngspice` 求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，写入 `readout` 节点的 `readout.h5`。
 5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按 `digitizer.device` 指定的数字化器组件（如示例配置中的 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`；`tct` 只用示波器自身的触发，`trigger.device` 须为 `null`，写了触发设备时在读运行计划时报错，`--dry-run` 也一样，不等作业开始。
 6. **波形特征提取（`reconstruction`）**：`reconstruction` 环节读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`，扣除基线、翻正脉冲并提取幅度、定时量、面积与团簇特征，将找到种子的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`；脉冲低于触发电平时 `trigger.h5` 没有事例，`reconstruction.h5` 是 `0` 行的表，这是测量结果，不是错误。
-7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/latest/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `trend.png`、`trend.pdf`。
+7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `plots/trend.png`、`plots/trend.pdf`。
 
 `tct` 涉及的内置常数如下表：
 
@@ -156,7 +156,11 @@ raser tct NJU-PiN
 
 ## 输出
 
-每个激光位置是一个扫描点，各环节结果和 [`signal`](signal.md) 一样存放在 `<project>/tct/` 下（见 [架构总纲](../architecture.md#结果)）：底层存放在 `<project>/tct/nodes/<环节>/<节点号>/`（内含该环节输出文件、本环节图像与 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点），上层通过 `<project>/tct/points/latest/<点名>/<环节>/<作业号>` 软链接视图（`points/latest/<点名>/field`、`points/latest/<点名>/analysis` 各是一个软链接）和 `<project>/tct/points.json` 访问，[`analysis`](../stages/analysis.md) 在各点 `analysis` 节点写出单点结果和分布图，有两个以上做完的点时在 `<project>/tct/analysis/` 下写出跨点汇总表，只扫一个数值轴时再画趋势图。器件共享场节点存放在 `<project>/field/nodes/<节点号>/` 下。
+实验结果位于 `<project>/tct/`。`points.json` 记录各点使用的节点号。程序按输入指纹复用 `nodes/<环节>/<节点号>/` 里的结果，每个节点都有 `node.json`。详见[结果目录](../architecture.md#结果)。
+
+固定激光焦点、只运行一个作业时，`current/plots/current_0.png` 展示首个事例的感应电流。扫描激光位置时，每个焦点对应一个点，`field/` 链接到 `<project>/field/nodes/<节点号>/` 中的共享场。
+
+同一点有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。扫描时，程序在 `points/<点名>/` 下分别展示各环节和该点的 `analysis/`。多个点的汇总表位于 `analysis/points.json`，趋势图位于 `analysis/plots/`。
 
 ### 数据文件
 
@@ -168,7 +172,7 @@ raser tct NJU-PiN
 | `nodes/digitizer/<节点号>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | 数字化量化码波形：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code`（`int16`） | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
 | `nodes/trigger/<节点号>/trigger.h5` | [`trigger`](../stages/trigger.md) | 触发记录事例：数据集 `event`（`int64`，被记录事例的事例号）、`trigger_time`（触发时刻） | `event` 无量纲，`trigger_time` 为 $\text{s}$ |
 | `nodes/reconstruction/<节点号>/reconstruction.h5` | [`reconstruction`](../stages/reconstruction.md) | 重建事件特征表：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`cluster_seed`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
-| `nodes/analysis/<节点号>/result.json`、`events.h5`（视图 `points/latest/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
+| `nodes/analysis/<节点号>/result.json`、`events.h5`（视图 `points/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
 | `analysis/points.json` | [`analysis`](../stages/analysis.md) | 有两个以上做完的点时写出的跨点汇总表，每点一行：扫描的键、`events`、`efficiency`、`efficiency_error`、`selected`、`energy_resolution` 与各定时量的 `sigma68`、`sigma`、`sigma_error` | 效率无量纲，时间 $\text{s}$ |
 
 ### 图像文件
@@ -178,7 +182,7 @@ raser tct NJU-PiN
 | `nodes/deposit/<节点号>/plots/pair_density_3d.png`、`.pdf` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier3D`） | 激光脉冲在器件内生成的初始电子-空穴对的三维体密度（三维散点图，`50 × 50 × 50` 个格点，按吸收公式在各格点算出，低于最大值 `10%` 的格点不画） | 三轴 `x [μm]`、`y [μm]`、`z [μm]`，色标为对每 $\mu\text{m}^3$ |
 | `nodes/deposit/<节点号>/plots/pair_density.png`、`.pdf` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier2D`） | $y = \text{fy\_rel}\cdot l_y$ 的 $x$-$z$ 面（过光轴）上初始电子-空穴对的体密度，按吸收公式在 `200 × 200` 网格上算出（viridis 色表，带色标） | 横轴 `x [μm]`，纵轴 `z [μm]`，色标 `Pair density [μm⁻³]` |
 | `nodes/current/<节点号>/plots/current_0.png`, `.pdf`（多个读出电极时为 `current_0_electrode_<k>`） | [`current`](../stages/current.md)（`draw_currents`） | 第 $k$ 号非零电流电极（从 `1` 起）经激光时间脉冲卷积后的 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
-| `analysis/trend.png`、`.pdf` | [`analysis`](../stages/analysis.md) | 只扫一个数值轴时画出：左栏收集效率，右栏各 CFD 时间分辨率，随该轴变化 | 横轴为扫描的键，左纵轴无量纲，右纵轴 $\text{ps}$ |
+| `analysis/plots/trend.png`、`.pdf` | [`analysis`](../stages/analysis.md) | 只扫一个数值轴时画出：左栏收集效率，右栏各 CFD 时间分辨率，随该轴变化 | 横轴为扫描的键，左纵轴无量纲，右纵轴 $\text{ps}$ |
 
 ![NJU-PiN 激光注入二维载流子分布](../../images/tct/carriers-2d-NJU-PiN.png)
 

@@ -44,7 +44,7 @@ def _write_fake_ir(
     return written
 
 
-def test_draw_schematic_writes_fingerprinted_node_without_bare_plots(
+def test_draw_schematic_links_public_plots_to_fingerprinted_node(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -59,7 +59,7 @@ def test_draw_schematic_writes_fingerprinted_node_without_bare_plots(
 
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
 
-    assert not (tmp_path / "afe" / "Termination50" / "plots").exists()
+    assert (tmp_path / "afe" / "Termination50" / "plots").is_symlink()
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     node_dir = found[0]
@@ -72,7 +72,10 @@ def test_draw_schematic_writes_fingerprinted_node_without_bare_plots(
     assert record["state"] == "done"
     assert record["inputs"]["mode"] == "schematic"
     assert record["inputs"]["amplifier"]["name"] == "Termination50"
-    assert f"raser: wrote {path}" in capsys.readouterr().out
+    public = tmp_path / "afe" / "Termination50" / "plots" / path.name
+    assert public.samefile(path)
+    out = capsys.readouterr().out
+    assert f"raser: wrote {public}" in out and node_dir.name not in out
 
 
 def test_draw_schematic_supports_single_loadless_stage_as_node(
@@ -90,7 +93,7 @@ def test_draw_schematic_supports_single_loadless_stage_as_node(
 
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
 
-    assert not (tmp_path / "afe" / "SantaCruz" / "plots").exists()
+    assert (tmp_path / "afe" / "SantaCruz" / "plots").is_symlink()
     found = _afe_nodes(tmp_path, "SantaCruz")
     assert len(found) == 1
     assert (found[0] / "plots" / "schematic.png").is_file()
@@ -130,13 +133,18 @@ def test_draw_reuses_identical_node_and_recovers_missing_figure(
     assert len(calls) == 1
     node_dir = _afe_nodes(tmp_path, "Termination50")[0]
 
-    # Second run with identical inputs reuses node without redrawing
+    # A cached drawing repairs the public link without exposing the node ID.
+    public = node_dir.parent.parent / "plots"
+    public.unlink()
+    monkeypatch.setattr("raser.stages.readout._commit", lambda: "different version")
     capsys.readouterr()
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
     assert len(calls) == 1
     out_reuse = capsys.readouterr().out
-    assert "reusing its node" in out_reuse
-    assert f"raser: wrote {node_dir / 'plots' / 'schematic.png'}" in out_reuse
+    assert "reusing its node" in out_reuse and node_dir.name not in out_reuse
+    assert "another version" in out_reuse
+    assert public.resolve(strict=True) == node_dir / "plots"
+    assert f"raser: wrote {public / 'schematic.png'}" in out_reuse
 
     # Deleting schematic.pdf triggers atomic redraw into the same node
     (node_dir / "plots" / "schematic.pdf").unlink()
@@ -181,7 +189,7 @@ def test_draw_impulse_response_handles_experiment_without_device(
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     assert (found[0] / "plots" / "impulse_response.png").is_file()
-    assert not (tmp_path / "afe" / "Termination50" / "plots").exists()
+    assert (tmp_path / "afe" / "Termination50" / "plots").is_symlink()
 
 
 def test_draw_impulse_response_reads_project_device_and_forks_on_capacitance_change(
@@ -292,7 +300,8 @@ def test_draw_in_an_experiment_folder_takes_that_folder_without_a_target(
     found = _afe_nodes(folder, "Termination50")
     assert len(found) == 1
     assert (found[0] / "plots" / "schematic.png").is_file()
-    assert not (folder / "afe" / "Termination50" / "plots").exists()
+    public = folder / "afe" / "Termination50" / "plots"
+    assert public.resolve(strict=True) == found[0] / "plots"
 
 
 def test_draw_without_a_target_outside_an_experiment_names_the_folder(
@@ -351,6 +360,10 @@ def test_draw_object_override_updates_schematic_labels_and_forks_distinct_nodes(
     assert "Cf\n3 pF" in texts
     nodes_both = _afe_nodes(tmp_path, chain_name)
     assert len(nodes_both) == 2
+    (second,) = set(nodes_both) - set(nodes_2pf)
+    assert (tmp_path / "afe" / chain_name / "plots").resolve(
+        strict=True
+    ) == second / "plots"
     assert (nodes_2pf[0] / "plots" / "schematic.png").read_bytes() == bytes_2pf
 
 
@@ -758,7 +771,9 @@ def test_draw_impulse_response_sanitizes_device_name_with_slash_in_filename_and_
     assert flat_png.is_file()
     assert not any(p.is_dir() for p in plots_dir.iterdir())
     out_text = capsys.readouterr().out
-    assert f"raser: wrote {flat_png}" in out_text
+    assert (
+        f"raser: wrote {found[0].parent.parent / 'plots' / flat_png.name}" in out_text
+    )
 
 
 def test_draw_impulse_response_handles_device_without_capacitance(
@@ -900,4 +915,7 @@ def test_draw_impulse_response_truncates_overlong_device_name_without_enametoolo
     assert png_path.is_file()
     assert pdf_path.is_file()
     assert not list((tmp_path / "afe" / "Termination50" / "nodes").glob("*.part"))
-    assert f"raser: wrote {png_path}" in capsys.readouterr().out
+    assert (
+        f"raser: wrote {found[0].parent.parent / 'plots' / png_path.name}"
+        in capsys.readouterr().out
+    )
