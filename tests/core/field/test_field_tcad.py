@@ -294,7 +294,7 @@ def test_a_1d_tcad_field_is_that_of_its_semiconductor_alone(
     devsim.create_device(mesh="imported", device="imported")
     drawn = {}
     monkeypatch.setattr(
-        storing.devsim_draw,
+        storing.field_plots.devsim_draw,
         "draw_profile",
         lambda x, curves, label, path, name, *rest, **more: drawn.update(
             {name: (x, curves)}
@@ -363,9 +363,9 @@ def test_a_flipped_3d_tcad_field_lies_on_the_points_of_its_conductive_part(
     devsim.finalize_mesh(mesh="solid")
     devsim.create_device(mesh="solid", device="solid")
     monkeypatch.setattr(
-        storing.devsim_draw, "draw_field_map", lambda *drawn, **more: None
+        storing.field_plots.devsim_draw, "draw_field_map", lambda *drawn, **more: None
     )
-    monkeypatch.setattr(storing, "_depth_boundaries", lambda *asked, **more: [])
+    monkeypatch.setattr(storing.field_plots, "_depth_boundaries", lambda *asked, **more: [])
     try:
         nodes_um = _nodes("solid", "bulk", 3)
         _stored(
@@ -452,9 +452,9 @@ def test_a_3d_tcad_field_saved_by_region_is_continuous_within_one_material(
     devsim.finalize_mesh(mesh="two")
     devsim.create_device(mesh="two", device="two")
     monkeypatch.setattr(
-        storing.devsim_draw, "draw_field_map", lambda *drawn, **more: None
+        storing.field_plots.devsim_draw, "draw_field_map", lambda *drawn, **more: None
     )
-    monkeypatch.setattr(storing, "_depth_boundaries", lambda *asked, **more: [])
+    monkeypatch.setattr(storing.field_plots, "_depth_boundaries", lambda *asked, **more: [])
     try:
         for region in ("lower", "upper"):
             z = np.array(

@@ -990,3 +990,39 @@ def test_readout_draw_rejects_invalid_mode_before_target_and_documents_optional_
     help_text = capsys.readouterr().out
     assert "--draw [MODE]" in help_text
     assert "raser readout --draw HPK-Si-PiN" in help_text
+
+
+def test_schematic_connects_sensor_and_amplifier_ports(tmp_path, monkeypatch):
+    """Follow the wires from the detector to the actual in/out nodes."""
+    monkeypatch.chdir(tmp_path)
+    chain = "SantaCruz+Gali52+Termination50"
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": chain},
+        },
+    )
+    save = draw_chain.figures.save
+    figures = []
+
+    def capture(figure, *args):
+        figures.append(figure)
+        return save(figure, *args)
+
+    monkeypatch.setattr(draw_chain.figures, "save", capture)
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    (axis,) = figures[0].axes
+    assert not axis.images
+    assert not axis.tables
+    wires = [line.get_xydata() for line in axis.lines if line.get_gid() == "interstage"]
+    assert len(wires) == 3
+    # SantaCruz rises one grid step. Gali52 has level input and output.
+    np.testing.assert_allclose(wires[1][0] - wires[0][-1], [8, 1])
+    np.testing.assert_allclose(wires[2][0] - wires[1][-1], [8, 0])
+    for wire in wires:
+        assert wire[0, 0] < wire[-1, 0]
+        assert wire[0, 1] == wire[-1, 1]
+    labels = {text.get_text() for text in axis.texts}
+    assert {"I_ind", "C_det", "SantaCruz", "Gali52", "Termination50"} <= labels

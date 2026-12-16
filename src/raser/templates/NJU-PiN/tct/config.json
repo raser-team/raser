@@ -19,7 +19,7 @@
     "amplifier": "SantaCruz+Gali52+Termination50",
     "sheet_resistance": null,
     "pre_window_ns": 15.0,
-    "max_post_window_ns": 1000.0,
+    "max_post_window_ns": 25.0,
     "cable": null
   },
   "digitizer": {
@@ -31,8 +31,8 @@
   },
   "trigger": {
     "device": null,
-    "mode": "edge",
-    "source": "CH1",
+    "mode": "all",
+    "source": null,
     "slope": null,
     "level_V": null,
     "channels": null

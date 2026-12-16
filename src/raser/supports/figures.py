@@ -87,8 +87,6 @@ TOTAL = "black"
 DEPOSIT = "#808080"
 HISTOGRAM = "#6c8ebf"
 
-# the tallest bin over the lowest non-empty bin above which a count axis is log
-LOG_COUNT_RATIO = 30
 # the fraction of the peak amplitude above which a waveform counts as signal
 SIGNAL_FRACTION = 0.01
 # the margin on each side of the signal, as a fraction of its length
@@ -200,16 +198,6 @@ def label(quantity: str, unit: str | None = None, root: bool = False) -> str:
     return f"{quantity} [{shown}]"
 
 
-def log_counts(counts) -> bool:
-    """Whether the bin `counts` call for a log axis: the tallest bin is more
-    than LOG_COUNT_RATIO times the lowest non-empty bin."""
-    filled = np.asarray(list(counts), dtype=float)
-    filled = filled[filled > 0]
-    if filled.size == 0 or filled.max() == filled.min():
-        return False
-    return bool(filled.max() / filled.min() > LOG_COUNT_RATIO)
-
-
 def integers(axis, which: str = "x") -> None:
     """Give an axis integer ticks only: the `which` axis of a matplotlib Axes,
     or a ROOT TAxis, whose range is widened to a multiple of the tick step
@@ -267,24 +255,15 @@ def signal_window(time, values) -> tuple[float, float]:
     )
 
 
-def events(axis: matplotlib.axes.Axes, which: str = "y", counts=None) -> None:
-    """Title a count axis `Events`. It is log when the bin `counts` call for it
-    (see `log_counts`) and otherwise has integer ticks only."""
+def events(axis: matplotlib.axes.Axes, which: str = "y") -> None:
+    """Title a count axis `Events`: linear, with integer ticks only."""
     if which not in ("x", "y"):
         raise ValueError(f"unknown axis: {which}")
-    log = counts is not None and log_counts(counts)
     if which == "y":
         axis.set_ylabel("Events")
-        if log:
-            axis.set_yscale("log")
-        else:
-            integers(axis, "y")
     else:
         axis.set_xlabel("Events")
-        if log:
-            axis.set_xscale("log")
-        else:
-            integers(axis, "x")
+    integers(axis, which)
 
 
 def series(count: int, ordered: bool) -> list[str]:

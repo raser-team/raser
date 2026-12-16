@@ -421,8 +421,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 1. **节点量**：逐区域收集坐标与 `Potential`、`NetDoping`、`Electrons`、`Holes`；DEVSIM 场另收集 `TrappingRate_n`、`TrappingRate_p` 并计算 `Conductive`（式 18）；TCAD 场仅在导入阶段按显式规则取得俘获率时才收集 `TrappingRate_n`、`TrappingRate_p`，不读取 `SpaceCharge` 或复合率字段。3D 的电势文件里，材料相同的区域在共享点各存的一份合为一行，单元的节点编号随之改写，同一点各份电势的最大值与最小值相差超过 $10^{-9}\max(1\ \text{V},\max|\psi|)$ 时抛出 `ValueError`，与区域顺序无关；材料不同的区域（如硅与氧化层）不合，其余量仍逐区域各存一份。1D 跨多个区域拼接后按 `x` 升序（`argsort(kind="stable")`）重排全部节点量（电势、掺杂、载流子、俘获率、导电标志），电场同样按 `x`（DEVSIM 为边中点 `x_mid`）排序，避免按区域顺序连线时折返。
 2. **未耗尽体区**（DEVSIM 场，1D、2D、3D；坐标轴含 `z` 的 TCAD 导入场见“TCAD 场的导入”第 5 步）：按式 (19a) 求 $W_{\text{und}}$ 与比电阻 $r$，写 `<V>V.undepleted.json`，比电容为 $10^{12}\varepsilon/W_{\text{und}}$（$\text{pF/cm}^2$），全耗尽时为 `null`；文件以 `allow_nan=False` 序列化，先写成 `<文件名>.part`、写完才改名，序列化出错时原文件不变；记入 `solved.undepleted`。一维另由 `conductive.undepleted_intervals` 给出未耗尽体区的深度区间，交给电场图。
-3. **画图**：电势、电子与空穴俘获率（无缺陷或无俘获率时不画）、电场。1D 的电场：DEVSIM 场取网格边中点的边电场，TCAD 场仅在半导体体区域取 `ElectricField_0`（或标量 `ElectricField`，缺失时抛出 `ValueError`）。2D、3D 的电场画场强 $|\mathbf{E}| = |\nabla\psi|$：在每个网格单元（三角形、四面体）上按节点电势的线性插值求梯度，再按单元面积（体积）加权平均到节点，DEVSIM 场与 TCAD 场相同；权重场同样画 $|\nabla\phi_w|$。
-4. **写 pickle**：每个量一个文件；`NetDoping` 只在 $V = 0$ 或 TCAD 场时写；TCAD 场未取得俘获率时不写 `TrappingRate_n_<V>V.pkl` 与 `TrappingRate_p_<V>V.pkl`。`is_flip` 为真时 2D 的两坐标互换、3D 的坐标列序反转（`points[:, ::-1]`，与 `tcad.py` 写 `Conductive` 和权重势时的翻转一致），绘图与权重势用同一翻转。
+3. **写 pickle**：每个量一个文件；`NetDoping` 只在 $V = 0$ 或 TCAD 场时写；TCAD 场未取得俘获率时不写 `TrappingRate_n_<V>V.pkl` 与 `TrappingRate_p_<V>V.pkl`。`is_flip` 为真时 2D 的两坐标互换、3D 的坐标列序反转（`points[:, ::-1]`，与 `tcad.py` 写 `Conductive` 和权重势时的翻转一致），绘图与权重势用同一翻转。
+4. **从已保存的数据绘图**：电势、电子与空穴俘获率（无缺陷或无俘获率时不画）、电场。1D 的电场：DEVSIM 场取网格边中点的边电场，TCAD 场仅在半导体体区域取 `ElectricField_0`（或标量 `ElectricField`，缺失时抛出 `ValueError`）。2D、3D 的电场画场强 $|\mathbf{E}| = |\nabla\psi|$：在每个网格单元（三角形、四面体）上按节点电势的线性插值求梯度，再按单元面积（体积）加权平均到节点，DEVSIM 场与 TCAD 场相同；权重场同样画 $|\nabla\phi_w|$。
 
 ### 读取：场节点里的资产
 
@@ -451,7 +451,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
    - 在四面体内查找点时，重心坐标最低允许为 $-10^{-10}$。候选单元的包围盒按单元跨度放宽，放宽量与重心坐标容差一致。相邻单元按相同的顶点顺序计算共享面的交点。线段穿面时，两侧都按面方程的零点切分，优先采用重心坐标均非负的区段。沿棱或贴面行进时，若某个重心坐标在单元内的变化量上限不超过 $10^{-10}$，且保留区段的两端都满足重心坐标容差，则该区段也可用于覆盖余下的部分。重叠区段只积分一次，孔洞仍然分隔各段。
    - 完整直角网格上非恒值场的标量查询以三线性插值读取网格，在精确网格节点上直接返回节点值。若场量沿两个轴恒定，则在唯一变化的轴上做等价的一维插值。等距轴直接计算单元索引，非等距轴用二分查找，数组使用 `RegularGridInterpolator`（线性，界外报错）。使用同一组网格轴的场量可以共用最近一次精确坐标的单元索引和轴内比例，各场量仍按自己的节点值计算。
 4. **单元折回**（`_in_the_cell`）：电势载入时建出场截面的[放置](device.md#场截面的放置) `placement`，各查询经它把器件坐标换成节点坐标、把电场分量换回器件轴；折回是放置里的周期重复。只列一个读出电极时，对 `bounds` 中给出的非 `z` 轴（`bounds` 任一端为 `None` 时该轴不折回），若器件宽度大于电势网格跨度的 $1 + 10^{-6}$ 倍，把位置折回网格中的一个单元：单元宽为该轴的节距 $p$（`pitch`，`x` 轴为 `p_x`，`y` 轴为 `p_y`），从第一个读出电极的边 $x_{\text{first}} = (l - n\,p)/2$ 起数（$l$ 为该轴的器件宽度 `l_x` 或 `l_y`，$n$ 为该轴的电极数），与 [`core/current`](current.md) 排电极的起点相同：位置 $x$ 折回为 $x_0 + m\,p + \big((x - x_{\text{first}}) \bmod p\big)$，$x_0$ 为网格在该轴的下端，与器件在该轴的下端一致（标准器件从 $0$ 起，即 $x_0 = 0$，由 `_check_mesh_against_device` 核对），$m = \lfloor \operatorname{round}(L/p)/2 \rfloor$ 为中间单元的序号（$L$ 为网格在该轴的跨度，单单元网格 $m = 0$）。电势、掺杂、俘获率、导电标志经折回查询；权重势不折回；要读某个电极的权重势时，[`core/current`](current.md) 给出点的原位置和这个电极的平移量 `offset`，`get_w_p` 在平移后的位置插值，放置的[有效范围](device.md#场截面的放置)按原位置判断。加载时核对网格与节距（`_check_mesh_against_pitch`）：电势网格沿 `x` 或 `y` 的跨度小于该轴节距时抛出 `ValueError`；要折回的轴上网格跨度不是节距的整数倍、或没有给出该轴节距时抛出 `ValueError`；只列一个读出电极时，在 `axes` 中且给出节距的 `x`、`y` 轴上（不论是否折回）权重势网格的跨度不等于 $(2s+1)\,p$（$s$ 为该轴两侧各拼的单元数：`x` 轴为行单元数 `cells_either_side`，`y` 轴为读出电极的 `y_span`）时抛出 `ValueError`，下端不在 $0$（容差为节距的 $10^{-6}$）时也抛出 `ValueError`，因为 [`core/current`](current.md) 把各电极平移到从 $0$ 起、按节距排开的一排电极上；报错写明器件名、偏压、轴、网格跨度与节距，跨度不等于 $(2s+1)\,p$ 的那一条还写明应有的跨度，下端不在 $0$ 的那一条还写明下端起点坐标。随后核对网格与器件（`_check_mesh_against_device`）：器件坐标就是场坐标，都从器件一角起；在 `axes` 中且 `bounds` 给出的每个轴上，网格端点与器件边界的容差统一为相对 $10^{-12}$（与运行时查询和梯度端点夹紧容差一致）：电势、掺杂与俘获率的下端与器件下端相差超过该容差时抛出 `ValueError`，导电标志与权重势下端高于器件下端超过该容差时抛出 `ValueError`；不折回的轴上，网格上端比器件上端短出同一容差时也抛出 `ValueError`，长出（如画进衬底）不报错；折回轴的上端由上面的节距核对管。报错写明器件名、偏压、轴，以及网格与器件在该端的坐标；`bounds` 里为 `None` 的一端不核对。
-5. **电场**。载流子漂移通过 `get_e_field` 查询电场，非规则三维网格以外取所在插值单元的解析电场 $\mathbf E=-\nabla\psi$，返回 $(E_x,E_y,E_z)$（V/cm），缺少的轴分量为零。非规则三维网格的电场是连续的节点恢复场 [28]，$-\nabla\psi$ 只给出恢复前各单元的原始场：每个四面体 $e$ 的常数场 $\mathbf E_e=-\sum_{i\in e}U_i\nabla\lambda_i$ 按体积 $V_e$ 平均到它的四个节点，$\mathbf E_i=\sum_{e\ni i}V_e\mathbf E_e\big/\sum_{e\ni i}V_e$，查询点再按所在四面体的重心坐标插值，$\mathbf E=\sum_i\lambda_i\mathbf E_i$。同一区域内相邻四面体共用共享面的三个节点，电场跨面连续；电势为线性函数时各单元场相同，恢复场与之精确相等。平均以 `points` 的行为单位：电势文件里同材料区域的共享点只有一行（第 1 步），跨区域交界仍连续；材料不同的区域在交界处各存一份节点，每份只平均本区域的单元，介质界面两侧本应不同的法向电场不被抹平；接触与外边界上的节点只用相邻单元。电势仍按原始四面体线性插值，节点读数等于存盘值。画图的场强（第 3 步）用同样的体积权重。只有一层单元厚的高场层，其两面节点还平均了相邻的大单元，恢复场的峰值低于单元场，击穿积分随之变小；层内至少要有一层内部节点，该节点只接触层内单元，才取得层内的完整场。其余网格的电场可以在单元交界处跳变。共享边上的点采用一个相邻单元的单侧梯度，一维内部节点采用右侧区间，最右端点采用左侧区间。查询先检查维数和每轴跨度，维数不符或跨度非正时抛出 `ValueError`。轴端点外 $10^{-12}$ 相对容差内的坐标夹到端点，超过容差或坐标非有限时抛出 `OutOfMeshError`。二维凸包边和顶点采用相邻三角形的梯度；在轴范围内但位于凸包外且超出舍入容差的点，电场在网格轴上为 `NaN`。重新加载电势或掺杂时清除[漂移超时估计](current.md#单步推进与停止条件)。
+5. **电场**。载流子漂移通过 `get_e_field` 查询电场，非规则三维网格以外取所在插值单元的解析电场 $\mathbf E=-\nabla\psi$，返回 $(E_x,E_y,E_z)$（V/cm），缺少的轴分量为零。非规则三维网格的电场是连续的节点恢复场 [28]，$-\nabla\psi$ 只给出恢复前各单元的原始场：每个四面体 $e$ 的常数场 $\mathbf E_e=-\sum_{i\in e}U_i\nabla\lambda_i$ 按体积 $V_e$ 平均到它的四个节点，$\mathbf E_i=\sum_{e\ni i}V_e\mathbf E_e\big/\sum_{e\ni i}V_e$，查询点再按所在四面体的重心坐标插值，$\mathbf E=\sum_i\lambda_i\mathbf E_i$。同一区域内相邻四面体共用共享面的三个节点，电场跨面连续；电势为线性函数时各单元场相同，恢复场与之精确相等。平均以 `points` 的行为单位：电势文件里同材料区域的共享点只有一行（第 1 步），跨区域交界仍连续；材料不同的区域在交界处各存一份节点，每份只平均本区域的单元，介质界面两侧本应不同的法向电场不被抹平；接触与外边界上的节点只用相邻单元。电势仍按原始四面体线性插值，节点读数等于存盘值。画图的场强（第 4 步）用同样的体积权重。只有一层单元厚的高场层，其两面节点还平均了相邻的大单元，恢复场的峰值低于单元场，击穿积分随之变小；层内至少要有一层内部节点，该节点只接触层内单元，才取得层内的完整场。其余网格的电场可以在单元交界处跳变。共享边上的点采用一个相邻单元的单侧梯度，一维内部节点采用右侧区间，最右端点采用左侧区间。查询先检查维数和每轴跨度，维数不符或跨度非正时抛出 `ValueError`。轴端点外 $10^{-12}$ 相对容差内的坐标夹到端点，超过容差或坐标非有限时抛出 `OutOfMeshError`。二维凸包边和顶点采用相邻三角形的梯度；在轴范围内但位于凸包外且超出舍入容差的点，电场在网格轴上为 `NaN`。重新加载电势或掺杂时清除[漂移超时估计](current.md#单步推进与停止条件)。
    - `field_segments` 返回路径在网格内各段的起止比例与段两端的电场，段内为常数场时两端是同一个对象（非规则三维网格上指单元四个节点的恢复场相同），周期场先按节距切分，再将每段平移到参考单元。它和 `get_e_field`、`get_potential` 经同一个放置 `placement` 读场，放置的原点、镜像和有效范围对三者一样生效，点查询按同一节距折回。一维区间和二维 Delaunay 三角形中的电势为仿射函数，两种查询采用相同的常数梯度，包括紧邻单元边界的位置。二维矩形只有四角共面时才使用双线性快速取值，此时其梯度等于两个三角形的梯度；其余矩形使用原来的三角剖分。穿过交界的两个子段分别采用各自的梯度，积分满足 $\Delta\psi=-\sum_k \mathbf E_k\cdot\Delta\mathbf r_k$。
    - 三维点查询：非规则三维网格用存盘的四面体，取上述节点恢复场，不再重采样；完整直角网格对原始格点的三线性电势求导，每个分量都是另外两个坐标的双线性函数。三维线段查询供[局部雪崩积分](current.md)使用：非规则三维网格沿四面体切段，每段给出节点恢复场在两端的值，场在段内线性变化，与点查询是同一个场；完整直角网格沿原始节点的 Delaunay 四面体取分片仿射电势的常数梯度。两种插值基通常给出不同的场；只有两种电势在相应区域有相同梯度时，两种场才一致。完整直角网格的线段积分守恒四面体电势降；非规则三维网格的段场是恢复场，它沿段的积分只在线性电势时等于电势降。
    - 单独对未提供单元导数的函数调用 `gradient` 时，仍使用宽度为 `STEP` 的差分。差分在轴端点处截断，某侧插值为 `NaN` 时可截到查询点，截断后步长小于 $10^{-3}\,\mathrm{STEP}$ 时保留 `NaN`。
@@ -483,6 +483,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 ## 软件实现
 
+阻性层的一维 RC 梯形示意图根据器件的接地触点范围标出左右端的接地；不在端点的接地触点以文字列出。二维网格的简图只汇总接地触点数量，不表示触点位置。
+
 当器件指定半截面时，求解前按器件定义复核 MSH 2.2 的硅域、三角形外边、逐段端口位置、指定的正面分界及深度分界节点和边界类型。直流求解前逐项检查有效掺杂表达式在各硅节点的值，要求浓度有限且非负。背面采用平面接触。绝缘切面与非接触正面的自然边界为零通量。指定正面固定电荷时，静电初值与漂移扩散的 Poisson 方程均计入带符号的面电荷。切面电势保持自然边界。指定切面中能级对称 SRH 时，电子、空穴连续性方程分别计入相反符号的面复合项，复合率为 $S(np-n_i^2)/(n+p+2n_i)$（cm⁻² s⁻¹）。每段边的两个端点各分配一半边长，再除以节点控制面积。接触节点优先执行接触方程。权重场只使用介电响应。程序拒绝当前半截面无法施加的边界。
 
 半截面的 `floating` 欧姆端口保留导体和接触。初始静电解暂取零电位，漂移扩散求解时由独立电路节点确定其电位。除检查全器件电流平衡外，每个浮空端口还须满足 $|I_n+I_p| \le 10^{-4} (|I_n|+|I_p|)+B_d$。回退偏压时同时恢复电路变量。单点电容读回前重建浮空电路。权重场分别施加单位激励，用 Maxwell 电容矩阵求解各浮空端的零增量电荷条件，并把电位和净电荷残差记入电容文件的 `floating` 项。无接触边界 `unconnected` 保留绝缘条件。缺少任一已登记的半截面电流端口、载流子方程不全或电流端口为空时，直流检查失败。
@@ -513,19 +515,20 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 - `gradient.py`：检查网格范围，调用解析导数或为未提供导数的函数计算差分。
 - `device_circuit.py`：`DeviceCircuit`、`planar_circuit`、`side_by_side`、`row_of_electrodes`。
 - `circuit_parameters.py`：结电容、偏置与耦合、未耗尽层、方块电阻的取值，`field_circuit`、`device_circuit`、`device_circuit_of`、`part_of_row`、`device_row`、`device_grid`。
-- `circuit_draw.py`：基于 `field_circuit` 与 `device_circuit_of` 按真实 SPICE 网表支路绘制器件参数等效电路图（`draw_device_circuit`、`maybe_draw_device_circuit`），以 12 位电路指纹写为不可变产物 `plots/device_circuit_<V>V_<C[:12]>.{png,pdf,json}` 并将 `plots/device_circuit_<V>V.{png,pdf}` 软链接指向当前电路，场节点指纹不变而多套电路参数互不覆盖；对平面/独立电极、带条间互容的条行（逐条标实际对背板电容 `C_back`、条间电容与可选偏置电阻/耦合电容）及阻性层（标注示意 RC 梯形网络、方阻与代表性网表支路电阻）绘制原理图与溯源参数表，不污染 `Reading` 记录；显式跳过 `direct_edep`、HEMT、`outer_edge_section`、缺少 `strips`/`pads` 的合成阻性层及不含条间互容的 TCAD 重复条行导入；未求权重场（或需要场未耗尽层且 `solved.undepleted` 未记该偏压）时返回 `None`，`node.json` 已记 `solved.undepleted` 但文件缺失时直接抛出底层损坏错误。
+- `circuit_draw.py`：基于 `field_circuit` 与 `device_circuit_of` 按真实 SPICE 网表支路绘制器件参数等效电路图（`draw_device_circuit`、`maybe_draw_device_circuit`），以 12 位电路指纹写为不可变产物 `plots/device_circuit_<V>V_<C[:12]>.{png,pdf,json}` 并将 `plots/device_circuit_<V>V.{png,pdf}` 软链接指向当前电路，场节点指纹不变而多套电路参数互不覆盖；对平面/独立电极、带条间互容的条行（逐条标实际对背板电容 `C_back`、条间电容与可选偏置电阻/耦合电容）及阻性层（标注示意 RC 梯形网络、方阻与代表性网表支路电阻）绘制原理图与溯源参数表，不污染 `Reading` 记录；显式跳过 `direct_edep`、HEMT、`outer_edge_section`、缺少 `strips`/`pads` 的合成阻性层及不含条间互容的 TCAD 重复条行导入；未求权重场（或需要场未耗尽层且 `solved.undepleted` 未记该偏压）时返回 `None`，`node.json` 已记 `solved.undepleted` 但文件缺失时直接抛出底层损坏错误。 电路 JSON 还保存电极顺序、参数表和阻性层布局。绘图时重新读取该文件，无需载入当前器件定义。
 - `resistive_layer.py`：阻性层的行电路 `resistive_row` 与网格电路 `resistive_grid`，以及 `shares(my_d, point_um)`：一点的电荷分到各 RC 格点的份额。
 - `implanted_aluminium.py`：铝注入 4H-SiC 层的方块电阻。
 - `simple.py`：解析 toy 场。
 - `tcad.py`：TDR 场导入与其权重场求解。
 - `tdr_reader.py`、`tdr_import.py`：读 TDR 并建 DEVSIM 器件（改写自 DEVSIM LLC 的 tdr-convert 0.1.7，Apache-2.0）。
-- `devsim_draw.py`：IV/CV 曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`，同时写 `iv.csv`、`cv.csv`）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
-- `mesh_draw.py`：支持三种无求解或运行期提取路径——对已建好的 DEVSIM 器件直接读取节点、单元与 `NetDoping` 并在 `DevsimMesh.drawDoping` 运行期向 `field/nodes/<节点号>/plots/` 写出 `mesh.png` 与 `mesh_doping.png`（`mesh_data_from_devsim`、`draw_devsim`，入口自动解包 `Reading` 不记额外读取）；直接读取纯 Gmsh MSH 2.2 文件向 `field/mesh/<M[:12]>/plots/` 写出不含掺杂的 `mesh.png`（`mesh_data_from_msh`、`draw_msh`，核验所请求全部物理组并拒绝零面积/零体积退化单元）；以及对调用方给出的 `Detector`（不自行构造）不求解直接调用 `DevsimMesh` 提取网格与 `NetDoping` 节点值（`check_drawable`、`mesh_of`）、提取四面体表面、共面截面三角形与非规则四面体中面求交切片（`surface_facets`、`faces_on_plane`、`slice_tetrahedra_on_plane`，保留 `RASTER_PIXEL_LIMIT = 5e7` 上限不做静默降采样）并向[场环节](../stages/field.md#独立求解导入绘图与按实验补算)指定的节点 `plots/` 绘制 `mesh.png` 与 `mesh_doping.png`（`mesh`、`mesh_doping`、`draw`，供 `raser field --draw` 调用）。外部 TCAD 导入（`-ext`）与 `"mesher": "sde"` 器件显式跳过 `mesh_draw`。
-- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py` 的分工见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。[扫描步骤](../apps/hemt.md#环节)说明了电势和电子准费米势的对数阻尼，以及达到迭代上限仍未收敛时求解器如何停止扫描并报错。
+- `field_plots.py` 读取保存的场文件，生成单偏压图和多偏压对比图。`redraw` 负责从可信目录重画场图、网格图、IV/CV 曲线和电路图，HEMT 输运图由 `hemt_plots.py` 读取 CSV 生成。重画一维节点不画 `mesh.png`，并删去目标目录里旧版留下的 `mesh.png`、`mesh.pdf`。
+- `devsim_draw.py`：IV/CV 曲线（`draw_iv(V, I, path)`、`draw_cv(V, C, path, *, per_cm_power=0)`，先保存 `iv.csv`、`cv.csv`，再读取文件绘图）与 1D/2D/3D 场分布图；1D 的剖面由 `draw_profile(x, curves, ylabel, path, name, *suffixes, log=False, boundaries=(), undepleted=())` 画进 `<path>/plots`，在 `boundaries` 的各深度画灰色细虚线，把 `undepleted` 的每个 `(start, end)` 深度区间画成浅灰带并标图例 `Undepleted`；分界由 `doping_boundaries(depth, doping)` 取：相邻网格点净掺杂的绝对值相差 10 倍以上处取两点中点，相距不到 0.5 μm 的合并取平均。权重场求解时掺杂换成了常数，权重势、权重场两张图的分界取自场文件夹的 `NetDoping_0V.pkl`。
+- `mesh_draw.py`：支持三种无求解或运行期提取路径——对已建好的 DEVSIM 器件直接读取节点、单元与 `NetDoping` ，在 `DevsimMesh.drawDoping` 中先保存 `mesh.pkl`，再读取文件向 `field/nodes/<节点号>/plots/` 写出 `mesh.png` 与 `mesh_doping.png`（`mesh_data_from_devsim`、`draw_devsim`，入口自动解包 `Reading` 不记额外读取）；直接读取纯 Gmsh MSH 2.2 文件向 `field/mesh/<M[:12]>/plots/` 写出不含掺杂的 `mesh.png`（`mesh_data_from_msh`、`draw_msh`，核验所请求全部物理组并拒绝零面积/零体积退化单元）；以及对调用方给出的 `Detector`（不自行构造）不求解直接调用 `DevsimMesh` 提取网格与 `NetDoping` 节点值（`check_drawable`、`mesh_of`）、提取四面体表面、共面截面三角形与非规则四面体中面求交切片（`surface_facets`、`faces_on_plane`、`slice_tetrahedra_on_plane`，保留 `RASTER_PIXEL_LIMIT = 5e7` 上限不做静默降采样）并向[场环节](../stages/field.md#独立求解导入绘图与按实验补算)指定的节点 `plots/` 绘制 `mesh.png` 与 `mesh_doping.png`（`mesh`、`mesh_doping`、`draw`，供 `raser field --draw` 调用）。外部 TCAD 导入（`-ext`）与 `"mesher": "sde"` 器件显式跳过 `mesh_draw`。一维网格不画 `mesh.png`，三条路径都只写 `mesh_doping.png`（`mesh_figures`）。
+- `hemt_solver_2d_transport_v1.py`、`hemt_sweep.py`、`hemt_plots.py` 的分工见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)。[扫描步骤](../apps/hemt.md#环节)说明了电势和电子准费米势的对数阻尼，以及达到迭代上限仍未收敛时求解器如何停止扫描并报错。二维电子浓度图根据末态 CSV 在两种材料内分别连续着色，共用对数色标。
 
 ### 核心数据结构
 
-- 场 pickle：三维文件另存 `elements`，形状为 $(M,4)$ 的整数数组，给每个四面体在 `points` 中的四个从零起算的行号；反转坐标列序时索引不变。字典结构为 `{"points", "values", "metadata"}`（二维及一维无 `elements`）。`points` 为节点坐标（cm）：一维为长度 $N$ 的数组，二维/三维为 $N$ 个按 `axes` 排列的 `[u, v]` / `[u, v, w]` 列表；`values` 为长度 $N$ 的 `float64` 数组，单位随场量而定；`metadata` 含 `voltage`（V）与 `dimension`，权重势另可能含 `cells_either_side`（二维拼接条行）或 `contact_name`（三维）。单区域二维 DEVSIM 直流场与权重场中，`metadata.triangles` 是形状为 $(M,3)$ 的整数数组，存同文件 `points` 中从零起算的顶点索引。多半导体区域可能存在重合界面节点，仍沿用点集格式。
+- 场 pickle：三维文件另存 `elements`，形状为 $(M,4)$ 的整数数组，给每个四面体在 `points` 中的四个从零起算的行号；反转坐标列序时索引不变。字典结构为 `{"points", "values", "metadata"}`（二维及一维无 `elements`）。`points` 为节点坐标（cm）：一维为长度 $N$ 的数组，二维/三维为 $N$ 个按 `axes` 排列的 `[u, v]` / `[u, v, w]` 列表；`values` 为长度 $N$ 的 `float64` 数组，单位随场量而定；`metadata` 含 `voltage`（V）与 `dimension`，权重势另可能含 `cells_either_side`（二维拼接条行）或 `contact_name`（三维）。单区域二维 DEVSIM 直流场与权重场中，`metadata.triangles` 是形状为 $(M,3)$ 的整数数组，存同文件 `points` 中从零起算的顶点索引。多半导体区域可能存在重合界面节点，仍沿用点集格式。 一维电势文件的 `metadata.profile` 保存实际取样位置 `points_cm`、带符号的 `field`（V/cm，权重场为 cm⁻¹）和未耗尽区间 `undepleted_um`。二维电势没有 `triangles` 时，另存仅供绘图的 `metadata.plot_triangles`。二维和三维 DEVSIM 权重势还保存电极节点坐标 `metadata.electrode_cm`。这些字段不参与输运插值。
 - `node.json`：本包写 `axes`（列表）、`read`（`{"attributes", "keys", "files"}`，值为数、字符串、`null` 或 `"sha256:<hex>"`，缺失项记 `["absent"]`）、`solved`（`potential`、`weighting`、`capacitance`、`undepleted` 各为已求偏压列表，V）；TCAD 导入另写按偏压的 `trapping`：`{"by_bias": {"<偏压>": {"available": bool, "source": "tdr" | "lifetime" | "none"}}}`，同一目录导入多个偏压时各偏压互不覆盖。节点的其余输入、代码版本与运行状态由 [../stages/field.md](../stages/field.md) 的命令写入。
 - `DevsimField`：`axes`；`potential_ranges`、`weighting_ranges`（各轴端点，cm）；`cells_either_side`；`WeightingPotential`（各读出电极的插值器列表）。
 - `DeviceCircuit`：`lines`（SPICE 元件行，地为节点 `0`，电容 F、电阻 $\Omega$）、`sources`（电极名到感应电流源节点对 `(from, to)`）、`outputs`（读出名到第一级放大器输入节点）、`alike`（噪声谱相同的输出分组）。`device_circuit` 等函数另返回记录字典，写明各值及其来源（`"device file"`、`"field"`、`"parallel plate"`、`"chosen"`、`"implanted layer"`）。
@@ -600,6 +603,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 | 文件 | 内容、形状、类型 | 单位 |
 | --- | --- | --- |
+| `mesh.pkl` | DEVSIM 建网时保存的节点、单元、区域、坐标轴和净掺杂，一维另存施主和受主浓度 | µm，cm⁻³ |
 | `node.json` | `axes`、`read`、`solved`，见核心数据结构 | 偏压 V |
 | `Potential_<V>V.pkl` | 节点电势，`values` 为 `(N,)` `float64` | `points` cm；V |
 | `Electrons_<V>V.pkl`, `Holes_<V>V.pkl` | 电子、空穴浓度 | cm；$\text{cm}^{-3}$ |
@@ -621,12 +625,16 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录的 `plots/`，样式见[出图（`supports/figures`）](../supports/figures.md)。转交另一求解器的器件的输出见 [`apps/hemt`](../apps/hemt.md#输出)。
 
+`raser field --draw TARGET [--plot-dir DIR]` 接受已解场目录及其软链接，也接受用于求解前网格检查的器件。重画已解场时，程序不会导入 `devsim`。常规场需要 `node.json` 提供坐标轴和已解偏压。对每档已记录的权重场偏压，`weightingfield/` 下每个电极目录都必须包含对应的 `Potential_<V>V.pkl`。缺少电极目录或文件时，程序会抛出 `FileNotFoundError`。HEMT 重画需要 `HEMT_TRANSPORT_IdVg.csv` 和 `HEMT_TRANSPORT_final_profile.csv`。所有图片在临时目录中绘制成功后，程序才创建目标目录并逐个替换图片和电路图软链接。
+
+通用场图由 `field_plots.py` 读取已保存的场数据生成。每个节点按 `solved.potential` 汇总，不混合不同节点。至少两档偏压时，`plots/potential_by_bias` 和 `plots/electric_field_by_bias` 按偏压绝对值递增着色，图例保留正负号。二维和三维取中心深度剖面，横向截面取 $y$ 中点处的 $x$ 剖面。一维有非零俘获率时还生成 `plots/trapping_rate_by_bias`，电子与空穴分幅显示。每张图都有 PNG 和 PDF。
+
 | 文件 | 内容 | 坐标单位 |
 | --- | --- | --- |
 | `plots/iv.png/.pdf` | IV 曲线：反向偏压（取绝对值）对漏电流（取绝对值），对数纵轴；比整条曲线的中位数低 6 个数量级以上的离群点（例如 pA 量级曲线上 0 V 的那一点）图上不画，`iv.csv` 里照旧保留；整条曲线都很小时照原样画；轴 `Reverse bias [V]`、`Leakage current [A]` | V, A |
 | `plots/cv.png/.pdf` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压；纵轴单位与 CV 数值一致，横轴 `Reverse bias [V]` | V，pF、pF/cm 或 pF/cm²，以及对应的平方倒数单位 |
 | `plots/doping.png/.pdf` | 一维节点的原始施主、受主浓度随深度的变化，虚线标出掺杂边界。与[器件图](device.md#输入输出文件与绘图输出)共用对数范围和零值处理，两者全零时使用线性轴 | μm，$\mathrm{cm}^{-3}$ |
-| `plots/mesh.png/.pdf`, `plots/mesh_doping.png/.pdf` | DEVSIM 建网并设置掺杂后输出网格图和节点净掺杂图。外部 TCAD 导入 `-ext` 与 `sde` 器件跳过这两张图。一维保留上行的施主、受主图 | μm，$\mathrm{cm}^{-3}$ |
+| `plots/mesh.png/.pdf`, `plots/mesh_doping.png/.pdf` | DEVSIM 建网并设置掺杂后输出网格图和节点净掺杂图。外部 TCAD 导入 `-ext` 与 `sde` 器件跳过这两张图。一维不画 `mesh.png`，保留上行的施主、受主图 | μm，$\mathrm{cm}^{-3}$ |
 | `plots/device_circuit_<V>V`（软链接至 `device_circuit_<V>V_<C[:12]>.png/.pdf`，附 `.json`） | 权重场（及需要场未耗尽层时的 `<V>V.undepleted.json`；无 `z` 轴或器件自带未耗尽层时只需权重场）完成后按 `field_circuit` 与 `device_circuit_of` 真实网表支路生成的器件参数等效电路原理图与参数表（复用场节点但电路参数变化时生成新 `<C[:12]>` 并更新软链接、保留旧图且场节点指纹不变；`direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层与不含条间互容的 TCAD 重复条行导入显式跳过） | 原理图与参数表（F/pF/fF、Ω/kΩ/MΩ、Ω/sq、pF/mm²、V、K） |
 | `plots/potential_<V>V`, `plots/electric_field_<V>V`, `plots/trapping_rate_<V>V`（均有 `.png/.pdf`） | 1D 每档偏压的电势 `Potential [V]`、电场 `Electric field [kV/cm]`、电子（蓝）与空穴（红）俘获率同画一张，对数纵轴 `Trapping rate [s⁻¹]`；两者全为零（无辐照）时不画俘获率；DEVSIM 场的电场图用浅灰带标出未耗尽体区（图例 `Undepleted`）；`<V>` 写成最短形式（`200.0` 写作 `200`） | μm；V、kV/cm、$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 1D 每个读出电极、每档算了权重场的偏压的权重势 `Weighting potential`、权重场 `Weighting field [cm⁻¹]`；与其他图同在 `plots/`，不在 `weightingfield/<contact>/` 下 | μm；无、$\text{cm}^{-1}$ |
@@ -634,20 +642,21 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
 
-运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。
+运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。含深度的二维和三维截面沿用器件图的浅表注入判定。满足条件时，右图 `Front implants` 放大同一组插值结果的正面区域，两图共用一个色标，深度从上向下增加。
 
 一维电场的符号约定：DEVSIM 场取边模型 `ElectricField = (Potential@n0 - Potential@n1) * EdgeInverseLength`，其中 n0、n1 是网格边沿 x 递增的两端，所以图上的 $E_x = -\mathrm{d}\psi/\mathrm{d}x$，正值指向深度增大的方向（x 从 $0$ 到 $l_z$），不取绝对值；TCAD 导入的场直接画文件里的 `ElectricField_0`（或标量 `ElectricField`），代码不翻转符号。DEVSIM 一维场的电场图另把未耗尽体区的深度区间画成浅灰色带，图例标 `Undepleted`：区间由 `conductive.undepleted_intervals` 取式 (19a) 的体区节点（多子未耗尽且 $\rho \ge 10\ \Omega\cdot\text{cm}$，电极下的重掺杂层不算），两端都是体区节点的网格区间，全耗尽时为空、图面不增加元素。
 
 2D、3D 图的切面与剖面按 `mesh_axes` 取，轴标题写器件的轴：横向为 `x [μm]`、`y [μm]`，深度为 `Depth [μm]`。“中点”指该坐标在网格上的最小值与最大值的平均。
 
-- 深度与 $x$ 的网格 `("z", "x")`：切面为整张网格；深度剖面取在 $x$ 的中点，横向剖面沿 $x$、取在深度的中点。
+- 深度与 $x$ 的网格 `("z", "x")` 显示整张网格，深度剖面取在 $x$ 中点，横向剖面沿 $x$。
 - 横截面网格 `("x", "y")`：切面为整张网格；没有深度，两条剖面分别沿 $x$（取在 $y$ 的中点）、沿 $y$（取在 $x$ 的中点）。
-- 3D：切面为过 $y$ 中点的 $x$-$z$ 平面；深度剖面取在 $x$、$y$ 的中点，横向剖面沿 $x$、取在 $y$ 与深度的中点。
+- 三维图显示经过 $y$ 中点的 $x$–$z$ 平面，深度剖面经过 $x$ 和 $y$ 中点，横向剖面沿 $x$。
+- 同一偏压的电势图和电场图都在中心深度剖面上场强最大的采样深度取横向剖面。场强恒定或中心线没有有效样本时取厚度中点。标题标注实际深度。权重图仍取厚度中点。
 - 权重势、权重场：深度剖面取在该读出电极各节点横向坐标的平均处，即电极正下方；拼成一行单元时即中间单元的电极。
 - 剖面和 3D 切面上的值在网格单元上线性插值得到。
 - 每条剖面有一行小标题，写它取在哪里，如 `x = 29.0 μm`、`Depth = 25.0 μm`；3D 的切面写 `y = <值> μm`。
 - 切面纵横比：横截面网格 `("x", "y")`，或绘图两轴跨度均为正时 `max(dx, dy) / min(dx, dy) <= 4` 的切面，设为等比例（`equal`）；更细长的纵深切面保持自动拉伸，避免器件厚度方向被压扁。
-- 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。
+- 一幅图里的值起伏不到其中绝对值最大者的 1% 时，纵轴（切面为色标）从 0 画起，不贴着数据缩放，免得网格上的数值噪声看着像场的起伏。多偏压电势和电场对比图按同一面板上全部曲线的有限值共同判定。
 
 ## 参考文献
 

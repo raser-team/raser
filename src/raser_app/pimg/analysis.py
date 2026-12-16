@@ -71,6 +71,8 @@ DEVICE_OF = {
     CALORIMETER: "calorimeter",
 }
 HISTOGRAM_BINS = 80
+# The room of a map for its axis labels and colour bar [inches].
+MAP_MARGIN_INCHES = 2.5
 MAX_MAP_CELLS = 20_000_000
 _MAX_BIN_INDEX = 2**52
 
@@ -163,6 +165,65 @@ def head_of(layout, g4setup):
     raise ValueError("the g4setup has no object 'head' at the z of the map")
 
 
+def head_passage(body, head, kx, bx, ky, by):
+    """The z [um] over which the line x = kx z + bx, y = ky z + by [um] is
+    inside the outer surface of the head, (z_in, z_out), or None when the
+    line passes outside it. The surface is the box, the outer radius of the
+    tube or the outermost ellipsoid that `head` was placed with."""
+    low, high = head.z, head.z + head.thickness
+    z_0 = (low + high) / 2.0
+    half_x, half_y = head.side[0] / 2.0, head.side[1] / 2.0
+    d_x = kx * z_0 + bx - head.offset[0]
+    d_y = ky * z_0 + by - head.offset[1]
+    if body["shape"] == "box":
+        for slope, at_centre, half in ((kx, d_x, half_x), (ky, d_y, half_y)):
+            if slope == 0:
+                if abs(at_centre) > half:
+                    return None
+                continue
+            ends = sorted(((-half - at_centre) / slope, (half - at_centre) / slope))
+            low, high = max(low, z_0 + ends[0]), min(high, z_0 + ends[1])
+    else:
+        # ((kx u + d_x) / half_x)^2 + ((ky u + d_y) / half_y)^2 + curved u^2 = 1,
+        # u = z - z_0; a tube does not close along z
+        curved = (2.0 / head.thickness) ** 2 if body["shape"] == "ellipsoids" else 0.0
+        square = (kx / half_x) ** 2 + (ky / half_y) ** 2 + curved
+        linear = 2.0 * (kx * d_x / half_x**2 + ky * d_y / half_y**2)
+        constant = (d_x / half_x) ** 2 + (d_y / half_y) ** 2 - 1.0
+        if square == 0:
+            if constant > 0:
+                return None
+        else:
+            root = linear**2 - 4.0 * square * constant
+            if root <= 0:
+                return None
+            middle = z_0 - linear / (2.0 * square)
+            half = math.sqrt(root) / (2.0 * square)
+            low, high = max(low, middle - half), min(high, middle + half)
+    return (low, high) if low < high else None
+
+
+def head_band(body, head, tracks, event):
+    """The band and the title of the track picture of `event`: the z [mm]
+    over which its incoming line is inside the head (`head_passage`),
+    labelled, or no band when the line passes outside the head."""
+    row = int(np.flatnonzero(tracks.columns["event"] == event)[0])
+    passage = head_passage(
+        body,
+        head,
+        *(float(tracks.columns[name][row]) for name in ("kx", "bx", "ky", "by")),
+    )
+    if passage is None:
+        return (
+            None,
+            f"pimg event {event}: incoming track passes outside the head phantom",
+        )
+    return (
+        (passage[0] / 1000.0, passage[1] / 1000.0, "Head phantom on this track"),
+        f"pimg event {event}: incoming track crosses the head phantom",
+    )
+
+
 def summed_energies(deposits):
     """The energy [MeV] deposited in each slot of each event: event -> slot -> sum."""
     sums: dict = {}
@@ -247,11 +308,32 @@ def _map_bounds(
     return first_x, last_x, first_y, last_y, n_x, n_y
 
 
-def draw_map(medians, bin_mm, half_x, half_y, label, head, offset, folder, name):
+def draw_map(
+    medians,
+    bin_mm,
+    half_x,
+    half_y,
+    label,
+    head,
+    offset,
+    folder,
+    name,
+    *,
+    title: str | None = None,
+):
     """A map of the medians of each bin: x and y [mm], equal aspect, the two
-    outlines of the head at the z of its centre."""
+    outlines of the head at the z of its centre with the outer one labelled
+    ``Skull boundary``; ``title`` is the figure's top title. The long side of
+    the map takes the long side of a panel, and the colour bar stays next to
+    the map."""
     bounds = _map_bounds(medians, bin_mm, name) if medians else None
     figure, axis = figures.new()
+    figure.set_layout_engine("compressed")
+    side = figures.WIDTH_INCHES
+    figure.set_size_inches(
+        side * min(1.0, half_x / half_y) + MAP_MARGIN_INCHES,
+        side * min(1.0, half_y / half_x) + MAP_MARGIN_INCHES / 2,
+    )
     if bounds is not None:
         first_x, last_x, first_y, last_y, n_x, n_y = bounds
         colours = np.full((n_y, n_x), np.nan)
@@ -263,19 +345,29 @@ def draw_map(medians, bin_mm, half_x, half_y, label, head, offset, folder, name)
         figure.colorbar(image, ax=axis, label=label)
     if isinstance(head, Mapping) and head.get("shape") == "ellipsoids":
         theta = np.linspace(0.0, 2.0 * np.pi, 361)
-        for shell in head["shells"]:
+        for idx, shell in enumerate(head["shells"]):
             a, b = shell["semi_axes"][0], shell["semi_axes"][1]
             axis.plot(
                 offset[0] / 1000.0 + a / 1000.0 * np.cos(theta),
                 offset[1] / 1000.0 + b / 1000.0 * np.sin(theta),
                 color="black",
                 linewidth=1,
+                label="Skull boundary" if idx == 0 else None,
+            )
+        if head["shells"]:
+            axis.legend(
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.01),
+                fontsize="small",
+                frameon=False,
             )
     axis.set_xlim(-half_x, half_x)
     axis.set_ylim(-half_y, half_y)
     axis.set_aspect("equal")
     axis.set_xlabel(figures.label("x", "mm"))
     axis.set_ylabel(figures.label("y", "mm"))
+    if title:
+        figure.suptitle(title)
     figures.save(figure, folder, name)
 
 
@@ -306,9 +398,10 @@ def draw_residual(e_out, kept, folder):
             label=f"cut {int((~kept & finite).sum())}, "
             f"outside [{ENERGY_MIN:g}, {ENERGY_MAX:g}] MeV {int((~finite).sum())}",
         )
-        figures.events(axis, counts=np.add(kept_counts, cut_counts))
+        figures.events(axis)
         axis.legend()
     axis.set_xlabel("E_out [MeV]")
+    axis.set_title("Calorimeter residual proton energy")
     figures.save(figure, folder, "residual_energy")
 
 
@@ -499,6 +592,7 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         head.offset,
         pictures,
         "wepl",
+        title="Proton CT: Water-Equivalent Path Length (WEPL)",
     )
     draw_map(
         loss_medians,
@@ -510,6 +604,7 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         head.offset,
         pictures,
         "energy_loss",
+        title="Proton CT: Energy Loss in Head Phantom",
     )
     draw_residual(e_out, kept, pictures)
     left = drawn
@@ -518,7 +613,18 @@ def write_point(jobs, components, bin_mm, drawn, folder):
             break
         chosen = tracks.columns["event"][tracks.columns["selected"]][:left]
         for event in chosen:
-            draw_track(tracks, int(event), pictures, job=index)
+            band, title = head_band(body, head, tracks, int(event))
+            draw_track(
+                tracks,
+                int(event),
+                pictures,
+                job=index,
+                ref_label="Front tracker",
+                dut_label="Rear tracker",
+                fit_label="Incoming track (front fit)",
+                highlight_z_mm=band,
+                title=title,
+            )
         left -= len(chosen)
 
 

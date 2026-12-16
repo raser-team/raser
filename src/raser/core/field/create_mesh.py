@@ -14,13 +14,10 @@ import numpy as np
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
-from ..device.draw import plot_doping_profile
 from ..device.outer_edge import audit_msh
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
-from raser.supports import figures
 from raser.supports.output import create_path
 from raser.supports.output import output
-from . import devsim_draw
 from . import mesh_draw
 from . import model_create
 from .interpolation import strip_triangles
@@ -913,18 +910,10 @@ class DevsimMesh:
             raw = raw._d
         if (raw.device_dict.get("mesh") or {}).get("mesher") == "sde":
             return
-        plots_dir = os.path.join(path, "plots")
+        data = mesh_draw.mesh_data_from_devsim(raw)
         if self.dimension == 1:
-            x = np.array(devsim.get_node_model_values(device=self.device, region=self.region, name="x"))
-            depth = x * 1e-2 / figures.UNIT["um"]  # cm to um
-            figure, axis = figures.new()
-            donors, acceptors = (
+            data["profile"] = tuple(
                 np.asarray(devsim.get_node_model_values(device=self.device, region=self.region, name=field))
-                for field in ("Donors", "Acceptors")
+                for field in ("x", "Donors", "Acceptors")
             )
-            plot_doping_profile(axis, depth, donors, acceptors)
-            for boundary in devsim_draw.doping_boundaries(depth, donors - acceptors):
-                axis.axvline(boundary, color="0.5", linestyle="--", linewidth=0.8)
-            figures.save(figure, plots_dir, "doping")
-        if self.dimension in (1, 2, 3):
-            mesh_draw.draw_devsim(raw, plots_dir)
+        mesh_draw.save_and_draw(data, raw.det_name, Path(path) / "plots")

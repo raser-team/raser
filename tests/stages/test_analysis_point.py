@@ -335,6 +335,8 @@ def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, mo
     result = json.loads((_generation(root, view=True) / "default" / "analysis" / "result.json").read_text())
     assert result["collection"] == {"events": count, "error": f"{count} events in the point, a mean and a spread need at least 2"}
     assert (result["timing"]["events"], result["timing"]["selected"], result["timing"]["error"]) == (count, count, why)
+    analysis_view = _generation(root, view=True) / "default" / "analysis"
+    assert not (analysis_view / "plots" / "amplitude.png").exists()
     printed = capsys.readouterr().out
     assert f"no efficiency: {count} events in the point" in printed and f"no time resolution: {why}" in printed
 

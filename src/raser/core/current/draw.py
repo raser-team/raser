@@ -42,7 +42,7 @@ def _checked_indices(electrode_indices, size, limit):
 
 def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
                   gain_hole_current=None, gain_electron_current=None,
-                  electrode_indices=None, n_electrodes=None):
+                  electrode_indices=None, n_electrodes=None, window=None):
     """Draw the currents of every electrode that has any, as `current_<event>`
     (`current_<event>_electrode_<number>` with several electrodes, counted
     from 1).
@@ -52,7 +52,10 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
     where given. An electrode without current, as most strips of a row are
     for one particle, is not drawn. Sparse rows use zero-based
     `electrode_indices` and require the device's total `n_electrodes`.
-    Return the png of every electrode drawn, each saved with its pdf.
+    Every electrode has the same time axis: `window`, the (start, stop) [s]
+    the figures of a node share, or without it the time from zero to the end
+    of the currents. Return the png of every electrode drawn, each saved with
+    its pdf.
     """
     parts = [current, hole_current, electron_current, gain_hole_current, gain_electron_current]
     t0 = t0 / figures.UNIT["ns"]
@@ -72,6 +75,12 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
         if len(shape) != 2 or not shape[1] or any(part.shape != shape for part in parts if part is not None):
             raise ValueError("waveform arrays must have matching (rows, bins) shapes and at least one bin")
         indices = _checked_indices(electrode_indices, shape[0], total_electrodes)
+    if window is None:
+        window = (min(t0, 0.0), t0 + len(current[0]) * dt) if len(current) else (0.0, 0.0)
+    else:
+        window = tuple(float(edge) / figures.UNIT["ns"] for edge in window)
+        if len(window) != 2 or not window[0] < window[1]:
+            raise ValueError("window must be (start, stop) with start before stop")
     pngs = []
     for row, electrode in enumerate(indices):
         if not any(part[row].any() for part in parts if part is not None):
@@ -85,9 +94,20 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
             else np.asarray(part[row], dtype=float) / figures.UNIT["uA"]
             for part in parts
         ]
-        # the total first and wide, the parts over it: where a part is the
-        # whole current, as the holes after the electrons are collected,
-        # both stay in sight
+        # no current outside the record: the curves rise from zero where it
+        # opens and fall back to zero where it ends, so the whole pulse shows
+        before, after = window[0] < edges[0], window[1] > edges[-1]
+        if before or after:
+            edges = np.concatenate(([window[0]] if before else [], edges, [window[1]] if after else []))
+            scaled = [
+                None
+                if values is None
+                else np.concatenate(([0.0] if before else [], values, [0.0] if after else []))
+                for values in scaled
+            ]
+        # the parts wide underneath, the total narrow on top: the total runs
+        # unbroken over the whole axis, and where a part is the whole current,
+        # as the holes after the electrons are collected, both stay in sight
         lines = {}
         for values, color, width, name in zip(
             scaled,
@@ -98,12 +118,13 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
                 figures.GAIN_HOLE,
                 figures.GAIN_ELECTRON,
             ),
-            (3, 2, 2, 2, 2),
+            (1.5, 3, 3, 3, 3),
             ("total", "holes", "electrons", "gain holes", "gain electrons"),
         ):
             if values is not None:
                 lines[name] = axis.stairs(
-                    values, edges, color=color, linewidth=width, baseline=None
+                    values, edges, color=color, linewidth=width, baseline=None,
+                    zorder=3 if name == "total" else 2,
                 )
         # the axis holds every curve, the ones of the parts included: on a
         # neighbouring electrode they can be larger than the total
@@ -112,14 +133,7 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
         margin = 0.05 * (high - low)
         if margin > 0:
             axis.set_ylim(low - margin, high + margin)
-        if bins == 1:
-            axis.set_xlim(edges[0], edges[-1])
-        else:
-            # signal_window uses bin centres. Show the full width of the steps.
-            start, stop = figures.signal_window(t0 + (np.arange(bins) + 0.5) * dt, drawn)
-            axis.set_xlim(
-                max(edges[0], start - 0.5 * dt), min(edges[-1], stop + 0.5 * dt)
-            )
+        axis.set_xlim(*window)
         order = ("electrons", "holes", "gain electrons", "gain holes", "total")
         axis.legend(
             [lines[name] for name in order if name in lines],

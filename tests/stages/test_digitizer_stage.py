@@ -124,7 +124,7 @@ def test_the_digitized_file_and_pictures_are_written_into_the_node_of_the_slice(
     pictures = sorted(
         path.name for path in (tmp_path / "digitizer" / "plots").glob("*.png")
     )
-    assert pictures == ["codes.png", "samples_3.png", "samples_5.png"]
+    assert pictures == ["adc_code.png", "samples_3.png", "samples_5.png"]
     assert not (tmp_path / "readout" / "digitizer.h5").exists()
 
 
@@ -1111,13 +1111,14 @@ def test_plots_zero_memory_does_not_grow_with_event_count_and_plots_positive_dra
 
     monkeypatch.undo()
     drawn: list[np.ndarray] = []
-    real_draw_codes = digitizer_job.draw_codes
+    real_draw_adc_code = digitizer_job.draw_adc_code
 
-    def observe_draw_codes(plot_path, codes, bits):
+    def observe_draw_adc_code(plot_path, codes, names, bits):
         drawn.append(np.asarray(codes).copy())
-        return real_draw_codes(plot_path, codes, bits)
+        assert names == [f"CH{place + 1}" for place in range(len(codes))]
+        return real_draw_adc_code(plot_path, codes, names, bits)
 
-    monkeypatch.setattr(digitizer_job, "draw_codes", observe_draw_codes)
+    monkeypatch.setattr(digitizer_job, "draw_adc_code", observe_draw_adc_code)
     positive_dir = tmp_path / "positive"
     positive_dir.mkdir()
     kwargs_pos = make_kwargs(positive_dir)
@@ -1129,19 +1130,21 @@ def test_plots_zero_memory_does_not_grow_with_event_count_and_plots_positive_dra
     digitized(kwargs_pos)
 
     assert len(drawn) == 1
+    # one row of codes per channel, the events one after the other
     file_codes = np.concatenate(
         [
-            event.code.ravel()
+            event.code
             for event in read_digitized(
                 positive_dir / "digitizer" / "digitizer.h5"
             ).events
-        ]
+        ],
+        axis=1,
     )
     assert np.array_equal(drawn[0], file_codes)
     pictures = sorted(
         path.name for path in (positive_dir / "digitizer" / "plots").glob("*.png")
     )
-    assert pictures == ["codes.png", "samples_1.png", "samples_2.png"]
+    assert pictures == ["adc_code.png", "samples_1.png", "samples_2.png"]
 
 
 def test_together_spool_samples_once_includes_pure_noise_and_cleans_temp_files(

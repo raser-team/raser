@@ -764,9 +764,10 @@ class CalCurrent:
                     )
         return sparse
 
-    def draw_currents(self, path, event):
+    def draw_currents(self, path, event, window=None):
         """Draw the currents of the electrodes in sparse_index, from their
-        sparse rows: no array of every electrode is made."""
+        sparse rows: no array of every electrode is made. `window` is the
+        (start, stop) [s] time axis the figures of a node share."""
         from . import draw
 
         gain = getattr(self, "gain_current", None)
@@ -782,7 +783,7 @@ class CalCurrent:
             path, event, self.t_start, (self.t_end - self.t_start) / self.n_bin,
             self.sparse_current, self._hole_rows[:, 1:-1], self._electron_rows[:, 1:-1],
             gain_hole, gain_electron,
-            electrode_indices=self.sparse_index, n_electrodes=self.read_ele_num,
+            electrode_indices=self.sparse_index, n_electrodes=self.read_ele_num, window=window,
         )
 
     def charge_collection_strip(self, path, event):
@@ -1148,24 +1149,26 @@ def deposits_in(record, detector):
         [column[k] for k in kept]
         for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
     )
-    optional = {
-        name: None if column is None else [column[k] for k in kept]
-        for name, column in (
-            ("pairs", record.pairs),
-            ("x_start", record.x_start),
-            ("y_start", record.y_start),
-            ("z_start", record.z_start),
-            ("t_fwhm", record.t_fwhm),
-            ("track_id", record.track_id),
-            ("parent_id", record.parent_id),
-            ("pdg", record.pdg),
-        )
-    }
+    def optional(column):
+        return None if column is None else [column[k] for k in kept]
+
     return EventDeposits(
         record.event,
-        names, x, y, z, t, e,
+        names,
+        x,
+        y,
+        z,
+        t,
+        e,
         event_seed=record.event_seed,
-        **optional,
+        pairs=optional(record.pairs),
+        x_start=optional(record.x_start),
+        y_start=optional(record.y_start),
+        z_start=optional(record.z_start),
+        t_fwhm=optional(record.t_fwhm),
+        track_id=optional(record.track_id),
+        parent_id=optional(record.parent_id),
+        pdg=optional(record.pdg),
     )
 
 
@@ -1333,6 +1336,7 @@ def write_induced_currents(
             ):
                 os.remove(os.path.join(plot_path, name))
     ends: dict[str, list[float]] = {}
+    drawn_currents = []
     without_field = None
     dt = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
     names = channel_names(my_d)
@@ -1376,12 +1380,23 @@ def write_induced_currents(
                     from .draw_drift_path import draw_drift_path
 
                     os.makedirs(plot_path, exist_ok=True)
-                    draw_drift_path(my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event)
-                    my_current.draw_currents(plot_path, record.event)
+                    draw_drift_path(
+                        my_d, list(zip(record.x, record.y, record.z)), my_f, my_current, plot_path, record.event,
+                        record.track_id,
+                    )
+                    # drawn after the loop, on the time axis all drawn events share
+                    drawn_currents.append((record.event, my_current))
+            if drawn_currents:
+                window = (
+                    min(0.0, *(current.t_start for _, current in drawn_currents)),
+                    max(current.t_end for _, current in drawn_currents),
+                )
+                for event, current in drawn_currents:
+                    current.draw_currents(plot_path, event, window)
                     if my_d.is_strip:
-                        my_current.charge_collection_strip(plot_path, record.event)
+                        current.charge_collection_strip(plot_path, event)
                     if my_d.is_pixel:
-                        my_current.charge_collection_pixel(plot_path, record.event)
+                        current.charge_collection_pixel(plot_path, event)
     log_ends(ends, without_field)
 
 

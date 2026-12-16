@@ -5,7 +5,6 @@ import hashlib
 import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -94,7 +93,7 @@ def schematic(
     stages=None,
     hints_by_part=None,
 ):
-    """Draw the schematics of the parts of a chain side by side, into
+    """Draw the schematics of the parts of a chain on one circuit diagram, into
     folder/schematic.png, and return that path.
 
     chain_name : the chain, as circuit.named_chain names it: the parts joined
@@ -125,27 +124,16 @@ def schematic(
     resolved_hints: list[dict | None] = (
         [None] * len(parts) if hints_by_part is None else list(hints_by_part)
     )
-    figure, column = figures.new(1, len(parts))
-    axes = np.atleast_1d(column)
-    with tempfile.TemporaryDirectory() as directory:
-        for axis, part, stage, hints in zip(
-            axes, parts, resolved_stages, resolved_hints, strict=True
-        ):
-            image = Path(directory) / f"{part}.png"
-            if stage is not None and hints is not None:
-                schematic_module.draw(
-                    None, image, stage=stage, hints=hints, title=part
-                )
-            else:
-                schematic_module.draw(
-                    component_path("afe", f"{part}.cir"),
-                    image,
-                    stage=stage,
-                    hints=hints,
-                    title=part,
-                )
-            axis.imshow(plt.imread(image))
-            axis.axis("off")
+    components = []
+    for part, stage, hints in zip(parts, resolved_stages, resolved_hints, strict=True):
+        if stage is None or hints is None:
+            path = component_path("afe", f"{part}.cir")
+            if stage is None:
+                stage = schematic_module.read_subcircuit(path)
+            if hints is None:
+                hints = schematic_module.read_hints(path)
+        components.append((part, stage, hints))
+    figure = schematic_module.connected(components)
     return figures.save(figure, folder, "schematic")
 
 

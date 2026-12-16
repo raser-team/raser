@@ -5,6 +5,7 @@ The mesh is the one the ``mesh`` section of the device file describes and
 ``DevsimMesh`` builds; the doping is the ``NetDoping`` model on its nodes.
 """
 
+import pickle
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,8 +16,11 @@ from matplotlib.ticker import LogFormatterMathtext
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
-from raser.core.device.draw import NET_DOPING_LABEL, net_doping_colorbar, net_doping_norm
+from raser.core.device.draw import NET_DOPING_LABEL, front_implant_limit, net_doping_colorbar, net_doping_norm
+from raser.core.device.draw import plot_doping_profile
 from raser.core.device.geometry import mesh_axes
+from raser.core.field.assets import written_whole
+from raser.core.field.devsim_draw import doping_boundaries, _um
 from raser.core.field.devsim_draw import _axis_label
 from raser.core.field.reading import Reading
 from raser.supports import figures
@@ -62,6 +66,28 @@ def _limits(axis, points):
     for index, setter in enumerate(setters):
         low, high = float(points[:, index].min()), float(points[:, index].max())
         setter(low, high)
+
+
+def _figure_axes(my_d):
+    """The device axis of each mesh coordinate, as the figures lay it out:
+    mesh_axes, except for the layered two-dimensional mesh of a HEMT
+    ("hemt_physics"), whose solver and own figures read its first coordinate
+    as the position across the surface and its second as the depth."""
+    if my_d.dimension == 2 and "hemt_physics" in my_d.device_dict:
+        return ("x", "z")
+    return mesh_axes(my_d)
+
+
+def _mesh_line_width(figure, horizontal, vertical, triangles):
+    """Line width [pt] that keeps the triangles of a dense mesh apart: a third
+    of the median of their smaller drawn extent, from 0.1 pt to the 0.4 pt of
+    a mesh whose triangles are wide enough."""
+    width_pt, height_pt = figure.get_size_inches() * 72
+    scale = min(width_pt / np.ptp(horizontal), height_pt / np.ptp(vertical))
+    extent = np.minimum(
+        np.ptp(horizontal[triangles], axis=1), np.ptp(vertical[triangles], axis=1)
+    )
+    return float(np.clip(np.median(extent) * scale / 3, 0.1, 0.4))
 
 
 def mesh_data_from_devsim(my_d):
@@ -123,7 +149,7 @@ def mesh_data_from_devsim(my_d):
         "points": points,
         "elements": elements,
         "net": net,
-        "axes": mesh_axes(my_d),
+        "axes": _figure_axes(my_d),
         "regions": region_blocks,
     }
 
@@ -290,7 +316,7 @@ def mesh_of(my_d):
         "net" : ndarray of float, shape (nodes,)
             The net doping N_D - N_A on the nodes, in cm^-3.
         "axes" : tuple of str
-            The physical axis of each column of ``points``, from ``mesh_axes``.
+            The physical axis of each column of ``points``, from ``_figure_axes``.
 
     Raises
     ------
@@ -377,7 +403,7 @@ def _mesh_regions(mesh_data):
 
 def _draw_regions_on_grid(axis, regions, norm, *, invert_vertical=True):
     """Draw node values over one or more triangular regions onto a shared regular
-    grid finer than the smallest triangle; raise ValueError past RASTER_PIXEL_LIMIT."""
+    grid finer than the smallest triangle, coarsened to fit RASTER_PIXEL_LIMIT."""
     prepared = []
     min_h, min_v, x0, x1, d0, d1 = np.inf, np.inf, np.inf, -np.inf, np.inf, -np.inf
     for horizontal, vertical, triangles, values in regions:
@@ -395,21 +421,19 @@ def _draw_regions_on_grid(axis, regions, norm, *, invert_vertical=True):
         x0, x1 = min(x0, float(h.min())), max(x1, float(h.max()))
         d0, d1 = min(d0, float(v.min())), max(d1, float(v.max()))
         prepared.append((h, v, tris, vals))
+    # RASTER_SAMPLES_PER_SPACING points per smallest extent of a triangle along
+    # each axis; a grid that would pass RASTER_PIXEL_LIMIT is coarsened by the
+    # same factor along both axes to fit it, and triangles finer than its step
+    # are drawn by the pixels that fall in them.
+    side = np.sqrt(RASTER_PIXEL_LIMIT)
     lateral_ratio = (x1 - x0) / (min_h / RASTER_SAMPLES_PER_SPACING)
     depth_ratio = (d1 - d0) / (min_v / RASTER_SAMPLES_PER_SPACING)
-    if not (np.isfinite(lateral_ratio) and np.isfinite(depth_ratio)):
-        raise ValueError(
-            f"the regular grid finer than the smallest triangle overflows the pixel limit "
-            f"{RASTER_PIXEL_LIMIT:g}; the narrowest triangle spans {min_h:g} um across "
-            f"and the flattest {min_v:g} um in depth"
-        )
-    columns, rows = int(np.ceil(lateral_ratio)) + 1, int(np.ceil(depth_ratio)) + 1
+    columns = float(np.ceil(lateral_ratio)) + 1 if np.isfinite(lateral_ratio) else side
+    rows = float(np.ceil(depth_ratio)) + 1 if np.isfinite(depth_ratio) else side
     if rows * columns > RASTER_PIXEL_LIMIT:
-        raise ValueError(
-            f"the regular grid finer than the smallest triangle needs {rows}×{columns} "
-            f"pixels, more than {RASTER_PIXEL_LIMIT:g}; the narrowest triangle spans "
-            f"{min_h:g} um across and the flattest {min_v:g} um in depth"
-        )
+        shrink = np.sqrt(RASTER_PIXEL_LIMIT / (rows * columns))
+        columns, rows = columns * shrink, rows * shrink
+    columns, rows = max(int(columns), 2), max(int(rows), 2)
     lateral_grid, depth_grid = np.linspace(x0, x1, columns), np.linspace(d0, d1, rows)
     dx, dd = lateral_grid[1] - lateral_grid[0], depth_grid[1] - depth_grid[0]
     grid = np.ma.masked_all((rows, columns), dtype=float)
@@ -455,42 +479,29 @@ def mesh(mesh_data, folder, name):
     name : str
         The device name in the title.
 
-    A one-dimensional mesh is drawn as one marker per node, at its depth [um]
-    and its distance to the next node [um]; a two-dimensional one as its
-    triangles; a three-dimensional one as the surface triangles, its faces
-    that belong to one tetrahedron.
+    A two-dimensional mesh is drawn as its triangles; a three-dimensional one
+    as the surface triangles, its faces that belong to one tetrahedron. A
+    one-dimensional mesh has no such figure: mesh_doping marks its nodes.
     """
+    if mesh_data["dimension"] == 1:
+        raise ValueError(f"{name}: a one-dimensional mesh has no mesh figure")
     points = np.asarray(mesh_data["points"], dtype=float)
     elements = np.asarray(mesh_data["elements"], dtype=int)
     axes = tuple(mesh_data["axes"])
     title = name
     note = f"{len(points)} nodes, {len(elements)} elements"
 
-    if mesh_data["dimension"] == 1:
-        depth = points[:, 0]
-        figure, axis = figures.new()
-        axis.plot(
-            depth[:-1],
-            np.diff(depth),
-            color=figures.TOTAL,
-            marker="o",
-            markersize=2,
-            linewidth=0.6,
-        )
-        axis.set_xlabel(_axis_label(axes[0]))
-        axis.set_ylabel(figures.label("Distance to the next node", "um"))
-        axis.set_title(title)
-        figures.in_frame_note(axis, note)
-    elif mesh_data["dimension"] == 2:
+    if mesh_data["dimension"] == 2:
         h_col, v_col, h_name, v_name, invert_v = _planar_axes(axes)
         figure, axis = figures.new()
+        line_width = _mesh_line_width(figure, points[:, h_col], points[:, v_col], elements)
         for block in _mesh_regions(mesh_data):
             block_points = np.asarray(block["points"], dtype=float)
             block_elements = np.asarray(block["elements"], dtype=int)
             triangulation = matplotlib.tri.Triangulation(
                 block_points[:, h_col], block_points[:, v_col], block_elements
             )
-            axis.triplot(triangulation, color=figures.TOTAL, linewidth=0.4)
+            axis.triplot(triangulation, color=figures.TOTAL, linewidth=line_width)
         _section_axes(
             axis,
             points[:, h_col],
@@ -541,7 +552,7 @@ def mesh_doping(mesh_data, folder, name):
     scale: a scatter against the depth in one dimension; in two and three the
     values linearly interpolated over triangles onto a regular grid with
     RASTER_SAMPLES_PER_SPACING points per smallest extent of a triangle along
-    each axis, the mesh's
+    each axis (coarsened alike along both to fit RASTER_PIXEL_LIMIT), the mesh's
     own triangles in two and, in three, its tetrahedron faces on the node
     layer nearest the middle of the y range.
     """
@@ -578,24 +589,7 @@ def mesh_doping(mesh_data, folder, name):
             )
             for block in _mesh_regions(mesh_data)
         ]
-        figure, axis = figures.new()
-        try:
-            drawn = _draw_regions_on_grid(
-                axis, region_inputs, norm, invert_vertical=invert_v
-            )
-            _section_axes(
-                axis,
-                points[:, h_col],
-                points[:, v_col],
-                h_name,
-                v_name,
-                invert_vertical=invert_v,
-            )
-            axis.set_title(name)
-            net_doping_colorbar(figure, axis, drawn)
-        except Exception:
-            matplotlib.pyplot.close(figure)
-            raise
+        return _doping_section(region_inputs, norm, folder, name, invert_v)
     else:
         normal = axes.index("y")
         h_idx = axes.index("x")
@@ -634,19 +628,45 @@ def mesh_doping(mesh_data, folder, name):
                     "non-degenerate 2D cross-section"
                 )
             slice_note = f"slice at y = {slice_y:.4g} um"
-        figure, axis = figures.new()
-        try:
-            drawn = _draw_regions_on_grid(
-                axis, [(lateral, depth, triangles, slice_values)], norm
-            )
-            _section_axes(axis, lateral, depth)
-            axis.set_title(name)
-            net_doping_colorbar(figure, axis, drawn)
-            figures.in_frame_note(axis, slice_note)
-        except Exception:
-            matplotlib.pyplot.close(figure)
-            raise
+        return _doping_section(
+            [(lateral, depth, triangles, slice_values)], norm, folder, name, True, slice_note
+        )
     return figures.save(figure, folder, "mesh_doping")
+
+
+def _doping_section(regions, norm, folder, name, depth_axis, note=None):
+    horizontal, vertical, net = (np.concatenate([r[i] for r in regions]) for i in (0, 1, 3))
+    end = front_implant_limit(vertical, net) if depth_axis else None
+    if end is None:
+        figure, axis = figures.new()
+        panels = axis
+    else:
+        figure, panels = figures.new(1, 2)
+        axis, detail = panels
+    try:
+        drawn = _draw_regions_on_grid(axis, regions, norm, invert_vertical=depth_axis)
+        _section_axes(axis, horizontal, vertical, v_name="z" if depth_axis else "y",
+                      invert_vertical=depth_axis)
+        axis.set_title(name)
+        if note:
+            figures.in_frame_note(axis, note)
+        if end is not None:
+            # Reuse just the front rows of the physical interpolation. Keep
+            # their pixel edges, including the half cell above the surface.
+            grid = drawn.get_array()
+            left, right, bottom, top = drawn.get_extent()
+            step = (bottom - top) / len(grid)
+            count = int(np.ceil((end - top) / step))
+            detail.imshow(grid[:count], origin="upper", interpolation="nearest",
+                          extent=(left, right, top + count * step, top),
+                          aspect="auto", cmap=drawn.cmap, norm=norm)
+            detail.set(xlim=axis.get_xlim(), ylim=(end, vertical.min()), title="Front implants",
+                       xlabel=axis.get_xlabel(), ylabel=axis.get_ylabel())
+        net_doping_colorbar(figure, panels, drawn)
+        return figures.save(figure, folder, "mesh_doping")
+    except Exception:
+        matplotlib.pyplot.close(figure)
+        raise
 
 
 def slice_tetrahedra_on_plane(
@@ -671,6 +691,9 @@ def slice_tetrahedra_on_plane(
     span = float(coord.max() - coord.min())
     tol = 1e-12 * max(1.0, span)
     diff = coord - float(position)
+    plane_span = max(float(np.ptp(points[:, h_axis])), float(np.ptp(points[:, v_axis])), 1e-300)
+    sliver_length = 1e-9 * plane_span
+    sliver_area2 = sliver_length * plane_span
 
     vertex_map: dict[tuple[Any, ...], int] = {}
     out_h: list[float] = []
@@ -699,10 +722,13 @@ def slice_tetrahedra_on_plane(
         h0, h1, h2 = out_h[i0], out_h[i1], out_h[i2]
         v0, v1, v2 = out_v[i0], out_v[i1], out_v[i2]
         area2 = abs((h1 - h0) * (v2 - v0) - (h2 - h0) * (v1 - v0))
+        # A cut through a tetrahedron near one of its nodes leaves a sliver
+        # (seen down to 1e-9 um wide on the 3D-LGAD mesh): it is dropped,
+        # its area being below a 1e-9 relative part of the plane's extent.
         if (
-            area2 > 0.0
-            and (max(h0, h1, h2) > min(h0, h1, h2))
-            and (max(v0, v1, v2) > min(v0, v1, v2))
+            area2 > sliver_area2
+            and (max(h0, h1, h2) - min(h0, h1, h2) > sliver_length)
+            and (max(v0, v1, v2) - min(v0, v1, v2) > sliver_length)
         ):
             seen_tris.add(tri_key)
             out_tris.append((i0, i1, i2))
@@ -775,18 +801,45 @@ def slice_tetrahedra_on_plane(
     )
 
 
+def save_and_draw(data, name, folder):
+    """Persist mesh coordinates, region connectivity and raw concentrations."""
+    file = Path(folder).parent / "mesh.pkl"
+    with written_whole(file, "wb") as stream:
+        pickle.dump({**data, "name": name}, stream)
+    return draw_saved(file, folder)
+
+
+def draw_saved(file, folder):
+    """Draw the original mesh and doping without a live DEVSIM device."""
+    with file.open("rb") as stream:
+        data = pickle.load(stream)
+    if "profile" in data:
+        x, donors, acceptors = data["profile"]
+        depth = _um(x)
+        figure, axis = figures.new()
+        plot_doping_profile(axis, depth, donors, acceptors)
+        for boundary in doping_boundaries(depth, donors - acceptors):
+            axis.axvline(boundary, color="0.5", linestyle="--", linewidth=0.8)
+        figures.save(figure, folder, "doping")
+    return mesh_figures(data, folder, data["name"])
+
+
+def mesh_figures(mesh_data, folder, name):
+    """Draw mesh.png and mesh_doping.png of a two- or three-dimensional mesh,
+    and mesh_doping.png alone of a one-dimensional one, into `folder`;
+    return the png paths drawn."""
+    folder = Path(folder)
+    drawn = [] if mesh_data["dimension"] == 1 else [mesh(mesh_data, folder, name)]
+    return [*drawn, mesh_doping(mesh_data, folder, name)]
+
+
 def draw_devsim(my_d, folder):
-    """Draw mesh.png and mesh_doping.png from an already-built DEVSIM device
-    into `folder`, returning the two png paths without recording Reading reads."""
+    """Draw the mesh figures of an already-built DEVSIM device into `folder`,
+    returning their png paths without recording Reading reads."""
     raw = my_d
     while isinstance(raw, Reading):
         raw = raw._d
-    mesh_data = mesh_data_from_devsim(raw)
-    folder = Path(folder)
-    return [
-        mesh(mesh_data, folder, raw.det_name),
-        mesh_doping(mesh_data, folder, raw.det_name),
-    ]
+    return mesh_figures(mesh_data_from_devsim(raw), folder, raw.det_name)
 
 
 def draw_msh(msh_path, folder, my_d):
@@ -808,11 +861,6 @@ def draw_msh(msh_path, folder, my_d):
 
 
 def draw(my_d, folder):
-    """Draw the mesh and the net doping of the device `my_d`, as mesh_of
-    takes it, into `folder`, and return the two paths."""
-    mesh_data = mesh_of(my_d)
-    folder = Path(folder)
-    return [
-        mesh(mesh_data, folder, my_d.det_name),
-        mesh_doping(mesh_data, folder, my_d.det_name),
-    ]
+    """Draw the mesh figures of the device `my_d`, as mesh_of takes it, into
+    `folder`, and return their paths."""
+    return mesh_figures(mesh_of(my_d), folder, my_d.det_name)

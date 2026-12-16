@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from raser.cli.raser import main
+from raser.core.device.build_device import Detector
 from raser.supports import figures
 
 pytestmark = pytest.mark.devsim
@@ -149,8 +150,13 @@ def test_the_command_draws_the_mesh_and_the_doping_into_plots(tmp_path, monkeypa
     assert record["state"] == "done"
     assert node_dir.name == record["fingerprint"][:12]
     plots = node_dir / "plots"
-    assert (plots / "mesh.png").is_file()
-    assert (plots / "mesh_doping.png").is_file()
+    # A one-dimensional mesh has no mesh figure: mesh_doping marks its nodes.
+    assert record["inputs"]["figures"] == ["mesh_doping"]
+    assert record["notes"]["plots"] == ["mesh_doping.png"]
+    assert sorted(path.name for path in plots.iterdir()) == [
+        "mesh_doping.pdf",
+        "mesh_doping.png",
+    ]
     assert not (tmp_path / "HPK-Si-PiN" / "plots").exists()
     assert (tmp_path / "HPK-Si-PiN" / "field" / "config.json").is_file()
 
@@ -160,9 +166,13 @@ def test_a_device_whose_mesh_is_read_from_a_tdr_file_cannot_be_drawn(
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
+    device = Detector("3D-LGAD").device_dict
+    device["mesh"] = {"mesher": "sde"}
+    path = tmp_path / "3D-LGAD.json"
+    path.write_text(json.dumps(device))
 
     with pytest.raises(SystemExit) as caught:
-        main(["field", "--draw", "3D-LGAD"])
+        main(["field", "--draw", str(path)])
 
     message = str(caught.value)
     assert "3D-LGAD" in message
@@ -203,7 +213,7 @@ def test_field_draw_ignores_config_json_in_current_directory(tmp_path, monkeypat
         "*/node.json"
     )
     plots = node_json.parent / "plots"
-    assert (plots / "mesh.png").is_file()
+    assert not (plots / "mesh.png").exists()
     assert (plots / "mesh_doping.png").is_file()
     assert not (experiment / "HPK-Si-PiN" / "plots").exists()
 
@@ -238,7 +248,9 @@ def test_every_length_axis_of_the_mesh_figures_is_linear(device, tmp_path, monke
 
     assert main(["field", "--draw", target]) == 0
 
-    assert {name for name, _, _ in scales} == {"mesh", "mesh_doping"}
+    # One dimension draws no mesh figure; two and three draw both.
+    expected = {"mesh_doping"} if device == "HPK-Si-PiN" else {"mesh", "mesh_doping"}
+    assert {name for name, _, _ in scales} == expected
     assert [entry for entry in scales if entry[2] != "linear"] == []
 
 
@@ -308,7 +320,7 @@ def test_field_draw_diverging_inputs_create_separate_nodes_and_reuse_identical(
     assert len(nodes_after) == 2
     assert first_node in nodes_after
     for node_dir in nodes_after:
-        assert (node_dir / "plots" / "mesh.png").is_file()
+        assert not (node_dir / "plots" / "mesh.png").exists()
         assert (node_dir / "plots" / "mesh_doping.png").is_file()
 
     # Reverting to original inputs reuses the first node without creating a third.
