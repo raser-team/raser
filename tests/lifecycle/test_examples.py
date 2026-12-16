@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from raser.cli.raser import build_parser
+from raser.core.analysis.resolution import MINIMUM_EVENTS
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import written_config
@@ -30,7 +31,9 @@ def workflows() -> dict:
 
 # Deliberate mistake that turns this red: delete one key from one example config.
 @pytest.mark.parametrize("path", _configs(), ids=_id)
-def test_every_example_config_reads_with_its_workflow(path: Path, workflows: dict) -> None:
+def test_every_example_config_reads_with_its_workflow(
+    path: Path, workflows: dict
+) -> None:
     raw = json.loads(path.read_text(encoding="utf-8"))
     workflow = workflows[raw["workflow"]]
     read = read_config(workflow, path.parent)
@@ -38,4 +41,14 @@ def test_every_example_config_reads_with_its_workflow(path: Path, workflows: dic
     if workflow.sections:
         assert written_config(workflow, read) == raw
     else:
-        assert set(read.get("set", {})) | set(read.get("scan", {})) == set(workflow.keys)
+        assert set(read.get("set", {})) | set(read.get("scan", {})) == set(
+            workflow.keys
+        )
+
+
+def test_bmos_template_records_enough_events_and_draws_stage_samples() -> None:
+    config = json.loads((EXAMPLES / "bmos" / "config.json").read_text(encoding="utf-8"))
+    assert config["deposit"]["events_per_job"] >= MINIMUM_EVENTS
+    assert config["deposit"]["plots"] >= 1
+    assert config["current"]["plots"] >= 1
+    assert config["digitizer"]["plots"] >= 1

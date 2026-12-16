@@ -197,7 +197,7 @@ raser dep --draw HPK-Si-PiN/signal --driver TSG_QT_GLES
 | `deposit.require` | `"any"` | 无 | 记录事例的槽位逻辑式，以槽位名为操作数，运算为 `AND`、`OR` 与括号（`AND` 比 `OR` 结合得紧），`"any"`、`"all"` 分别为全部槽位相或、相与的简写；`timeres` 下设成 `"ref AND dut"` 可省下游计算但失去比较其他触发条件的事例，见[能量沉积与电离（`core/deposit`）](../core/deposit.md#多器件的记录条件) |
 | `deposit.coincidence_window_ns` | `null`（不卡时间） | `ns` | 时间窗宽度（正数，`null` 表示不卡时间）；仅将命中时刻落在同一长度为该值的区间 $[t_0, t_0 + W]$ 内的槽位算作命中时 `deposit.require` 为真才记录 |
 | `deposit.fano` | `true` | 无 | 控制电离电子-空穴对数是否开启 Fano 涨落抽样，取 `true` 或 `false`（`false` 时直接取平均电离对数） |
-| `deposit.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例 | 每个作业画 `deposit` 自己的图：大于 `0` 时，Geant4 源在常规运行里离屏绘制几何和前 `N` 个记录事例的径迹（`g4_geometry.png`）；`0` 表示不画。`current` 的图由 `current.plots` 管，见[载流子输运与感应电流环节（`stages/current`）](current.md) |
+| `deposit.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 事例 | 每个作业画 `deposit` 自己的图：大于 `0` 时，Geant4 源在常规运行里离屏绘制几何和前 `N` 个记录事例的径迹（`g4_geometry.png`）；`0` 表示不画。`current` 的图由 `current.plots` 管，见[载流子输运与感应电流环节（`stages/current`）](current.md) |
 | `--draw` | 关闭 | 无 | 独立预览几何与生成事例的径迹，`--seed` 默认为 `1` |
 | `--driver` | `TSG_OFFSCREEN` | 无 | 选择预览驱动，仅限 `--draw` |
 
