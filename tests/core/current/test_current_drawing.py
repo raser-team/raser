@@ -88,6 +88,45 @@ def test_the_pictures_drawn_again_are_those_of_this_run_only(tmp_path) -> None:
     assert (stale.parent / "current_4.pdf").exists()
 
 
+def test_the_current_figures_of_a_node_share_one_time_axis(tmp_path, monkeypatch) -> None:
+    # one deposit near the surface at t = 0 and one deep, 1 ns later: their
+    # currents end at different times, yet both figures have the same axis
+    # from zero to the later end, so the axis does not slide between events
+    from raser.core.current import draw
+
+    deposits = tmp_path / "deposit.h5"
+    write_deposits(
+        str(deposits),
+        Deposits(
+            2,
+            {},
+            "any",
+            None,
+            [
+                EventDeposits(1, ["d"], [50.0], [50.0], [5.0], [0.0], [0.01], pairs=[100.0]),
+                EventDeposits(2, ["d"], [50.0], [50.0], [45.0], [1e-9], [0.01], pairs=[100.0]),
+            ],
+        ),
+    )
+    device = SimpleNamespace(**{**vars(_lgad()), "has_avalanche": False, "is_strip": False, "is_pixel": False})
+    seen = {}
+    real = draw.draw_currents
+
+    def spy(path, event, t0, dt, current, *rest, window=None, **kwargs):
+        seen[event] = (window, t0, t0 + current.shape[1] * dt)
+        return real(path, event, t0, dt, current, *rest, window=window, **kwargs)
+
+    monkeypatch.setattr(draw, "draw_currents", spy)
+
+    write_induced_currents(str(deposits), str(tmp_path / "current.h5"), device, _UniformField(), 2, str(tmp_path / "plots"))
+
+    assert seen[1][0] == seen[2][0]
+    start, stop = seen[1][0]
+    assert start <= 0.0
+    assert stop == max(seen[1][2], seen[2][2])
+    assert seen[1][2] != seen[2][2]
+
+
 def test_a_job_warns_of_the_carriers_that_found_no_field_with_where(
     tmp_path, caplog
 ) -> None:
@@ -210,10 +249,11 @@ def test_the_current_curves_keep_their_bins_and_the_axis_runs_from_zero_to_their
     widths = [width for _, width, _, _ in drawn["curves"]]
     assert widths[0] == 3 and widths[1:] == [2, 2, 2, 2]
     _, _, total, edges = drawn["curves"][0]
-    # every bin is drawn, 1 ns + 10 ps each, in μA
-    np.testing.assert_allclose(edges, 1.0 + 0.01 * np.arange(101))
-    np.testing.assert_allclose(total[40:45], 3.0)
-    np.testing.assert_allclose(total[45:50], 1.0)
+    # zero from time zero to the record at 1 ns, then every bin of 10 ps, in μA
+    np.testing.assert_allclose(edges, np.concatenate(([0.0], 1.0 + 0.01 * np.arange(101))))
+    assert total[0] == 0.0
+    np.testing.assert_allclose(total[41:46], 3.0)
+    np.testing.assert_allclose(total[46:51], 1.0)
     assert drawn["legend"] == [
         "electrons",
         "holes",

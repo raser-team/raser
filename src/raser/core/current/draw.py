@@ -94,6 +94,17 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
             else np.asarray(part[row], dtype=float) / figures.UNIT["uA"]
             for part in parts
         ]
+        # no current outside the record: the curves rise from zero where it
+        # opens and fall back to zero where it ends, so the whole pulse shows
+        before, after = window[0] < edges[0], window[1] > edges[-1]
+        if before or after:
+            edges = np.concatenate(([window[0]] if before else [], edges, [window[1]] if after else []))
+            scaled = [
+                None
+                if values is None
+                else np.concatenate(([0.0] if before else [], values, [0.0] if after else []))
+                for values in scaled
+            ]
         # the total first and wide, the parts over it: where a part is the
         # whole current, as the holes after the electrons are collected,
         # both stay in sight
