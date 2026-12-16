@@ -57,11 +57,11 @@ BEFORE = 200  # bins before the triangle
 def _generation(root, view=False):
     """The generation of the views of a run of the experiment `root`, made
     the first time; with `view`, its folder."""
-    pointer = root / "points" / ".seed_1"
+    pointer = root / ".views" / ".seed_1"
     if not pointer.is_symlink():
         with workflow.views_lock(root):
             workflow._new_generation(root, "seed_1")
-    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+    return root / ".views" / os.readlink(pointer) if view else os.readlink(pointer)
 
 
 def _nodes(folder, index):
@@ -276,7 +276,7 @@ def test_analysis_node_of_an_earlier_form_is_analysed_anew(tmp_path, monkeypatch
     with monkeypatch.context() as earlier:
         earlier.setattr(ana, "RESULT_FORM", 2)
         ana.collect(root, _generation(root))
-    view = _generation(root, view=True) / "default" / "analysis"
+    view = _generation(root, view=True) / "analysis"
     old = view.resolve()
     stale = json.loads((old / "result.json").read_text())
     stale["collection"] = {"left_out": 0, "events": 34, "mean": 0.79, "mean_error": 0.05, "spread": 0.3}
@@ -316,9 +316,13 @@ def test_point_without_selected_events_is_a_result_not_a_failure(tmp_path, monke
     ana.collect(root, _generation(root))
 
     # the result is in the analysis node of the point, which its view links to
-    timing = json.loads((_generation(root, view=True) / "default" / "analysis" / "result.json").read_text())["timing"]
+    timing = json.loads(
+        (_generation(root, view=True) / "analysis" / "result.json").read_text()
+    )["timing"]
     assert timing == {"events": 100, "selected": 0, "polarity": -1.0, "error": "0 values, fewer than 20"}
-    assert (_generation(root, view=True) / "default" / "analysis").resolve().parent == (root / "nodes" / "analysis").resolve()
+    assert (_generation(root, view=True) / "analysis").resolve().parent == (
+        root / "nodes" / "analysis"
+    ).resolve()
     assert "no time resolution: 0 values, fewer than 20" in capsys.readouterr().out
 
 
@@ -332,7 +336,9 @@ def test_point_with_fewer_than_two_events_is_a_result_not_a_failure(tmp_path, mo
 
     ana.collect(root, _generation(root))
 
-    result = json.loads((_generation(root, view=True) / "default" / "analysis" / "result.json").read_text())
+    result = json.loads(
+        (_generation(root, view=True) / "analysis" / "result.json").read_text()
+    )
     assert result["collection"] == {"events": count, "error": f"{count} events in the point, a mean and a spread need at least 2"}
     assert (result["timing"]["events"], result["timing"]["selected"], result["timing"]["error"]) == (count, count, why)
     analysis_view = _generation(root, view=True) / "default" / "analysis"
@@ -357,7 +363,7 @@ def test_point_whose_jobs_are_done_but_none_measures_it_is_an_error(tmp_path, mo
 
     assert str(raised.value) == f"{root}: default: its jobs are done, but no finished job in nodes/ measures it{after}"
     assert not (root / "nodes" / "analysis").exists()
-    assert not (_generation(root, view=True) / "default" / "analysis").exists()
+    assert not (_generation(root, view=True) / "analysis").exists()
 
 
 def _positioned_nodes(folder, positions=("a", "b")):
@@ -790,7 +796,7 @@ def test_analysis_node_of_form_7_is_invalidated_by_the_form_of_now(tmp_path, mon
         # the point has positions: its form is POSITIONS_FORM
         earlier.setattr(ana, "POSITIONS_FORM", 7)
         ana.collect(root, _generation(root))
-    view = _generation(root, view=True) / "default" / "analysis"
+    view = _generation(root, view=True) / "analysis"
     assert nodes.read(view.resolve())["inputs"]["form"] == 7
     old = view.resolve()
     stale = json.loads((old / "result.json").read_text())
@@ -894,7 +900,7 @@ def test_the_result_of_other_jobs_is_another_node_and_the_one_of_these_jobs_is_n
         return write_point(jobs, folder)
 
     monkeypatch.setattr(ana, "complete_points", lambda folder, generation: ["default"])
-    view = _generation(root, view=True) / "default" / "analysis"
+    view = _generation(root, view=True) / "analysis"
 
     ana.collect(root, _generation(root), write=counted)
     one = view.resolve()
@@ -968,13 +974,13 @@ def test_a_result_of_an_earlier_form_stays_and_its_point_is_analysed_anew(tmp_pa
 
     ana.collect(root, _generation(root))
 
-    view = _generation(root, view=True) / "voltage_300" / "analysis"
+    view = _generation(root, view=True) / "points" / "voltage_300" / "analysis"
     assert view.resolve() != earlier.resolve()
     assert set(json.loads((view / "result.json").read_text())["timing"]["times"]) == {"ToA", "CoG", "CFD20.1", "CFD50"}
     assert (earlier / "result.json").read_text() == left
     rows = json.loads((_generation(root, view=True) / "analysis" / "points.json").read_text())
     assert [sorted(key for key in row if key.startswith("CFD")) for row in rows] == [["CFD20.1", "CFD50"]] * 2
-    assert (_generation(root, view=True) / "analysis" / "trend.png").is_file()
+    assert (_generation(root, view=True) / "analysis" / "plots" / "trend.png").is_file()
 
 
 @pytest.mark.root
@@ -996,7 +1002,7 @@ def test_a_writer_whose_result_lacks_an_item_collect_reads_is_an_error(tmp_path,
     with pytest.raises(ValueError, match=r"no timing\.selected"):
         ana.collect(root, _generation(root), write=without_selected)
 
-    view = _generation(root, view=True) / "default" / "analysis"
+    view = _generation(root, view=True) / "analysis"
     assert not view.exists()
     assert not [
         node
@@ -1038,7 +1044,10 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
 
     assert "voltage_200: no analysis yet, its jobs are not all done" in capsys.readouterr().out
     place = _generation(root, view=True) / "analysis"
-    views = {name: _generation(root, view=True) / name / "analysis" for name in ("voltage_300", "voltage_100")}
+    views = {
+        name: _generation(root, view=True) / "points" / name / "analysis"
+        for name in ("voltage_300", "voltage_100")
+    }
     results = {name: json.loads((view / "result.json").read_text()) for name, view in views.items()}
     assert {name: result["timing"]["selected"] for name, result in results.items()} == {"voltage_300": 100, "voltage_100": 100}
     assert results["voltage_100"]["reconstruction"]["amplitude_threshold"] == 2.0
@@ -1048,8 +1057,8 @@ def test_analysis_holds_the_results_of_the_points_whose_jobs_are_done(tmp_path, 
     assert {name: result["deposited_energy"] for name, result in results.items()} == {
         name: {"events": 100, "mean": pytest.approx(0.1), "std": pytest.approx(0.0, abs=1e-12)} for name in ("voltage_300", "voltage_100")
     }
-    assert (place / "currents.png").exists()
-    assert (place / "deposited_energy.png").exists()
+    assert (place / "plots" / "currents.png").exists()
+    assert (place / "plots" / "deposited_energy.png").exists()
     # one row per point that ran, with the option that differs between them
     rows = json.loads((place / "points.json").read_text())
     assert [(row["point"], row["voltage"], row["events"]) for row in rows] == [
@@ -1079,7 +1088,10 @@ def test_the_points_side_by_side_are_a_node_named_by_the_points_and_their_analys
 
     place = (_generation(root, view=True) / "analysis").resolve()
     assert (_generation(root, view=True) / "analysis").is_symlink() and place.parent == (root / "nodes" / "across").resolve()
-    analysed = [(_generation(root, view=True) / name / "analysis").resolve().name for name in ("voltage_300", "voltage_100")]
+    analysed = [
+        (_generation(root, view=True) / "points" / name / "analysis").resolve().name
+        for name in ("voltage_300", "voltage_100")
+    ]
     assert nodes.read(place)["inputs"]["points"] == [
         ["voltage_300", {"voltage": 300}, analysed[0]],
         ["voltage_100", {"voltage": 100}, analysed[1]],
@@ -1165,7 +1177,10 @@ def test_a_collector_that_found_fewer_jobs_leaves_the_analyses_of_one_that_found
 
     ana.collect(root, _generation(root))
 
-    linked = {name: (view / name / "analysis").resolve() for name in ("voltage_300", "voltage_100")}
+    linked = {
+        name: (view / "points" / name / "analysis").resolve()
+        for name in ("voltage_300", "voltage_100")
+    }
     assert {name: len(nodes.read(place)["inputs"]["jobs"]) for name, place in linked.items()} == {"voltage_300": 2, "voltage_100": 2}
     rows = nodes.read((view / "analysis").resolve())["inputs"]["points"]
     assert [[row[0], row[2]] for row in rows] == [[name, place.name] for name, place in linked.items()]
@@ -1228,10 +1243,13 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     ana.collect(root, generation)
 
     view = _generation(root, view=True)
-    assert os.readlink(root / "points" / "latest") == generation
-    first_ids = [(view / name / "analysis").resolve().name for name in names]
+    assert os.readlink(root / ".views" / "current") == generation
+    first_ids = [(view / "points" / name / "analysis").resolve().name for name in names]
     first_across = (view / "analysis").resolve().name
-    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [
+        len(nodes.read(view / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
     assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == first_ids
     assert workflow.publish_latest(root, generation, analysed=True)
 
@@ -1246,10 +1264,15 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     with pytest.raises(RuntimeError, match="injected point writer error"):
         ana.collect(root, generation, write=fail_second)
 
-    assert os.readlink(root / "points" / "latest") == generation
-    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert os.readlink(root / ".views" / "current") == generation
+    assert [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ] == first_ids
     assert (view / "analysis").resolve().name == first_across
-    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert [
+        len(nodes.read(root / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
     assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == first_ids
     assert workflow.publish_latest(root, generation, analysed=True)
 
@@ -1261,7 +1284,9 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     with pytest.raises(RuntimeError, match="injected across writer error"):
         ana.collect(root, generation)
 
-    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
+    assert [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ] == first_ids
     assert (view / "analysis").resolve().name == first_across
     assert workflow.publish_latest(root, generation, analysed=True)
 
@@ -1274,9 +1299,14 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
 
     ana.collect(root, generation)
 
-    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    second_ids = [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ]
     assert second_ids != first_ids
-    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert [
+        len(nodes.read(root / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [2, 2]
     assert [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]] == second_ids
     published = json.loads((root / "points.json").read_text())
     assert [published[name]["nodes"]["analysis"] for name in names] == second_ids
@@ -1304,7 +1334,7 @@ def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypat
 
     ana.collect(root, _generation(root))
 
-    view = (_generation(root, view=True) / "default" / "analysis").resolve()
+    view = (_generation(root, view=True) / "analysis").resolve()
     assert view != old_dir.resolve()
     assert nodes.read(view)["inputs"]["form"] == 14
     landau = json.loads((view / "result.json").read_text())["landau"]
@@ -1416,7 +1446,10 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     # each point draws the energies of its own position [keV], not their sum
     assert drawn[("ref", "deposited_energy")] == [pytest.approx([100.0, 300.0])] * 2
     assert drawn[("dut", "deposited_energy")] == [pytest.approx([700.0, 500.0])] * 2
-    views = {name: (_generation(root, view=True) / name / "analysis").resolve() for name in names}
+    views = {
+        name: (_generation(root, view=True) / "points" / name / "analysis").resolve()
+        for name in names
+    }
     assert views[names[0]] != old_dir.resolve()
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
@@ -1427,7 +1460,7 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     assert [point[2] for point in nodes.read(across)["inputs"]["points"]] == [view.name for view in views.values()]
     for position in ("ref", "dut"):
         assert (across / position / "points.json").is_file()
-        assert (across / position / "deposited_energy.png").is_file()
+        assert (across / "plots" / position / "deposited_energy.png").is_file()
 
 
 def test_a_position_whose_currents_are_missing_is_an_error_without_its_reconstruction(tmp_path) -> None:

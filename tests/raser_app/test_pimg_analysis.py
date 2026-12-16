@@ -636,11 +636,11 @@ def test_an_event_missing_a_slot_deposit_is_refused(point, tmp_path) -> None:
 def _generation(root, view=False):
     """The generation of the views of a run of the experiment `root`, made
     the first time; with `view`, its folder."""
-    pointer = root / "points" / ".seed_1"
+    pointer = root / ".views" / ".seed_1"
     if not pointer.is_symlink():
         with workflow.views_lock(root):
             workflow._new_generation(root, "seed_1")
-    return root / "points" / os.readlink(pointer) if view else os.readlink(pointer)
+    return root / ".views" / os.readlink(pointer) if view else os.readlink(pointer)
 
 
 def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> None:
@@ -659,7 +659,7 @@ def test_collect_writes_one_node_for_the_jobs_of_a_point(point, monkeypatch) -> 
 
     analysis.collect(point.root, _generation(point.root))
 
-    view = _generation(point.root, view=True) / "default" / "analysis"
+    view = _generation(point.root, view=True) / "analysis"
     assert view.is_symlink()
     assert view.resolve().parent == (point.root / "nodes" / "analysis").resolve()
     events = _events(view)
@@ -710,15 +710,20 @@ def test_collect_publishes_the_generation_once_its_point_is_analysed(point, monk
         lambda root, generation: [("default", {}, point.jobs, [])],
     )
     assert workflow.complete_points(point.root, generation) == ["default"]
-    assert not (point.root / "points" / "latest").is_symlink()
+    assert not (point.root / ".views" / "current").is_symlink()
 
     analysis.collect(point.root, generation)
 
-    latest = point.root / "points" / "latest"
+    latest = point.root / ".views" / "current"
     assert os.readlink(latest) == generation
     assert (point.root / "points.json").resolve() == (latest / "points.json").resolve()
-    assert (latest / "default" / "analysis").resolve().parent == (point.root / "nodes" / "analysis").resolve()
-    assert not os.path.lexists(point.root / "analysis")  # pimg puts no points side by side
+    assert (latest / "analysis").resolve().parent == (
+        point.root / "nodes" / "analysis"
+    ).resolve()
+    assert (point.root / "analysis" / "result.json").is_file()
+    assert not (
+        point.root / "analysis" / "points.json"
+    ).exists()  # no cross-point summary
 
 
 @pytest.mark.parametrize(
@@ -981,9 +986,12 @@ def test_pimg_second_collect_failing_midway_keeps_published_views_consistent(
     analysis.collect(root, generation)
 
     view = _generation(root, view=True)
-    assert os.readlink(root / "points" / "latest") == generation
-    first_ids = [(view / name / "analysis").resolve().name for name in names]
-    assert [len(nodes.read(view / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert os.readlink(root / ".views" / "current") == generation
+    first_ids = [(view / "points" / name / "analysis").resolve().name for name in names]
+    assert [
+        len(nodes.read(view / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
 
     monkeypatch.setattr(analysis, "jobs_of_points", lambda r, g: snapshot(2))
     orig_write = analysis.write_point
@@ -997,15 +1005,25 @@ def test_pimg_second_collect_failing_midway_keeps_published_views_consistent(
     with pytest.raises(RuntimeError, match="injected pimg point failure"):
         analysis.collect(root, generation)
 
-    assert os.readlink(root / "points" / "latest") == generation
-    assert [(view / name / "analysis").resolve().name for name in names] == first_ids
-    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [1, 1]
+    assert os.readlink(root / ".views" / "current") == generation
+    assert [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ] == first_ids
+    assert [
+        len(nodes.read(root / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [1, 1]
     assert workflow.publish_latest(root, generation, analysed=True, side_by_side=False)
 
     monkeypatch.setattr(analysis, "write_point", orig_write)
     analysis.collect(root, generation)
 
-    second_ids = [(view / name / "analysis").resolve().name for name in names]
+    second_ids = [
+        (view / "points" / name / "analysis").resolve().name for name in names
+    ]
     assert second_ids != first_ids
-    assert [len(nodes.read(root / "points" / "latest" / name / "analysis")["inputs"]["jobs"]) for name in names] == [2, 2]
+    assert [
+        len(nodes.read(root / "points" / name / "analysis")["inputs"]["jobs"])
+        for name in names
+    ] == [2, 2]
     assert workflow.publish_latest(root, generation, analysed=True, side_by_side=False)

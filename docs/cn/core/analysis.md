@@ -347,7 +347,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 
 ### 输入与输出文件
 
-[../stages/analysis.md](../stages/analysis.md) 调用 `collection_efficiency` 与 `core_width` 时读取同一扫描点上 `deposit`、`current`、`reconstruction` 三个节点里的 HDF5 文件，分别从 `points/latest/<点名>/deposit/`、`points/latest/<点名>/current/`、`points/latest/<点名>/reconstruction/` 查看。单点结果 `events.h5` 与 `result.json` 写在这个点的 `analysis` 节点里，从 `points/latest/<点名>/analysis/` 查看；跨点结果 `points.json` 写在 `<实验文件夹>/analysis/` 下。
+[../stages/analysis.md](../stages/analysis.md) 调用 `collection_efficiency` 与 `core_width` 时读取同一扫描点上 `deposit`、`current`、`reconstruction` 三个节点里的 HDF5 文件，分别从 `points/<点名>/deposit/`、`points/<点名>/current/`、`points/<点名>/reconstruction/` 查看。单点结果 `events.h5` 与 `result.json` 写在这个点的 `analysis` 节点里，从 `points/<点名>/analysis/` 查看；跨点结果 `points.json` 写在 `<实验文件夹>/analysis/` 下。
 
 #### 上游输入文件的属性与数据集
 
@@ -369,7 +369,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 
 #### 输出文件 `events.h5`
 
-当扫描点总记录事例数 $\ge 1$ 时，写出 `points/latest/<点名>/analysis/events.h5`。文件无 HDF5 属性，包含以下长度等于选中事例数 `selected` 的一维数据集：
+当扫描点总记录事例数 $\ge 1$ 时，写出 `points/<点名>/analysis/events.h5`。文件无 HDF5 属性，包含以下长度等于选中事例数 `selected` 的一维数据集：
 
 | 数据集名 | 形状与类型 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -386,7 +386,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 
 #### 输出文件 `result.json` 与 `points.json` 中的统计量
 
-下表中 `result.json` 指 `points/latest/<点名>/analysis/result.json`，`points.json` 指 `<实验文件夹>/analysis/points.json`。
+下表中 `result.json` 指 `points/<点名>/analysis/result.json`，`points.json` 指 `<实验文件夹>/analysis/points.json`。
 
 | 文件与键路径 | 类型或形状 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -412,7 +412,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 
 ### 绘图输出
 
-下表列出链外直接调用 `WaveformStatistics` 各方法生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/latest/<点名>/analysis/` 下。计数直方图的图例与图注都画在最高一格（及拟合曲线顶）上方留出的空带里，不压数据：`WaveformStatistics` 的 ROOT 图计数轴高度取最高处的 `HEADROOM = 1.35` 倍，图注自图框左上角起排、图例在右上角；`efficiency`、`amplitude` 与 `time_difference` 的纵轴上限取最高一格的 `1.35` 倍：
+下表列出链外直接调用 `WaveformStatistics` 各方法生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/<点名>/analysis/` 下。计数直方图的图例与图注都画在最高一格（及拟合曲线顶）上方留出的空带里，不压数据：`WaveformStatistics` 的 ROOT 图计数轴高度取最高处的 `HEADROOM = 1.35` 倍，图注自图框左上角起排、图例在右上角；`efficiency`、`amplitude` 与 `time_difference` 的纵轴上限取最高一格的 `1.35` 倍：
 
 | 文件名 | 内容 | 坐标单位 |
 | --- | --- | --- |
@@ -430,8 +430,8 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 | `amplitude.png`、`.pdf` | `stages/analysis` 在选中事例数 $\ge 2$ 时绘制选中事例脉冲幅度直方图与 `amplitude_threshold` 黑色竖虚线：`60` 箱取在幅度与阈值合起来的最小值到最大值上，阈值线与每根柱都在轴内，柱宽恒为该范围的 `1/60`；图例写 `<n> of <N> events` 与 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `time_difference.png`、`.pdf` | `stages/analysis` 在时间通道拟合成功时以 `3 × 4` 子图绘制 `ToA`、`CoG` 及前 `10` 个 `CFD*` 通道在 `mean ± 8 * sigma` 内的 `64` 箱时间差直方图、末轮窗口阴影与黑色截断高斯曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数 | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |
 | `resolution_of_fraction.png`、`.pdf` | `stages/analysis` 绘制各 `CFD*` 通道的截断高斯 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化图 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
-| `trend.png`、`.pdf` | `stages/analysis` 在多扫描点且唯一变化扫描项为数值时，绘制收集效率（左）与各 `CFD*` 通道 `sigma`（右）随扫描变量的变化曲线，右幅每个 `CFD*` 通道一条线 | 横轴 `<scanned_key>`，左纵轴 `Charge collection efficiency`（无量纲），右纵轴 `Time resolution [ps]` |
-| `energy_resolution.png`、`.pdf` | `stages/analysis` 在与 `trend` 相同的条件下，按扫描变量升序绘制左图收集电荷、右图读出幅度的两条曲线：全体样本 FWHM/均值（黑色圆点实线）与核心样本 FWHM/均值（蓝色方点虚线）；缺该量结果的点在该幅中省略 | 横轴 `<scanned_key>`，纵轴 `Energy resolution of the charge`、`Energy resolution of the amplitude`（无量纲，下限 `0`） |
+| `plots/trend.png`、`.pdf` | `stages/analysis` 在多扫描点且唯一变化扫描项为数值时，绘制收集效率（左）与各 `CFD*` 通道 `sigma`（右）随扫描变量的变化曲线，右幅每个 `CFD*` 通道一条线 | 横轴 `<scanned_key>`，左纵轴 `Charge collection efficiency`（无量纲），右纵轴 `Time resolution [ps]` |
+| `plots/energy_resolution.png`、`.pdf` | `stages/analysis` 在与 `trend` 相同的条件下，按扫描变量升序绘制左图收集电荷、右图读出幅度的两条曲线：全体样本 FWHM/均值（黑色圆点实线）与核心样本 FWHM/均值（蓝色方点虚线）；缺该量结果的点在该幅中省略 | 横轴 `<scanned_key>`，纵轴 `Energy resolution of the charge`、`Energy resolution of the amplitude`（无量纲，下限 `0`） |
 | `landau_charge`、`landau_area`、`landau_amplitude`、`landau_tot`（`.png`、`.pdf`、`.root`） | `stages/analysis` 在有限值有展宽时调用 `waveform_stats` 绘制 `100` 箱分布；优化成功时加朗道拟合曲线并标明 `MPV` 与朗道尺度宽度 $\xi$ 及各自误差，否则标 `no Landau fit` | 横轴依次为 `Collected charge [fC]`、`Pulse area [mV ns]`、`Amplitude [mV]`、`ToT [ns]`，纵轴 `Events` |
 | `binned_time_difference.png`、`.pdf`、`.root` | `stages/analysis` 在至少一个定时通道有效样本 $\ge 20$ 且拟合收敛时调用 `time_resolution_fit` 绘制各定时通道 `time - truth` 的分箱直方图与 `'gaus'` 拟合曲线，标出 $\sigma \pm \sigma_\sigma$（$\text{ps}$） | 横轴 `<channel> - truth [ps]`，纵轴 `Events` |
 | `cluster_size`（`.png`、`.pdf`、`.root`）；`gravity_center_<weight>`、`gravity_center_error_<weight>`、`eta_corrected_error_<weight>`、`eta_calibration_<weight>`（`.png`、`.pdf`、`.root`） | `stages/analysis` 对多电极器件绘 `cluster_size` 整型直方图；对多电极条形信号表按 `<weight>`（`amplitude`、`area`、`ToT`，文件名里写 `tot`）绘每条 `10` 子箱一维重心分布、`mid ± 1` 内 `100` 箱修正前/后重心残差高斯拟合及 `20 × 20` 箱二维 $\eta$ 校准图 | 横轴依次为 `Cluster size`（个）、`Cluster centre [strip]`、`Centroid residual [pitch]`、`Centroid residual after eta [pitch]`、`True intra-cell offset [pitch]`（纵轴 `Reconstructed intra-cell offset [pitch]`、色标 `Events`，其余纵轴 `Events`） |

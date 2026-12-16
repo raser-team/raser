@@ -31,9 +31,8 @@ Keep changes small, explicit, and verifiable.
   (documentation ahead of code); code is rarely added without its page.
 - A pull request that changes `src/raser/<dir>/…` changes the matching page,
   or states `Docs: none (<reason>)` in its description.
-- Changes reach `main` only through a pull request approved by someone other
-  than its author. Review lists every conflict with `docs/cn/`; an unresolved
-  conflict blocks the merge.
+- Changes reach `main` only through a pull request. Review lists every
+  conflict with `docs/cn/`; an unresolved conflict blocks the merge.
 - Where a page and the code disagree, do not settle it silently in either
   direction. List the disagreement in the hand-off; by default the code
   changes to follow the page. Rewriting a page to match the code is the

@@ -178,7 +178,11 @@ The table below lists the stage configuration keys shared between `telescope` an
 
 ## Outputs
 
-Test results are stored under `<project>/telescope/` in the DUT's project directory (such as `./<dut>/telescope/`); see [Architecture Overview](../architecture.md#results) for the storage layout. Each stage writes by input fingerprint to underlying nodes `<project>/telescope/nodes/<stage>/<node>/` (containing that stage's output files, stage plots, and `node.json`; one node per job from `deposit` through `reconstruction`, and one node per scan point for `analysis`), the upper layer generates per-scan-point symlink views at `<project>/telescope/points/latest/<point>/<stage>/<job>` (`points/latest/<point>/field` and `points/latest/<point>/analysis` are each a single symlink) and records the parameter table in `<project>/telescope/points.json`; each scan point's single-point statistical summary and distribution plots are stored in its own `analysis` node (view `<project>/telescope/points/latest/<point>/analysis/`), cross-point summaries and trend plots are written in the cross-point `across` node `<project>/telescope/nodes/across/<node>/`, which `analysis` in the generation of views links to, and those of the last whole run are read through `<project>/telescope/analysis` (via `points/latest/analysis`), while plots produced by each stage are placed in that stage's node outputs.
+Results are under `<project>/telescope/`. The table `points.json` identifies each point's nodes. Stages reuse results by input fingerprint under `nodes/<stage>/<node>/`. Each node has a `node.json` record. See [Results](../architecture.md#results).
+
+Without a scan, open `reconstruction.<slot>/` for the reconstruction of each layer. When at least one event passes selection, `analysis/plots/residual_<slot>.png` shows the residuals of the corresponding DUT layer.
+
+Only points with multiple jobs have numbered directories such as `0/` and `1/` under job-specific stages. In a scan, `points/<point>/` contains that point's stages and its `analysis/` link. For a summary across points, open `analysis/points.json` and `analysis/plots/`.
 
 Shared field nodes for each telescope layer's device are stored under `field/nodes/<node>/` in that device's own project directory (such as `./<dut>/field/nodes/<node>/` and `./TAICHU3/field/nodes/<node>/`).
 

@@ -516,8 +516,8 @@ def _parse_amplifier_spec(amplifier):
 
 def draw(folder, device, kwargs):
     """Draw the schematics of the parts of the amplifier chain of an
-    experiment, or its response to a 1 fC impulse, into a fingerprinted node
-    ``./afe/<chain>/nodes/<P[:12]>/plots/`` of the current folder, and run
+    experiment, or its response to a 1 fC impulse, as individual links in
+    ``./afe/<chain>/plots/`` of the current folder, and run
     nothing else.
 
     folder : experiment folder, whose config.json names the chain in
@@ -581,27 +581,28 @@ def draw(folder, device, kwargs):
         capacitance_pf = det.capacitance
 
     inputs = _afe_draw_inputs(mode, amp_payload, draw_device, capacitance_pf)
-    node_dir = calling_folder() / "afe" / chain_name / "nodes" / nodes.node_of(inputs)
+    output = calling_folder() / "afe" / chain_name
+    node_dir = output / "nodes" / nodes.node_of(inputs)
+    figures = draw_chain.chain_figures(mode, draw_device)
     code = _commit()
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
         network_plots.recover_plots(node_dir / "plots")
         record = nodes.found(node_dir, inputs)
+        if record is not None and record.get("code") != code:
+            print(
+                f"note: the {record['stage']} figures were drawn by another version of RASER"
+            )
         if record is not None and not draw_chain.missing_figures(
             node_dir / "plots", mode, draw_device
         ):
-            note = nodes.code_differs(record, code)
-            if note is not None:
-                print(note)
-            print(f"{node_dir}: the {mode} is already drawn; reusing its node")
-            for name in draw_chain.chain_figures(mode, draw_device):
+            plots = nodes.publish_plot_files(node_dir, output, figures)
+            print(f"{plots}: the {mode} is already drawn; reusing its node")
+            for name in figures:
                 if name.endswith(".png"):
-                    print(f"raser: wrote {node_dir / 'plots' / name}")
+                    print(f"raser: wrote {plots / name}")
             return node_dir
         if record is not None:
-            note = nodes.code_differs(record, code)
-            if note is not None:
-                print(note)
             written = draw_chain.replace_plots(
                 node_dir / "plots",
                 mode,
@@ -612,9 +613,10 @@ def draw(folder, device, kwargs):
                 stages=resolved_stages if mode == "schematic" else None,
                 hints_by_part=hints_by_part if mode == "schematic" else None,
             )
-            print(f"{node_dir}: the figures are drawn again, the node is reused")
+            plots = nodes.publish_plot_files(node_dir, output, figures)
+            print(f"{plots}: the figures are drawn again, the node is reused")
             for path in written:
-                print(f"raser: wrote {path}")
+                print(f"raser: wrote {plots / path.name}")
             return node_dir
 
         part = nodes.start(node_dir, "afe", inputs, noted={"code": code}, held=held)
@@ -640,8 +642,9 @@ def draw(folder, device, kwargs):
     finally:
         if held is not None:
             held.close()
+    plots = nodes.publish_plot_files(finished, output, figures)
     for path in written:
-        print(f"raser: wrote {finished / 'plots' / path.name}")
+        print(f"raser: wrote {plots / path.name}")
     return finished
 
 
@@ -893,22 +896,22 @@ def draw_network(kwargs):
         "charge": NETWORK_CHARGE_C,
     }
     node_dir = Path(settings["project"]) / "network" / nodes.node_of(inputs)
+    figures = network_plots.network_figures(mode, circuit)
     code = _commit()
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
         # an interrupted swap of the figures is undone before the node is judged
         network_plots.recover_plots(node_dir / "plots")
         record = nodes.found(node_dir, inputs)
+        if record is not None and record.get("code") != code:
+            print(
+                f"note: the {record['stage']} figures were drawn by another version of RASER"
+            )
         if record is not None and network_plots.network_complete(node_dir, mode, circuit):
-            note = nodes.code_differs(record, code)
-            if note is not None:
-                print(note)
-            print(f"{node_dir}: the network is already drawn; reusing its node")
+            plots = nodes.publish_plot_files(node_dir, node_dir.parent, figures)
+            print(f"{plots}: the network is already drawn; reusing its node")
             return node_dir
         if record is not None and (node_dir / "network.h5").is_file():
-            note = nodes.code_differs(record, code)
-            if note is not None:
-                print(note)
             with h5py.File(str(node_dir / "network.h5"), "r") as file:
                 points_um = np.asarray(file["point"], dtype=np.float64)
                 voltage = np.asarray(file["voltage"], dtype=np.float64)
@@ -921,9 +924,10 @@ def draw_network(kwargs):
                 mode,
                 sheet_ohm,
             )
-            print(f"{node_dir}: the figures are drawn again, the node is reused")
+            plots = nodes.publish_plot_files(node_dir, node_dir.parent, figures)
+            print(f"{plots}: the figures are drawn again, the node is reused")
             for path in written:
-                print(f"  {path}")
+                print(f"  {plots / path.name}")
             return node_dir
         if record is not None:
             raise FileNotFoundError(
@@ -952,7 +956,8 @@ def draw_network(kwargs):
     finally:
         if held is not None:
             held.close()
-    print(f"{finished}: network of {my_d.det_name}, {len(points_um)} {mode} point(s)")
+    plots = nodes.publish_plot_files(finished, finished.parent, figures)
+    print(f"{plots}: network of {my_d.det_name}, {len(points_um)} {mode} point(s)")
     for path in written:
-        print(f"  {finished / 'plots' / path.name}")
+        print(f"  {plots / path.name}")
     return finished

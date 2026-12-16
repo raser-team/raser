@@ -182,7 +182,9 @@ def test_experiment_folder_uses_its_own_project_not_the_device_project_here(tmp_
     assert main(["rdo", "--draw", "network", str(experiment), "--at", "75"]) == 0
 
     assert not (work / "SiC_DC-RSD_strip" / "network").exists()
-    (node,) = [p for p in (custom_project / "network").iterdir() if p.is_dir()]
+    (node,) = [
+        p for p in (custom_project / "network").iterdir() if (p / "node.json").is_file()
+    ]
     assert (node / "network.h5").is_file()
     # Config element override on the final load (addressed by .cir stem) applied!
     assert seen_chains[0]["load"]["elements"]["R1"]["ohm"] == pytest.approx(75.0)
@@ -266,6 +268,28 @@ def test_an_impulse_point_off_the_rc_cells_is_refused(tmp_path):
         )
 
 
+def _check_public_network(node):
+    public = node.parent / "plots"
+    assert public.is_dir() and not public.is_symlink()
+    for path in (node / "plots").iterdir():
+        link = public / path.name
+        assert link.is_symlink() and not link.readlink().is_absolute()
+        assert link.samefile(path)
+
+
+def test_network_point_keeps_the_last_scan_sharing_figures(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    field = tmp_path / "field-node"
+    scan = _network({}, monkeypatch, project, field)
+    point = _network({"at": "75,500"}, monkeypatch, project, field)
+    for name in ("network_sharing.png", "network_sharing.pdf"):
+        assert (project / "network" / "plots" / name).samefile(scan / "plots" / name)
+    _check_public_network(point)
+    assert _network({}, monkeypatch, project, field) == scan
+    _check_public_network(scan)
+
+
 def test_scan_mode_writes_the_network_node_and_its_figures(
     tmp_path, monkeypatch, capsys
 ):
@@ -295,6 +319,7 @@ def test_scan_mode_writes_the_network_node_and_its_figures(
     assert record["inputs"]["bins"] == BINS
     assert record["inputs"]["charge"] == pytest.approx(1e-15)
     plots = node / "plots"
+    _check_public_network(node)
     for name in (
         "network_layout.png",
         "network_sharing.png",
@@ -325,6 +350,7 @@ def test_point_mode_writes_no_sharing_figure(tmp_path, monkeypatch):
     record = json.loads((node / "node.json").read_text())
     assert record["notes"] == {"mode": "point", "points": 1}
     plots = node / "plots"
+    _check_public_network(node)
     assert (plots / "network_layout.png").is_file()
     assert (plots / "network_waveforms.png").is_file()
     assert not (plots / "network_sharing.png").exists()
@@ -362,7 +388,11 @@ def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monke
         == 0
     )
 
-    (node,) = [path for path in (project / "network").iterdir() if path.is_dir()]
+    (node,) = [
+        path
+        for path in (project / "network").iterdir()
+        if (path / "node.json").is_file()
+    ]
     with h5py.File(str(node / "network.h5"), "r") as file:
         point = np.asarray(file["point"], dtype=np.float64)
         voltage = np.asarray(file["voltage"], dtype=np.float64)
@@ -372,6 +402,7 @@ def test_a_real_strip_device_draws_a_network_of_one_real_impulse(tmp_path, monke
     charge_fc = np.abs(voltage.sum(axis=-1)).sum() * DT_S / 50.0 * 1e15
     assert charge_fc == pytest.approx(1.0, rel=0.05)
     plots = node / "plots"
+    _check_public_network(node)
     assert (plots / "network_layout.png").is_file()
     assert (plots / "network_waveforms.png").is_file()
 
@@ -437,6 +468,7 @@ def _interrupted(tmp_path, monkeypatch, plots_gone):
     field = tmp_path / "field-node"
     node = _network({}, monkeypatch, project, field)
     plots = node / "plots"
+    _check_public_network(node)
     figures = {path.name: path.read_bytes() for path in plots.iterdir()}
     retired = node / "plots.old"
     if plots_gone:
@@ -551,7 +583,9 @@ def test_application_folder_finds_shared_field_in_device_project(
 
     assert not (work / "network").exists()
     assert not (device_project / "network").exists()
-    (node,) = [p for p in (app_dir / "network").iterdir() if p.is_dir()]
+    (node,) = [
+        p for p in (app_dir / "network").iterdir() if (p / "node.json").is_file()
+    ]
     record = json.loads((node / "node.json").read_text())
     assert record["inputs"]["field_node"] == field_node.name
     assert (node / "plots" / "network_layout.png").is_file()
@@ -595,7 +629,9 @@ def test_application_alias_device_uses_the_field_of_its_det_name(
     field_node = _solved_strip_field(work_dev, device)
 
     assert main(["rdo", "--draw", "network", str(app_dir), "--at", "75"]) == 0
-    (node,) = [p for p in (app_dir / "network").iterdir() if p.is_dir()]
+    (node,) = [
+        p for p in (app_dir / "network").iterdir() if (p / "node.json").is_file()
+    ]
     assert json.loads((node / "node.json").read_text())["inputs"]["field_node"] == field_node.name
     assert not (alias / "network").exists()
 
@@ -633,7 +669,7 @@ def test_standard_test_experiment_finds_field_in_its_own_project(
     custom_field = _solved_strip_field(custom, device)
 
     assert main(["rdo", "--draw", "network", str(exp), "--at", "75"]) == 0
-    (node,) = [p for p in (custom / "network").iterdir() if p.is_dir()]
+    (node,) = [p for p in (custom / "network").iterdir() if (p / "node.json").is_file()]
     assert json.loads((node / "node.json").read_text())["inputs"]["field_node"] == custom_field.name
 
 
