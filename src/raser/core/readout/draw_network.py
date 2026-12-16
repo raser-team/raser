@@ -31,12 +31,14 @@ MAX_SCHEMATIC_ELEMENTS = 80
 # the same style as an earlier one would hide it completely.
 WAVEFORM_LINESTYLES = ("-", "--", "-.", ":")
 
-# where the elements of the network are drawn, by the start of their names
+# where the elements of the network are drawn, by the start of their names,
+# and the grid step in that direction. Three steps give adjacent columns and
+# vertical branches enough room for their two-line value labels.
 HINTS = (
-    (("Rxlayer_", "Rlayer_"), "right"),
-    (("Rylayer_",), "up"),
-    (("Clayer_",), "down"),
-    (("Cpad_",), "up"),
+    (("Rxlayer_", "Rlayer_"), "right", 3),
+    (("Rylayer_",), "up", 3),
+    (("Clayer_",), "down", 3),
+    (("Cpad_",), "up", 3),
 )
 
 
@@ -323,7 +325,24 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
             lw=1.4,
             zorder=2,
         )
+        label_x = (x0 + x1) / 2.0
         label_y = (y0 + y1) / 2.0
+        if point_um is not None:
+            point = np.asarray(point_um, dtype=np.float64).reshape(-1)
+            px = float(point[0])
+            py = float(point[1]) if point.size > 1 else length_y / 2.0
+            if is_grid:
+                if (
+                    x0 - 0.5 * pitch_x <= px <= x1 + 0.5 * pitch_x
+                    and y0 - 0.5 * pitch_y <= py <= y1 + 0.5 * pitch_y
+                ):
+                    # Keep the impulse star clear of the pad label.
+                    label_y = y1 + 0.25 * (y1 - y0)
+            elif x0 - 0.5 * pitch_x <= px <= x1 + 0.5 * pitch_x and abs(
+                py - label_y
+            ) < 0.18 * length_y:
+                # Move the vertical strip label to the far end from the star.
+                label_y = 0.22 * length_y if py >= 0.5 * length_y else 0.72 * length_y
         if (
             not is_grid
             and scan_y_um is not None
@@ -331,7 +350,7 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
         ):
             label_y = 0.72 * length_y
         axis.text(
-            (x0 + x1) / 2.0,
+            label_x,
             label_y,
             name,
             rotation=0 if is_grid else 90,
@@ -339,6 +358,7 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
             va="center",
             fontsize=10,
             color="black",
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none", "pad": 0.8},
             zorder=4,
         )
 
@@ -445,9 +465,9 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
 
 def _hint(line):
     name = line.split()[0]
-    for starts, way in HINTS:
+    for starts, way, steps in HINTS:
         if name.startswith(starts):
-            return f"{line} ; {way}"
+            return f"{line} ; {way} {steps:g}"
     return line
 
 
@@ -473,10 +493,10 @@ def schematic(circuit, folder):
     """Draw the circuit of a device into folder/network_schematic.png, and
     return that path; None when the network is too large to draw.
 
-    circuit : DeviceCircuit of a device with a resistive layer. The first two
-        of its read-out nodes are the ports of the drawing, and the elements
-        of the layer are laid out in rows, with their couplings above and
-        below.
+    circuit : DeviceCircuit of a device with a resistive layer. All of its
+        read-out outputs are labelled by their real names; the first two are
+        used to choose the main path of the layout, and the elements of the
+        layer are laid out in rows, with their couplings above and below.
     folder : where the figure is written.
 
     The drawing is skipped, with one INFO line, when the circuit has more than
@@ -497,8 +517,9 @@ def schematic(circuit, folder):
             f"{MAX_SCHEMATIC_ELEMENTS} elements); see network_layout.png"
         )
         return None
-    ports = list(circuit.outputs.values())[:2]
-    lines = [f".subckt network {' '.join(ports)}"]
+    outputs = dict(circuit.outputs)
+    path_ports = list(outputs.values())[:2]
+    lines = [f".subckt network {' '.join(path_ports)}"]
     lines += [_hint(line) for line in circuit.lines]
     lines.append(".ends")
     path = Path(folder) / "network_schematic.png"
@@ -508,7 +529,7 @@ def schematic(circuit, folder):
     with tempfile.TemporaryDirectory() as directory:
         cir_path = Path(directory) / "network.cir"
         cir_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        schematic_module.draw(cir_path, path)
+        schematic_module.draw(cir_path, path, ports=outputs)
     return path
 
 

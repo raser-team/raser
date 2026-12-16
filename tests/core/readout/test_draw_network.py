@@ -219,6 +219,69 @@ def test_layout_of_a_strip_row_without_grounded_contact_notes_open_boundary(
     assert set(plt.get_fignums()) == before
 
 
+def test_layout_moves_a_readout_label_away_from_the_impulse_star(tmp_path, monkeypatch):
+    from raser.supports import figures
+
+    my_d = Detector(
+        "Virtual-HEPHY-SiC-AC-LGAD",
+        _device("Virtual-HEPHY-SiC-AC-LGAD"),
+    )
+    captured = {}
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        captured["texts"] = [
+            (text.get_text(), text.get_position(), text.get_bbox_patch())
+            for text in figure.axes[0].texts
+        ]
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+    png = layout(my_d, tmp_path, point_um=(150.0, 150.0), sheet_ohm=2000.0)
+    _assert_figure(png, tmp_path / "network_layout.pdf")
+    labels = {this: (pos, patch) for this, pos, patch in captured["texts"]}
+    assert "pad2" in labels
+    (x, y), patch = labels["pad2"]
+    assert abs(y - 150.0) > 30.0
+    assert patch is not None
+
+
+def test_schematic_labels_all_real_outputs_and_spaces_columns(tmp_path, monkeypatch):
+    content = json.loads(device_file("Virtual-HEPHY-SiC-AC-LGAD").read_text(encoding="utf-8"))
+    my_d = Detector("Virtual-HEPHY-SiC-AC-LGAD", content)
+    circuit, _ = device_row(
+        my_d,
+        electrode_names(my_d.read_out_contact, my_d.read_ele_num),
+        solved_f=0.0123e-12,
+        sheet_ohm=2000.0,
+    )
+    from raser.core.readout import schematic as schematic_module
+
+    captured: list[str] = []
+    monkeypatch.setattr(schematic_module.plt, "close", lambda figure=None: None)
+    original_draw = schematic_module.draw
+
+    def spy_draw(*args, **kwargs):
+        result = original_draw(*args, **kwargs)
+        for axis in schematic_module.plt.gcf().axes:
+            captured.extend(text.get_text() for text in axis.texts)
+        return result
+
+    monkeypatch.setattr(schematic_module, "draw", spy_draw)
+    png = schematic(circuit, tmp_path)
+    try:
+        assert png == tmp_path / "network_schematic.png"
+        _assert_png(png)
+        assert {"pad1", "pad2", "pad3"}.issubset(captured)
+        assert "in" not in captured and "out" not in captured
+        assert any(text.startswith("Rxlayer_node2\n") for text in captured)
+        assert any(text.startswith("Cpad_node2\n") for text in captured)
+    finally:
+        schematic_module.plt.close("all")
+    assert draw_network._hint("Rxlayer_node2 a b 1") == "Rxlayer_node2 a b 1 ; right 3"
+    assert draw_network._hint("Cpad_node2 a b 1") == "Cpad_node2 a b 1 ; up 3"
+
+
 def test_layout_of_a_device_without_a_resistive_layer_is_refused(tmp_path):
     my_d = Detector("HPK-Si-PiN", _device("HPK-Si-PiN"))
 

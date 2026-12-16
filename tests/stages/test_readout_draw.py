@@ -147,6 +147,59 @@ def test_draw_reuses_identical_node_and_recovers_missing_figure(
     assert len(_afe_nodes(tmp_path, "Termination50")) == 1
 
 
+def test_draw_without_a_mode_defaults_to_schematic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    assert main(["readout", "--draw", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["mode"] == "schematic"
+    assert (found[0] / "plots" / "schematic.png").is_file()
+    assert (found[0] / "plots" / "schematic.pdf").is_file()
+
+
+def test_draw_impulse_is_an_alias_of_impulse_response(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    recorded: list[tuple[str, object, object]] = []
+
+    def fake_impulse_responses(
+        chain_name, out, device=None, capacitance_pf=None, *, chain=None
+    ):
+        assert chain is not None
+        recorded.append((chain_name, device, capacitance_pf))
+        return _write_fake_ir(Path(out), device)
+
+    monkeypatch.setattr(draw_chain, "impulse_responses", fake_impulse_responses)
+    assert main(["readout", "--draw", "impulse", str(folder)]) == 0
+    assert len(recorded) == 1
+    assert recorded[0][:2] == ("Termination50", "HPK-Si-PiN")
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["mode"] == "impulse_response"
+    assert (found[0] / "plots" / "impulse_response.png").is_file()
+
+
 def test_draw_without_an_amplifier_names_the_key_it_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -90,6 +90,69 @@ def disallowed_draw_flags(kwargs, draw):
     ]
 
 
+READOUT_DRAW_MODES = ("schematic", "impulse_response", "impulse", "network")
+
+
+def normalize_readout_draw_args(argv: list[str]) -> list[str]:
+    """Insert the default schematic mode when `--draw` is followed by a target or option.
+
+    `raser readout --draw <exp>` means `--draw schematic <exp>`; explicit
+    `--draw schematic|impulse_response|impulse|network` and invalid modes with
+    a target stay as written so argparse rejects an unknown mode.
+    """
+    args = list(argv)
+    command_at = None
+    for index, token in enumerate(args):
+        if token in ("-b", "--batch", "-t", "--test") or (
+            token.startswith("-") and set(token[1:]) <= {"b"}
+        ):
+            continue
+        if token in ("readout", "rdo"):
+            command_at = index
+        break
+    if command_at is None:
+        return args
+    for index in range(command_at + 1, len(args)):
+        token = args[index]
+        if token == "--":
+            break
+        if token.startswith("--draw="):
+            value = token.split("=", 1)[1]
+            if value in READOUT_DRAW_MODES:
+                break
+            rest = args[index + 1 :]
+            if not any(not item.startswith("-") for item in rest):
+                args[index : index + 1] = ["--draw", "schematic", value]
+            break
+        if token != "--draw":
+            continue
+        if index + 1 >= len(args) or args[index + 1].startswith("-"):
+            args.insert(index + 1, "schematic")
+            break
+        value = args[index + 1]
+        if value in READOUT_DRAW_MODES:
+            break
+        skip = False
+        has_positional = False
+        for item in args[index + 2 :]:
+            if skip:
+                skip = False
+                continue
+            if item in ("--at", "--set"):
+                skip = True
+                continue
+            if item.startswith("--at=") or item.startswith("--set="):
+                continue
+            if item.startswith("-"):
+                continue
+            has_positional = True
+            break
+        if not has_positional:
+            args.insert(index + 1, "schematic")
+        break
+    return args
+
+
 def _experiment(target):
     """The folder, workflow words and device of the experiment `target` names.
     A bare name is first its project, ./<name>, copied from its built-in
@@ -133,9 +196,9 @@ def _attach_stage_arguments(parser, stage: str) -> None:
     if stage == "readout":
         parser.add_argument(
             "--draw",
-            choices=("schematic", "impulse_response", "network"),
-            help="draw the amplifier chain's schematic or response to a 1 fC impulse, "
-            "or the device's resistive-layer network",
+            choices=READOUT_DRAW_MODES,
+            help="draw the amplifier chain's schematic (default), its response to a 1 fC impulse "
+            "(impulse or impulse_response), or the device's resistive-layer network",
         )
         parser.add_argument(
             "--at",
@@ -214,6 +277,8 @@ def run(stage, kwargs):
         if kwargs.get("mem") is None:
             kwargs["mem"] = 1
     if stage == "readout":
+        if draw == "impulse":
+            draw = kwargs["draw"] = "impulse_response"
         if kwargs.get("at") is not None and draw != "network":
             raise SystemExit("--at can only be used with --draw network")
         if kwargs.get("set") and draw != "network":

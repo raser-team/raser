@@ -107,7 +107,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | current | `current_<事例号>` | 读出电极上电子、空穴、雪崩倍增载流子和总的感应电流；多个电极时每个电极一张，后接 `_electrode_<编号>` | 单事例 |
 | current | `charge_per_electrode_<事例号>` | 条形、像素器件各电极收集的电荷 | 单事例 |
 | current | `collected_charge` | 本节点全部事例收集的总电荷分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
-| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，优先复用同作业 `_job_cache` 或已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw schematic\|impulse_response` 按指纹节点写入 `./afe/<链名>/nodes/<节点号>/plots/` | 每个新建 `readout` 节点 1:1 自带 / 每组指纹输入一个节点 |
+| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，优先复用同作业 `_job_cache` 或已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw`（默认 `schematic`）或 `--draw impulse\|impulse_response` 按指纹节点写入 `./afe/<链名>/nodes/<节点号>/plots/` | 每个新建 `readout` 节点 1:1 自带 / 每组指纹输入一个节点 |
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
