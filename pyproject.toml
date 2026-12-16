@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [
   { name = "RASER Team" }
 ]
-keywords = ["raser", "detector", "simulation", "geant4", "devsim", "root"]
+keywords = ["raser", "detector", "simulation", "geant4", "devsim"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
@@ -30,9 +30,11 @@ dependencies = [
   "gmsh; sys_platform != 'linux' or platform_machine != 'aarch64'",
   "psutil",
   "devsim",
-  "g4ppyy",
   "pymtl3",
 ]
+
+[project.optional-dependencies]
+geant4 = ["g4ppyy"]
 
 [dependency-groups]
 test = [
