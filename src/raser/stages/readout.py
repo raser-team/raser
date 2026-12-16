@@ -312,6 +312,7 @@ def _afe_draw_inputs(
     if mode == "schematic":
         return {
             "mode": "schematic",
+            "layout": "connected",
             "amplifier": amp_payload,
         }
     return {

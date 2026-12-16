@@ -659,6 +659,24 @@ def draw(path, figure_path, stage=None, *, hints=None, title=None, ports=None):
         hints = read_hints(path_obj)
     nodes, placed = layout(stage, arrange(stage, hints))
     figure, axis = plt.subplots()
+    _paint(axis, stage, nodes, placed, ports)
+    axis.set_aspect("equal")
+    axis.axis("off")
+    axis.margins(0.08)
+    width = axis.get_xlim()[1] - axis.get_xlim()[0]
+    height = axis.get_ylim()[1] - axis.get_ylim()[0]
+    figure.set_size_inches(0.75 * width + 1, 0.75 * height + 1)
+    axis.set_title(
+        title if title is not None else (path_obj.stem if path_obj is not None else ""),
+        fontsize=11,
+        pad=30,
+    )
+    figure.savefig(figure_path, dpi=160, bbox_inches="tight")
+    plt.close(figure)
+
+
+def _paint(axis, stage, nodes, placed, ports):
+    """Render a resolved layout on a shared grid."""
     segments = []
     for name, place in placed.items():
         element = stage["elements"][name]
@@ -718,16 +736,50 @@ def draw(path, figure_path, stage=None, *, hints=None, title=None, ports=None):
         x, y = nodes[node]
         axis.plot(x, y, "o", color="white", mec="black", ms=6, zorder=3)
         axis.text(x, y + 0.3, port, ha="center", va="bottom", fontsize=9, weight="bold")
+
+
+def _sensor(axis):
+    """Single-channel Norton equivalent at the front-end input."""
+    for x, label in ((0, "I_ind"), (2, "C_det")):
+        _symbol(axis, {} if x == 0 else {"farad": None}, (x, 0), (x, -2))
+        _ground(axis, (x, -2), (0, -1))
+        axis.text(x + 0.45, -1, label, fontsize=9, va="center")
+    axis.annotate("", (0, -0.65), (0, -1.35), arrowprops={"arrowstyle": "->"})
+    axis.plot([0, 2], [0, 0], color="black", lw=1.2)
+    return 2, 0
+
+
+def connected(parts):
+    """Place each input at the preceding output height and wire the two."""
+    figure, axis = plt.subplots()
+    previous = _sensor(axis) if len(parts) > 1 else None
+    titles = [(1, "Sensor")] if previous else []
+    right = 2.0
+    for name, stage, hints in parts:
+        nodes, placed = layout(stage, arrange(stage, hints))
+        points = [pt for line in _lines(placed) for pt in line[:2]]
+        left = min(x for x, _ in points)
+        dx, dy = (right + 2.5 - left, previous[1]) if previous else (0.0, 0.0)
+        right = dx + max(x for x, _ in points)
+        titles.append(((left + dx + right) / 2, name))
+        for place in placed.values():
+            place["ends"] = [_add(pt, (dx, dy)) for pt in place["ends"]]
+            place["wires"] = [
+                [_add(pt, (dx, dy)) for pt in wire] for wire in place["wires"]
+            ]
+        nodes = {key: _add(pt, (dx, dy)) for key, pt in nodes.items()}
+        _paint(axis, stage, nodes, placed, {} if previous else None)
+        if previous:
+            start = nodes[stage["ports"]["in"]]
+            axis.plot(*zip(previous, start), color="black", lw=1.2, gid="interstage")
+            axis.plot(*zip(previous, start), "ko", ms=3.5)
+        if "out" in stage["ports"]:
+            previous = nodes[stage["ports"]["out"]]
     axis.set_aspect("equal")
     axis.axis("off")
-    axis.margins(0.08)
-    width = axis.get_xlim()[1] - axis.get_xlim()[0]
-    height = axis.get_ylim()[1] - axis.get_ylim()[0]
-    figure.set_size_inches(0.75 * width + 1, 0.75 * height + 1)
-    axis.set_title(
-        title if title is not None else (path_obj.stem if path_obj is not None else ""),
-        fontsize=11,
-        pad=30,
-    )
-    figure.savefig(figure_path, dpi=160, bbox_inches="tight")
-    plt.close(figure)
+    axis.margins(0.04)
+    top = axis.get_ylim()[1] + 0.7
+    for x, title in titles:
+        axis.text(x, top, title, ha="center", fontsize=12, weight="bold")
+    figure.set_size_inches(0.68 * (right + 3), 0.68 * (top - axis.get_ylim()[0] + 1))
+    return figure
