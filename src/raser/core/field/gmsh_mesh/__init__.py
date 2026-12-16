@@ -15,7 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
+from . import cnm
 from . import column_series_3d
+from ...device import outer_edge
 from . import validator
 
 
@@ -52,6 +54,7 @@ class MeshGenerator:
 
 
 GENERATORS: dict[str, MeshGenerator] = {
+    cnm.filename: MeshGenerator.of(cnm),
     column_series_3d.filename: MeshGenerator.of(column_series_3d),
 }
 
@@ -98,6 +101,7 @@ def mesh_fingerprint_inputs(filename, device_dict) -> dict:
         "generator": generator.filename,
         "code_hashes": {
             "generator": _digest(generator.source),
+            **({"geometry": _digest(Path(outer_edge.__file__))} if generator.filename == cnm.filename else {}),
             "validator": _digest(Path(validator.__file__ or "")),
         },
         "dimension": generator.dimension,

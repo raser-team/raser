@@ -340,7 +340,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 `src/raser/core/field/gmsh_mesh/` 提供纯网格生成与发布前校验能力，不导入 `stages` 或 `lifecycle`，不操作缓存目录、文件锁或 `node.json`：
 
-1. **显式生成器注册表（`src/raser/core/field/gmsh_mesh/__init__.py`）**：模块级字典 `GENERATORS: dict[str, MeshGenerator]` 以 `mesh.gmsh_mesh.file` 的裸文件名作为字面注册键映射到 `MeshGenerator` 描述符（目前仅注册 `3d_column_series.msh`，对应生成器模块 `column_series_3d.py`；`SCIPP-DJ-LGAD-3x3-pixel.msh` 未注册，仅走外部文件）。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
+1. **显式生成器注册表（`src/raser/core/field/gmsh_mesh/__init__.py`）**：模块级字典 `GENERATORS: dict[str, MeshGenerator]` 以 `mesh.gmsh_mesh.file` 的裸文件名作为字面注册键映射到 `MeshGenerator` 描述符（注册 `CNM-Run9088-S1M-2.msh`（深度、横向两轴）及 `3d_column_series.msh`，对应生成器模块 `column_series_3d.py`；`SCIPP-DJ-LGAD-3x3-pixel.msh` 未注册，仅走外部文件）。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
 2. **生成器模块定义与参数投影（`MeshGenerator`）**：每个生成器模块须在 `MeshGenerator` 描述符中声明以下字段与函数，并登记进 `__init__.py` 的 `GENERATORS`：
    - `filename: str`：注册的裸文件名；
    - `geometry_keys: tuple[str, ...]`：读取的器件几何键清单；
