@@ -44,6 +44,41 @@ def _write_fake_ir(out: Path, device: str | None = None) -> list[Path]:
     return written
 
 
+def _check_public_figures(public: Path, node: Path) -> None:
+    assert public.is_dir() and not public.is_symlink()
+    for figure in (node / "plots").iterdir():
+        link = public / figure.name
+        assert link.is_symlink() and not link.readlink().is_absolute()
+        assert link.samefile(figure) and link.stat().st_size > 0
+
+
+def test_schematic_and_impulse_response_stay_readable_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    chain = "SantaCruz+Gali52+Termination50"
+    public = tmp_path / "afe" / chain / "plots"
+
+    def response(chain_name, out, device, capacitance_pf, *, chain):
+        return _write_fake_ir(Path(out), device)
+
+    monkeypatch.setattr(draw_chain, "impulse_responses", response)
+    assert main(["readout", "--draw", "schematic", "HPK-Si-PiN"]) == 0
+    (schematic,) = _afe_nodes(tmp_path, chain)
+    assert main(["readout", "--draw", "impulse_response", "HPK-Si-PiN"]) == 0
+    (impulse,) = set(_afe_nodes(tmp_path, chain)) - {schematic}
+    expected = {
+        f"{stem}.{ext}"
+        for stem in ("schematic", "impulse_response", "impulse_response_HPK-Si-PiN")
+        for ext in ("png", "pdf")
+    }
+    assert {path.name for path in public.iterdir()} == expected
+    assert main(["readout", "--draw", "schematic", "HPK-Si-PiN"]) == 0
+    assert set(_afe_nodes(tmp_path, chain)) == {schematic, impulse}
+    _check_public_figures(public, schematic)
+    _check_public_figures(public, impulse)
+
+
 def test_draw_schematic_links_public_plots_to_fingerprinted_node(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -59,7 +94,6 @@ def test_draw_schematic_links_public_plots_to_fingerprinted_node(
 
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
 
-    assert (tmp_path / "afe" / "Termination50" / "plots").is_symlink()
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     node_dir = found[0]
@@ -73,6 +107,7 @@ def test_draw_schematic_links_public_plots_to_fingerprinted_node(
     assert record["inputs"]["mode"] == "schematic"
     assert record["inputs"]["amplifier"]["name"] == "Termination50"
     public = tmp_path / "afe" / "Termination50" / "plots" / path.name
+    _check_public_figures(public.parent, node_dir)
     assert public.samefile(path)
     out = capsys.readouterr().out
     assert f"raser: wrote {public}" in out and node_dir.name not in out
@@ -93,9 +128,9 @@ def test_draw_schematic_supports_single_loadless_stage_as_node(
 
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
 
-    assert (tmp_path / "afe" / "SantaCruz" / "plots").is_symlink()
     found = _afe_nodes(tmp_path, "SantaCruz")
     assert len(found) == 1
+    _check_public_figures(tmp_path / "afe" / "SantaCruz" / "plots", found[0])
     assert (found[0] / "plots" / "schematic.png").is_file()
     assert (found[0] / "plots" / "schematic.pdf").is_file()
     record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
@@ -135,7 +170,7 @@ def test_draw_reuses_identical_node_and_recovers_missing_figure(
 
     # A cached drawing repairs the public link without exposing the node ID.
     public = node_dir.parent.parent / "plots"
-    public.unlink()
+    (public / "schematic.png").unlink()
     monkeypatch.setattr("raser.stages.readout._commit", lambda: "different version")
     capsys.readouterr()
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
@@ -143,13 +178,14 @@ def test_draw_reuses_identical_node_and_recovers_missing_figure(
     out_reuse = capsys.readouterr().out
     assert "reusing its node" in out_reuse and node_dir.name not in out_reuse
     assert "another version" in out_reuse
-    assert public.resolve(strict=True) == node_dir / "plots"
+    _check_public_figures(public, node_dir)
     assert f"raser: wrote {public / 'schematic.png'}" in out_reuse
 
     # Deleting schematic.pdf triggers atomic redraw into the same node
     (node_dir / "plots" / "schematic.pdf").unlink()
     assert main(["readout", "--draw", "schematic", str(folder)]) == 0
     assert len(calls) == 2
+    _check_public_figures(public, node_dir)
     assert (node_dir / "plots" / "schematic.png").is_file()
     assert (node_dir / "plots" / "schematic.pdf").is_file()
     assert len(_afe_nodes(tmp_path, "Termination50")) == 1
@@ -242,7 +278,7 @@ def test_draw_impulse_response_handles_experiment_without_device(
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     assert (found[0] / "plots" / "impulse_response.png").is_file()
-    assert (tmp_path / "afe" / "Termination50" / "plots").is_symlink()
+    _check_public_figures(tmp_path / "afe" / "Termination50" / "plots", found[0])
 
 
 def test_draw_impulse_response_reads_project_device_and_forks_on_capacitance_change(
@@ -295,6 +331,8 @@ def test_draw_impulse_response_reads_project_device_and_forks_on_capacitance_cha
     nodes_after = _afe_nodes(tmp_path, "Termination50")
     assert len(nodes_after) == 2
     assert nodes_first[0] in nodes_after
+    (second,) = set(nodes_after) - set(nodes_first)
+    _check_public_figures(tmp_path / "afe" / "Termination50" / "plots", second)
     assert (nodes_first[0] / "plots" / "impulse_response_HPK-Si-PiN.png").is_file()
 
 
@@ -354,7 +392,7 @@ def test_draw_in_an_experiment_folder_takes_that_folder_without_a_target(
     assert len(found) == 1
     assert (found[0] / "plots" / "schematic.png").is_file()
     public = folder / "afe" / "Termination50" / "plots"
-    assert public.resolve(strict=True) == found[0] / "plots"
+    _check_public_figures(public, found[0])
 
 
 def test_draw_without_a_target_outside_an_experiment_names_the_folder(
@@ -414,9 +452,7 @@ def test_draw_object_override_updates_schematic_labels_and_forks_distinct_nodes(
     nodes_both = _afe_nodes(tmp_path, chain_name)
     assert len(nodes_both) == 2
     (second,) = set(nodes_both) - set(nodes_2pf)
-    assert (tmp_path / "afe" / chain_name / "plots").resolve(
-        strict=True
-    ) == second / "plots"
+    _check_public_figures(tmp_path / "afe" / chain_name / "plots", second)
     assert (nodes_2pf[0] / "plots" / "schematic.png").read_bytes() == bytes_2pf
 
 

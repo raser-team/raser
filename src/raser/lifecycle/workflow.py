@@ -781,7 +781,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         print("warning: the code has uncommitted changes; run.json records this")
     views = bool(workflow.slices and register)  # the points of the experiment, in a generation of views
     if views:
-        _check_layout(root)
+        _check_layout(root, workflow)
 
     # No other command writes these folders while this one does; one that
     # holds one of them stops this command before the config is written.
@@ -1328,7 +1328,7 @@ def make_shared(workflow, kwargs, root) -> None:
     config.json chooses the points. A layout of the views that a
     command of the experiment refuses is refused here too, before anything
     is made."""
-    _check_layout(root)
+    _check_layout(root, workflow)
     if workflow.application and not kwargs.get("_application"):
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
@@ -2928,10 +2928,25 @@ def _table_node(root, rows) -> Path:
     return place
 
 
-def _check_layout(root) -> None:
+def _check_layout(root, workflow) -> None:
     """Refuse collisions before starting shared slices or jobs."""
     root = Path(root)
     views = root / VIEWS
+    for piece in workflow.slices:
+        path = root / piece.name
+        if path.is_symlink() or not path.exists():
+            continue
+        # A standalone bench can also be the device project. The field
+        # store can have just its configuration or mesh before the first solve.
+        if (
+            piece.name == "field"
+            and piece.shared
+            and project_of_experiment(workflow, root) == root.resolve()
+            and any((path / name).exists() for name in ("nodes", "config.json", "mesh", "mesh_check"))
+        ):
+            path = path / "plots"
+        if path.exists() and not path.is_symlink():
+            raise FileExistsError(f"{path} is not a link: move it aside before running the command")
     wrong: list[str] = []
     analysis = root / "analysis"
     if os.path.lexists(analysis) and not analysis.is_symlink():
@@ -3140,6 +3155,7 @@ def _hold_older_layout(root) -> None:
             saved.rename(scan)
             (holder / "points").unlink()
             raise
+        print(f"{scan}: archived the previous points directory at {saved}")
 
 
 def _table_links(root, generation, job=None) -> list:

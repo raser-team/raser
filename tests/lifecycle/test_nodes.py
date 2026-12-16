@@ -230,6 +230,62 @@ def test_the_view_of_a_point_links_each_job_to_its_node_and_follows_a_new_one(
         nodes.link(view / "current", first)
 
 
+def test_link_refuses_to_write_through_a_stage_link(tmp_path: Path) -> None:
+    node = tmp_path / "nodes" / "trigger" / "123456789abc"
+    node.mkdir(parents=True)
+    stage = tmp_path / "trigger"
+    nodes.link(stage, node)
+    with pytest.raises(FileExistsError, match="trigger.*symlink"):
+        nodes.link(stage / "1", node)
+    assert not list(node.iterdir())
+
+
+def test_standalone_plots_conflict_names_the_drawing_directory(tmp_path: Path) -> None:
+    node = tmp_path / "model" / "Si" / "123456789abc"
+    (node / "plots").mkdir(parents=True)
+    public = node.parent / "plots"
+    public.mkdir()
+    (public / "notes").write_text("keep")
+    with pytest.raises(FileExistsError, match="plots.*drawing"):
+        nodes.publish_plots(node, node.parent)
+    assert (public / "notes").read_text() == "keep"
+
+
+def test_file_links_retain_the_previous_directory_link_and_protect_other_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = tmp_path / "nodes" / "a123456789ab"
+    second = tmp_path / "nodes" / "b123456789ab"
+    for node, name in ((first, "schematic.png"), (second, "impulse_response.png")):
+        (node / "plots").mkdir(parents=True)
+        (node / "plots" / name).write_text(name)
+    public = nodes.publish_plots(first, tmp_path)
+    replace = os.replace
+
+    def fail_switch(source, target):
+        if target == public:
+            raise OSError("interrupted switch")
+        replace(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", fail_switch)
+        with pytest.raises(OSError, match="interrupted switch"):
+            nodes.publish_plot_files(second, tmp_path, ["impulse_response.png"])
+    assert public.is_symlink() and public.samefile(first / "plots")
+    nodes.publish_plot_files(second, tmp_path, ["impulse_response.png"])
+    assert not public.is_symlink()
+    assert public.stat().st_mode == (second / "plots").stat().st_mode
+    assert (public / "schematic.png").samefile(first / "plots/schematic.png")
+    assert (public / "impulse_response.png").samefile(
+        second / "plots/impulse_response.png"
+    )
+    assert not (first / "plots/impulse_response.png").exists()
+    (public / "notes").write_text("keep")
+    with pytest.raises(FileExistsError, match="plots.*drawing"):
+        nodes.publish_plot_files(first, tmp_path, ["schematic.png"])
+    assert (public / "notes").read_text() == "keep"
+
+
 def test_the_table_of_points_holds_the_values_and_the_nodes_of_every_job(
     tmp_path: Path,
 ) -> None:

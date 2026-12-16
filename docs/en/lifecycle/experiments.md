@@ -38,6 +38,8 @@ The results of an experiment are stored in two layers: content-addressed nodes u
 
 When the experiment directory is itself the device project, `field/` holds the shared field store, including `nodes/`, `runs/` and `points/`. An unscanned run keeps that store and links `field/plots/` to the figures of the field it used.
 
+Before starting shared stages or jobs, the program checks the stage entries in the experiment directory. A regular file or directory in the way raises `FileExistsError` with its path. Move it aside and rerun the command. The program leaves the contents intact. For the shared field store described above, it checks `field/plots/`. It refuses to create job links inside a symlink to a node.
+
 When running `raser <options>` directly in the root of an experiment folder that already contains a valid `config.json`, the CLI entry point automatically reads the experiment command words and device name from `config.json` and inserts them after leading global options (`-b`, `-t`, etc.). If `raser -s 2` is run directly outside the root of an experiment folder containing a valid `config.json` (for example, inside a subfolder or in a directory without `config.json`), the CLI parses the arguments verbatim and reports an error:
 
 ```text
@@ -45,6 +47,14 @@ raser: error: argument command: invalid choice: '2' (choose from ...)
 ```
 
 This happens because `raser` auto-completes the command words and device name only when `config.json` exists in the current working directory, the experiment command recorded in it is registered, and the command line contains no other command name, short alias, or `-h`/`--help`/`--version`. Either `cd` back to the root of the experiment folder and rerun, or write out `raser <command> <device> ...` in full.
+
+#### Upgrading an existing experiment
+
+When publishing the first complete result, the program renames the old `points/` directory to `.points.<random>` beside it and prints the archive path. The archive preserves relative links, per-seed views and personal files. During the switch, `.views/older_layout/` keeps the old results accessible with a copy of the parameter table and links to the old analysis and archive where present.
+
+Keep both directories while `.views/current` still points to `older_layout`. Rerun the original command to finish the switch. After successful publication and once all old jobs have finished, check the archive and save any files you want to keep. When you no longer need the old views, you may remove `.views/older_layout/` and `.points.<random>/` by hand without affecting results in `nodes/`. The program leaves both in place.
+
+Cluster jobs submitted before the upgrade that finish afterwards may write their nodes without updating the new views. Once they finish, rerun the original command with the same settings and seed to reuse matching nodes and republish the views.
 
 ### Sectioned Configuration and Parameter Scans
 

@@ -141,7 +141,7 @@ The next complete run migrates an older layout. The program preserves the old ta
 
 `runs/` holds only run records and job logs; the `g4_geometry.png` images of regular Geant4 jobs and static layout previews are stored under `nodes/deposit/<node_id>/plots/` and `nodes/deposit_vis/<node_id>/plots/`, respectively.
 
-After drawing or reusing a complete node, each standalone drawing command updates a relative `plots/` symlink and prints the public path. Figures and `node.json` stay in the fingerprinted node.
+Standalone drawing commands publish relative symlinks and print public paths after drawing or reusing a node. Readout drawings use a link per figure inside `plots/`. Other standalone drawing nodes use a `plots/` directory link. Figures and `node.json` stay in the fingerprinted node.
 
 ### Reuse
 

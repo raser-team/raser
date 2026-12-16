@@ -516,7 +516,7 @@ def _parse_amplifier_spec(amplifier):
 
 def draw(folder, device, kwargs):
     """Draw the schematics of the parts of the amplifier chain of an
-    experiment, or its response to a 1 fC impulse, into the linked plots folder
+    experiment, or its response to a 1 fC impulse, as individual links in
     ``./afe/<chain>/plots/`` of the current folder, and run
     nothing else.
 
@@ -583,6 +583,7 @@ def draw(folder, device, kwargs):
     inputs = _afe_draw_inputs(mode, amp_payload, draw_device, capacitance_pf)
     output = calling_folder() / "afe" / chain_name
     node_dir = output / "nodes" / nodes.node_of(inputs)
+    figures = draw_chain.chain_figures(mode, draw_device)
     code = _commit()
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
@@ -595,9 +596,9 @@ def draw(folder, device, kwargs):
         if record is not None and not draw_chain.missing_figures(
             node_dir / "plots", mode, draw_device
         ):
-            plots = nodes.publish_plots(node_dir, output)
+            plots = nodes.publish_plot_files(node_dir, output, figures)
             print(f"{plots}: the {mode} is already drawn; reusing its node")
-            for name in draw_chain.chain_figures(mode, draw_device):
+            for name in figures:
                 if name.endswith(".png"):
                     print(f"raser: wrote {plots / name}")
             return node_dir
@@ -612,7 +613,7 @@ def draw(folder, device, kwargs):
                 stages=resolved_stages if mode == "schematic" else None,
                 hints_by_part=hints_by_part if mode == "schematic" else None,
             )
-            plots = nodes.publish_plots(node_dir, output)
+            plots = nodes.publish_plot_files(node_dir, output, figures)
             print(f"{plots}: the figures are drawn again, the node is reused")
             for path in written:
                 print(f"raser: wrote {plots / path.name}")
@@ -641,7 +642,7 @@ def draw(folder, device, kwargs):
     finally:
         if held is not None:
             held.close()
-    plots = nodes.publish_plots(finished, output)
+    plots = nodes.publish_plot_files(finished, output, figures)
     for path in written:
         print(f"raser: wrote {plots / path.name}")
     return finished
@@ -895,6 +896,7 @@ def draw_network(kwargs):
         "charge": NETWORK_CHARGE_C,
     }
     node_dir = Path(settings["project"]) / "network" / nodes.node_of(inputs)
+    figures = network_plots.network_figures(mode, circuit)
     code = _commit()
     held = cast("IO[str] | None", nodes.lock(node_dir))
     try:
@@ -906,7 +908,7 @@ def draw_network(kwargs):
                 f"note: the {record['stage']} figures were drawn by another version of RASER"
             )
         if record is not None and network_plots.network_complete(node_dir, mode, circuit):
-            plots = nodes.publish_plots(node_dir, node_dir.parent)
+            plots = nodes.publish_plot_files(node_dir, node_dir.parent, figures)
             print(f"{plots}: the network is already drawn; reusing its node")
             return node_dir
         if record is not None and (node_dir / "network.h5").is_file():
@@ -922,7 +924,7 @@ def draw_network(kwargs):
                 mode,
                 sheet_ohm,
             )
-            plots = nodes.publish_plots(node_dir, node_dir.parent)
+            plots = nodes.publish_plot_files(node_dir, node_dir.parent, figures)
             print(f"{plots}: the figures are drawn again, the node is reused")
             for path in written:
                 print(f"  {plots / path.name}")
@@ -954,7 +956,7 @@ def draw_network(kwargs):
     finally:
         if held is not None:
             held.close()
-    plots = nodes.publish_plots(finished, finished.parent)
+    plots = nodes.publish_plot_files(finished, finished.parent, figures)
     print(f"{plots}: network of {my_d.det_name}, {len(points_um)} {mode} point(s)")
     for path in written:
         print(f"  {plots / path.name}")

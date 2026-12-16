@@ -4315,13 +4315,37 @@ def test_an_error_while_the_old_generation_is_retired_never_brings_it_back(
     assert os.readlink(latest) == fourth
 
 
-def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_slices(
+def test_migration_reports_the_archived_points_once(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    execute(_chain(ran), _chain_kwargs())
+    _older_layout(experiment)
+    (experiment / "points" / "notes").write_text("keep")
+    capsys.readouterr()
+    execute(_chain(ran), _chain_kwargs())
+    (saved,) = experiment.glob(".points.*")
+    assert capsys.readouterr().out.count(str(saved)) == 1
+    assert (saved / "notes").read_text() == "keep"
+    assert (experiment / ".views/older_layout/points").samefile(saved)
+    execute(_chain(ran), _chain_kwargs())
+    assert str(saved) not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("entry", ["analysis", "currents", "waveforms", "field"])
+def test_occupied_entries_stop_the_run_before_the_shared_slices(
     started: list[Any],
     seeded: list[int],
     disk: dict[str, Any],
     ran: list[tuple[str, Any]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    entry: str,
 ) -> None:
     chain = _chain(ran)
     shared = Shared(ready=lambda options, files: None, start=lambda kwargs, options, files: None)
@@ -4336,17 +4360,21 @@ def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_s
 
     monkeypatch.setattr(workflow_module, "_make_shared", make_shared)
     experiment = _chain_config(tmp_path / "toy")
-    (experiment / "analysis").mkdir()
-    (experiment / "analysis" / "points.json").write_text("[]")
-
-    with pytest.raises(SystemExit, match="analysis is a folder"):
+    occupied = experiment / entry
+    if entry != "waveforms":
+        occupied.mkdir()
+        occupied = occupied / "points.json"
+    occupied.write_text("[]")
+    error = SystemExit if entry == "analysis" else FileExistsError
+    message = "analysis is a folder" if entry == "analysis" else f"{entry} is not a link"
+    with pytest.raises(error, match=message):
         execute(workflow, _chain_kwargs())
-    with pytest.raises(SystemExit, match="analysis is a folder"):
+    with pytest.raises(error, match=message):
         workflow_module.make_shared(workflow, _chain_kwargs(), experiment)  # raser field <experiment>
 
     assert made == [] and ran == []
     assert not (experiment / "points").exists()
-    assert (experiment / "analysis" / "points.json").read_text() == "[]"
+    assert occupied.read_text() == "[]"
 
 
 def test_a_generation_without_a_seed_goes_when_another_is_published_and_is_not_made_again(
@@ -4701,6 +4729,13 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
 
     # Pre-ready reference downstream node ID and measures
     make_field_node()
+    workflow_module._check_layout(exp, flow)
+    if standalone:
+        occupied = exp / "field" / "plots"
+        occupied.mkdir()
+        with pytest.raises(FileExistsError, match="field/plots is not a link"):
+            workflow_module._check_layout(exp, flow)
+        occupied.rmdir()
     ref_record: dict[str, Any] = {
         "point": "default",
         "view": "default",
@@ -5069,13 +5104,13 @@ def test_regular_file_at_analysis_is_refused_without_overwriting_bytes(tmp_path:
     notes.write_bytes(payload)
 
     with pytest.raises(SystemExit, match="not a link"):
-        workflow_module._check_layout(root)
+        workflow_module._check_layout(root, _chain([]))
     assert notes.read_bytes() == payload
 
     # Regular points.json (older layout migration) remains accepted.
     notes.unlink()
     (root / "points.json").write_text("{}")
-    workflow_module._check_layout(root)
+    workflow_module._check_layout(root, _chain([]))
 
     # Under views_lock in publish_latest, a regular file appearing at root/analysis
     # before publication must also be refused with its bytes intact.

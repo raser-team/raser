@@ -141,7 +141,7 @@ flowchart TD
 
 `runs/` 保存运行记录和作业日志；常规 Geant4 作业与静态布局预览的 `g4_geometry.png` 分别保存在 `nodes/deposit/<节点号>/plots/` 与 `nodes/deposit_vis/<节点号>/plots/`。
 
-独立绘图命令会在绘图完成或复用已有节点后，更新相对软链接 `plots/` 并打印这个路径。图和 `node.json` 仍保存在指纹节点中。
+独立绘图命令在绘图完成或复用节点后，通过相对软链接展示结果并打印公开路径。读出绘图在 `plots/` 下为每张图建立链接，其他独立绘图节点通过 `plots/` 目录链接展示。图和 `node.json` 仍保存在指纹节点中。
 
 ### 复用
 

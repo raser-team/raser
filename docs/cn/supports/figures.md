@@ -84,7 +84,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | 材料模型的曲线（`raser model --draw <材料>`） | `./model/<材料>/plots/`（`node.json` 位于指纹节点根目录 `./model/<材料>/<M>/`） |
 | 独立绘图命令的链接（`--draw`） | `raser field --draw` 写入 `<project>/field/mesh_check/plots/`，`raser device --draw` 写入 `<project>/device_draw/plots/`，`raser deposit --draw` 写入 `deposit_vis/plots/`（`node.json` 均保存在各指纹节点根目录） |
 
-不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。 不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。 独立绘图命令会在绘图完成或复用已有节点后，更新相对软链接 `plots/` 并打印这个路径。图和 `node.json` 仍保存在指纹节点中。
+不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。 不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。 独立绘图命令在绘图完成或复用节点后，通过相对软链接展示结果并打印公开路径。读出绘图在 `plots/` 下为每张图建立链接，其他独立绘图节点通过 `plots/` 目录链接展示。图和 `node.json` 仍保存在指纹节点中。
 
 ## 各环节的图
 

@@ -64,7 +64,7 @@ $$P(t) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\,\text{FWHM}_t}\exp\!\left(-\frac{4\ln 
 4. **前端电路读出（`readout`）**：`readout` 环节读取 `current` 节点的 `current.h5`，组装器件等效电路与 `amplifier` 子电路链，调用 `ngspice` 求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，写入 `readout` 节点的 `readout.h5`。
 5. **数字化与触发（`digitizer`、`trigger`）**：`digitizer` 按 `digitizer.device` 指定的数字化器组件（如示例配置中的 `MXR608A`）的模拟带宽、采样和量化（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）把模拟波形转为量化码写入 `digitizer` 节点的 `digitizer.h5`，并按 `digitizer.plots` 画出示波器采样波形 `samples_<事例号>` 与各通道采样点的 ADC 码直方图 `adc_code`（纵轴为采样点数 `Samples`）；`trigger` 按触发条件判定记录哪些事例，将被记录事例的事例号数据集 `event`（`int64`）写入 `trigger` 节点的 `trigger.h5`。TCT 的激光脉冲由外部同步触发：内置模板 `NJU-PiN` 的 `trigger.mode` 写 `"all"`，不设自触发门限，记录每个存了波形的事例（激光事例 `event = 0`），`trigger_time` 写 `NaN`，不画无意义的单事例 `trigger_amplitude`；需要时仍可按 [触发](../core/trigger.md) 改用边沿或码型模式。`tct` 只用示波器自身的触发，`trigger.device` 须为 `null`，写了触发设备时在读运行计划时报错，`--dry-run` 也一样，不等作业开始。
 6. **波形特征提取（`reconstruction`）**：`reconstruction` 环节读取 `digitizer.h5` 中被 `trigger.h5` 记录的事例，按 `lsb_V`、`offset_V` 把量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`，扣除基线、翻正脉冲并提取幅度、定时量、面积与团簇特征，将找到种子（幅度不低于 `reconstruction.amplitude_threshold`）的事例记为 `selected`，写入 `reconstruction` 节点的 `reconstruction.h5`；外部同步触发下每个被记录的事例都有一行，幅度低于阈值的事例 `selected` 为假，没有记录任何事例时 `trigger.h5` 没有事例、`reconstruction.h5` 是 `0` 行的表，这是测量结果，不是错误。
-7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，视图 `points/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，选中事例不足 `2` 个的点不画幅度统计直方图 `amplitude`，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `plots/trend.png`、`plots/trend.pdf`。
+7. **单点与位置扫描汇总（`analysis`）**：`analysis` 环节汇总每个焦点扫描点的结果，在各扫描点的 `analysis` 节点（`nodes/analysis/<节点号>/`，不扫描时为 `analysis/`，扫描时为 `points/<点名>/analysis/`）写出单点 `result.json`、`events.h5` 与分布图，选中事例不足 `2` 个的点不画幅度统计直方图 `amplitude`，一个事例也没记录的点只写 `result.json`；有两个以上做完的点时，在 `<project>/tct/analysis/` 下写出跨点汇总表 `points.json`，只扫一个数值轴时再画收集效率和各 CFD 时间分辨率随它变化的趋势图 `plots/trend.png`、`plots/trend.pdf`。
 
 `tct` 涉及的内置常数如下表：
 
@@ -173,7 +173,7 @@ raser tct NJU-PiN
 | `nodes/digitizer/<节点号>/digitizer.h5` | [`digitizer`](../stages/digitizer.md) | 数字化量化码波形：属性 `electrodes`、`sampling_period`、`lsb_V`、`offset_V`、`bits`、`pulse_edge`、`device`；数据集 `event`、`t0`、`count`、`stored`、`index`、`clipped`、`code`（`int16`） | `sampling_period`、`t0` 为 $\text{s}$，`lsb_V`、`offset_V` 为 $\text{V}$，`bits` 为位，`code` 无量纲 |
 | `nodes/trigger/<节点号>/trigger.h5` | [`trigger`](../stages/trigger.md) | 触发记录事例：数据集 `event`（`int64`，被记录事例的事例号）、`trigger_time`（触发时刻） | `event` 无量纲，`trigger_time` 为 $\text{s}$ |
 | `nodes/reconstruction/<节点号>/reconstruction.h5` | [`reconstruction`](../stages/reconstruction.md) | 重建事件特征表：属性 `electrodes`、`threshold`、`amplitude_threshold`、`fractions`、`edge`；数据集 `event`、`selected`、`cluster_size`、`cluster_center`、`cluster_seed`、`traced`、`baseline`、`noise`、`amplitude`、`above`、`ToA`、`ToT`、`CoG`、`area`、`CFD` | 电压与阈值 $\text{V}$，时间 $\text{s}$，面积 $\text{V}\cdot\text{s}$ |
-| `nodes/analysis/<节点号>/result.json`、`events.h5`（视图 `points/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
+| `nodes/analysis/<节点号>/result.json`、`events.h5`（不扫描时为 `analysis/`，扫描时为 `points/<点名>/analysis/`） | [`analysis`](../stages/analysis.md) | 单焦点扫描点汇总结果与 `selected` 事例特征表 | 电压 $\text{V}$，阈值 $\text{mV}$，时间 $\text{s}$，效率无量纲 |
 | `analysis/points.json` | [`analysis`](../stages/analysis.md) | 有两个以上做完的点时写出的跨点汇总表，每点一行：扫描的键、`events`、`efficiency`、`efficiency_error`、`selected`、`energy_resolution` 与各定时量的 `sigma68`、`sigma`、`sigma_error` | 效率无量纲，时间 $\text{s}$ |
 
 ### 图像文件
@@ -189,10 +189,10 @@ raser tct NJU-PiN
 
 `NJU-PiN` 在顶面紫外激光 `PIL037_top_SiC` 照射下过光轴 $x$-$z$ 面上初始电子-空穴对的体密度：体密度主要集中于 `x = 2500 μm` 的光轴两侧约 `±20 μm` 并向两侧逐渐减小，沿 `z` 贯穿 `0–100 μm`，最大约 `4.6 μm⁻³`。
 
-图由 `raser tct NJU-PiN` 画出（共享场未就绪时在作业前自动求解），是 `nodes/deposit/<节点号>/plots/pair_density.png`；示例不扫描，激光位置取示例配置里的 `fx_rel = 0.5`、`fy_rel = 0.5`、`fz_rel = 0.5`。
+图由 `raser tct NJU-PiN` 画出（共享场未就绪时在作业前自动求解），是 `./NJU-PiN/tct/deposit/plots/pair_density.png`；示例不扫描，激光位置取示例配置里的 `fx_rel = 0.5`、`fy_rel = 0.5`、`fz_rel = 0.5`。
 
 ![NJU-PiN TCT 感应电流波形](../../images/tct/current-NJU-PiN.png)
 
 `NJU-PiN` 读出电极的电子分量、空穴分量与总感应电流，横轴 `Time [ns]`，纵轴 `Current [μA]`：总电流约 `1.05 ns` 达峰值约 `55 μA`，电子分量约 `1.9 ns` 收完，空穴分量拖尾到约 `3.8 ns`。
 
-图由同一次 `raser tct NJU-PiN` 经 `write_laser_deposit_currents` 画出，是 `nodes/current/<节点号>/plots/current_0.png`。
+图由同一次 `raser tct NJU-PiN` 经 `write_laser_deposit_currents` 画出，是 `./NJU-PiN/tct/current/plots/current_0.png`。
