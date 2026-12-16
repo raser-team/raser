@@ -3,7 +3,7 @@
 import dataclasses
 import math
 import os
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Lock
 
@@ -28,6 +28,7 @@ from .waveforms import _append_waveforms_to_file
 from .waveforms import _create_waveforms_in_file
 from .waveforms import _validated_traces
 from .waveforms import _write_noise_spectra_to_file
+from .window import PROBE_CHARGE_C
 
 # the noise of the circuit is taken from here up to half the sampling
 # frequency of the waveforms; what is slower is not in them
@@ -38,6 +39,9 @@ LOWEST_NOISE_HZ = 1e3
 # event is not stored; and a part of the circuit is wide enough when
 # widening it moves no stored output by as much as this of that largest
 PART_EDGE = 1e-3
+
+# Maximum number of (local strip circuit, active source) responses per write.
+PART_RESPONSES = 64
 
 
 def _in_order(events, calculate):
@@ -94,16 +98,110 @@ def _solve_part(chain, currents, event, part_of, hit, cable=None):
         if list(wider.outputs) == list(part.outputs):
             return before
         after = _solve(chain, currents, event, wider, cable)
-        swing = {name: np.abs(voltage).max() for name, voltage in after.items()}
-        largest = max(swing.values())
-        moved = max(
-            np.abs(voltage - before.get(name, 0.0)).max()
-            for name, voltage in after.items()
-            if swing[name] >= PART_EDGE * largest
-        )
-        part, before = wider, after
-        if moved < PART_EDGE * largest:
+        if _converged(before, after):
             return after
+        part, before = wider, after
+
+
+def _converged(before, after):
+    """Whether widening the strip circuit moved no stored output appreciably."""
+    swing = {name: np.abs(voltage).max() for name, voltage in after.items()}
+    largest = max(swing.values())
+    moved = max(
+        np.abs(voltage - before.get(name, 0.0)).max()
+        for name, voltage in after.items()
+        if swing[name] >= PART_EDGE * largest
+    )
+    return moved < PART_EDGE * largest
+
+
+def _hit(electrodes, event):
+    return [
+        name
+        for name, current in zip(electrodes, event.current, strict=True)
+        if np.any(current)
+    ]
+
+
+def _small_signals(chain, currents, circuit, cable, part_of, before, longest, count):
+    """Yield batches of (event, voltages) in input order. Cache probes for
+    the full circuit or the most recently used local circuit and source pairs."""
+    dt = currents.dt
+    # The response covers the common record after its zero-current pre-window.
+    bins = count - before
+    nfft = 1 << (longest + bins - 1).bit_length()
+    probe_a = PROBE_CHARGE_C / dt
+    row_of = {name: k for k, name in enumerate(currents.electrodes)}
+    responses: OrderedDict[tuple, tuple] = OrderedDict()
+
+    def convolve(part, events, key):
+        # Sum the sources in frequency space, then restore the DC level once.
+        spectrum = np.zeros((len(events), len(part.outputs), nfft // 2 + 1), dtype=complex)
+        for k, name in enumerate(part.sources):
+            traces = [event.current[row_of[name]] for event in events]
+            if not any(trace.any() for trace in traces):
+                continue
+            source = (key, name) if part_of is not None else (name,)
+            if source not in responses:
+                if part_of is not None and len(responses) == PART_RESPONSES:
+                    responses.popitem(last=False)
+                probe = np.zeros((len(part.sources), bins + 1))
+                probe[k, 1] = probe_a
+                voltage = solve(
+                    chain, list(part.sources), dt, probe, part, cable, compress_zeros=True
+                )
+                rest = voltage[:, :1]
+                response = (voltage[:, 1:] - rest) / probe_a
+                responses[source] = rest.copy(), np.fft.rfft(response, nfft)
+            elif part_of is not None:
+                responses.move_to_end(source)
+            rest, transfer = responses[source]
+            inputs = np.zeros((len(events), longest))
+            for row, trace in zip(inputs, traces, strict=True):
+                row[: len(trace)] = trace
+            spectrum += np.fft.rfft(inputs, nfft)[:, None, :] * transfer
+        # A zero-current pre-window is at rest. No need to transform it.
+        voltage = np.empty((len(events), len(part.outputs), count))
+        voltage[:, :, :before] = rest
+        voltage[:, :, before:] = np.fft.irfft(spectrum, nfft)[:, :, :bins] + rest
+        return voltage
+
+    # Bound the spectrum to 32 MiB per batch where one event fits.
+    spectrum_bytes = (nfft // 2 + 1) * np.dtype(complex).itemsize * max(1, len(circuit.outputs))
+    batch_size = max(1, min(32, (32 * 1024**2) // spectrum_bytes))
+    for start in range(0, len(currents.events), batch_size):
+        batch = currents.events[start : start + batch_size]
+        solved: list[dict] = [{} for _ in batch]
+        pending = {
+            i: hit
+            for i, event in enumerate(batch)
+            if (hit := _hit(currents.electrodes, event))
+        }
+        margin = 1
+        while pending:
+            groups: dict[tuple, tuple] = {}
+            for i, hit in pending.items():
+                part = circuit if part_of is None else part_of(hit, margin)
+                if missing := set(hit).difference(part.sources):
+                    raise ValueError(f"No readout current source for {sorted(missing)}")
+                if list(part.outputs) == list(solved[i]):
+                    continue
+                key = part.lines, tuple(part.sources.items()), tuple(part.outputs.items())
+                groups.setdefault(key, (part, []))[1].append(i)
+            wider = {}
+            for key, (part, indices) in groups.items():
+                events = [batch[i] for i in indices]
+                voltages = convolve(part, events, key)
+                for i, voltage in zip(indices, voltages, strict=True):
+                    result = dict(zip(part.outputs, voltage, strict=True))
+                    if part_of is not None and (
+                        not solved[i] or not _converged(solved[i], result)
+                    ):
+                        wider[i] = pending[i]
+                    solved[i] = result
+            pending = wider
+            margin *= 2
+        yield list(zip(batch, solved, strict=True))
 
 
 def noise_spectra(chain, circuit, lowest_hz, highest_hz):
@@ -140,6 +238,7 @@ def write_waveforms(
     *,
     pre_window_s,
     post_window_s,
+    small_signal=False,
 ):
     """Solve the chain for every event of the currents file and write the
     output voltages to the waveforms file, event by event.
@@ -183,12 +282,16 @@ def write_waveforms(
         them that is solved: a circuit of some of the electrodes and
         outputs, by the same names, wider with a wider margin. The part
         is widened as _solve_part says.
+    small_signal : use batched convolution around the DC operating point
+        instead of event transients. An approximation for nonlinear circuits.
 
     Of each event only the outputs whose largest swing is at least
     PART_EDGE of the largest of the event are stored, each with its noise:
     those the event hit, its charge or the crosstalk of it. An event without
     current stores none, and no noise.
     """
+    if not isinstance(small_signal, bool):
+        raise ValueError("readout.small_signal must be a boolean")
     for name, duration in (
         ("pre_window_s", pre_window_s),
         ("post_window_s", post_window_s),
@@ -247,11 +350,7 @@ def write_waveforms(
 
     def calculate(event):
         bins = event.current.shape[1]
-        hit = [
-            name
-            for name, current in zip(currents.electrodes, event.current, strict=True)
-            if np.any(current)
-        ]
+        hit = _hit(currents.electrodes, event)
         if not hit:
             solved = {}
         else:
@@ -265,6 +364,9 @@ def write_waveforms(
                 solved = _solve(chain, currents, longer, circuit, cable)
             else:
                 solved = _solve_part(chain, currents, longer, part_of, hit, cable)
+        return waveform(event, solved)
+
+    def waveform(event, solved):
         swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}
         largest = max(swing.values(), default=0.0)
         names = [
@@ -297,13 +399,24 @@ def write_waveforms(
             event.event, event.t0 - before * currents.dt, voltage, names
         )
 
+    def records():
+        if not small_signal:
+            yield from _in_order(currents.events, calculate)
+            return
+        # Probe and convolve on the main thread. Each worker receives the
+        # voltage of its own event, even when it finishes out of order.
+        for batch in _small_signals(
+            chain, currents, circuit, cable, part_of, before, longest, count
+        ):
+            yield from _in_order(batch, lambda pair: waveform(*pair))
+
     # Keep the output locked throughout the job, including while ngspice starts.
     pre_window = before * currents.dt
     with h5py.File(str(waveforms_path), "w") as file:
         _create_waveforms_in_file(
             file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
         )
-        for record in _in_order(currents.events, calculate):
+        for record in records():
             traces = _validated_traces(outputs, record, pulse_edge)
             _append_waveforms_to_file(
                 file, outputs, currents.dt, pre_window, record, traces

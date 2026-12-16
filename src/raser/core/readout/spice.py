@@ -218,8 +218,8 @@ def write_netlist(
         cable longer than zero has a lossless transmission line, the T
         element of its impedance and delay, between its last stage and its
         load. The losses of the cable are not in the netlist.
-    compress_zeros : omit redundant zero points only for event currents.
-        Probes keep every bin centre because ngspice restarts at PWL points,
+    compress_zeros : omit redundant zeros in events and convolution probes.
+        Settling probes keep every bin centre as ngspice restarts at PWL points,
         which can change the last bin above the settling threshold.
 
     The run starts one bin before the first bin, with the circuit at rest and

@@ -58,7 +58,7 @@ class Cflm(Experiment):
             readers={kind: reader for kind, reader in chain.READERS.items() if kind != "g4setup"},
             accessors={"afe": chain.ACCESSORS["afe"]},
             nullable=(*chain.NULLABLE, *full_scales, "analysis.voltage_thresholds_mV"),
-            optional=(*full_scales, *OPTIONAL_ANALYSIS),
+            optional=(chain.SMALL_SIGNAL, *full_scales, *OPTIONAL_ANALYSIS),
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
             # The 24 pads of a job are one readout chain: one range and one
