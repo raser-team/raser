@@ -48,7 +48,11 @@ from raser.core.device.build_device import Detector
 from raser.core.reconstruction.event_table import constant_fractions
 from raser.core.trigger.coincidence import parse_require
 from raser.core.trigger.conditions import _validate_channel
+from raser.core.digitizer.digital_waveforms import read_digitized
+from raser.core.trigger.draw import draw_trigger_amplitude
+from raser.core.trigger.draw import split_amplitudes
 from raser.core.trigger.job import read_trigger_stages
+from raser.core.trigger.job import read_triggered
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
 from raser.lifecycle.nodes import node_dir
@@ -96,10 +100,11 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 # 13: single-position (and base) points take collection efficiency from every job's currents
 #     (including jobs without a reconstruction table), require recorded trigger files, and
 #     write `drift_losses` even when no event triggered.
-# POSITIONS_FORM (= RESULT_FORM + 1 = 14): multi-position points written by `write_point`
+# 14: each position of an edge trigger draws `trigger_amplitude` over all jobs of the point.
+# POSITIONS_FORM (= RESULT_FORM + 1 = 15): multi-position points written by `write_point`
 #     additionally sum each position's own deposited energy and index `trigger_stages.trigger.level_V`
 #     by job (invalidating both historical form 12 and form 13 multi-position nodes).
-RESULT_FORM = 13
+RESULT_FORM = 14
 POSITIONS_FORM = RESULT_FORM + 1
 
 
@@ -539,6 +544,42 @@ def windows(experiment, job_nodes, position, truth):
         }
 
 
+def draw_trigger_amplitudes(tables, position, folder):
+    """Draw `trigger_amplitude` of `position` over every job of the point: the
+    amplitude (towards the slope) of the source electrode of each stored
+    window of its digitizer files, recorded or discarded by its edge
+    trigger, 60 bins, with the levels of the jobs. A point whose trigger of
+    the position is not an edge, or with no trigger node, draws nothing.
+    Jobs triggered on different sources or slopes are a ValueError."""
+    recorded_V: list[float] = []
+    discarded_V: list[float] = []
+    levels: list[float] = []
+    edge = None
+    for _, experiment, job_nodes, _ in tables:
+        path = trigger_file(experiment, job_nodes, position)
+        if path is None:
+            continue
+        with h5py.File(str(path), "r") as file:
+            attrs = dict(file.attrs)
+        if attrs.get("mode") != "edge":
+            return None
+        this = (str(attrs["source"]), str(attrs["slope"]))
+        if edge is not None and this != edge:
+            raise ValueError(f"the jobs of {position} were triggered on {edge} and {this}")
+        edge = this
+        place = int(_validate_channel(edge[0], f"{path}: source")[2:]) - 1
+        recorded = set(read_triggered(path).event.tolist())
+        name = f"digitizer.{position}"
+        digitized = read_digitized(slice_file(experiment, job_nodes, name), name)
+        kept, dropped = split_amplitudes(digitized, place, edge[1], recorded)
+        recorded_V += kept
+        discarded_V += dropped
+        levels.append(float(attrs["level_V"]))
+    if edge is None or not (recorded_V or discarded_V):
+        return None
+    return draw_trigger_amplitude(folder, [(edge[0], recorded_V, discarded_V, levels)], bins=60)
+
+
 def coincidence_of(jobs, found):
     """The logic expression and the coincidence window [s] (None without one)
     the trigger recorded the windows of the positions `found` with: those of
@@ -811,6 +852,8 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
     energies = np.array([energy for summary in summaries for energy in summary.energies[position]], dtype="float64")
     result["deposited_energy"] = energy_spread(energies)
     write_drift_losses(result, tables, pictures, position)
+    if position is not None:
+        draw_trigger_amplitudes(tables, position, pictures)
     if not sum(len(table) for *_, table in tables):
         result["timing"] = {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
         missing.append("no time resolution: the jobs recorded no event")

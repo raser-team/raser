@@ -14,7 +14,7 @@ from .coincidence import CoincidenceSettings, coincidence_time, parse_require
 from .conditions import TriggerCondition
 from .conditions import TriggerConditions
 from .crossing import first_crossing, state_intervals
-from .draw import amplitude, draw_trigger_amplitude
+from .draw import amplitude, draw_trigger_amplitude, split_amplitudes
 from .level import level_from_waveforms
 
 
@@ -543,16 +543,9 @@ def write_triggered(
     panels = []
     for condition in conditions:
         direction = condition.slope or condition.state
-        kept: list[float] = []
-        dropped: list[float] = []
-        for event in digitized.events:
-            names = list(event.electrodes)
-            name = digitized.electrodes[condition.place]
-            if name not in names:
-                continue
-            volts = trace_volts(digitized, event, names.index(name))
-            value = amplitude(volts, direction)
-            (kept if event.event in recorded_numbers else dropped).append(value)
+        kept, dropped = split_amplitudes(
+            digitized, condition.place, direction, recorded_numbers
+        )
         panels.append((condition.channel, kept, dropped, condition.level_V))
     if any(kept or dropped for _, kept, dropped, _ in panels):
         draw_trigger_amplitude(plot_path, panels)

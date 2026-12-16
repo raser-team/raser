@@ -395,8 +395,10 @@ def _position(folder, nodes, position, scale, count, seed, noise=(), untriggered
     rng = np.random.default_rng(seed)
     truths = rng.normal(0.0, 1.0e-9, count)
     starts = truths + rng.normal(0.0, 3.0e-11, count)
+    traces = []
     for number in range(count):
         samples = np.concatenate([np.zeros(BEFORE), scale * (0.2 if number in small else 1.0) * TRIANGLE])
+        traces.append(samples)
         if number not in untriggered:
             append_waveforms(
                 _positioned_slice(folder, nodes, f"readout.{position}"),
@@ -424,6 +426,8 @@ def _position(folder, nodes, position, scale, count, seed, noise=(), untriggered
     with h5py.File(_positioned_slice(folder, nodes, f"digitizer.{position}"), "w") as file:
         file["event"], file["count"], file["stored"] = np.arange(count), np.full(count, len(samples)), np.ones(count, dtype=int)
         file["noise_only"] = np.isin(np.arange(count), noise)
+        file["index"], file["t0"] = np.arange(count) * len(samples), starts - BEFORE * DT
+        file["clipped"], file["voltage"] = np.zeros(count, dtype=int), np.concatenate(traces)
         file.attrs["sampling_period"], file.attrs["noise_rms_V"] = DT, [1e-3]
         file.attrs["noise_count"], file.attrs["noise_correlation"] = (
             [len(samples)],
@@ -436,6 +440,7 @@ def _position(folder, nodes, position, scale, count, seed, noise=(), untriggered
         ) = [[0.0]], BEFORE * DT, True
         file.attrs["electrodes"], file.attrs["pulse_edge"] = ["top"], ["falling"]
         file.attrs.update({"bits": 0, "lsb_V": np.nan, "offset_V": np.nan})
+        file.attrs.update({"channels": 0, "device": "ideal", "range_from": "ideal", "range_beyond": 0})
     (_positioned_slice(folder, nodes, f"current.{position}").parent / "node.json").write_text(
         json.dumps({"inputs": {"upstream": {"deposit": nodes["deposit"], f"field.{position}": "0" * 12}}})
     )
@@ -775,7 +780,7 @@ def test_jobs_triggered_with_other_windows_are_an_error(tmp_path) -> None:
 
 # Deliberate change: RESULT_FORM stays 7 (reusing stale form-7 analysis without trigger_stages).
 def test_analysis_node_of_form_7_is_invalidated_by_the_form_of_now(tmp_path, monkeypatch) -> None:
-    assert ana.RESULT_FORM == 13
+    assert ana.RESULT_FORM == 14
     root = tmp_path / "work" / "device" / "timeres"
     job = _coincidence_point(root)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
@@ -1280,7 +1285,7 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
 
 @pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypatch, old_form: int) -> None:
-    assert ana.RESULT_FORM == 13
+    assert ana.RESULT_FORM == 14
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 10, seed=4)
     jobs = [_of(root, "seed_1/0")]
@@ -1301,7 +1306,7 @@ def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypat
 
     view = (_generation(root, view=True) / "default" / "analysis").resolve()
     assert view != old_dir.resolve()
-    assert nodes.read(view)["inputs"]["form"] == 13
+    assert nodes.read(view)["inputs"]["form"] == 14
     landau = json.loads((view / "result.json").read_text())["landau"]
     for quantity in ("charge", "area", "amplitude", "ToT"):
         assert "converged" in landau[quantity] and "credible" not in landau[quantity]
