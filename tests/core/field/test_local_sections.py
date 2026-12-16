@@ -2,18 +2,21 @@
 
 import math
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
+from matplotlib.patches import Wedge
 
 from raser.cli.raser import main
 from raser.core.current.drift import Cluster, advance
 from raser.core.device.build_device import Detector
-from raser.core.device.draw import _regional_doping, doping_at
+from raser.core.device.draw import _regional_doping, doping, doping_at, geometry
 from raser.core.device.geometry import OutsideSection
 from raser.core.device.strip_sections import local_devices
 from raser.core.field import gmsh_mesh
 from raser.core.field.strip_assembly import StripAssembly
+from raser.supports import figures
 
 
 def test_cnm_uses_a_single_mesh_across_the_gain_boundary(tmp_path):
@@ -107,3 +110,60 @@ def test_carrier_can_drift_past_the_nominal_row_boundary():
     advance(cluster, device, field, lambda *args: 1000, 3e-11, 1e-10, diffusion=False)
     assert math.isclose(cluster.position[1], 48812.5)
     assert cluster.reason is None
+
+
+def test_outer_pad_geometry_preserves_mask_radii(monkeypatch, tmp_path):
+    saved: dict[str, Any] = {}
+    monkeypatch.setattr(
+        figures, "save", lambda fig, path, name: saved.setdefault(name, fig)
+    )
+    device = Detector("CNM-Run9088-S1M-2")
+    geometry(device, tmp_path)
+    fig = saved["geometry"]
+    try:
+        volume, plan = fig.axes
+        assert volume.name == "3d"
+        assert abs(np.diff(volume.get_zlim())[0]) == pytest.approx(351)
+        assert plan.get_aspect() == 1
+        assert not plan.containers
+        rings = [
+            (patch.r - patch.width, patch.r)
+            for patch in plan.patches
+            if isinstance(patch, Wedge) and patch.width is not None
+        ]
+        assert rings == [
+            (0, 750),
+            (0, 400),
+            (420, 495),
+            (500, 535),
+            (565, 575),
+            (600, 640),
+            (605, 635),
+            (710, 740),
+        ]
+    finally:
+        figures.plt.close(fig)
+
+
+def test_hemt_doping_profile_resolves_interface_and_contacts(monkeypatch, tmp_path):
+    saved: dict[str, Any] = {}
+    monkeypatch.setattr(
+        figures, "save", lambda fig, path, name: saved.setdefault(name, fig)
+    )
+    device = Detector("AlGaN_GaN_HEMT_TRANSPORT_V1")
+    doping(device, tmp_path)
+    fig = saved["doping"]
+    try:
+        profile, detail = fig.axes
+        assert profile.get_xlim() == pytest.approx([0, 2000])
+        assert detail.get_xlim() == pytest.approx([0, 80])
+        x, y = detail.lines[-1].get_data()
+        (crossing,) = np.flatnonzero(np.diff(y))
+        assert x[crossing : crossing + 2] == pytest.approx([20, 20])
+        assert y[crossing : crossing + 2] == pytest.approx([0, 1e15])
+        contacts = profile.child_axes[0].lines
+        assert contacts[0].get_ydata() == pytest.approx([0.02, 2])
+        assert contacts[1].get_xdata() == pytest.approx([2, 3])
+        assert contacts[2].get_xdata() == pytest.approx([5, 5])
+    finally:
+        figures.plt.close(fig)

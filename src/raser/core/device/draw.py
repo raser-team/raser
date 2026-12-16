@@ -8,7 +8,10 @@ from typing import Any
 
 import matplotlib.colors
 import matplotlib.patches
+import matplotlib.pyplot
 import numpy as np
+from mpl_toolkits.mplot3d import Axes3D
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from scipy.special import erf
 from scipy.special import erfc
 
@@ -245,74 +248,153 @@ def doping_section(my_d, depths=800, across=600, start_um=0.0, end_um=None):
 
 
 def _outer_geometry(my_d, folder):
+    """Revolve the planar half-section for the drawing only."""
     s = my_d.outer_edge_section
     center = s["p_stop_center_um"]
     half = s["p_stop_width_um"] / 2
-    bands = {
-        "Optical opening": (0, s["optical_opening_radius_um"]),
-        "Bias ring contact": s["bias_ring_contact_um"],
-        "Front / gain": (0, s["gain_half_width_um"]),
-        "JTE": (s["gain_half_width_um"], s["jte_outer_um"]),
-        "p-stop": (center - half, center + half),
-        "Guard implant": s["guard_ring_implant_um"],
-        "Guard contact": s["guard_ring_contact_um"],
-        "Channel stop": s["channel_stop_implant_um"],
-        "Back contact": (0, s["cut_edge_um"]),
-    }
-    fig, axis = figures.new()
-    fig.set_size_inches(10, 4.8)
-    for i, (start, end) in enumerate(bands.values()):
-        axis.barh(i, end - start, left=start, color=("#23788b", "#d48639")[i % 2], height=0.62)
-    axis.set_yticks(range(len(bands)), bands)
-    axis.invert_yaxis()
-    axis.set_xlim(0, my_d.l_x)
-    axis.axvline(s["active_half_width_um"], color="0.35", linestyle="--", label="Active half-width")
-    axis.axvline(s["cut_edge_um"], color="black", linewidth=3, label="Cut edge")
-    axis.set_xlabel("Distance from pad center (µm)")
-    axis.set_title(f"{my_d.det_name}  |  Mask intervals, {my_d.l_z:g} µm active depth")
-    axis.legend(loc="center left", fontsize=9)
+    radius = s["cut_edge_um"]
+    silicon = s["nominal_silicon_thickness_um"]
+    box = s["buried_oxide_thickness_um"]
+    support = s["support_wafer_thickness_um"]
+    depth = silicon + box + support
+    ink = "#233e54"
+    bands = [
+        ("Opening", "#f7fcff", (0, s["optical_opening_radius_um"])),
+        ("Bias ring", figures.ELECTRON, s["bias_ring_contact_um"]),
+        ("JTE", "#41afbd", (s["gain_half_width_um"], s["jte_outer_um"])),
+        ("p-stop", "#c34252", (center - half, center + half)),
+        ("Guard implant", "#f6c471", s["guard_ring_implant_um"]),
+        ("Guard contact", "#b65a1a", s["guard_ring_contact_um"]),
+        ("Channel stop", "#674d87", s["channel_stop_implant_um"]),
+    ]
+    matplotlib.rcParams.update(figures.STYLE)
+    fig = matplotlib.pyplot.figure(figsize=(12, 6.6))
+    volume = fig.add_axes((0.015, 0.18, 0.47, 0.67), projection="3d", computed_zorder=False)
+    plan = fig.add_axes((0.55, 0.26, 0.40, 0.54), aspect="equal")
+    assert isinstance(volume, Axes3D)
+    volume.set_proj_type("ortho")
+    volume.view_init(elev=34, azim=-56)
+    volume.set_box_aspect((2 * radius, 2 * radius, depth), zoom=1.15)
+    volume.set(xlim=(-radius, radius), ylim=(-radius, radius), zlim=(depth, 0))
+    volume.set_axis_off()
+    theta = np.linspace(0, 2 * np.pi, 257)
+    circle = np.column_stack((np.cos(theta), np.sin(theta)))
+    for top, bottom, color in [(silicon + box, depth, "#a9bed1"), (silicon, silicon + box, "#f7fcff"),
+                               (0, silicon, "#557992")]:
+        volume.plot_surface(*np.broadcast_arrays(*(radius * circle.T), [[top], [bottom]]),
+                            color=color, rstride=1, cstride=1, linewidth=0, antialiased=False)
+    handles = []
+    for label, color, (lo, hi) in [("", "#e3ebf2", (0, radius)), *bands]:
+        xy = np.vstack((hi * circle, lo * circle[::-1])) if lo else hi * circle
+        volume.add_collection3d(Poly3DCollection(
+            [np.column_stack((xy, np.zeros(len(xy))))], facecolor=color, edgecolor="none"
+        ))
+        plan.add_patch(matplotlib.patches.Wedge((0, 0), hi, 0, 360, width=hi - lo, facecolor=color))
+        if label:
+            handles.append(matplotlib.patches.Patch(
+                facecolor=color, edgecolor=ink if lo == 0 else "none", label=f"{label}  {lo:g}–{hi:g}"
+            ))
+    plan.add_patch(matplotlib.patches.Circle((0, 0), radius, fill=False, edgecolor=ink, linewidth=1.2))
+    handles.append(matplotlib.patches.Patch(facecolor="none", edgecolor=ink, label=f"Cut edge  {radius:g}"))
+    plan.text(0, 0, "Optical\nopening", ha="center", va="center", color=ink, weight="bold")
+    ticks = np.linspace(-radius, radius, 5)
+    plan.set(xlim=(-radius, radius), ylim=(-radius, radius), xticks=ticks, yticks=ticks,
+             xlabel="x [µm]", ylabel="y [µm]")
+    fig.suptitle(my_d.det_name, fontsize=16, weight="bold", color=ink)
+    for x, title, caption in (
+        (0.25, "3D view  /  Si", f"{silicon:g} µm Si  ·  {box:g} µm BOX  ·  {support:g} µm support"),
+        (0.75, "Top view  /  radial schematic", f"Mask radii in µm  ·  {my_d.l_z:g} µm active depth"),
+    ):
+        fig.text(x, 0.89, title, ha="center", color=ink, fontsize=12, weight="bold")
+        fig.text(x, 0.845, caption, ha="center", color=ink, fontsize=10)
+    fig.legend(handles=handles, loc="lower center", ncols=4, borderaxespad=1.2)
     return figures.save(fig, folder, "geometry")
 
 
+
 def _regional_doping(my_d):
-    """Sample each rectangular HEMT layer on its actual DEVSIM x,y bounds."""
-    by_region = my_d.doping["by_region"]
-    regions = my_d.mesh["2D_mesh"]["region"]
-    for region in regions:
+    """Sample the HEMT directly below the gate center on the DEVSIM x,y axes."""
+    mesh = my_d.mesh["2D_mesh"]
+    gate = next(c for c in mesh["contact"] if c["name"] == "gate")
+    x = (gate["xl"] + gate["xh"]) / 2
+    for region in sorted(mesh["region"], key=lambda r: r.get("yl", 0)):
         if region["material"] == "air":
             continue
         name = region["region"]
-        spec = by_region[name]
-        x = np.linspace(region["xl"], region["xh"], 400)
-        y = np.linspace(region["yl"], region["yh"], 160)
-        net = np.zeros((len(y), len(x)))
+        if not region["xl"] <= x <= region["xh"]:
+            raise ValueError(f"{name} does not cover the gate center")
+        spec = my_d.doping["by_region"][name]
+        y = np.linspace(region["yl"], region["yh"], 400)
+        net = np.zeros_like(y)
         for key, sign in (("Donors", 1), ("Acceptors", -1)):
             for expression in (spec[key], spec.get(key + "_ir", "0")):
-                net += sign * doping_at(expression, x[None, :], y[:, None])
+                net += sign * doping_at(expression, x, y)
         _require_finite_doping(net, name, my_d.det_name)
         yield name, x * 1e4, y * 1e4, net
 
 
+def _hemt_doping(my_d, folder):
+    barrier, buffer = _regional_doping(my_d)
+    junction = barrier[2][-1]
+    if junction != buffer[2][0]:
+        raise ValueError("AlGaN and GaN must meet at one interface")
+    depth = np.concatenate((barrier[2], buffer[2])) * 1e3
+    net = np.concatenate((barrier[3], buffer[3]))
+    fig, (profile, detail) = figures.new(columns=2)
+    fig.set_size_inches(11, 4.7)
+    fig.suptitle(my_d.det_name, weight="bold", color="#233e54", fontsize=15)
+    for axis, stop, title in (
+        (profile, depth[-1], f"Gate center   ·   x = {barrier[1]:g} µm"),
+        (detail, min(4e3 * junction, depth[-1]), "AlGaN / GaN heterojunction"),
+    ):
+        axis.axvline(junction * 1e3, color="#b65a1a", ls="--", lw=1.2)
+        axis.plot(depth, net, color=figures.ELECTRON, lw=2.2)
+        axis.set(xlim=(depth[0], stop), xlabel="Depth [nm]", ylabel="Net doping [cm⁻³]", title=title)
+        axis.margins(y=0.15)
+        axis.grid(axis="y", alpha=0.2)
+    detail.text(0.125, 0.30, "AlGaN", ha="center", transform=detail.transAxes)
+    detail.text(0.63, 0.75, "GaN", ha="center", transform=detail.transAxes)
+    detail.annotate(f"{junction * 1e3:g} nm", (junction * 1e3, 0.52),
+                    xycoords=("data", "axes fraction"), xytext=(8, 0), textcoords="offset points",
+                    color="#b65a1a", va="center", weight="bold")
+    inset = profile.inset_axes((0.13, 0.19, 0.80, 0.54), facecolor="#f2f6fa")
+    inset.set(xticks=[], yticks=[])
+    inset.margins(x=0.15, y=0.26)
+    for spine in inset.spines.values():
+        spine.set_visible(False)
+    for c in my_d.mesh["2D_mesh"]["contact"]:
+        if c["material"] != "metal":
+            continue
+        x1, x2, y1, y2 = (c[key] * 1e4 for key in ("xl", "xh", "yl", "yh"))
+        inset.plot([x1, x2], [y1, y2], color="#b65a1a", lw=4, solid_capstyle="butt")
+        inset.annotate(c["name"].title(), ((x1 + x2) / 2, y1), xytext=(0, 7),
+                       textcoords="offset points", ha="center", fontsize=9)
+    inset.invert_yaxis()
+    channel = next(r for r in my_d.mesh["2D_mesh"]["region"] if r["region"] == buffer[0])
+    inset.plot([channel["xl"] * 1e4, channel["xh"] * 1e4], [junction, junction],
+               color=figures.ELECTRON, lw=1, ls="--")
+    inset.axvline(barrier[1], ymin=0.18, ymax=0.81, color="#607589", lw=1, ls=":")
+    inset.text(0.5, 0.08, "GaN   ·   contact cross-section", ha="center", transform=inset.transAxes,
+               fontsize=9, backgroundcolor="#f2f6fa")
+    return figures.save(fig, folder, "doping")
+
+
 def _section_doping(my_d, folder):
-    outer = "outer_edge_section" in my_d.device_dict
-    if outer:
-        z, r, net = doping_section(my_d, across=1501)
-        _require_finite_doping(net, "NetDoping", my_d.det_name)
-        layers = [("Full half-section", r, z, net), ("Front implants", r, z[z <= 3], net[z <= 3])]
-    else:
-        layers = list(_regional_doping(my_d))
+    z, r, net = doping_section(my_d, across=1501)
+    _require_finite_doping(net, "NetDoping", my_d.det_name)
+    layers = [("Full half-section", r, z, net), ("Front implants", r, z[z <= 3], net[z <= 3])]
     fig, axes = figures.new(rows=len(layers))
     fig.set_size_inches(11, 6)
-    limit = max(float(np.max(np.abs(layer[-1]))) for layer in layers)
-    norm = (matplotlib.colors.AsinhNorm(linear_width=1e12, vmin=-limit, vmax=limit)
-            if outer else matplotlib.colors.Normalize(vmin=-limit, vmax=limit))
-    for axis, (name, x, y, net) in zip(np.atleast_1d(axes), layers, strict=True):
+    limit = float(np.max(np.abs(net)))
+    norm = matplotlib.colors.AsinhNorm(linear_width=1e12, vmin=-limit, vmax=limit)
+    for axis, (name, x, y, net) in zip(axes, layers, strict=True):
         mesh = axis.pcolormesh(x, y, net, shading="auto", cmap="RdBu_r", norm=norm, rasterized=True)
         axis.set(xlim=(x[0], x[-1]), ylim=(y[-1], y[0]), ylabel="Depth (µm)", title=name)
     fig.suptitle(my_d.det_name)
-    np.atleast_1d(axes)[-1].set_xlabel("Distance from pad center (µm)" if outer else "x (µm)")
+    axes[-1].set_xlabel("Distance from pad center (µm)")
     fig.colorbar(mesh, ax=axes, label="Net doping (cm⁻³)")
     return figures.save(fig, folder, "doping")
+
 
 
 def geometry(my_d, folder):
@@ -421,7 +503,9 @@ def doping(my_d, folder):
     coordinate of the device across the pitch, against the depth on a linear
     depth axis.
     """
-    if "outer_edge_section" in my_d.device_dict or "by_region" in my_d.device_dict["doping"]:
+    if "by_region" in my_d.device_dict["doping"]:
+        return _hemt_doping(my_d, folder)
+    if "outer_edge_section" in my_d.device_dict:
         return _section_doping(my_d, folder)
     if my_d.dimension == 1:
         depth_um, donors, acceptors = doping_profile(my_d)
@@ -472,8 +556,9 @@ def draw_inputs(my_d) -> dict[str, Any]:
     return {
         "kind": "device_draw",
         **({"direct_edep": True} if my_d.direct_edep else {}),
-        **({"outer_edge_section": my_d.outer_edge_section} if "outer_edge_section" in my_d.device_dict else {}),
-        **({"regions": my_d.device_dict["mesh"]["2D_mesh"]["region"]} if "by_region" in my_d.device_dict.get("doping", {}) else {}),
+        **({"view": "concentric", "outer_edge_section": my_d.outer_edge_section} if "outer_edge_section" in my_d.device_dict else {}),
+        **({"view": "gate_depth", "regions": my_d.mesh["2D_mesh"]["region"],
+            "contacts": my_d.mesh["2D_mesh"]["contact"]} if "by_region" in my_d.device_dict.get("doping", {}) else {}),
         "det_name": my_d.det_name,
         "dimension": my_d.dimension,
         "electrodes": my_d.electrodes,
