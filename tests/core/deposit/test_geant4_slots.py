@@ -224,7 +224,6 @@ def test_a_tilted_offset_slot_has_the_predicted_entry_and_exit_points(facing) ->
 
 
 def test_two_slots_record_by_the_logic_over_them() -> None:
-    from raser.core.deposit.recording import event_recorded, parse_require
     from raser.core.device.build_device import Detector
 
     source = {
@@ -239,51 +238,23 @@ def test_two_slots_record_by_the_logic_over_them() -> None:
     setup = _setup(
         ["source", {"gap": 3000}, {"slot": "ref"}, {"gap": 300}, {"slot": "dut"}]
     )
-    slots = ("ref", "dut")
 
-    # Every event draws the same transport from its seed whatever is recorded,
-    # so one run with the widest condition holds all three recording results.
-    anyone = _simulate(
-        {
-            "seed": 2,
-            "devices": {"ref": "HPK-Si-LGAD", "dut": "HPK-Si-PiN"},
-            "source": source,
-            "setup": setup,
-            "windows": {"ref": [None, None], "dut": [None, None]},
-            "require": "any",
-            "coincidence_window_ns": None,
-            "generated": 6000,
-        }
-    )
-
-    def recorded(events, windows, require):
-        tree = parse_require(require, slots)
-        kept = []
-        for event in events:
-            energies = {
-                slot: sum(
-                    e for detector, e in zip(event["detector"], event["e"]) if detector == slot
-                )
-                for slot in slots
+    def run(require):
+        return _simulate(
+            {
+                "seed": 2,
+                "devices": {"ref": "HPK-Si-LGAD", "dut": "HPK-Si-PiN"},
+                "source": source,
+                "setup": setup,
+                "windows": {"ref": [None, None], "dut": [None, None]},
+                "require": require,
+                "coincidence_window_ns": None,
+                "generated": 6000,
             }
-            first_times = {}
-            for slot in slots:
-                times = [
-                    t
-                    for detector, t, e in zip(event["detector"], event["t"], event["e"])
-                    if detector == slot and e > 0
-                ]
-                if times:
-                    first_times[slot] = min(times)
-            if event_recorded(
-                tree, slots, windows, energies, first_times, None
-            ):
-                kept.append(event)
-        return kept
+        )
 
-    both = recorded(
-        anyone, {"ref": [None, None], "dut": [None, None]}, "ref AND dut"
-    )
+    both = run("ref AND dut")
+    anyone = run("any")
 
     assert len(both) > 5
     for event in both:
@@ -301,10 +272,17 @@ def test_two_slots_record_by_the_logic_over_them() -> None:
 
     # a slot that is not hit keeps its deposits in an event another slot makes
     # recorded: dut cannot be hit with a window above any energy it can get
-    unhit = recorded(
-        anyone,
-        {"ref": [None, None], "dut": [1000.0, None]},
-        "ref OR dut",
+    unhit = _simulate(
+        {
+            "seed": 2,
+            "devices": {"ref": "HPK-Si-LGAD", "dut": "HPK-Si-PiN"},
+            "source": source,
+            "setup": setup,
+            "windows": {"ref": [None, None], "dut": [1000.0, None]},
+            "require": "ref OR dut",
+            "coincidence_window_ns": None,
+            "generated": 6000,
+        }
     )
     assert any(set(event["detector"]) == {"ref", "dut"} for event in unhit)
     assert {event["event"] for event in unhit} == {
