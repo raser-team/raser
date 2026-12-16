@@ -5,6 +5,7 @@ The mesh is the one the ``mesh`` section of the device file describes and
 ``DevsimMesh`` builds; the doping is the ``NetDoping`` model on its nodes.
 """
 
+import pickle
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,8 +16,11 @@ from matplotlib.ticker import LogFormatterMathtext
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
-from raser.core.device.draw import NET_DOPING_LABEL, net_doping_colorbar, net_doping_norm
+from raser.core.device.draw import NET_DOPING_LABEL, front_implant_limit, net_doping_colorbar, net_doping_norm
+from raser.core.device.draw import plot_doping_profile
 from raser.core.device.geometry import mesh_axes
+from raser.core.field.assets import written_whole
+from raser.core.field.devsim_draw import doping_boundaries, _um
 from raser.core.field.devsim_draw import _axis_label
 from raser.core.field.reading import Reading
 from raser.supports import figures
@@ -578,24 +582,7 @@ def mesh_doping(mesh_data, folder, name):
             )
             for block in _mesh_regions(mesh_data)
         ]
-        figure, axis = figures.new()
-        try:
-            drawn = _draw_regions_on_grid(
-                axis, region_inputs, norm, invert_vertical=invert_v
-            )
-            _section_axes(
-                axis,
-                points[:, h_col],
-                points[:, v_col],
-                h_name,
-                v_name,
-                invert_vertical=invert_v,
-            )
-            axis.set_title(name)
-            net_doping_colorbar(figure, axis, drawn)
-        except Exception:
-            matplotlib.pyplot.close(figure)
-            raise
+        return _doping_section(region_inputs, norm, folder, name, invert_v)
     else:
         normal = axes.index("y")
         h_idx = axes.index("x")
@@ -634,19 +621,45 @@ def mesh_doping(mesh_data, folder, name):
                     "non-degenerate 2D cross-section"
                 )
             slice_note = f"slice at y = {slice_y:.4g} um"
-        figure, axis = figures.new()
-        try:
-            drawn = _draw_regions_on_grid(
-                axis, [(lateral, depth, triangles, slice_values)], norm
-            )
-            _section_axes(axis, lateral, depth)
-            axis.set_title(name)
-            net_doping_colorbar(figure, axis, drawn)
-            figures.in_frame_note(axis, slice_note)
-        except Exception:
-            matplotlib.pyplot.close(figure)
-            raise
+        return _doping_section(
+            [(lateral, depth, triangles, slice_values)], norm, folder, name, True, slice_note
+        )
     return figures.save(figure, folder, "mesh_doping")
+
+
+def _doping_section(regions, norm, folder, name, depth_axis, note=None):
+    horizontal, vertical, net = (np.concatenate([r[i] for r in regions]) for i in (0, 1, 3))
+    end = front_implant_limit(vertical, net) if depth_axis else None
+    if end is None:
+        figure, axis = figures.new()
+        panels = axis
+    else:
+        figure, panels = figures.new(1, 2)
+        axis, detail = panels
+    try:
+        drawn = _draw_regions_on_grid(axis, regions, norm, invert_vertical=depth_axis)
+        _section_axes(axis, horizontal, vertical, v_name="z" if depth_axis else "y",
+                      invert_vertical=depth_axis)
+        axis.set_title(name)
+        if note:
+            figures.in_frame_note(axis, note)
+        if end is not None:
+            # Reuse just the front rows of the physical interpolation. Keep
+            # their pixel edges, including the half cell above the surface.
+            grid = drawn.get_array()
+            left, right, bottom, top = drawn.get_extent()
+            step = (bottom - top) / len(grid)
+            count = int(np.ceil((end - top) / step))
+            detail.imshow(grid[:count], origin="upper", interpolation="nearest",
+                          extent=(left, right, top + count * step, top),
+                          aspect="auto", cmap=drawn.cmap, norm=norm)
+            detail.set(xlim=axis.get_xlim(), ylim=(end, vertical.min()), title="Front implants",
+                       xlabel=axis.get_xlabel(), ylabel=axis.get_ylabel())
+        net_doping_colorbar(figure, panels, drawn)
+        return figures.save(figure, folder, "mesh_doping")
+    except Exception:
+        matplotlib.pyplot.close(figure)
+        raise
 
 
 def slice_tetrahedra_on_plane(
@@ -773,6 +786,29 @@ def slice_tetrahedra_on_plane(
         np.asarray(out_tris, dtype=int),
         np.asarray(out_val, dtype=float),
     )
+
+
+def save_and_draw(data, name, folder):
+    """Persist mesh coordinates, region connectivity and raw concentrations."""
+    file = Path(folder).parent / "mesh.pkl"
+    with written_whole(file, "wb") as stream:
+        pickle.dump({**data, "name": name}, stream)
+    return draw_saved(file, folder)
+
+
+def draw_saved(file, folder):
+    """Draw the original mesh and doping without a live DEVSIM device."""
+    with file.open("rb") as stream:
+        data = pickle.load(stream)
+    if "profile" in data:
+        x, donors, acceptors = data["profile"]
+        depth = _um(x)
+        figure, axis = figures.new()
+        plot_doping_profile(axis, depth, donors, acceptors)
+        for boundary in doping_boundaries(depth, donors - acceptors):
+            axis.axvline(boundary, color="0.5", linestyle="--", linewidth=0.8)
+        figures.save(figure, folder, "doping")
+    return [mesh(data, folder, data["name"]), mesh_doping(data, folder, data["name"])]
 
 
 def draw_devsim(my_d, folder):

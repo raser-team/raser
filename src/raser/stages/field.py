@@ -1238,14 +1238,14 @@ def project_of(target, here=True):
 
 
 def _refuse_with_draw(kwargs):
-    """Exit for a --draw command that is given what it does not take."""
+    """Reject solving options on both plotting routes."""
     from raser.stages.stage_commands import disallowed_draw_flags
 
     flags = disallowed_draw_flags(kwargs, "field")
     if flags:
         raise SystemExit(f"raser field --draw: does not support {', '.join(flags)}")
     if kwargs["det_name"] is not None:
-        raise SystemExit("raser field: give a device or an experiment folder, or --draw DEVICE, not both")
+        raise SystemExit("raser field: give a device or an experiment folder, or --draw TARGET, not both")
 
 
 def _mesh_check_inputs(my_d, files):
@@ -1253,6 +1253,7 @@ def _mesh_check_inputs(my_d, files):
     inputs = {
         "kind": "field_mesh_check",
         "net_doping_scale": "asinh",
+        "doping_layout": "front_implants",
         "det_name": my_d.det_name,
         "dimension": my_d.dimension,
         "axes": list(mesh_axes(my_d)) if my_d.dimension in (1, 2, 3) else None,
@@ -1360,18 +1361,30 @@ def _draw_mesh_check(drawn: str) -> list[Path]:
 def run(kwargs):
     """raser field <device>: its field; raser field <experiment folder>: the
     fields the points of that experiment need, as its own command would
-    solve them before its jobs start; raser field --draw <device>: the mesh
-    of that device and the net doping on its nodes, without solving."""
+    solve them before its jobs start; raser field --draw TARGET: saved field
+    figures or a device mesh and its net doping, without solving."""
     drawn = kwargs.get("draw")
+    destination = kwargs.get("plot_dir")
     if drawn is not None:
+        from raser.core.field import field_plots
+
         _refuse_with_draw(kwargs)
+        node = paths.calling_folder() / Path(drawn).expanduser()
+        if field_plots.is_saved_field(node):
+            if destination is not None:
+                destination = paths.calling_folder() / Path(destination).expanduser()
+            print(f"raser: redrew figures in {field_plots.redraw(node, destination)}")
+            return None
+    if destination is not None:
+        raise SystemExit("raser field: --plot-dir requires --draw with a saved field directory")
+    if drawn is not None:
         for path in _draw_mesh_check(drawn):
             print(f"raser: wrote {path}")
         return None
     if kwargs["det_name"] is None:
         if not (Path.cwd() / "config.json").is_file():
             raise SystemExit(
-                "raser field: give a device or an experiment folder, or --draw DEVICE"
+                "raser field: give a device or an experiment folder, or --draw TARGET"
             )
         kwargs = {**kwargs, "det_name": "."}
     folder = paths.calling_folder() / Path(kwargs["det_name"]).expanduser()
@@ -1645,10 +1658,14 @@ def register(subparsers):
     )
     parser.add_argument(
         "--draw",
-        metavar="DEVICE",
-        help="draw the mesh of DEVICE and the net doping on its nodes into "
-        "<project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png; a built-in "
-        "template is copied to ./<device>/ first for bare names), and solve nothing",
+        metavar="TARGET",
+        help="replot a trusted saved field directory or point symlink without importing devsim, "
+        "or draw the mesh and net doping of a device name, device.json or project directory "
+        "into <project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png) without solving",
+    )
+    parser.add_argument(
+        "--plot-dir", metavar="DIR",
+        help="write saved field figures to DIR instead of plots/ (HEMT defaults to the node root)",
     )
     parser.add_argument("-iv", help="the field and its IV", action="store_true")
     parser.add_argument(
@@ -1703,6 +1720,8 @@ def _project_target(kwargs):
     """The project of a field command: that of the device drawn with --draw,
     once the options it does not take are refused, and whatever field
     folder the command runs in; else that of the device or the folder given."""
+    if kwargs.get("plot_dir") is not None:
+        return paths.calling_folder()
     if kwargs.get("draw") is not None:
         _refuse_with_draw(kwargs)
         return project_of(kwargs["draw"], here=False)

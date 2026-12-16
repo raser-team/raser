@@ -93,7 +93,7 @@ raser status hemt
 | `HEMT_TRANSPORT_summary.json` | 包含 `status`、`gate_sweep_V`、`drain_bias_V`、`number_of_gate_points`、`mobility_GaN_cm2_Vs`、`mobility_AlGaN_cm2_Vs`、`polarization_sigma_C_cm2`、`threshold_constant_current_1mA_per_mm_V`、`peak_gm_mS_per_mm` 和 `maximum_source_drain_current_mismatch_relative` |
 | `HEMT_TRANSPORT_2DEG_sheet_density.csv` | `x_um`（µm）、背景 `background_cm3`（cm⁻³）和过剩电子面密度 `sheet_density_cm-2`（cm⁻²） |
 | `HEMT_TRANSPORT_IdVg.png/.pdf` | 转移特性，V 和 mA/mm |
-| `HEMT_TRANSPORT_electron_density_2D.png/.pdf` | 末态二维电子浓度，对数色标，µm、nm 和 cm⁻³ |
+| `HEMT_TRANSPORT_electron_density_2D.png/.pdf` | 程序从末态 CSV 读取各网格节点的电子浓度，在 AlGaN 和 GaN 内分别连续着色。两侧共用对数色标（cm⁻³），界面处各自保留原值。横坐标为横向位置（µm），纵坐标为深度（nm），正面朝上。负浓度会触发 `ValueError`。零值按下溢处理，使用最小正浓度的颜色，原始数据保持不变。浓度全为零时不生成此图。 |
 | `HEMT_TRANSPORT_2DEG_profile.png/.pdf` / `HEMT_TRANSPORT_2DEG_interface_zoom.png/.pdf` | 最接近横向中点的网格列的 GaN 深度剖面及界面以下 100 nm 放大图，nm 和 cm⁻³ |
 | `HEMT_TRANSPORT_2DEG_sheet_density.png/.pdf` | 各横向网格列的末态过剩电子面密度估算，µm 和 cm⁻² |
 | `<器件名>.dat` | Tecplot 网格，坐标单位 cm |

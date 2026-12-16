@@ -108,7 +108,8 @@ def _solve_weighting(
             pickle.dump(
                 {
                     "values": of_quantity,
-                    "points": places,
+                    # Match the depth vector written by milestone_save_1D.
+                    "points": places[:, 0] if len(axes) == 1 else places,
                     "metadata": {"voltage": voltage, "dimension": len(axes)},
                 },
                 stream,
@@ -273,6 +274,13 @@ def test_two_plates_in_one_semiconductor_hold_the_charge_of_their_capacitance(tm
     assert np.abs(potential - (x.max() - x) / thickness).max() < 1e-9
     assert charge == pytest.approx(plates, rel=1e-6, abs=0)
     assert stored["to"]["bot"] == pytest.approx(plates, rel=1e-6, abs=0)
+    path = field_pickle_path(tmp_path / "weightingfield" / "top", "Potential", BIAS)
+    with path.open("rb") as stream:
+        saved = pickle.load(stream)
+    np.testing.assert_array_equal(saved["points"], x)
+    np.testing.assert_allclose(
+        saved["metadata"]["profile"]["field"], np.full(len(x) - 1, 1 / thickness), rtol=1e-6
+    )
 
 def test_the_pads_of_the_oxide_are_reciprocal_and_hold_no_net_charge(ac_coupled: dict) -> None:
     folder = Path(ac_coupled["folder"]) / "weightingfield"

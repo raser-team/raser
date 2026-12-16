@@ -30,6 +30,7 @@
 | `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，图片写入 `./model/<材料>/<M>/plots/`，`node.json` 保存在其上一级 `./model/<材料>/<M>/` | [core/model.md](core/model.md) |
 | `raser device --draw <器件>` | 画几何、电极、掺杂解析预览图，图片写入 `<project>/device_draw/<D>/plots/`，`node.json` 保存在其上一级 `<project>/device_draw/<D>/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
 | `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/<P>/plots/`（`mesh.png`、`mesh_doping.png`），`node.json` 保存在其上一级 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出；环节命令里只有 `field`、`deposit` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
+| `raser field --draw NODE [--plot-dir DIR]` | 从可信的已解场目录或指向该目录的软链接重画单偏压图和多偏压对比图等。命令不会导入 `devsim` 或修改求解数据。默认在原处更新图片。只有重画已解场时才能使用 `--plot-dir` 另存图片。 | [stages/field.md](stages/field.md) |
 
 ## 全局选项
 

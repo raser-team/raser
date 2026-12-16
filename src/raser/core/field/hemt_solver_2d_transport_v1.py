@@ -489,7 +489,7 @@ def run_hemt_transport(detector, kwargs, paras):
         sheet,
         ("x_um", "background_cm3", "sheet_density_cm-2"),
     )
-    plot_transport(folder, transfer_sorted, profiles, interface_nm, sheet)
+    plot_transport(folder)
     metrics = _extract_metrics(transfer_sorted)
 
     limitations = [
