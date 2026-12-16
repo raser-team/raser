@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +22,6 @@ LIBRARY = sorted(
 )
 # Library devices without a mesh devsim builds: none at all, or the sde mesher.
 WITHOUT_MESH = {
-    "3D-LGAD": ("no mesh.gmsh_mesh to build its 3D mesh", 'mesh.mesher = "sde"'),
     "TAICHU3": (
         "no mesh.gmsh_mesh to build its 3D mesh",
         "the device json has no mesh",
@@ -68,6 +68,22 @@ def test_a_library_device_without_a_devsim_mesh_says_which_block_it_lacks(
     assert str(error.value).startswith(f"{name}: {block}")
     assert declared in str(error.value)
     assert f"raser field {name} -ext=<TCAD_FILE>" in str(error.value)
+
+
+def test_a_device_with_the_sde_mesher_alone_says_which_block_it_lacks(
+    tmp_path: Path,
+) -> None:
+    device = device_json("3D-LGAD")
+    device["mesh"] = {"mesher": "sde"}
+    path = tmp_path / "3D-LGAD.json"
+    path.write_text(json.dumps(device))
+    with pytest.raises(ValueError) as error:
+        _defined(str(path), device)
+    assert str(error.value).startswith(
+        "3D-LGAD: no mesh.gmsh_mesh to build its 3D mesh"
+    )
+    assert 'mesh.mesher = "sde"' in str(error.value)
+    assert "raser field 3D-LGAD -ext=<TCAD_FILE>" in str(error.value)
 
 
 def test_every_other_device_of_the_library_passes_the_check_of_its_mesh() -> None:
