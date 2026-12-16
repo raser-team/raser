@@ -50,7 +50,7 @@ def _ready_model_draw(
 
 def draw(material: str) -> list[Path]:
     """Draw the drift velocity and (when defined) impact ionization coefficients
-    of `material` into `./model/<material>/<M[:12]>/plots/` with a 1:1 `node.json`."""
+    of `material` into `./model/<material>/plots/` via a link to its fingerprinted node."""
     from raser.lifecycle.workflow import _commit
 
     inputs = model_draw.draw_inputs(material)
@@ -60,7 +60,8 @@ def draw(material: str) -> list[Path]:
     try:
         existing = _ready_model_draw(node_folder, inputs, stems)
         if existing is not None:
-            return existing
+            plots = nodes.publish_plots(node_folder, node_folder.parent)
+            return [plots / path.name for path in existing]
         part = nodes.start(node_folder, "model_draw", inputs, {"code": _commit()}, held)
         try:
             written = model_draw.draw(material, part / "plots")
@@ -71,7 +72,8 @@ def draw(material: str) -> list[Path]:
         final = nodes.finish(part, notes=notes)
         verified = _ready_model_draw(final, inputs, stems)
         assert verified is not None
-        return verified
+        plots = nodes.publish_plots(node_folder, node_folder.parent)
+        return [plots / path.name for path in verified]
     finally:
         if held is not None:
             held.close()
@@ -93,6 +95,6 @@ def register(subparsers) -> None:
         required=True,
         choices=sorted(AVALANCHE_MODELS),
         help="draw the drift velocity and the impact ionization coefficients of MATERIAL "
-        "into ./model/<material>/<M[:12]>/plots/ of the current folder",
+        "into ./model/<material>/plots/ of the current folder",
     )
     parser.set_defaults(_run=run)

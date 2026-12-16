@@ -634,7 +634,7 @@ def collect(root: str | Path, generation: str) -> None:
     from the deposits and reconstruction tables of its jobs, in the analysis
     node of the point, nodes/analysis/<node>/, which the view of the point
     in the generation links to. When every point of the run has its map, the
-    generation is published: points/latest links to it. The points are not
+    generation is published: .views/current links to it. The points are not
     put side by side.
 
     The node of a point is named by the jobs it takes together and by the

@@ -1035,11 +1035,10 @@ def test_existing_done_readout_node_reuse_does_not_backfill_missing_plots(
     orig_h5 = (node_dir / "readout.h5").read_bytes()
 
     # Remove plots/ to simulate a pre-existing legacy completed readout node,
-    # and clear runs/ + points/ so a second workflow execution must schedule the job
+    # and clear runs/ + .views/ so a second workflow execution must schedule the job
     shutil.rmtree(node_dir / "plots")
     shutil.rmtree(exp / "runs")
-    if (exp / "points").exists():
-        shutil.rmtree(exp / "points")
+    shutil.rmtree(exp / ".views")
 
     execute(mini_wf, dict(run_kwargs))
     assert wf_calls == 1

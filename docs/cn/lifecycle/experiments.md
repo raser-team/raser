@@ -1,6 +1,6 @@
 # 实验、扫描点与种子
 
-`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/new.py`、`src/raser/lifecycle/nodes.py` 与 `src/raser/supports/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从内置模板复制建立新 project，定位 project 与实验文件夹，读取按八个环节分段的配置文件 `config.json`，按段里写成列表的取值展开参数扫描点，计算各环节节点的输入指纹并维护节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）、存成节点的参数表 `points.json` 与软链接视图 `points/<代>/<点名>/<环节>/<作业号>`，同时在确定性参数树上为测量与带随机抽样的环节及作业初始化随机数生成器与命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
+`src/raser/lifecycle/workflow.py`、`src/raser/lifecycle/new.py`、`src/raser/lifecycle/nodes.py` 与 `src/raser/supports/seeding.py` 承接 [命令行接口（`raser`）](../cli.md) 分发的测试命令、应用命令、`raser new` 命令与 [仿真链与环节入口（`stages`）](../stages/README.md) 的八个环节命令，读取各实验类的定义。该模块负责从内置模板复制建立新 project，定位 project 与实验文件夹，读取按八个环节分段的配置文件 `config.json`，按段里写成列表的取值展开参数扫描点，计算各环节节点的输入指纹并维护节点目录 `nodes/<环节>/<节点号>/`（含 `node.json`）、存成节点的参数表 `points.json` 与软链接视图 `.views/<代>/[points/<点名>/]<环节>/[<作业号>/]`，同时在确定性参数树上为测量与带随机抽样的环节及作业初始化随机数生成器与命名随机流。规划出的节点与作业交给 [片与重跑](slices.md) 执行指纹复用与代码版本核对，交由 [作业、日志、锁、断点续跑与集群提交](jobs.md) 对节点加锁并启动本地或集群作业；各环节完成后由 [统计分析环节（`stages/analysis`）](../stages/analysis.md) 汇总各扫描点结果并把跨点趋势图写进 `across` 节点，经 `<实验>/analysis` 查看。
 
 ## 行为
 
@@ -17,24 +17,28 @@ cd work && raser signal my-PiN
 
 改设置就直接改 project 里的 `config.json`。引用器件时，project 根下的器件文件 `<project>/device.json` 优先；只写器件名字时先找 `<project>/components/device/<名字>.json`，再到内置 `raser/components/device/` 组件库中查找（文件格式见 [器件定义（`components/device`）](../components/device.md)）；其他组件（放大器、放射源等）同样先找 `<project>/components/`，与内置组件同名时 project 里的优先。组件库只用来找器件文件，不提供 project：例如组件库有 `Su2020-Diamond` 而没有同名模板，在没有 `./Su2020-Diamond/` 的目录里运行 `raser signal Su2020-Diamond` 报上面那句错退出，`raser field Su2020-Diamond` 则建出 `./Su2020-Diamond/` 并求它的场。运行记录与交给各环节的是器件 JSON 的内容，不记它的路径；单器件实验运行期间（`execute`、各作业、`make_shared` 与 `raser status`）`device_file_of_run()` 给出命令或 `config.json` 所指器件 JSON 的绝对路径：运行开始时在调用方的 project 与实验文件夹中解析一次，之后进入器件场项目也不再按名字重查（`config.json` 里写的相对路径，应用与测试一样以实验文件夹为基准；命令行直接给的相对路径以调用命令的文件夹为基准；运行开始时找不到这份 JSON，运行用到它时报 `FileNotFoundError`），器件 JSON 按相对路径点名的文件（如 Gmsh 网格）在它旁边找，不在同名的另一份 JSON 旁边找；没有器件或多器件的运行给 `None`。
 
-一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、软链接视图 `points/`（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果（静态布局预览结果亦存在 `nodes/deposit_vis/<节点号>/` 节点中）。器件 project 与实验文件夹的目录布局如下：
+一个实验的结果分两层存放：底下是按输入内容指纹存放的节点，上面是给人按扫描点查看的软链接视图。结果文件都在节点里；节点之外有 `config.json`、各环节和扫描点的软链接（`points.json` 也是链接，表本身是节点）和运行记录 `runs/`，记每次跑命令时的命令、种子、选项、作业数和各作业的日志，删掉不丢结果（静态布局预览结果亦存在 `nodes/deposit_vis/<节点号>/` 节点中）。器件 project 与实验文件夹的目录布局如下：
 
 | 路径 | 内容 |
 | --- | --- |
 | `<器件 project>/field/nodes/<节点号>/` | 该器件的场节点（现行含电场、权重场、IV/CV、电容与未耗尽层数据文件及 `node.json`；规划中的器件参数电路图尚未实现），被这块器件的各个实验共用 |
 | `<器件 project>/field/points.json`、`<器件 project>/field/points/<点名>` | 场的参数表和视图：每个点的偏压、辐照注量、场模式、实验自带的场设置和节点号，`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接 |
 | `<实验>/config.json` | 分段配置文件，写全本次运行用到的设置，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段 |
-| `<实验>/points.json` | 指向 `points/latest/points.json` 的固定软链接：最近一次完整运行的参数表，一行一个这次要的扫描点，记录各扫描轴的取值以及每个环节用的节点号 |
+| `<实验>/points.json` | `points.json` 记录最近一次完整运行的参数表，每行包含一个点的扫描取值和各环节节点号。不扫描时，参数表和运行记录仍用 `default` 标识该点。 |
 | `<实验>/nodes/<环节>/<节点号>/` | 环节节点文件夹，存放这一环节在该组输入下写出的文件、本环节图像和一份 `node.json`；`deposit` 到 `reconstruction` 每个作业一个节点，`analysis` 每个扫描点一个节点 |
 | `<实验>/nodes/table/<节点号>/points.json` | 一次运行的参数表，存成节点，节点号由表的内容定 |
-| `<实验>/points/<代>/` | 一代视图，`<代>` 是 `.<种子标签>.<时间>_<随机数>`：每跑一次命令新建一代，建好后不改名；里面的 `points.json` 链到这次运行的参数表节点（`<实验>/nodes/table/<节点号>/points.json`）；集群作业在同一代里拉起的命令，在这一代还没发布时重写参数表并改链 `points.json`，因为期间做好的共享片（如场）改变了读它的环节的节点号；多于一个点有 `analysis` 节点、且实验把各点并排汇总时 `analysis` 链到 `<实验>/nodes/across/<节点号>`（[`pimg`](../apps/pimg.md) 不并排，没有） |
-| `<实验>/points/<代>/<点名>/<环节>/<作业号>` | 扫描点视图：`deposit` 到 `reconstruction` 每个环节一个文件夹，每个作业一个指向 `../../../../nodes/<环节>/<节点号>` 的软链接；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`、`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`，各是一个软链接 |
-| `<实验>/points/.<种子标签>` | 指向这个种子标签当前那一代的软链接；同一个种子标签再跑一次就改指新的一代 |
-| `<实验>/points/latest` | 指向最近一次完整运行那一代的软链接；只有跑完整条链的命令在每个点都做完后才改它；只有共用环节的点（如只跑场的应用）在参数表里不列按作业的节点，它的共用节点做好、写进这一代的参数表就算做完；共用节点在别处排队时这一代不发布，原来的 `points/latest` 不动，场做好后在同一代里拉起的命令写好参数表、提交作业 `0` 后即发布 |
-| `<实验>/nodes/across/<节点号>/` | 跨扫描点的统计和趋势图；输入是有 `analysis` 节点的各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列；这组点回到原样时复用；更换链接前，程序逐行核对点名和待链接的 `analysis` 节点号，不一致时保留原有链接。发布时再按表中顺序核对这一代各点的 `analysis` 链接，不一致时不发布 |
-| `<实验>/analysis` | 指向 `points/latest/analysis` 的固定软链接；最近一次完整运行有 `analysis` 节点的点不到两个时没有 |
-| `<实验>/runs/<点名>/<种子标签>/` | 运行记录：每次不同提交按代号或运行标识写入各自的 `run.<代>.json`（无视图代时为 `run.<run_id>.json`，`<代>` 去掉前导 `.`），`run.json` 是指向最新那一份的软链接（详见 [jobs.md](jobs.md#提交记录与集群自动续跑)），记命令、主种子、各作业/各环节实际使用的明文整数种子 `job_seeds`、选项和作业数，`batch/` 放每个作业的日志 `job_<作业号>.log`、按运行隔离的作业锁 `job_<作业号>.<标识>.lock`（无标识旧格式为 `job_<作业号>.lock`）、完成标记和集群提交记录；给了 `--seed` 时种子标签是 `seed_<种子>`，没给时是开跑的时间加四位随机十六进制后缀（如 `2026_1129_161500_3fa2`），每次不带 `--seed` 跑都新开一个；这个标签若已被占用（某个点已有它的运行记录或其锁，或已有 `points/.<种子标签>`），就在后面加 `_2`、`_3`，标签在放开配置锁之前定下，所以同时开跑的两次也不重名；不扫描的实验点名是 `default`；`run.json` 还记下这次运行的那一代 `generation`（无视图代时记 `run_id`）；`runs/` 仅保存运行记录与作业日志；场不分种子，运行记录在 `<器件 project>/field/runs/<点名>/` |
-| `<实验>/runs/latest.lock` | 视图锁：往一代里加链接、新建或退役一代、改 `points/latest` 都在这把锁下做；文件系统加不了锁时这些命令报错停下 |
+| `<实验>/.views/<代>/` | 一代视图，`<代>` 是 `.<种子标签>.<时间>_<随机数>`：每跑一次命令新建一代，建好后不改名；里面的 `points.json` 链到这次运行的参数表节点（`<实验>/nodes/table/<节点号>/points.json`）；集群作业在同一代里拉起的命令，在这一代还没发布时重写参数表并改链 `points.json`，因为期间做好的共享片（如场）改变了读它的环节的节点号；多于一个点有 `analysis` 节点、且实验把各点并排汇总时 `analysis` 链到 `<实验>/nodes/across/<节点号>`（[`pimg`](../apps/pimg.md) 不并排，没有） |
+| `<实验>/<环节>/`、`<实验>/points/<点名>/<环节>/` | 不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。 |
+| `<实验>/.views/.<种子标签>` | 指向这个种子标签当前那一代的软链接；同一个种子标签再跑一次就改指新的一代 |
+| `.views/current` | 每次运行在 `.views/` 下新建一代视图。程序在 `runs/latest.lock` 保护下核对种子标签、所有点的作业及所需的分析结果，再原子替换 `.views/current`。参数表、各环节和扫描目录共用这个指针。只运行到中间环节、运行失败或作业尚未完成时，已发布的结果保持不变。文件系统不支持加锁时，程序停止发布并报错。 |
+| `<实验>/nodes/across/<节点号>/` | 跨扫描点的统计和趋势图；输入是有 `analysis` 节点的各点的点名、扫描取值和 `analysis` 节点号，按参数表里点的顺序排列；这组点回到原样时复用；更换链接前，程序逐行核对点名和待链接的 `analysis` 节点号，不一致时保留原有链接。发布时再按表中顺序核对这一代各点的 `analysis` 链接，不一致时不发布。跨点节点的指纹还包含 `form: 2`，用于区分将图保存在 `plots/` 下的新格式 |
+| `analysis/` | 不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。 |
+| `<实验>/runs/<点名>/<种子标签>/` | 运行记录：每次不同提交按代号或运行标识写入各自的 `run.<代>.json`（无视图代时为 `run.<run_id>.json`，`<代>` 去掉前导 `.`），`run.json` 是指向最新那一份的软链接（详见 [jobs.md](jobs.md#提交记录与集群自动续跑)），记命令、主种子、各作业/各环节实际使用的明文整数种子 `job_seeds`、选项和作业数，`batch/` 放每个作业的日志 `job_<作业号>.log`、按运行隔离的作业锁 `job_<作业号>.<标识>.lock`（无标识旧格式为 `job_<作业号>.lock`）、完成标记和集群提交记录；给了 `--seed` 时种子标签是 `seed_<种子>`，没给时是开跑的时间加四位随机十六进制后缀（如 `2026_1129_161500_3fa2`），每次不带 `--seed` 跑都新开一个；这个标签若已被占用（某个点已有它的运行记录或其锁，或已有 `.views/.<种子标签>`），就在后面加 `_2`、`_3`，标签在放开配置锁之前定下，所以同时开跑的两次也不重名；不扫描的实验点名是 `default`；`run.json` 还记下这次运行的那一代 `generation`（无视图代时记 `run_id`）；`runs/` 仅保存运行记录与作业日志；场不分种子，运行记录在 `<器件 project>/field/runs/<点名>/` |
+| `<实验>/runs/latest.lock` | 视图锁：往一代里加链接、新建或退役一代、改 `.views/current` 都在这把锁下做；文件系统加不了锁时这些命令报错停下 |
+
+当实验目录本身也是器件项目时，`field/` 包含共享场的 `nodes/`、`runs/` 和 `points/`。不扫描时，程序保留这些目录，通过 `field/plots/` 链接到本次使用的场图。
+
+启动共享环节和作业前，程序会检查实验目录中各环节的入口。普通文件或目录占用入口时，程序会抛出 `FileExistsError`，指出冲突路径并保留原内容。请先移走占用入口的文件或目录，再重新运行。对于上述共享场目录，程序检查的是 `field/plots/`。程序不会在指向节点的软链接下创建新的作业链接。
 
 在已含有效 `config.json` 的实验文件夹根目录下直接运行 `raser <选项>` 时，命令行入口会自动从 `config.json` 读出实验命令词和器件名，补在前导全局选项（`-b`、`-t` 等）之后。若未处于含有效 `config.json` 的实验文件夹根目录（例如进入了子文件夹，或当前目录没有 `config.json`）就直接运行 `raser -s 2`，命令行入口按原样解析参数并报错：
 
@@ -43,6 +47,14 @@ raser: error: argument command: invalid choice: '2' (choose from ...)
 ```
 
 原因是只有当前工作目录存在 `config.json`、其中记录的实验命令已注册，且命令行里没有出现其他命令名、短别名或 `-h`/`--help`/`--version` 时，`raser` 才会自动补全命令词和器件名。`cd` 回到实验文件夹根目录再执行，或写全 `raser <命令> <器件> ...` 即可。
+
+#### 升级旧版实验目录
+
+首次发布完整结果时，程序会把原来的 `points/` 目录改名为同级的 `.points.<随机串>`，并在终端打印归档路径。归档保留原有的相对链接、各个种子的历史视图和放在其中的个人文件。`.views/older_layout/` 保存旧参数表的副本以及指向原分析结果和归档目录的链接（如有），让旧结果在切换期间仍然可读。
+
+如果 `.views/current` 仍指向 `older_layout`，请保留这两处内容，重新运行原命令完成切换。新结果发布成功、旧作业全部结束后，核对归档并另存需要保留的文件。确认不再需要旧视图时，可以手动删除 `.views/older_layout/` 和 `.points.<随机串>/`，不影响 `nodes/` 中的结果。程序不会自动删除这两处内容。
+
+升级前提交、升级后才结束的集群作业可能只写入节点，无法更新新视图。请在作业结束后按原配置和种子重新运行原命令，程序会复用匹配的节点并重新发布视图。
 
 ### 分段配置与参数扫描
 
@@ -57,7 +69,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 100
 raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 ```
 
-每次运行时，程序从 `config.json` 算出这次运行的参数表，新建一代视图 `points/<代>/`，在其中的 `<点名>/` 下链接已有的节点，作业做完一个链一个；跑完整条链、每个点都做完后，`points/latest` 改指这一代，详见[架构总纲](../architecture.md#视图)。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。点名里的取值格式如下：
+每次运行时，程序从 `config.json` 算出这次运行的参数表，新建一代视图 `.views/<代>/`，在这一代的根目录（不扫描时）或 `points/<点名>/`（扫描时）链接已有节点。每个作业完成后，程序添加相应的链接。所有点都完成后，程序将 `.views/current` 切换到这一代，详见[架构总纲](../architecture.md#视图)。点名按扫描轴的取值命名（如 `voltage_100`、`voltage_200`），作为给人查看的入口；修改设置或增加扫描轴后，点名可能不变，但软链接指向的节点会随之更新，使参数与结果始终通过指纹严格对应。扫描或设定的取值要能写成文件夹名，只用字母、数字和 `._+-`；别的命令为自己补算时交来的对象取值（如实验自带的场设置）不起文件夹名，不受此限。点名里的取值格式如下：
 
 - **数值（有限 `int` 或 `float`，不含 `bool`）**：经 `nodes.number_text` 保留完整精度，不做 6 位有效数字舍入，两个取值相等时写法相同，不等时写法不同（`int` 与 `float` 之间也如此）——`0`（含 `-0.0`）写为 `"0"`；以 $10$ 为底的指数在 $[-4, 6)$ 内写为不带末尾多余 `0` 的定点小数（如 `200`、`-200`、`0.05`、`200.0000001`、`0.05000001`、`0.0001`），其余写为指数形式 `<尾数>e±XX`（如 `1e+15`、`1.000000000000001e+15`、`1e-05`）；没有任何浮点数与之相等的大整数写出全部数位（如 `1000000000000000100`），超过 200 位报错拒绝；非有限浮点（`NaN`、`Inf`）报错拒绝。常见取值与旧写法逐字一致。
 - **字符串取值**：去掉末尾 `/` 后取最后一段（如 `decay/Sr90` 取 `Sr90`）。各值文本仅允许 `[A-Za-z0-9._+-]` 字符，两个不同取值产生相同文本时在启动前报错拒绝。
@@ -78,7 +90,7 @@ raser signal my-PiN   # config.json 中 field.voltage 写 [100, 200]
 
 只要指纹相同，节点即直接复用，不论它是在哪个扫描点、哪次运行里算出来的。有 `--seed` 的运行构成确定性参数树：上游不读下游扫描参数时，天然在树上共享同一节点（只算一次）；分叉后各分支各自独立派生子种子。若希望连上游也统计独立，换另一个 `--seed` 运行即可。例如在 `signal` 上同时把 `field.voltage` 写成 `[100, 200]`、把 `readout` 中某个电阻写成两档取值列表时：`deposit` 不读偏压和电阻，两档偏压、两档电阻共用同 `1` 个 `deposit` 节点；`current` 读 `field` 而不读 `readout` 电阻，各偏压下两档电阻共用，共产生 `2` 个 `current` 节点；`readout` 及下游环节同时读偏压和电阻，产生 `4` 个节点（两档偏压乘两档电阻），各分支各自派生独立子种子。
 
-节点只增不减：若把每个作业的事例数从 `20` 改成 `40`，所有环节的指纹随之改变并写出新节点，旧节点保留在 `nodes/` 下；再把事例数改回 `20` 跑时，新的一代里 `<点名>/<环节>/<作业号>` 视图指回原来的旧节点，全部直接复用。当代码版本与节点 `node.json` 记录的代码版本不一致时，程序只打印一条提示，已有结果照常复用。
+节点只增不减：若把每个作业的事例数从 `20` 改成 `40`，所有环节的指纹随之改变并写出新节点，旧节点保留在 `nodes/` 下；再把事例数改回 `20` 跑时，新一代的环节链接重新指向原有节点，全部直接复用。当代码版本与节点 `node.json` 记录的代码版本不一致时，程序只打印一条提示，已有结果照常复用。
 
 并发运行时，每个节点单独加锁；写到一半的节点带 `.part` 后缀，写完才改成正式的名字，正式名字的节点都是完整结果。若底层网络文件系统不支持 `flock`，终端打印警告并继续执行：
 
@@ -160,7 +172,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 实验命令与环节命令启动后按以下步骤展开扫描点、计算节点指纹并调度作业：
 
 1. **定位 project 与读取分段 `config.json`**：测试类实验的文件夹是 `<器件 project>/<测试>/`，应用类实验的文件夹就是 `<应用 project>/`，project 按上一节的规则定（如 `./HPK-Si-PiN/signal/`、`./bmos/`）。以只读方式读取实验根目录下的 `config.json`（含 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八段），普通命令不改写它。实验根目录下没有 `config.json` 时抛 `FileNotFoundError`，信息里给出它的路径和 `raser new --from <模板> <路径>`，不新建文件。例外是只写器件名的 `raser field <器件>`（见[场求解环节](../stages/field.md)）：它的 `field/config.json` 不存在（不是空的 `{}`，也不是断开的软链接；这两种照样报上面的错，文件不动）时，命令以 `field.mode` 为 `"full"`、`field.irradiation_flux` 为 `null` 为设置，在持有配置锁、占住要写的点文件夹之后按八段写出这份 `config.json`（同 内置模板 `HPK-Si-PiN` 的 `field/config.json`），`--dry-run` 只打印、不写；锁内重读到别的进程已写出的配置时照用不改。为别的实验补算共享场时不读场的 `config.json`：它不存在时写出与上面相同的这份，已有的（含空的 `{}` 和断开的软链接）不读也不改。可扫描环节段里的单值是该设置的固定取值，列表是该设置的扫描取值；非扫描分析段里的列表是该参数自身的取值；同一地址不能既是单值又是列表。展开扫描点之前，实验类声明了按设置选环节时（目前只有链实验的 `reconstruction.hits`，见[仿真链与环节入口](../stages/README.md#跑整链的实验类)），按 `config.json` 的设置定一次这次运行跑哪些环节。
-2. **展开扫描点并计算各环节节点号**：对扫描轴取值的笛卡尔积逐组合生成扫描点，按本环节用到的设置值、组件文件（project 自有器件文件或 `raser/components/` 下对应环节组件）中用到的部分、上游各节点号及种子（由主种子、作业号、走到本环节为止实际读过的扫描参数及环节名经 `numpy.random.SeedSequence` 在参数树上派生）计算各环节节点号。父实验提供的器件快照与磁盘文件使用相同的加载规则，节点号由加载后的配置决定。补算共享片后、写入参数表、给运行记录打上共享片指纹并判断作业是开工还是等待之前，程序对本次运行各点实际读取的共享片只采样一次就绪快照（所请求的扫描点采样全部共享片，只替其他点持有上游环节的点仅采样其自身运行环节所读取的共享片，不查询无关共享片）；参数表里的共享节点号与视图链接、下游环节节点号和 `measures`、以及开工/等待判断共用这同一份快照，不会出现表里写着新场、下游节点号和 `run.json` 却沿用旧空场指纹的分叉。随后把参数表写进 `nodes/table/<节点号>/` 并新建一代视图 `points/<代>/`，链接已有的 `<点名>/<环节>/<作业号>`；`run.json` 同时以 `job_seeds` 记录各作业/各环节实际使用的明文整数种子。
+2. **展开扫描点并计算各环节节点号**：对扫描轴取值的笛卡尔积逐组合生成扫描点，按本环节用到的设置值、组件文件（project 自有器件文件或 `raser/components/` 下对应环节组件）中用到的部分、上游各节点号及种子（由主种子、作业号、走到本环节为止实际读过的扫描参数及环节名经 `numpy.random.SeedSequence` 在参数树上派生）计算各环节节点号。父实验提供的器件快照与磁盘文件使用相同的加载规则，节点号由加载后的配置决定。补算共享片后、写入参数表、给运行记录打上共享片指纹并判断作业是开工还是等待之前，程序对本次运行各点实际读取的共享片只采样一次就绪快照（所请求的扫描点采样全部共享片，只替其他点持有上游环节的点仅采样其自身运行环节所读取的共享片，不查询无关共享片）；参数表里的共享节点号与视图链接、下游环节节点号和 `measures`、以及开工/等待判断共用这同一份快照，不会出现表里写着新场、下游节点号和 `run.json` 却沿用旧空场指纹的分叉。随后把参数表写进 `nodes/table/<节点号>/` 并新建一代视图 `.views/<代>/`，链接已有的 `[points/<点名>/]<环节>/[<作业号>/]`；`run.json` 同时以 `job_seeds` 记录各作业/各环节实际使用的明文整数种子。
 3. **比对节点指纹与代码版本 `_commit()`**：获取当前代码版本标识 `_commit()`（当 `REPO_ROOT is None` 时取 `f"raser {raser.__version__}"`；否则在 `REPO_ROOT` 下执行 `git rev-parse HEAD` 与 `git status --short`，工作树干净时取提交哈希，有未提交改动时附加 `"+dirty"`；源码树不是 git 仓库（例如从压缩包解出来的）时拿不到提交号，同样取 `f"raser {raser.__version__}"`）。若目标节点 `nodes/<环节>/<节点号>/`（或 `<器件 project>/field/nodes/<节点号>/`）已存在，直接复用该节点；若其 `node.json` 记录的代码版本与当前 `_commit()` 不一致，打印提示后照常复用。若 `--dry-run` 为真，打印各扫描点、环节和作业规划后直接返回；随 `-t` 给出时，再按 `-b` 的作业打印各作业的脚本、提交说明和提交命令，只打印、不提交。
 4. **节点加锁、`.part` 写入与启动本地或集群作业**：对待计算的每个节点调用 `_lock` 以追加模式打开锁文件并执行 `fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)`（捕获 `BlockingIOError` 时关闭句柄并抛出 `Running`；捕获 `errno` 属于 `(errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL)` 的 `OSError` 时打印警告并返回 `None`）。计算期间节点带 `.part` 后缀，写出数据文件与 `node.json` 后原子改名为正式节点目录。本地与集群作业按以下规则启动（详见 [作业、日志、锁、断点续跑与集群提交](jobs.md)）：
    - 单扫描点且省略 `-s`、不加 `-b`：在当前进程经 `_logged` 将 Python 标准输出与标准错误同步写入日志并直接执行 `_run_job`；
@@ -197,7 +209,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 - `src/raser/lifecycle/experiment.py`：实验基类 `Experiment` 与器件槽位 `Slot`。
 - `src/raser/lifecycle/new.py`：实现 `raser new --from` 从内置模板复制新 project。
-- `src/raser/lifecycle/workflow.py`：提供并发占用退出异常 `Running`；实现公共运行选项注册 `run_arguments`、分段 `config.json` 只读解析与“段.键”设置校验、扫描点展开与参数树共享、节点指纹计算、参数表节点与一代视图 `points/<代>/` 的新建、链接、发布（`points/latest`）与退役、旧版布局接管、`run.json` 明文 `job_seeds` 记录、共享场节点准备、多扫描点本地与集群作业调度，以及集群自动续跑 `_start_again`/`_run_again`。运行期间，`device_file_of_run()` 提供本次使用的器件 JSON 路径。
+- `src/raser/lifecycle/workflow.py`：提供并发占用退出异常 `Running`；实现公共运行选项注册 `run_arguments`、分段 `config.json` 只读解析与“段.键”设置校验、扫描点展开与参数树共享、节点指纹计算、参数表节点与一代视图 `.views/<代>/` 的新建、链接、发布（`.views/current`）与退役、旧版布局接管、`run.json` 明文 `job_seeds` 记录、共享场节点准备、多扫描点本地与集群作业调度，以及集群自动续跑 `_start_again`/`_run_again`。运行期间，`device_file_of_run()` 提供本次使用的器件 JSON 路径。
 - `src/raser/lifecycle/nodes.py`：实现确定性规范 JSON 序列化、点名数值无损格式化（`number_text`）、节点指纹计算（`node_of`）、基于 `numpy.random.SeedSequence` 的透明非加密正 31 位种子派生（`_derive_seed`、`job_seed`、`stage_seed`、`slice_seed`）、节点锁与目录生命周期管理（`start`、`finish`、`found`）。
 - `src/raser/supports/seeding.py`：维护模块级当前种子 `_job_seed`、重置计数 `_reset_count` 与命名随机流字典 `_streams`；提供 `as_positive_seed`、`current_seed`、`reset_count`、`derive_seed`、`event_seed`、`subprocess_seed`、`generator_for_seed` 与 64 位 NumPy 生成器封装 `SeededGenerator`（不依赖 PyROOT），经 `numpy.random.SeedSequence` 派生 $[1, 2^{63}-1]$ 事例与子过程种子；提供 `seed_generators(seed)` 校验 $[1, 2^{32}-1]$ 并写入 `_job_seed`、递增 `_reset_count` 及清空流缓存，提供 `stream(name)` 经 `numpy.random.SeedSequence` 派生 $[1, 2^{31}-1]$ 种子并缓存独立的 `SeededGenerator` 实例。
 - `src/raser/cli/raser.py`：定义 `raser` 命令行入口 `main` 与参数解析器 `build_parser`，维护子命令映射表 `APPLICATIONS` 与八个环节短别名表 `SHORT`；提供 `_experiment_arguments` 在含 `config.json` 的实验文件夹根目录下自动补全命令词与器件名，并将顶层 `-b`/`-t` 全局选项归并至子命令参数。
@@ -239,10 +251,10 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 ### 读写的文件与目录
 
 - **`<实验文件夹>/config.json`**：实验分段配置文件，按 `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节分段记录完整设置；可扫描环节段里键写单值是固定取值，写列表是扫描取值；普通命令只读这个文件，不改写它。
-- **`<实验文件夹>/nodes/table/<节点号>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个这次要的扫描点（多器件时是各器件取值的每种组合），记录各扫描轴的取值以及每个环节所用的节点号；点做完 `analysis` 后，这一代发布时表里该点还记下它的 `analysis` 节点号，表因此改写成新节点、`points/<代>/points.json` 改链到它；`raser status` 不读它，而是按 `config.json` 和 `runs/` 数作业。
+- **`<实验文件夹>/nodes/table/<节点号>/points.json`**：参数表 JSON 文件，每次运行时由程序从 `config.json` 算出，一行一个这次要的扫描点（多器件时是各器件取值的每种组合），记录各扫描轴的取值以及每个环节所用的节点号；点做完 `analysis` 后，这一代发布时表里该点还记下它的 `analysis` 节点号，表因此改写成新节点、`.views/<代>/points.json` 改链到它；`raser status` 不读它，而是按 `config.json` 和 `runs/` 数作业。
 - **`<实验文件夹>/nodes/<环节>/<节点号>/` 与 `<器件 project>/field/nodes/<节点号>/`**：按输入指纹命名的节点目录（写到一半时带 `.part` 后缀，写完后改为正式名字，每个节点单独加锁），存放该环节写出的数据文件（如 HDF5 文件与本环节图像，具体格式见 [仿真链与环节入口（`stages`）](../stages/README.md) 与 `docs/cn/core/` 各页）以及一份 `node.json`。`node.json` 原样记录决定节点指纹的四项输入（本环节用到的设置值、组件文件中用到的部分、上游各节点号、本环节的实际整数种子 `inputs.seed`），并在 `job` 下明文记下作业号 `index`、主种子 `master_seed`、实际使用的整数种子 `seed` 及运行标签 `run`，另记代码版本和运行状态。
-- **`<实验文件夹>/points/<代>/<点名>/<环节>/<作业号>`**：扫描点视图软链接，`<点名>` 按扫描轴取值命名（如 `voltage_100`）；`deposit` 到 `reconstruction` 每个作业一个，指向 `../../../../nodes/<环节>/<节点号>`；`<点名>/field` 指向 `../../../../field/nodes/<节点号>`，`<点名>/analysis` 指向 `<实验>/nodes/analysis/<节点号>`。同一代里的 `points.json` 指向 `<实验>/nodes/table/<节点号>/points.json`。在已经发布的同一代里重新统计时，程序按参数表顺序核对跨点记录中的点名和单点节点号，在未公开的目录里准备好各点的 `analysis`、跨点 `analysis`（若有）和新表的链接，再一次替换这一代的 `.analyses` 软链接。准备或替换失败时，所有入口仍指向原来的一组节点。旧目录随这一代保留，读者可以先解析 `.analyses` 再从同一目录读取多个文件。
-- **`<实验文件夹>/points/latest`、`<实验文件夹>/points/.<种子标签>`、`<实验文件夹>/points.json`、`<实验文件夹>/analysis`**：分别指向最近一次完整运行的那一代、种子标签当前的那一代、`points/latest/points.json` 和 `points/latest/analysis` 的软链接。不给 `--seed` 的一代被 `points/latest` 换下时删掉；从未成为 `points/latest`（没跑完或失败）的留着。发布新一代时只有改指 `points/latest` 这一步改变读到的内容：`points.json`、`analysis` 两个固定链接在这之前就建好（旧版布局的表先复制进旧的那一代再换成链接），旧的那一代也在这之前失去 `points/.<种子标签>`，所以之后哪一步出错都不会让它再被发布。改指之后的清理出错时（如新的一代没有并排的 `analysis`，删 `<实验文件夹>/analysis` 时遇到 `EIO`），命令报错退出，但新的一代已发布、旧的一代已退役，读到的只有新一代的内容，不混读旧数据；`analysis` 这时可能留成读不到东西的悬空链接，下一次发布照常删掉它或让它指向有内容的 `analysis`。
+- 不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。
+- 每次运行在 `.views/` 下新建一代视图。程序在 `runs/latest.lock` 保护下核对种子标签、所有点的作业及所需的分析结果，再原子替换 `.views/current`。参数表、各环节和扫描目录共用这个指针。只运行到中间环节、运行失败或作业尚未完成时，已发布的结果保持不变。文件系统不支持加锁时，程序停止发布并报错。 切换后即使清理旧链接失败，读者仍然读取新一代的结果。
 - **`<实验文件夹>/nodes/across/<节点号>/`**：跨扫描点的统计与趋势图所在的节点，一代视图里的 `analysis` 指向它；有 `analysis` 节点的点不到两个或分析不把各点并排时没有。
 - **`<实验文件夹>/runs/<点名>/<种子标签>/`** 与 **`<器件 project>/field/runs/<点名>/`**：运行记录，每次不同提交按代号或运行标识写入各自的 `run.<代>.json` 或 `run.<run_id>.json` 并让 `run.json` 软链接指向最新的一份（含主种子 `seed`、各作业/各环节实际整数种子表 `job_seeds` 及这次运行的那一代 `generation` 或 `run_id`）与 `batch/`，删掉不丢结果，节点照常复用（独立离屏预览存在 `nodes/deposit_vis/<节点号>/` 中）。器件与组件字典（`files`）随该运行记录冻结在对应的 `run.<代>.json` / `run.<run_id>.json`（由 `run.json` 指向）中，作业执行时直接从中读取，不另从环节节点获取。
 
@@ -294,7 +306,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 
 1. **一个设置只有一种给法**：`config.json` 是实验设置的唯一来源。在 `config.json` 的环节段里，键写单个值就是固定取值，写列表就是扫描取值；普通命令只读这个文件，不改写它，之后不带选项的命令照常用这些值。链上的设置没有各自单独的命令行选项；独立预览选项（如 `readout --draw network` 的 `--at`、`--set`）不进 `config.json`，也不转发到作业。
 2. **两类设置**：`field`、`deposit`、`current`、`readout` 四段的设置定的是测什么，叫物理参数；`digitizer`、`trigger`、`reconstruction`、`analysis` 四段的设置定的是测到的事例怎么分析，叫分析参数。物理参数多给一个值就是多一组实验：它在段里写成列表就是扫描，每个取值一个点，例如 `"field": {"voltage": [100, 200]}`，点名按取值起（`voltage_100`、`voltage_200`）。分析参数不扫描：它的列表就是这个参数自己的值，例如 `reconstruction.fractions`，不是扫描。想换一个分析参数，直接修改 `config.json` 里的值、带上同一个 `--seed` 再跑一次，已经测到的事例照常复用，只重做分析这几环；不给 `--seed` 时每次运行都是一次新的测量。物理参数要固定一个值，就写单值；要扫描多个值，就写成列表。
-3. **取消扫描与改回设置**：把扫描着的键在 `config.json` 里从列表改回单个值，扫描结束。不做扫描的实验只有一个点，叫 `default`；有扫描时没有 `default` 这个点。扫描结束或换了扫描的取值后，新的一代视图里只有这次要的点，`points/latest` 改指它之后旧的点就看不到了，节点留着。设置一直留在 `config.json` 里，没有“撤销”这个操作；要改回去，直接把原来的值写回 `config.json`。
+3. **取消扫描与改回设置**：把扫描着的键在 `config.json` 里从列表改回单个值，扫描结束。不做扫描的实验只有一个点，叫 `default`；有扫描时没有 `default` 这个点。扫描结束或换了扫描的取值后，新的一代视图里只有这次要的点，`.views/current` 改指它之后旧的点就看不到了，节点留着。设置一直留在 `config.json` 里，没有“撤销”这个操作；要改回去，直接把原来的值写回 `config.json`。
 4. **组件里的键**：段里选组件的键叫槽位，例如 `deposit.g4setup`、`digitizer.device`；器件是 `field.device`。槽位缺了或为 `null` 时命令在作业开始前报错，例如 `ValueError: config.json has no deposit.g4setup: it names the g4setup of the experiment`；只有环节页写明可以为 `null` 的槽位例外，它为 `null` 时不读组件文件，例如 `trigger.device` 为 `null` 表示用示波器自己的触发，条件由 `trigger` 段的其他键给出（见[触发环节（`stages/trigger`）](../stages/trigger.md)）。数字化环节按每个槽位选值之后的满量程和量程中心判断（槽位键逐键覆盖共用的 `digitizer.full_scale_V`、`digitizer.offset_V`）：两者都为 `null` 时，真实设备由采样数据确定量程（见[数字化环节](../stages/digitizer.md)）。放射源由装置文件的 `source` 块用名字指定（`"source": {"name": "decay/Sr90", ...}`），`config.json` 不写源时就用它；把 `g4setup` 写成 `"g4setup": {"name": "device_alone", "source": "decay/Am241"}` 即换成另一个源。组件文件内部的一个键在 `config.json` 里按“段.槽位.键”写进槽位的对象，和组件名并列：例如 `"g4setup": {"name": "device_alone", "source": {"par_radius": 1000}}` 改的是放射源文件里的 `par_radius`（源圆盘半径，$\mu\text{m}$），源仍是装置写的那个，只换掉它的 `par_radius`；源的名字和源里的键都给时，写成 `"source": {"name": "decay/Am241", "par_radius": 1000}`；扫描它时把取值写成列表，点名取地址的末两段（`source.par_radius_1000`）。给槽位换一个组件（把 `deposit.g4setup` 写成 `"time_resolution"`）时，原来写在对象里的键一并去掉，源也回到新装置自己写的那个。地址既不是设置、也不在某个槽位下面时，命令报错并列出该段全部设置。组件里本身是列表的键不能这样覆盖：给它列表时在任何作业开始前报 `ValueError: <地址> holds a list in its component file: …`；要改它，把组件文件复制到 project 里改。触发设备的 `slope` 和 `level_V` 省略时使用组件值，显式填写 `null` 时由波形决定。按槽位指定时，程序保留整个对象和其中的 `null` 值。每个对象须覆盖全部槽位，不能多写或遗漏。
 5. **每个环节读自己的段**：环节运行时拿到的是自己那一段的设置，所以 `deposit.plots` 和 `current.plots` 是两个设置。
 6. **缺键与多余的键**：段里没写的键等于 `null`；环节要用它的值而它是 `null` 时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`，在任何作业开始前报出；用不到的键缺了不报错。段里有环节不认识的键会报错，例如 `config.json: no current.plot; the settings of current are plots`；顶层出现上表以外的键也报错。环节页写明的可选键（如独立 `field` 实验的 `field.bandgap_narrowing`）例外：省略即不存在，和写 `null` 含义不同。只交给为别的实验补算的运行的设置（如 `field.own`）不是配置键，写进 `config.json` 同样按不认识的键报错。程序写 `config.json` 时按上表的顺序写出全部八段，每个键都写出来，没有设置的段写 `{}`；可选键在键存在时写出（含显式 `null`），省略时不补出。

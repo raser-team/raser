@@ -198,14 +198,14 @@ def test_a_scan_of_both_devices_shows_every_combination_of_their_values(two: dic
 
     execute(two["workflow"], _kwargs())
 
-    latest = two["root"] / "points" / "latest"
+    latest = two["root"] / "points"
     table = json.loads((two["root"] / "points.json").read_text())
     values = sorted((row["values"]["field.A.voltage"], row["values"]["field.B.voltage"]) for row in table.values())
     assert values == [(200, 100), (200, 150), (300, 100), (300, 150)]
     for name in table:
-        assert (latest / name / "reconstruction.b2" / "0" / "node.json").is_file()
+        assert (latest / name / "reconstruction.b2" / "node.json").is_file()
     # the points that share the bias of B share the currents of B, whatever the bias of A
-    b1 = {name: (latest / name / "current.b1" / "0").resolve() for name in table}
+    b1 = {name: (latest / name / "current.b1").resolve() for name in table}
     by_b: dict[float, set[Path]] = {}
     for name, row in table.items():
         by_b.setdefault(row["values"]["field.B.voltage"], set()).add(b1[name])
@@ -1502,7 +1502,7 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
         execute(flow, kwargs)
 
         record = json.loads((app / "runs" / "default" / "seed_1" / "run.json").read_text())
-        latest = app / "points" / "latest" / "default"
+        latest = app
         for slot, device, bias in (("dut", "HPK-Si-PiN", 155), ("ref", "HPK-Si-LGAD", 210)):
             piece = f"field.{slot}"
             field_root = work / device / "field"

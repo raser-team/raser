@@ -57,7 +57,7 @@ def _ready_device_draw(folder: Path, inputs: dict) -> list[Path] | None:
 def draw(device_name: str) -> list[Path]:
     """Draw the geometry of `device_name`, and its doping when the device file
     gives one that changes in space, into
-    `<project>/device_draw/<D[:12]>/plots/` with a 1:1 `node.json`."""
+    `<project>/device_draw/plots/` via a link to the fingerprinted node."""
     from raser.lifecycle.workflow import _commit
 
     project = (
@@ -74,7 +74,8 @@ def draw(device_name: str) -> list[Path]:
     try:
         existing = _ready_device_draw(node_folder, inputs)
         if existing is not None:
-            return existing
+            plots = nodes.publish_plots(node_folder, node_folder.parent)
+            return [plots / path.name for path in existing]
         part = nodes.start(
             node_folder, "device_draw", inputs, {"code": _commit()}, held
         )
@@ -87,7 +88,8 @@ def draw(device_name: str) -> list[Path]:
         final = nodes.finish(part, notes=notes)
         verified = _ready_device_draw(final, inputs)
         assert verified is not None
-        return verified
+        plots = nodes.publish_plots(node_folder, node_folder.parent)
+        return [plots / path.name for path in verified]
     finally:
         if held is not None:
             held.close()
@@ -107,7 +109,7 @@ def register(subparsers) -> None:
         metavar="DEVICE",
         required=True,
         help="draw the geometry, electrodes and doping of DEVICE into "
-        "<project>/device_draw/<D[:12]>/plots/ (a built-in template is copied "
+        "<project>/device_draw/plots/ (a built-in template is copied "
         "to ./<device>/ first for bare names; a device with no doping profile "
         "has only geometry.png)",
     )

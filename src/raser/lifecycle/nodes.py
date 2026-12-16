@@ -8,10 +8,9 @@ it reads and its seed. The commit of the code and the state
 are in node.json and not in the name.
 
 A node is written as <node>.<process>_<random>.part/, one per writer, and
-takes its name when it is whole. The
-points of an experiment are views: in a generation of the views of a run,
-<root>/points/<generation>/<point>/<stage>/<job> is a link to the node of that
-job, <root>/points/<generation>/points.json a link to the table of them.
+takes its name when it is whole. An experiment publishes the stage links and points.json of
+one complete generation. Only scans add points/<point>/ and only stages
+with multiple jobs add a job number.
 """
 
 from __future__ import annotations
@@ -22,10 +21,13 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import IO
 
 import numpy as np
@@ -342,13 +344,87 @@ def link(place, target) -> None:
     target = Path(target)
     if not target.exists():
         raise FileNotFoundError(f"{target}: no node to link {link} to")
+    if link.parent.is_symlink():
+        raise FileExistsError(
+            f"{link.parent} is a symlink: cannot create {link.name} inside it"
+        )
     if os.path.lexists(link) and not link.is_symlink():
         raise FileExistsError(f"{link} is not a link: a point view holds only links")
     link.parent.mkdir(parents=True, exist_ok=True)
-    part = link.with_name(link.name + ".part")
-    part.unlink(missing_ok=True)
+    # Different drawing nodes have independent locks but share a public link.
+    part = link.with_name(f".{link.name}.{secrets.token_hex(4)}.part")
     part.symlink_to(os.path.relpath(target, link.parent))
-    os.replace(part, link)
+    try:
+        os.replace(part, link)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def publish_plots(node: Path, folder: Path) -> Path:
+    """Expose the plots of a completed drawing without moving its files."""
+    refuse_in_templates(folder)
+    view = folder / "plots"
+    if view.exists() and not view.is_symlink():
+        raise FileExistsError(f"{view} is not a link: move it aside before drawing")
+    link(view, node / "plots")
+    return view
+
+
+def _node_plots(path: Path, store: Path) -> bool:
+    """Is this a plots directory directly under a fingerprinted node?"""
+    return (
+        path.name == "plots"
+        and path.parent.parent == store
+        and re.fullmatch(rf"[0-9a-f]{{{DIGITS}}}", path.parent.name) is not None
+    )
+
+
+def publish_plot_files(node: Path, folder: Path, names: list[str]) -> Path:
+    """Publish each figure separately so different drawings can share a directory."""
+    view = folder / "plots"
+    targets = {name: node / "plots" / name for name in names}
+    for target in targets.values():
+        if not target.is_file():
+            raise FileNotFoundError(f"{target}: missing drawing")
+
+    # Different modes lock different nodes but share this directory.
+    with lock(view, wait=True) or nullcontext():
+        conflict = FileExistsError(f"{view} is occupied: move it aside before drawing")
+        if view.is_symlink():
+            # Retain the figures exposed by the previous whole-directory link.
+            old_link = view.readlink()
+            previous = folder / old_link
+            if not _node_plots(previous, node.parent):
+                raise conflict
+            for path in previous.glob("*"):
+                if path.suffix in (".png", ".pdf") and path.is_file():
+                    targets.setdefault(path.name, path)
+            # A directory cannot replace a symlink directly. Prepare the
+            # links at the same depth before removing the old entry.
+            with TemporaryDirectory(dir=folder, prefix=".plots.") as staging:
+                for name, target in targets.items():
+                    link(Path(staging) / name, target)
+                shutil.copymode(node / "plots", staging)
+                view.unlink()
+                try:
+                    os.replace(staging, view)
+                except BaseException:
+                    view.symlink_to(old_link)
+                    raise
+            return view
+        if view.exists():
+            if not view.is_dir():
+                raise conflict
+            store = Path("..") / node.parent.relative_to(folder)
+            for path in view.iterdir():
+                if not path.is_symlink() or path.suffix not in (".png", ".pdf"):
+                    raise conflict
+                dest = path.readlink()
+                if dest.name != path.name or not _node_plots(dest.parent, store):
+                    raise conflict
+        for name, target in targets.items():
+            link(view / name, target)
+    return view
 
 
 def write_points(root, rows) -> Path:

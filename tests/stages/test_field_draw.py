@@ -134,7 +134,9 @@ def _write_minimal_3d_gmsh_device(tmp_path: Path) -> Path:
     return path
 
 
-def test_the_command_draws_the_mesh_and_the_doping_into_plots(tmp_path, monkeypatch):
+def test_the_command_draws_the_mesh_and_the_doping_into_plots(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MPLBACKEND", "Agg")
 
@@ -157,6 +159,10 @@ def test_the_command_draws_the_mesh_and_the_doping_into_plots(tmp_path, monkeypa
         "mesh_doping.pdf",
         "mesh_doping.png",
     ]
+    public = tmp_path / "HPK-Si-PiN" / "field/mesh_check" / "plots"
+    assert public.is_symlink() and public.resolve(strict=True) == plots
+    out = capsys.readouterr().out
+    assert str(public / "mesh_doping.png") in out and node_json.parent.name not in out
     assert not (tmp_path / "HPK-Si-PiN" / "plots").exists()
     assert (tmp_path / "HPK-Si-PiN" / "field" / "config.json").is_file()
 
@@ -319,6 +325,9 @@ def test_field_draw_diverging_inputs_create_separate_nodes_and_reuse_identical(
     )
     assert len(nodes_after) == 2
     assert first_node in nodes_after
+    public = supplier / "field" / "mesh_check" / "plots"
+    (second,) = set(nodes_after) - {first_node}
+    assert public.resolve(strict=True) == second / "plots"
     for node_dir in nodes_after:
         assert not (node_dir / "plots" / "mesh.png").exists()
         assert (node_dir / "plots" / "mesh_doping.png").is_file()
@@ -330,6 +339,7 @@ def test_field_draw_diverging_inputs_create_separate_nodes_and_reuse_identical(
         p.parent for p in (supplier / "field" / "mesh_check").glob("*/node.json")
     )
     assert nodes_final == nodes_after
+    assert public.resolve(strict=True) == first_node / "plots"
 
 
 def test_field_draw_external_path_unifies_gmsh_asset_and_mesh_check_in_one_project(

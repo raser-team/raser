@@ -1165,9 +1165,9 @@ def collect(
     done, from the reconstruction tables of its jobs, in the analysis node
     of the point, nodes/analysis/<node>/, which the view of the point in the
     generation links to; and of several points side by side in
-    nodes/across/<node>/, which points/<generation>/analysis links to. When
+    nodes/across/<node>/, which .views/<generation>/analysis links to. When
     every point of the run has its result, the generation is published:
-    points/latest links to it.
+    .views/current links to it.
 
     The node of a point is named by the jobs it takes together: other jobs
     are another node, and a result is not written over by that of other
@@ -1272,13 +1272,25 @@ def collect(
             found = sorted({position for result in results for position in result.get("positions", {})})
             if not found:
                 write_points(done, results, part)
-                write_signals(done, [_point_signal_files(point_jobs) for point_jobs in done_jobs], part)
-            for position in found:
-                write_points(done, [result["positions"][position] for result in results], part / position)
                 write_signals(
                     done,
-                    [_point_signal_files(point_jobs, position=position) for point_jobs in done_jobs],
-                    part / position,
+                    [_point_signal_files(point_jobs) for point_jobs in done_jobs],
+                    part / "plots",
+                )
+            for position in found:
+                write_points(
+                    done,
+                    [result["positions"][position] for result in results],
+                    part,
+                    position=position,
+                )
+                write_signals(
+                    done,
+                    [
+                        _point_signal_files(point_jobs, position=position)
+                        for point_jobs in done_jobs
+                    ],
+                    part / "plots" / position,
                     position=position,
                 )
 
@@ -1294,7 +1306,7 @@ def link_across(root, generation, done, analysed, write, check_across=None) -> b
     of the table, side by side in the node nodes/across/<node>/, named by
     the points, their scanned values and their analysis nodes `analysed`;
     `write(folder)` writes them into the node. Once the `across` node is
-    written, points/<generation>/<point>/analysis and points/<generation>/analysis
+    written, the point and cross-point analysis views
     are linked together under views_lock via `workflow.link_analyses`, while the
     generation is active, no point links an analysis of more jobs, and any
     existing `across` link does not hold more points. `check_across(folder)`,
@@ -1303,7 +1315,11 @@ def link_across(root, generation, done, analysed, write, check_across=None) -> b
     lock, and raises ValueError to keep it from being linked."""
     inputs = {
         "slice": "across",
-        "points": [[name, values, node] for (name, values), node in zip(done, analysed, strict=True)],
+        "form": 2,  # Figures live in plots/, separate from the summary tables.
+        "points": [
+            [name, values, node]
+            for (name, values), node in zip(done, analysed, strict=True)
+        ],
     }
     place = nodes.node_dir(root, "across", nodes.node_of(inputs))
     if nodes.found(place, inputs) is None:

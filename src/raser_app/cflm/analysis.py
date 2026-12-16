@@ -734,7 +734,7 @@ def write_cflm_points(
     results: Sequence[Mapping[str, Any]],
     folder: str | Path,
 ) -> None:
-    """Write cross-point points.json and trend.{png,pdf} for a 1D numeric scan."""
+    """Write cross-point points.json and plots/trend.{png,pdf} for a 1D numeric scan."""
     out_dir = Path(folder)
     out_dir.mkdir(parents=True, exist_ok=True)
     scanned = scanned_options(points)
@@ -820,7 +820,7 @@ def write_cflm_points(
         ax_nu.legend(fontsize=8)
     else:
         figures.in_frame_note(ax_nu, "No finite ν across scan points")
-    figures.save(figure, out_dir, "trend")
+    figures.save(figure, out_dir / "plots", "trend")
 
 
 def _difference(found: Any, expected: Any, where: str) -> str | None:

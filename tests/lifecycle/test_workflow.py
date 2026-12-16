@@ -1308,29 +1308,123 @@ def test_the_points_are_views_of_the_nodes_and_points_json_is_their_table(
     fast, unscanned = table["amplifier_fast"]["nodes"], table["amplifier_standard"]["nodes"]
     assert fast["deposits"] == unscanned["deposits"] and fast["currents"] == unscanned["currents"]
     assert fast["waveforms"] != unscanned["waveforms"]
-    latest = experiment / "points" / "latest"
+    latest = experiment / "points"
     assert not os.path.lexists(latest / "default")  # no point of a scan is the one without it
     # the table through the last whole run, itself a link into a node of its own
-    assert os.readlink(experiment / "points.json") == "points/latest/points.json"
-    assert os.readlink(latest / "points.json").startswith("../../nodes/table/")
+    assert os.readlink(experiment / "points.json") == ".views/current/points.json"
+    assert os.readlink(experiment / ".views" / "current" / "points.json").startswith(
+        "../../nodes/table/"
+    )
     for point, nodes_of_point in (("amplifier_fast", fast), ("amplifier_standard", unscanned)):
         for piece, listed in nodes_of_point.items():
             (node,) = listed  # one job
-            link = latest / point / piece / "0"
+            link = latest / point / piece
             assert os.readlink(link) == f"../../../../nodes/{piece}/{node}"
             assert json.loads((link / "node.json").read_text())["state"] == "done"
+
+
+def test_flat_views_follow_job_count_and_reuse_the_same_node(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+) -> None:
+    root = _chain_config(tmp_path / "toy")
+    execute(_chain(ran), _chain_kwargs())
+    stage = root / "deposits"
+    assert stage.is_symlink() and (stage / "node.json").is_file()
+    first = stage.resolve(strict=True)
+    assert first.parent == root / "nodes" / "deposits"
+    assert not (root / "points").exists()
+    assert not (stage / "0").exists()
+
+    chain = _chain(ran)
+    execute(chain, _chain_kwargs(jobs=2))
+    # The fixture records pool submissions. Finish the submitted job and
+    # publish only once its real slice nodes exist.
+    ((_, tail, [index], _),) = started
+    generation = tail[tail.index("--generation") + 1]
+    assert stage.resolve(strict=True) == first
+    workflow_module._run_job(
+        chain, {"job_dir": tail[-1], "job_index": index, "generation": generation}
+    )
+    assert workflow_module.publish_latest(
+        root, generation, analysed=False, pieces=chain.slices
+    )
+    assert sorted(path.name for path in stage.iterdir()) == ["0", "1"]
+    assert (stage / "0").resolve(strict=True) == first
+    other = (stage / "1").resolve(strict=True)
+    assert first != other
+
+    execute(_chain(ran), _chain_kwargs(jobs=1))
+    assert stage.resolve(strict=True) == first
+    assert (other / "node.json").is_file()
+    assert not (first / "0").exists()
+
+
+def test_switching_between_stages_and_scan_points_keeps_the_old_views_until_publication(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _chain_config(tmp_path / "toy")
+    execute(_chain(ran), _chain_kwargs())
+    current = root / ".views" / "current"
+    stage = root / "deposits"
+    scan = root / "points"
+    table = root / "points.json"
+    first = stage.resolve(strict=True)
+    old = current.readlink(), table.read_bytes()
+    config = root / "config.json"
+    fixed = config.read_text()
+    config.write_text(
+        json.dumps({**json.loads(fixed), "scan": {"amplifier": ["standard", "fast"]}})
+    )
+    replace_link = os.replace
+
+    def interrupt(source: Any, target: Any) -> None:
+        if Path(target) == current:
+            assert stage.resolve(strict=True) == first
+            assert table.read_bytes() == old[1]
+            raise OSError("interrupted publication")
+        replace_link(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted publication"):
+            execute(_chain(ran), _chain_kwargs())
+    assert (current.readlink(), table.read_bytes()) == old
+    assert stage.resolve(strict=True) == first
+    assert not os.path.lexists(scan)
+    assert _dangling(root) == []
+
+    execute(_chain(ran), _chain_kwargs())
+    assert not os.path.lexists(stage)
+    assert set(path.name for path in scan.iterdir()) == set(
+        json.loads(table.read_text())
+    )
+    assert (scan / "amplifier_standard" / "deposits").resolve(strict=True) == first
+    config.write_text(fixed)
+    execute(_chain(ran), _chain_kwargs())
+    assert stage.resolve(strict=True) == first
+    assert not os.path.lexists(scan)
+    assert _dangling(root) == []
 
 
 def test_the_table_of_a_published_run_names_the_analysis_node_of_its_points(tmp_path: Path) -> None:
     root = tmp_path / "toy"
     with workflow_module.views_lock(root):
         generation = workflow_module._new_generation(root, "seed_1")
-    view = root / "points" / generation
+    view = root / ".views" / generation
     table = workflow_module._table_node(root, {"default": {"values": {}, "nodes": {}, "measures": {}}})
     nodes.link(view / "points.json", table / "points.json")
     analysis = nodes.node_dir(root, "analysis", "0123456789ab")
     nodes.finish(nodes.start(analysis, "analysis", {"slice": "analysis"}, {}))
-    nodes.link(view / "default" / "analysis", analysis)
+    nodes.link(view / "analysis", analysis)
 
     assert workflow_module.publish_latest(root, generation, analysed=True, pieces=[])
 
@@ -1355,21 +1449,23 @@ def test_a_command_that_runs_points_of_its_own_leaves_the_table_of_the_experimen
 def test_an_experiment_that_begins_to_scan_has_no_default_point_any_more(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
-    points = tmp_path / "toy" / "points" / "latest"
+    points = tmp_path / "toy" / "points"
     _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
-    assert (points / "default").is_dir() and not (points / "default").is_symlink()
+    assert not os.path.lexists(points)
+    assert (points.parent / "deposits" / "node.json").is_file()
 
     _chain_config(tmp_path / "toy", scan={"amplifier": ["standard", "fast"]})
     execute(_chain(ran), _chain_kwargs())
     assert _views(points) == ["amplifier_fast", "amplifier_standard"]
+    assert not os.path.lexists(points.parent / "deposits")
 
     # The usual amplifier is no point of this scan: it has no view, though its
     # point still holds the deposits and the currents the two points read.
     _chain_config(tmp_path / "toy", scan={"amplifier": ["fast", "faster"]})
     execute(_chain(ran), _chain_kwargs())
     assert _views(points) == ["amplifier_fast", "amplifier_faster"]
-    assert (points / "amplifier_faster" / "deposits" / "0" / "node.json").is_file()
+    assert (points / "amplifier_faster" / "deposits" / "node.json").is_file()
 
 
 def test_a_point_that_only_holds_slices_of_the_points_asked_has_no_view(
@@ -1379,7 +1475,7 @@ def test_a_point_that_only_holds_slices_of_the_points_asked_has_no_view(
     execute(_chain(ran), _chain_kwargs())
 
     assert ("deposits", "beta") in ran  # run once, by the point of the usual amplifier
-    assert _views(tmp_path / "toy" / "points" / "latest") == ["amplifier_fast", "amplifier_faster"]
+    assert _views(tmp_path / "toy" / "points") == ["amplifier_fast", "amplifier_faster"]
 
 
 def _views(generation: Path) -> list[str]:
@@ -1592,7 +1688,7 @@ def test_a_node_still_being_written_is_no_node_of_a_job(
 
 def _shown(experiment: Path, label: str = "seed_42") -> str:
     """The generation of the views of the run of `label` now."""
-    return os.readlink(experiment / "points" / f".{label}")
+    return os.readlink(experiment / ".views" / f".{label}")
 
 
 def _events_of(experiment: Path, jobs: list[tuple[Path, dict[str, str]]]) -> dict[int, Any]:
@@ -1892,7 +1988,7 @@ def test_each_job_of_a_point_has_nodes_of_its_own(
 
     # the jobs on the cluster have not run: the table is in the generation of the run, not yet shown as the last
     assert not (tmp_path / "toy" / "points.json").exists()
-    generation = tmp_path / "toy" / "points" / _shown(tmp_path / "toy")
+    generation = tmp_path / "toy" / ".views" / _shown(tmp_path / "toy")
     table = json.loads((generation / "points.json").read_text())["default"]["nodes"]
 
     assert {piece: len(set(listed)) for piece, listed in table.items()} == {
@@ -1923,7 +2019,7 @@ def test_an_option_set_back_takes_the_nodes_written_before_and_runs_nothing(
 
     assert ran == []
     assert len(list((tmp_path / "toy" / "nodes" / "deposits").glob("*/node.json"))) == 2
-    link = tmp_path / "toy" / "points" / "latest" / "default" / "deposits" / "0"
+    link = tmp_path / "toy" / "deposits"
     assert json.loads((link / "node.json").read_text())["inputs"]["settings"]["source"] == "beta"
 
 
@@ -2830,13 +2926,14 @@ def test_sections_config_drives_the_scan_and_returns_to_default_when_changed_bac
     assert (tmp_path / "toy" / "config.json").read_bytes() == before
     # the point that holds the deposits and the currents of the scan has no amplifier: they do not read it
     assert sorted(seen, key=str) == [("current", 0, None), ("deposit", 7, None), ("readout", 0, "fast"), ("readout", 0, "standard")]
-    latest = tmp_path / "toy" / "points" / "latest"
+    latest = tmp_path / "toy" / "points"
     assert (latest / "amplifier_fast").is_dir()  # named by the key without its section
 
     config["readout"] = {"amplifier": "fast"}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     execute(workflow, _chain_kwargs(seed=8))
-    assert _views(latest) == ["default"]
+    assert not os.path.lexists(latest)
+    assert (tmp_path / "toy" / "readout" / "node.json").is_file()
 
 
 def test_a_setting_of_the_analysis_is_not_scanned_and_its_list_is_one_value(
@@ -2859,7 +2956,10 @@ def test_a_setting_of_the_analysis_is_not_scanned_and_its_list_is_one_value(
     execute(workflow, _chain_kwargs())
 
     assert _config(tmp_path)["analysis"] == {"cuts": [3, 4, 5]}
-    assert _views(tmp_path / "toy" / "points" / "latest") == ["default"]  # one run
+    assert not os.path.lexists(tmp_path / "toy" / "points")
+    assert list(json.loads((tmp_path / "toy" / "points.json").read_text())) == [
+        "default"
+    ]
 
 
 def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_slot_takes_another(
@@ -2879,7 +2979,7 @@ def test_a_key_set_inside_a_component_stays_in_the_object_of_its_slot_until_the_
     config["readout"] = {"amplifier": {"name": "standard", "marker": ["second", "third"]}}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
     execute(workflow, _chain_kwargs(seed=8))
-    assert (tmp_path / "toy" / "points" / "latest" / "amplifier.marker_third").is_dir()
+    assert (tmp_path / "toy" / "points" / "amplifier.marker_third").is_dir()
 
     config["readout"] = {"amplifier": "fast"}
     (tmp_path / "toy" / "config.json").write_text(json.dumps(config))
@@ -3538,7 +3638,7 @@ def test_running_in_a_custom_project_without_env_uses_its_project_components_in_
         if isinstance(item, dict) and item.get("slot") == "dut1"
     ]
     assert dut1_entries == [{"slot": "dut1", "rotation_x": 15}]
-    assert (exp / "points" / "latest" / "default" / "analysis").is_symlink()
+    assert (exp / "analysis").is_symlink()
 
 
 def test_explicit_project_path_is_respected_by_all_entries_and_app_callbacks(
@@ -3668,7 +3768,7 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
         )
 
         def fake_analysis(exp_root: Path, generation: str) -> None:
-            view = exp_root / "points" / generation
+            view = exp_root / ".views" / generation
             table = json.loads((view / "points.json").read_text(encoding="utf-8"))
             for point, row in table.items():
                 node_dir = exp_root / "nodes" / "analysis" / f"ana_{nodes.node_of({'point': point, 'row': row['nodes']})}"
@@ -3679,7 +3779,7 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
                         encoding="utf-8",
                     )
                     nodes.finish(part)
-                nodes.link(view / point / "analysis", node_dir)
+                nodes.link(view / "points" / point / "analysis", node_dir)
             assert workflow_module.publish_latest(exp_root, generation, analysed=False, pieces=pieces)
 
         flow = replace(SIGNAL, slices=pieces, analysis=fake_analysis)
@@ -3700,11 +3800,19 @@ def test_scanning_close_float_values_with_real_experiment_config_keeps_separate_
     field_key = axis.split(".")[-1]
     for point, value in zip(expected_points, values):
         assert table[point]["values"][axis] == value
-        analysis_result = json.loads((root / "points" / "latest" / point / "analysis" / "result.json").read_text(encoding="utf-8"))
+        analysis_result = json.loads(
+            (root / "points" / point / "analysis" / "result.json").read_text(
+                encoding="utf-8"
+            )
+        )
         assert analysis_result == {"point": point, axis: value}
-        readout_result = json.loads((root / "points" / "latest" / point / "readout" / "0" / "readout.json").read_text(encoding="utf-8"))
+        readout_result = json.loads(
+            (root / "points" / point / "readout" / "readout.json").read_text(
+                encoding="utf-8"
+            )
+        )
         assert readout_result[field_key] == value
-        field_link = root / "points" / "latest" / point / "field"
+        field_link = root / "points" / point / "field"
         assert field_link.is_symlink()
         assert nodes.read(field_link.resolve())["inputs"]["voltage"] == (value if axis == "field.voltage" else 200)
     if axis == "field.voltage":
@@ -3793,7 +3901,15 @@ def test_hemt_close_drain_bias_sweeps_keep_separate_field_and_experiment_views(
     }
     assert sorted(field_table) == sorted(expected_field_points)
     for drain, exp_point in ((0.05, "drain_bias_0.05"), (0.05000001, "drain_bias_0.05000001")):
-        summary = json.loads((app_root / "points" / "latest" / exp_point / "field" / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
+        summary = json.loads(
+            (
+                app_root
+                / "points"
+                / exp_point
+                / "field"
+                / "HEMT_TRANSPORT_summary.json"
+            ).read_text(encoding="utf-8")
+        )
         assert summary["drain_bias_V"] == drain
     for field_point, drain in expected_field_points.items():
         summary = json.loads((device_project / "field" / "points" / field_point / "HEMT_TRANSPORT_summary.json").read_text(encoding="utf-8"))
@@ -4068,15 +4184,16 @@ def _dangling(experiment: Path) -> list[str]:
 
 def _older_layout(experiment: Path) -> tuple[Path, str]:
     """The views of the experiment as the older layout had them: points.json
-    a file, points/seed_7/<point> folders of links, points/latest -> seed_7
+    a file, points/seed_7/<point> folders of links, a pointer to seed_7
     and analysis a link to an across node of its own; the old view of job 0
     of the deposits, and the table."""
-    deposits = os.readlink(experiment / "points" / "latest" / "default" / "deposits" / "0")
-    shutil.rmtree(experiment / "points")
-    (experiment / "points.json").unlink()
+    deposits = (experiment / "deposits").resolve(strict=True)
+    for link in ("deposits", "currents", "waveforms", "points.json"):
+        (experiment / link).unlink()
+    shutil.rmtree(experiment / ".views")
     old = experiment / "points" / "seed_7" / "default" / "deposits"
     old.mkdir(parents=True)
-    (old / "0").symlink_to(deposits)
+    (old / "0").symlink_to(os.path.relpath(deposits, old))
     (experiment / "points" / "latest").symlink_to("seed_7")
     table = json.dumps({"default": {"values": {}}})
     (experiment / "points.json").write_text(table)
@@ -4087,7 +4204,17 @@ def _older_layout(experiment: Path) -> tuple[Path, str]:
     return old / "0", table
 
 
-@pytest.mark.parametrize("failing", ["points/seed_7/points.json", "points.json", "analysis", "points/latest"])
+@pytest.mark.parametrize(
+    "failing",
+    [
+        ".views/older_layout/points.json",
+        "points.json",
+        "analysis",
+        "points",
+        ".views/current",
+        "switch",
+    ],
+)
 def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable(
     started: list[Any],
     seeded: list[int],
@@ -4104,7 +4231,11 @@ def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable
     replace_ = os.replace
 
     def broken(source: Any, target: Any) -> None:
-        if Path(target) == experiment / failing:
+        if Path(target) == experiment / failing or (
+            failing == "switch"
+            and Path(target) == experiment / ".views" / "current"
+            and os.readlink(source) != "older_layout"
+        ):
             raise OSError(errno.EIO, "Input/output error")
         replace_(source, target)
 
@@ -4119,16 +4250,16 @@ def test_an_error_while_the_older_layout_is_taken_over_leaves_its_views_readable
     assert (experiment / "analysis" / "points.json").read_text() == "the older across"
     assert (old / "node.json").is_file()
     assert _dangling(experiment) == []
-    assert not list((experiment / "points" / "seed_7").glob(".*.part"))
+    assert not list((experiment / ".views").rglob(".*.part"))
 
     execute(_chain(ran), _chain_kwargs())  # the next run takes it over
 
-    assert os.readlink(experiment / "points.json") == "points/latest/points.json"
+    assert os.readlink(experiment / "points.json") == ".views/current/points.json"
     assert json.loads((experiment / "points.json").read_text())["default"]["nodes"]
     assert not os.path.lexists(experiment / "analysis")  # one point: nothing side by side
     assert (experiment / "nodes" / "across" / "older" / "points.json").is_file()
     assert not os.path.lexists(experiment / "points" / "seed_7")
-    assert (experiment / "points" / "latest" / "default" / "deposits" / "0" / "node.json").is_file()
+    assert (experiment / "deposits" / "node.json").is_file()
     assert _dangling(experiment) == []
 
 
@@ -4143,7 +4274,7 @@ def test_an_error_while_the_old_generation_is_retired_never_brings_it_back(
     seed: int | None,
 ) -> None:
     experiment = _chain_config(tmp_path / "toy")
-    points, latest = experiment / "points", experiment / "points" / "latest"
+    points, latest = experiment / ".views", experiment / ".views" / "current"
     execute(_chain(ran), _chain_kwargs(seed=1))
     first = os.readlink(latest)
     unlink, rmtree = Path.unlink, shutil.rmtree
@@ -4184,13 +4315,37 @@ def test_an_error_while_the_old_generation_is_retired_never_brings_it_back(
     assert os.readlink(latest) == fourth
 
 
-def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_slices(
+def test_migration_reports_the_archived_points_once(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    experiment = _chain_config(tmp_path / "toy")
+    execute(_chain(ran), _chain_kwargs())
+    _older_layout(experiment)
+    (experiment / "points" / "notes").write_text("keep")
+    capsys.readouterr()
+    execute(_chain(ran), _chain_kwargs())
+    (saved,) = experiment.glob(".points.*")
+    assert capsys.readouterr().out.count(str(saved)) == 1
+    assert (saved / "notes").read_text() == "keep"
+    assert (experiment / ".views/older_layout/points").samefile(saved)
+    execute(_chain(ran), _chain_kwargs())
+    assert str(saved) not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("entry", ["analysis", "currents", "waveforms", "field"])
+def test_occupied_entries_stop_the_run_before_the_shared_slices(
     started: list[Any],
     seeded: list[int],
     disk: dict[str, Any],
     ran: list[tuple[str, Any]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    entry: str,
 ) -> None:
     chain = _chain(ran)
     shared = Shared(ready=lambda options, files: None, start=lambda kwargs, options, files: None)
@@ -4205,46 +4360,56 @@ def test_a_folder_analysis_of_the_older_layout_stops_the_run_before_the_shared_s
 
     monkeypatch.setattr(workflow_module, "_make_shared", make_shared)
     experiment = _chain_config(tmp_path / "toy")
-    (experiment / "analysis").mkdir()
-    (experiment / "analysis" / "points.json").write_text("[]")
-
-    with pytest.raises(SystemExit, match="analysis is a folder"):
+    occupied = experiment / entry
+    if entry != "waveforms":
+        occupied.mkdir()
+        occupied = occupied / "points.json"
+    occupied.write_text("[]")
+    error = SystemExit if entry == "analysis" else FileExistsError
+    message = "analysis is a folder" if entry == "analysis" else f"{entry} is not a link"
+    with pytest.raises(error, match=message):
         execute(workflow, _chain_kwargs())
-    with pytest.raises(SystemExit, match="analysis is a folder"):
+    with pytest.raises(error, match=message):
         workflow_module.make_shared(workflow, _chain_kwargs(), experiment)  # raser field <experiment>
 
     assert made == [] and ran == []
     assert not (experiment / "points").exists()
-    assert (experiment / "analysis" / "points.json").read_text() == "[]"
+    assert occupied.read_text() == "[]"
 
 
 def test_a_generation_without_a_seed_goes_when_another_is_published_and_is_not_made_again(
     started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
 ) -> None:
     experiment = _chain_config(tmp_path / "toy")
-    latest = experiment / "points" / "latest"
+    latest = experiment / ".views" / "current"
     execute(_chain(ran), _chain_kwargs(seed=None))
     first = os.readlink(latest)
-    node = (latest / "default" / "deposits" / "0").resolve()
+    node = (experiment / "deposits").resolve()
 
     execute(_chain(ran), _chain_kwargs(seed=None))
 
     second = os.readlink(latest)
     assert second != first
-    assert not os.path.lexists(experiment / "points" / first)
-    assert not os.path.lexists(experiment / "points" / f".{workflow_module._tag_of(first)}")
+    assert not os.path.lexists(experiment / ".views" / first)
+    assert not os.path.lexists(
+        experiment / ".views" / f".{workflow_module._tag_of(first)}"
+    )
     # a job of the first run that ends late
-    assert workflow_module.show(experiment, first, [(("default", "deposits", "0"), node)]) is False
+    assert workflow_module.show(experiment, first, [(("deposits",), node)]) is False
     assert workflow_module.publish_latest(experiment, first, analysed=False) is False
-    assert not os.path.lexists(experiment / "points" / first)
+    assert not os.path.lexists(experiment / ".views" / first)
     assert os.readlink(latest) == second
 
 
-def test_a_run_that_stops_before_the_last_stage_leaves_points_latest_and_keeps_its_generation(
-    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+def test_a_run_that_stops_before_the_last_stage_leaves_the_published_view_and_keeps_its_generation(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
 ) -> None:
     experiment = _chain_config(tmp_path / "toy")
-    points, latest = experiment / "points", experiment / "points" / "latest"
+    points, latest = experiment / ".views", experiment / ".views" / "current"
     execute(_chain(ran), _chain_kwargs())
     whole = os.readlink(latest)
 
@@ -4252,21 +4417,25 @@ def test_a_run_that_stops_before_the_last_stage_leaves_points_latest_and_keeps_i
 
     (partial,) = [path.name for path in points.iterdir() if not path.is_symlink() and path.name != whole]
     assert os.readlink(latest) == whole
-    assert (points / partial / "default" / "currents" / "0" / "node.json").is_file()
+    assert (points / partial / "currents" / "node.json").is_file()
     assert (experiment / "points.json").resolve() == (points / whole / "points.json").resolve()
 
     execute(_chain(ran), _chain_kwargs(seed=43))
 
     assert os.readlink(latest) not in (whole, partial)
     assert (points / whole).is_dir()  # of a seed: kept
-    assert (points / partial / "default" / "currents" / "0").is_symlink()  # never shown as the last: kept
+    assert (points / partial / "currents").is_symlink()  # never shown as the last: kept
 
 
-def test_a_run_that_stops_early_over_stages_done_before_still_leaves_points_latest(
-    started: list[Any], seeded: list[int], disk: dict[str, Any], ran: list[tuple[str, Any]], tmp_path: Path
+def test_a_run_that_stops_early_over_stages_done_before_still_leaves_the_published_view(
+    started: list[Any],
+    seeded: list[int],
+    disk: dict[str, Any],
+    ran: list[tuple[str, Any]],
+    tmp_path: Path,
 ) -> None:
     experiment = _chain_config(tmp_path / "toy")
-    latest = experiment / "points" / "latest"
+    latest = experiment / ".views" / "current"
     execute(_chain(ran), _chain_kwargs(seed=42))
     whole = os.readlink(latest)
 
@@ -4290,19 +4459,21 @@ def test_an_analysis_that_puts_no_points_side_by_side_publishes_a_run_of_several
         inputs = {"slice": "analysis", "point": name}
         place = nodes.node_dir(experiment, "analysis", nodes.node_of(inputs))
         nodes.finish(nodes.start(place, "analysis", inputs, {"code": "abc"}))
-        assert workflow_module.show(experiment, generation, [((name, "analysis"), place)])
+        assert workflow_module.show(
+            experiment, generation, [(("points", name, "analysis"), place)]
+        )
 
     # each point has its analysis, but no node holds the two of them side by side
     assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices) is False
-    assert not os.path.lexists(experiment / "points" / "latest")
+    assert not os.path.lexists(experiment / ".views" / "current")
     assert workflow_module.publish_latest(
         experiment, generation, analysed=True, pieces=chain.slices, side_by_side=False
     )
-    assert os.readlink(experiment / "points" / "latest") == generation
+    assert os.readlink(experiment / ".views" / "current") == generation
     assert not os.path.lexists(experiment / "analysis")
 
     # Updating one point must carry the other point into the new table and links.
-    latest = experiment / "points" / "latest"
+    latest = experiment / "points"
     beta = (latest / "source_beta" / "analysis").resolve(strict=True)
     updated = {"slice": "analysis", "point": "source_alpha", "jobs": [0, 1]}
     alpha = nodes.node_dir(experiment, "analysis", nodes.node_of(updated))
@@ -4337,7 +4508,7 @@ def test_a_run_whose_points_side_by_side_name_other_analyses_than_its_points_is_
         inputs = {"slice": "across", "points": [[name, {}, place.name] for name, place in zip(names, places)]}
         place = nodes.node_dir(experiment, "across", nodes.node_of(inputs))
         nodes.finish(nodes.start(place, "across", inputs, {"code": "abc"}))
-        nodes.link(experiment / "points" / generation / "analysis", place)
+        nodes.link(experiment / ".views" / generation / "analysis", place)
 
     one, two = [analysis(name, 1) for name in names], [analysis(name, 2) for name in names]
     for name, place in zip(names, two):
@@ -4345,12 +4516,13 @@ def test_a_run_whose_points_side_by_side_name_other_analyses_than_its_points_is_
     across([one[0], two[1]])  # a collector that found fewer jobs of the first point
 
     assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices) is False
-    assert not os.path.lexists(experiment / "points" / "latest")
+    assert not os.path.lexists(experiment / ".views" / "current")
     across(two)
     assert workflow_module.publish_latest(experiment, generation, analysed=True, pieces=chain.slices)
-    assert [row[2] for row in nodes.read((experiment / "analysis").resolve())["inputs"]["points"]] == [
-        (experiment / "points" / "latest" / name / "analysis").resolve().name for name in names
-    ]
+    assert [
+        row[2]
+        for row in nodes.read((experiment / "analysis").resolve())["inputs"]["points"]
+    ] == [(experiment / "points" / name / "analysis").resolve().name for name in names]
 
 
 def test_two_runs_in_the_same_second_drawing_the_same_random_part_get_generations_of_their_own(
@@ -4364,8 +4536,8 @@ def test_two_runs_in_the_same_second_drawing_the_same_random_part_get_generation
 
     base = ".seed_1.20261210_120000_aaaaaa"
     assert names == [base, f"{base}_2", f"{base}_3"]
-    assert all((tmp_path / "points" / name).is_dir() for name in names)
-    assert os.readlink(tmp_path / "points" / ".seed_1") == names[-1]
+    assert all((tmp_path / ".views" / name).is_dir() for name in names)
+    assert os.readlink(tmp_path / ".views" / ".seed_1") == names[-1]
     assert not workflow_module.generation_active(tmp_path, names[0])
 
 
@@ -4379,8 +4551,8 @@ def test_a_file_system_that_cannot_lock_stops_every_writer_of_the_views(
 ) -> None:
     experiment = _chain_config(tmp_path / "toy")
     execute(_chain(ran), _chain_kwargs())
-    latest = os.readlink(experiment / "points" / "latest")
-    node = (experiment / "points" / "latest" / "default" / "deposits" / "0").resolve()
+    latest = os.readlink(experiment / ".views" / "current")
+    node = (experiment / "deposits").resolve()
     flock = workflow_module.fcntl.flock
 
     def no_locks(handle: Any, operation: int) -> None:
@@ -4394,13 +4566,13 @@ def test_a_file_system_that_cannot_lock_stops_every_writer_of_the_views(
     with pytest.raises(RuntimeError, match="cannot be locked"):
         execute(_chain(ran), _chain_kwargs(seed=43))
     with pytest.raises(RuntimeError, match="cannot be locked"):
-        workflow_module.show(experiment, latest, [(("default", "deposits", "1"), node)])
+        workflow_module.show(experiment, latest, [(("deposits", "1"), node)])
     with pytest.raises(RuntimeError, match="cannot be locked"):
         workflow_module.publish_latest(experiment, latest, analysed=False)
 
     assert ran == []  # refused before any job
-    assert os.readlink(experiment / "points" / "latest") == latest
-    assert not os.path.lexists(experiment / "points" / latest / "default" / "deposits" / "1")
+    assert os.readlink(experiment / ".views" / "current") == latest
+    assert not os.path.lexists(experiment / ".views" / latest / "deposits" / "1")
 
 
 def test_a_run_without_seed_never_takes_the_label_of_a_running_one(tmp_path, monkeypatch):
@@ -4448,7 +4620,7 @@ def test_an_error_while_the_analysis_of_the_old_points_goes_leaves_the_new_gener
     inputs = {"slice": "across", "points": [[name, {"source": name[7:]}, place.name] for name, place in zip(names, places)]}
     across = nodes.node_dir(experiment, "across", nodes.node_of(inputs))
     nodes.finish(nodes.start(across, "across", inputs, {"code": "abc"}))
-    nodes.link(experiment / "points" / generations[0] / "analysis", across)
+    nodes.link(experiment / ".views" / generations[0] / "analysis", across)
     assert workflow_module.publish_latest(experiment, generations[0], analysed=True, pieces=chain.slices, side_by_side=False)
     assert (experiment / "analysis").resolve() == across
 
@@ -4469,7 +4641,7 @@ def test_an_error_while_the_analysis_of_the_old_points_goes_leaves_the_new_gener
             workflow_module.publish_latest(experiment, generations[1], analysed=True, pieces=chain.slices)
 
     # what is published: the new generation, the old one retired; nothing of the old points is read
-    assert os.readlink(experiment / "points" / "latest") == generations[1]
+    assert os.readlink(experiment / ".views" / "current") == generations[1]
     assert not workflow_module.generation_active(experiment, generations[0])
     assert list(json.loads((experiment / "points.json").read_text())) == [names[0]]
     # what failed: <root>/analysis is left a link to nothing
@@ -4510,8 +4682,9 @@ def test_master_seed_range_rejects_out_of_bounds_and_keeps_submission_record_nam
         assert part_bytes < min(255, name_max)
 
 
+@pytest.mark.parametrize("standalone", [False, True])
 def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, standalone: bool
 ) -> None:
     """When a shared field becomes ready after _stamp and before _write_points,
     the table, physical stage read, node.json upstream stamp, and downstream node ID
@@ -4522,7 +4695,7 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
     from raser.stages.files import field_project
 
     project = tmp_path / "proj"
-    exp = project / "signal"
+    exp = project if standalone else project / "signal"
     exp.mkdir(parents=True)
     device = device_json("HPK-Si-PiN")
     device["bias"]["voltage"] = 200.0
@@ -4533,7 +4706,7 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
     field_node = project / "field" / "nodes" / "abcd"
 
     def make_field_node() -> None:
-        field_node.mkdir(parents=True, exist_ok=True)
+        (field_node / "plots").mkdir(parents=True, exist_ok=True)
         (field_node / "node.json").write_text(json.dumps({"state": "done"}))
 
     monkeypatch.setattr(field_stage, "ready", lambda options, files, iv_only=False: field_node if field_node.is_dir() else None)
@@ -4556,6 +4729,13 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
 
     # Pre-ready reference downstream node ID and measures
     make_field_node()
+    workflow_module._check_layout(exp, flow)
+    if standalone:
+        occupied = exp / "field" / "plots"
+        occupied.mkdir()
+        with pytest.raises(FileExistsError, match="field/plots is not a link"):
+            workflow_module._check_layout(exp, flow)
+        occupied.rmdir()
     ref_record: dict[str, Any] = {
         "point": "default",
         "view": "default",
@@ -4616,8 +4796,12 @@ def test_field_ready_between_stamp_and_write_points_matches_pre_ready_nodes(
     assert nodes.read(current_dir)["inputs"]["upstream"]["field"] == "abcd"
     assert row["nodes"]["current"] == [expected_node]
     assert row["measures"]["current"] == expected_measure
-    assert (exp / "points" / "latest" / "default" / "field").resolve() == field_node
-    assert (exp / "points" / "latest" / "default" / "current" / "0").resolve() == current_dir
+    if standalone:
+        assert not (exp / "field").is_symlink()
+        assert (exp / "field" / "plots").resolve(strict=True) == field_node / "plots"
+    else:
+        assert (exp / "field").resolve() == field_node
+    assert (exp / "current").resolve() == current_dir
 
 
 def test_field_ready_after_table_write_uses_same_snapshot_and_waits(
@@ -4670,12 +4854,17 @@ def test_field_ready_after_table_write_uses_same_snapshot_and_waits(
     failed = workflow_module._run_points(flow, kwargs, todo, "", set())
     assert len(failed) == 1 and "wait for field" in failed[0]
     assert ran_current == []
-    assert "field" not in json.loads((exp / "points" / generation / "points.json").read_text())["default"]["nodes"]
-    assert not (exp / "points" / "latest").exists()
+    assert (
+        "field"
+        not in json.loads((exp / ".views" / generation / "points.json").read_text())[
+            "default"
+        ]["nodes"]
+    )
+    assert not (exp / ".views" / "current").exists()
 
 
 def _across_node(root: Path, generation: str, points: list[tuple[str, Path]]) -> Path:
-    table = json.loads((root / "points" / generation / "points.json").read_text())
+    table = json.loads((root / ".views" / generation / "points.json").read_text())
     inputs = {"slice": "across", "points": [[name, table[name]["values"], node.name] for name, node in points]}
     place = nodes.node_dir(root, "across", nodes.node_of(inputs))
     return nodes.finish(nodes.start(place, "across", inputs, {"code": "abc"}))
@@ -4715,16 +4904,18 @@ def test_link_analyses_leaves_every_point_untouched_when_any_point_already_has_m
     both = list(zip(names, two))
     # No point would lose jobs, but the second row still names the smaller analysis.
     assert workflow_module.link_analyses(experiment, generation, both, across=across) is False
-    view = experiment / "points" / generation
-    assert (view / names[0] / "analysis").resolve() == one[0].resolve()
-    assert (view / names[1] / "analysis").resolve() == two[1].resolve()
+    view = experiment / ".views" / generation
+    assert (view / "points" / names[0] / "analysis").resolve() == one[0].resolve()
+    assert (view / "points" / names[1] / "analysis").resolve() == two[1].resolve()
     assert not os.path.lexists(view / "analysis")
 
     # Once an across node covering two points is linked, linking fewer points prints the reason and leaves links untouched.
     across = _across_node(experiment, generation, both)
     assert workflow_module.link_analyses(experiment, generation, both, across=across) is True
-    assert [(row[0], row[2]) for row in nodes.read(view / "analysis")["inputs"]["points"]] == [
-        (name, (view / name / "analysis").resolve().name) for name in names
+    assert [
+        (row[0], row[2]) for row in nodes.read(view / "analysis")["inputs"]["points"]
+    ] == [
+        (name, (view / "points" / name / "analysis").resolve().name) for name in names
     ]
     capsys.readouterr()
     assert workflow_module.link_analyses(experiment, generation, [(names[0], two[0])]) is False
@@ -4739,8 +4930,8 @@ def test_link_analyses_switches_the_published_links_and_table_together(
     root = tmp_path / "toy"
     with workflow_module.views_lock(root):
         generation = workflow_module._new_generation(root, "seed_1")
-    view = root / "points" / generation
-    latest = root / "points" / "latest"
+    view = root / ".views" / generation
+    latest = root / ".views" / "current"
     table = {f"voltage_{v}": {"values": {"voltage": v}, "nodes": {}} for v in (100, 300)}
     nodes.link(view / "points.json", workflow_module._table_node(root, table) / "points.json")
 
@@ -4760,7 +4951,10 @@ def test_link_analyses_switches_the_published_links_and_table_together(
     def snapshot() -> tuple:
         rows = json.loads((root / "points.json").read_text())
         return (
-            [(latest / name / "analysis").resolve(strict=True).name for name in table],
+            [
+                (root / "points" / name / "analysis").resolve(strict=True).name
+                for name in table
+            ],
             (root / "analysis").resolve(strict=True).name,
             [row[2] for row in nodes.read(root / "analysis")["inputs"]["points"]],
             [rows[name]["nodes"]["analysis"] for name in table],
@@ -4776,8 +4970,15 @@ def test_link_analyses_switches_the_published_links_and_table_together(
     def replace_and_read(source: Path, target: Path) -> None:
         if (
             (failure == "second" and len(observed) == 1)
-            or (failure == "table" and target.name == "points.json" and view in target.parents)
-            or (failure == "route" and target == view / "voltage_300" / "analysis")
+            or (
+                failure == "table"
+                and target.name == "points.json"
+                and view in target.parents
+            )
+            or (
+                failure == "route"
+                and target == view / "points" / "voltage_300" / "analysis"
+            )
             or (failure == "switch" and target == view / ".analyses")
         ):
             raise OSError(errno.EIO, f"{failure} replace", str(target))
@@ -4903,18 +5104,18 @@ def test_regular_file_at_analysis_is_refused_without_overwriting_bytes(tmp_path:
     notes.write_bytes(payload)
 
     with pytest.raises(SystemExit, match="not a link"):
-        workflow_module._check_layout(root)
+        workflow_module._check_layout(root, _chain([]))
     assert notes.read_bytes() == payload
 
     # Regular points.json (older layout migration) remains accepted.
     notes.unlink()
     (root / "points.json").write_text("{}")
-    workflow_module._check_layout(root)
+    workflow_module._check_layout(root, _chain([]))
 
     # Under views_lock in publish_latest, a regular file appearing at root/analysis
     # before publication must also be refused with its bytes intact.
     gen = ".seed_1.20261214_120000_aaa111"
-    points_dir = root / "points"
+    points_dir = root / ".views"
     place = points_dir / gen
     place.mkdir(parents=True)
     (points_dir / ".seed_1").symlink_to(gen)
@@ -4933,7 +5134,7 @@ def test_regular_file_at_analysis_is_refused_without_overwriting_bytes(tmp_path:
         workflow_module.publish_latest(root, gen, analysed=False, pieces=())
     assert notes.is_file() and not notes.is_symlink()
     assert notes.read_bytes() == payload
-    assert not (points_dir / "latest").exists()
+    assert not (points_dir / "current").exists()
 
 
 def test_scan_label_with_slash_is_refused_before_creating_run_directories(tmp_path: Path) -> None:
@@ -5162,7 +5363,7 @@ def test_dual_point_readout_scan_end_to_end_collects_exact_jobs_without_hybrids(
     )
     execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 1, "dry_run": False})
 
-    gen = os.readlink(root / "points" / "latest")
+    gen = os.readlink(root / ".views" / "current")
     assert workflow_module.complete_points(root, gen) == ["pre_window_ns_12", "pre_window_ns_15"]
 
     joined_sizes: list[tuple[int, int]] = []
@@ -5179,7 +5380,7 @@ def test_dual_point_readout_scan_end_to_end_collects_exact_jobs_without_hybrids(
     assert [name for name, _, _, _ in collected] == ["pre_window_ns_12", "pre_window_ns_15"]
     assert all(out_len == 1 for _, out_len in joined_sizes)
     by_point = {name: (jobs_list, apart) for name, _, jobs_list, apart in collected}
-    table = json.loads((root / "points" / gen / "points.json").read_text())
+    table = json.loads((root / ".views" / gen / "points.json").read_text())
     for point_name in ("pre_window_ns_12", "pre_window_ns_15"):
         jobs_list, apart = by_point[point_name]
         assert len(jobs_list) == 1
@@ -5275,7 +5476,7 @@ def test_pimg_mixed_reconstruction_versions_collects_one_complete_job(
     monkeypatch.chdir(root)
     execute(stub_wf, {"jobs": 1, "batch": False, "mem": 1, "seed": 7, "dry_run": False})
 
-    gen = os.readlink(root / "points" / "latest")
+    gen = os.readlink(root / ".views" / "current")
     assert workflow_module.complete_points(root, gen) == ["default"]
     collected = workflow_module.jobs_of_points(root, gen)
     assert len(collected) == 1
@@ -5568,7 +5769,7 @@ def test_nodes_of_preserves_ended_history_multipoint_mixed_versions_set_apart_an
         json.dumps({"workflow": "toy_preserve", "set": {"opt": 1, "end_early": 0, "mode": "old"}, "scan": {}})
     )
     execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 1, "dry_run": False})
-    hist_gen = os.readlink(root / "points" / "latest")
+    hist_gen = os.readlink(root / ".views" / "current")
     hist_collected = workflow_module.jobs_of_points(root, hist_gen)
     assert len(hist_collected) == 1
     assert len(hist_collected[0][2]) == 1
@@ -5579,7 +5780,7 @@ def test_nodes_of_preserves_ended_history_multipoint_mixed_versions_set_apart_an
         json.dumps({"workflow": "toy_preserve", "set": {"opt": 1, "end_early": 1, "mode": "new"}, "scan": {}})
     )
     execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 2, "dry_run": False})
-    ended_gen = os.readlink(root / "points" / "latest")
+    ended_gen = os.readlink(root / ".views" / "current")
     ended_collected = workflow_module.jobs_of_points(root, ended_gen)
     assert len(ended_collected) == 1
     assert len(ended_collected[0][2]) == 1
@@ -5591,7 +5792,7 @@ def test_nodes_of_preserves_ended_history_multipoint_mixed_versions_set_apart_an
         json.dumps({"workflow": "toy_preserve", "set": {"end_early": 0, "mode": "new"}, "scan": {"opt": [1, 2]}})
     )
     execute(flow, {"jobs": 1, "batch": False, "mem": 1, "seed": 3, "dry_run": False})
-    gen = os.readlink(root / "points" / "latest")
+    gen = os.readlink(root / ".views" / "current")
     assert workflow_module.complete_points(root, gen) == ["opt_1", "opt_2"]
 
     collected = workflow_module.jobs_of_points(root, gen)
@@ -5725,7 +5926,7 @@ def test_collect_rejects_cross_job_119_plus_2_hybrid_when_partial_nodes_missing(
                 job2_nodes[reco_name] = [reco_id]
 
     gen = ".seed_1.20261215_000000_aaa111"
-    view = root / "points" / gen
+    view = root / ".views" / gen
     view.mkdir(parents=True)
     (view / "points.json").write_text(
         json.dumps({"default": {"values": {}, "nodes": job2_nodes, "measures": measures}})
