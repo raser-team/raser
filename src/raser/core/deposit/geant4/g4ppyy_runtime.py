@@ -19,8 +19,9 @@ except ModuleNotFoundError as error:
         raise
     raise MissingDependency(
         "Geant4's Python bindings, g4ppyy, are not installed in this Python",
-        "Install them with uv pip install -r env/uv.txt, and Geant4 with "
-        "env/install_conda.sh or by setting RASER_GEANT4_INSTALL to a Geant4 installation",
+        "Install the optional Geant4 extension with pip install 'raser[geant4]' "
+        "(or uv pip install -r env/uv.txt), and Geant4 with env/install_conda.sh "
+        "or by setting RASER_GEANT4_INSTALL to a Geant4 installation",
     ) from error
 
 

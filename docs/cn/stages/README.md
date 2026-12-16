@@ -160,7 +160,7 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例 |
 | `reconstruction.edge` | `null`（沿用 `readout` 写出的 `pulse_edge`） | 无 | 阈值所在的脉冲边沿，取 `"rising"` 或 `"falling"` |
 
-`raser deposit --draw` 在实验目录独立预览 Geant4 几何与生成事例的径迹，不调度作业；`--driver` 选择离屏输出（写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`）或交互窗口（不写节点）。
+`raser deposit --draw` 只凭配置画装置与源的静态布局图（`y-z` 侧视与 `x-y` 横截面，`mm` 坐标），不启动 Geant4、不调度作业，写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`。
 
 ### 读写的文件
 
