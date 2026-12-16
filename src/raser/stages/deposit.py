@@ -190,7 +190,7 @@ def draw(folder, workflow, device, kwargs):
             components["laser"] = laser
         inputs = {
             "slice": "deposit_vis",
-            "version": 2,
+            "version": 3,
             "components": components,
         }
         node = nodes.node_dir(folder, "deposit_vis", nodes.node_of(inputs))

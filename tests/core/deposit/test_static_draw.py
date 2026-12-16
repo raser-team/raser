@@ -27,17 +27,21 @@ def _capture_axes(monkeypatch: pytest.MonkeyPatch):
     orig_savefig = matplotlib.figure.Figure.savefig
 
     def spy_savefig(self, fname, *args, **kwargs):
-        captured["axes"] = list(self.axes)
+        by_label = {ax.get_label(): ax for ax in self.axes}
+        side = by_label["side"]
+        zoom = by_label.get("zoom")
+        captured["axes"] = [side, zoom, by_label["notes"], by_label["main"]]
         captured["legends"] = [
             [text.get_text() for text in leg.get_texts()] for leg in self.legends
         ]
-        captured["side_texts"] = [text.get_text() for text in self.axes[0].texts]
-        captured["top_texts"] = [text.get_text() for text in self.axes[1].texts]
-        captured["notes"] = "\n".join(text.get_text() for text in self.axes[2].texts)
-        captured["side_xlim"] = self.axes[0].get_xlim()
-        captured["side_ylim"] = self.axes[0].get_ylim()
-        captured["top_xlim"] = self.axes[1].get_xlim()
-        captured["top_ylim"] = self.axes[1].get_ylim()
+        captured["side_texts"] = [text.get_text() for text in side.texts]
+        captured["main_texts"] = [text.get_text() for text in by_label["main"].texts]
+        captured["notes"] = "\n".join(
+            text.get_text() for text in by_label["notes"].texts
+        )
+        captured["side_xlim"] = side.get_xlim()
+        captured["side_ylim"] = side.get_ylim()
+        captured["zoom_ylim"] = zoom.get_ylim() if zoom is not None else None
         captured["side_lines"] = [
             {
                 "xdata": list(line.get_xdata()),
@@ -45,15 +49,10 @@ def _capture_axes(monkeypatch: pytest.MonkeyPatch):
                 "marker": line.get_marker(),
                 "ls": line.get_linestyle(),
             }
-            for line in self.axes[0].get_lines()
+            for line in side.get_lines()
         ]
-        captured["top_lines"] = [
-            {
-                "xdata": list(line.get_xdata()),
-                "ydata": list(line.get_ydata()),
-                "marker": line.get_marker(),
-            }
-            for line in self.axes[1].get_lines()
+        captured["main_lines"] = [
+            {"marker": line.get_marker()} for line in by_label["main"].get_lines()
         ]
         return orig_savefig(self, fname, *args, **kwargs)
 
@@ -98,15 +97,13 @@ def test_cflm_source_lines_use_gev_and_mm_and_omit_fictional_center_beam(
     assert "21.9–26 GeV" in captured["notes"]
     assert "MeV" not in captured["notes"]
     assert not any(line["marker"] == "*" for line in captured["side_lines"])
-    assert not any(line["marker"] == "*" for line in captured["top_lines"])
-    ax_side, ax_top = captured["axes"][:2]
+    assert not any(line["marker"] == "*" for line in captured["main_lines"])
+    ax_side = captured["axes"][0]
     assert not any(
-        ax is ax_side and item.get("arrowprops", {}).get("arrowstyle") == "-|>"
+        item.get("arrowprops", {}).get("arrowstyle") == "-|>"
+        and item["arrowprops"].get("color") == static_draw.DIRECTION_COLOR
         for ax, item in annotations
-    )
-    assert not any(
-        ax is ax_top and "beam along" in str(item.get("text", ""))
-        for ax, item in annotations
+        if ax is ax_side or ax is captured["axes"][3]
     )
     legend_labels = [label for group in captured["legends"] for label in group]
     assert "source" not in legend_labels
@@ -199,8 +196,9 @@ def test_cropped_tilted_beam_projects_into_viewport_with_true_slope(
     )
     assert y_start == pytest.approx(2.0 + expected_slope * z_start, abs=1e-9)
 
-    # Transverse view stays focused on the device instead of stretching to y=2 mm.
-    assert captured["top_ylim"][1] < 1.2
+    # The equal-scale zoom stays on the 1.3 mm device instead of stretching to y=2 mm.
+    assert captured["zoom_ylim"] is not None
+    assert captured["zoom_ylim"][1] < 1.2
 
 
 def test_cropped_beam_missing_viewport_draws_no_fake_arrow(
@@ -228,10 +226,18 @@ def test_cropped_beam_missing_viewport_draws_no_fake_arrow(
     captured, annotations = _capture_axes(monkeypatch)
     static_draw.draw_layout({"Device": device}, source, setup, str(tmp_path / "miss"))
 
+    # The side view shows the source where it is (y = 5 mm) and its true,
+    # parallel direction: no arrow is bent towards the device it misses.
     ax_side = captured["axes"][0]
-    assert not any(line["marker"] == "*" for line in captured["side_lines"])
-    assert not any(
-        ax is ax_side and item.get("arrowprops", {}).get("arrowstyle") == "-|>"
+    stars = [line for line in captured["side_lines"] if line["marker"] == "*"]
+    assert len(stars) == 1
+    assert stars[0]["ydata"][0] == pytest.approx(5.0)
+    arrows = [
+        item
         for ax, item in annotations
-    )
-    assert any("misses visible window" in text for text in captured["side_texts"])
+        if ax is ax_side and item.get("arrowprops", {}).get("arrowstyle") == "-|>"
+    ]
+    assert len(arrows) == 1
+    assert arrows[0]["xy"][1] == pytest.approx(5.0)
+    assert arrows[0]["xytext"][1] == pytest.approx(5.0)
+    assert any("misses this view" in text for text in captured["main_texts"])

@@ -1,9 +1,11 @@
 """Static layout diagram of a deposit experiment, drawn from its configuration.
 
-This module starts no simulation and imports no Geant4. It draws the
-longitudinal side view (y-z) and the transverse view (x-y) of the slots,
-objects, collimator, and source position and emission direction, with axes in
-millimetres.
+This module starts no simulation, imports no Geant4 and draws no particle. The
+main panel is a 3D view from the viewpoint of the Geant4 event display, at one
+scale along x, y and z; beside it are a side view (y-z) at one scale for both
+axes, with long empty stretches of z cut out and marked, and a zoom on a slot
+too thin to resolve. Slots, objects, the collimator and the source with its
+type, position and emission direction are drawn in millimetres.
 """
 
 from __future__ import annotations
@@ -12,10 +14,14 @@ import math
 import textwrap
 from collections.abc import Mapping
 
+import matplotlib.colors as mcolors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
+from mpl_toolkits.mplot3d import proj3d
+from mpl_toolkits.mplot3d.art3d import Line3DCollection
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from .along_beam import SLOT_COLOUR
 from .along_beam import Layout
@@ -23,6 +29,7 @@ from .along_beam import PlacedObject
 from .along_beam import PlacedSlot
 from .simulate_deposits import layout_of
 from .source_pose import source_points
+from .vis_focus import VIEWPOINT_THETA_PHI
 
 MM = 1e-3  # um -> mm
 
@@ -41,6 +48,45 @@ ELLIPSOID_COLOR = "#86a8c8"
 COLLIMATOR_COLOR = "#d8b384"
 SOURCE_COLOR = "#c0392b"
 DIRECTION_COLOR = "#d35400"
+AXIS_COLOR = "0.45"
+
+# The 3D view frames the source too while the whole scene stays within this
+# many times the largest side of the apparatus; a farther source is named at
+# the edge of the view instead of shrinking the apparatus.
+NEAR_SOURCE_RATIO = 4.0
+MAIN_FILL = 0.40  # share of the 3D panel, from its middle, that the scene fills
+# The side view cuts empty stretches of z out once it is longer than this many
+# times its height, and is padded to stay between these width / height ratios.
+CUT_ABOVE_ASPECT = 4.5
+SIDE_ASPECT = (1.3, 3.4)
+# A slot thinner than this share of the side view gets a zoom panel, which
+# spans at most this many of its thicknesses in y.
+ZOOM_BELOW = 0.012
+ZOOM_THICKNESSES = 60.0
+
+# corner index = 4 * ix + 2 * iy + iz, as `_slot_points` lists them
+BOX_FACES = (
+    (0, 1, 3, 2),
+    (4, 5, 7, 6),
+    (0, 1, 5, 4),
+    (2, 3, 7, 6),
+    (0, 2, 6, 4),
+    (1, 3, 7, 5),
+)
+BOX_EDGES = (
+    (0, 1),
+    (2, 3),
+    (4, 5),
+    (6, 7),
+    (0, 2),
+    (1, 3),
+    (4, 6),
+    (5, 7),
+    (0, 4),
+    (1, 5),
+    (2, 6),
+    (3, 7),
+)
 
 ELEMENT_SYMBOLS = (
     "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni "
@@ -347,53 +393,6 @@ def _project(points, view: str):
     return [(x, y) for x, y, _ in points]
 
 
-def _clip_ray_to_box(
-    origin_z: float,
-    origin_y: float,
-    dir_z: float,
-    dir_y: float,
-    t_min: float,
-    z0: float,
-    z1: float,
-    y0: float,
-    y1: float,
-) -> tuple[tuple[float, float], tuple[float, float], float, float] | None:
-    """Clip the 2D ray (z, y)(t) = (origin_z, origin_y) + t * (dir_z, dir_y) for
-    t >= t_min to the axis-aligned box [z0, z1] x [y0, y1].
-
-    Returns ((z_enter, y_enter), (z_exit, y_exit), t_enter, t_exit), or None when
-    the ray misses the box.
-    """
-    t_enter = float(t_min)
-    t_exit = math.inf
-    for p, q in (
-        (-dir_z, origin_z - z0),
-        (dir_z, z1 - origin_z),
-        (-dir_y, origin_y - y0),
-        (dir_y, y1 - origin_y),
-    ):
-        if abs(p) <= 1e-15:
-            if q < 0.0:
-                return None
-            continue
-        ratio = q / p
-        if p < 0.0:
-            if ratio > t_enter:
-                t_enter = ratio
-        elif ratio < t_exit:
-            t_exit = ratio
-        if t_enter > t_exit:
-            return None
-    if not math.isfinite(t_exit):
-        return None
-    return (
-        (origin_z + t_enter * dir_z, origin_y + t_enter * dir_y),
-        (origin_z + t_exit * dir_z, origin_y + t_exit * dir_y),
-        t_enter,
-        t_exit,
-    )
-
-
 def _source_geometry(
     source: Mapping | None,
     setup: Mapping | None,
@@ -534,6 +533,9 @@ def _collimator_polygons(source_geom):
         "radius": radius,
         "entrance": tuple(float(v) for v in entrance),
         "exit": tuple(float(v) for v in exit_center),
+        "corners": [(float(p[0]), float(p[1]), float(p[2])) for p in corners],
+        "first": first,
+        "second": second,
     }
 
 
@@ -558,45 +560,204 @@ def _visible_labels(requests, z_range, panel_width_pt=610.0, fontsize=7.5):
     return placed
 
 
-def _group_slot_footprints(layout: Layout, devices: Mapping, slot_style):
-    groups: list[dict] = []
-    for slot in layout.slots:
-        device = devices.get(slot.name)
-        device_name = getattr(device, "det_name", slot.name)
-        top_points = _hull(_project(_slot_points(slot), "top"))
-        key = (
-            device_name,
-            round(min(p[0] for p in top_points), 3),
-            round(max(p[0] for p in top_points), 3),
-            round(min(p[1] for p in top_points), 3),
-            round(max(p[1] for p in top_points), 3),
+def _view_angles() -> tuple[float, float]:
+    """Matplotlib elevation and azimuth [degree], with y up, of the viewpoint
+    the Geant4 event display uses (`vis_focus.VIEWPOINT_THETA_PHI`)."""
+    theta, phi = (math.radians(angle) for angle in VIEWPOINT_THETA_PHI)
+    eye = (
+        math.sin(theta) * math.cos(phi),
+        math.sin(theta) * math.sin(phi),
+        math.cos(theta),
+    )
+    return math.degrees(math.asin(eye[1])), math.degrees(math.atan2(eye[0], eye[2]))
+
+
+def _aligned_box(x0, x1, y0, y1, z0, z1) -> list[tuple[float, float, float]]:
+    """Corners of an axis-aligned box, in the order `_slot_points` uses."""
+    return [
+        (float(x), float(y), float(z))
+        for x in (x0, x1)
+        for y in (y0, y1)
+        for z in (z0, z1)
+    ]
+
+
+def _object_corners(record) -> list[tuple[float, float, float]]:
+    """Corners [mm] of the box enclosing one object record."""
+    cx, cy = record["center"]
+    if record["shape"] == "ellipsoids":
+        a, b, c = record["shells_mm"][0]
+        zc = (record["z"] + record["z_end"]) / 2.0
+        return _aligned_box(cx - a, cx + a, cy - b, cy + b, zc - c, zc + c)
+    if record["shape"] == "tube":
+        half_x = half_y = record["outer_r"]
+    else:
+        half_x, half_y = record["side_x"] / 2.0, record["side_y"] / 2.0
+    return _aligned_box(
+        cx - half_x, cx + half_x, cy - half_y, cy + half_y, record["z"], record["z_end"]
+    )
+
+
+def _clip_line_to_box(origin, direction, lo, hi) -> tuple[float, float] | None:
+    """Parameters (t_in, t_out) between which origin + t * direction lies in the
+    axis-aligned box [lo, hi], or None when the line misses it."""
+    t_in, t_out = -math.inf, math.inf
+    for start, step, low, high in zip(origin, direction, lo, hi, strict=True):
+        if abs(step) <= 1e-12:
+            if start < low or start > high:
+                return None
+            continue
+        first, second = (low - start) / step, (high - start) / step
+        if first > second:
+            first, second = second, first
+        t_in, t_out = max(t_in, first), min(t_out, second)
+        if t_in > t_out:
+            return None
+    if not (math.isfinite(t_in) and math.isfinite(t_out)):
+        return None
+    return float(t_in), float(t_out)
+
+
+def _nice_length(limit: float) -> float:
+    """Largest of 1, 2, 5 x 10^n that does not exceed `limit`."""
+    exponent = math.floor(math.log10(limit))
+    for factor in (5.0, 2.0, 1.0):
+        if factor * 10.0**exponent <= limit:
+            return factor * 10.0**exponent
+    return 10.0**exponent
+
+
+def _ring(centre, first, second, count: int = 73):
+    """Points centre + cos(t) * first + sin(t) * second of a closed ellipse."""
+    angle = np.linspace(0.0, 2.0 * math.pi, count)
+    return (
+        np.asarray(centre, dtype=float)
+        + np.outer(np.cos(angle), np.asarray(first, dtype=float))
+        + np.outer(np.sin(angle), np.asarray(second, dtype=float))
+    )
+
+
+def _add_ring3d(ax, centre, first, second, **style) -> None:
+    ring = _ring(centre, first, second)
+    ax.plot(ring[:, 0], ring[:, 1], ring[:, 2], **style)
+
+
+def _add_box3d(ax, corners, *, face, edge, alpha: float, lw: float = 0.9) -> None:
+    """A box given by its eight corners: translucent faces and its twelve edges."""
+    if alpha > 0.0:
+        ax.add_collection3d(
+            Poly3DCollection(
+                [[corners[index] for index in face_] for face_ in BOX_FACES],
+                facecolors=[mcolors.to_rgba(face, alpha)],
+                edgecolors="none",
+                zorder=1,
+            )
         )
-        found = None
-        for group in groups:
-            if group["key"] == key:
-                found = group
-                break
-        if found is None:
-            found = {
-                "key": key,
-                "points": top_points,
-                "names": [],
-                "device": device_name,
-                "style": slot_style[device_name],
-            }
-            groups.append(found)
-        found["names"].append(slot.name)
-    for group in groups:
-        names = group["names"]
-        if len(names) > 1:
-            group["label"] = f"{', '.join(names)}: {group['device']}"
-        else:
-            group["label"] = f"{names[0]}: {group['device']}"
-        xs = [p[0] for p in group["points"]]
-        ys = [p[1] for p in group["points"]]
-        group["center"] = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
-        group["top_y"] = max(ys)
-    return groups
+    ax.add_collection3d(
+        Line3DCollection(
+            [[corners[a], corners[b]] for a, b in BOX_EDGES],
+            colors=[mcolors.to_rgba(edge)],
+            linewidths=lw,
+            zorder=3,
+        )
+    )
+
+
+def _add_ellipsoid3d(ax, centre, semi_axes, *, color, inner: bool) -> None:
+    """One ellipsoid shell as a wireframe; the outer shell also as a faint surface."""
+    a, b, c = semi_axes
+    cx, cy, cz = centre
+    if not inner:
+        around = np.linspace(0.0, 2.0 * math.pi, 37)
+        polar = np.linspace(0.0, math.pi, 19)
+        ax.plot_surface(
+            cx + a * np.outer(np.cos(around), np.sin(polar)),
+            cy + b * np.outer(np.ones_like(around), np.cos(polar)),
+            cz + c * np.outer(np.sin(around), np.sin(polar)),
+            color=color,
+            alpha=0.16,
+            linewidth=0,
+            shade=False,
+            zorder=1,
+        )
+    style = (
+        {"color": "0.4", "lw": 0.7, "ls": "--", "zorder": 3}
+        if inner
+        else {"color": "0.15", "lw": 0.9, "ls": "-", "zorder": 3}
+    )
+    _add_ring3d(ax, centre, (a, 0.0, 0.0), (0.0, 0.0, c), **style)
+    meridians = (0.0, 90.0) if inner else (0.0, 45.0, 90.0, 135.0)
+    for degree in meridians:
+        turn = math.radians(degree)
+        _add_ring3d(
+            ax,
+            centre,
+            (a * math.cos(turn), 0.0, c * math.sin(turn)),
+            (0.0, b, 0.0),
+            **style,
+        )
+    if not inner:
+        for level in (-0.6, 0.6):
+            shrink = math.sqrt(1.0 - level * level)
+            _add_ring3d(
+                ax,
+                (cx, cy + level * b, cz),
+                (a * shrink, 0.0, 0.0),
+                (0.0, 0.0, c * shrink),
+                **style,
+            )
+
+
+def _add_tube3d(ax, record) -> None:
+    """A tube along z as a wireframe: end circles and eight lines along it."""
+    cx, cy = record["center"]
+    outer, inner = record["outer_r"], record["inner_r"]
+    for z in (record["z"], record["z_end"]):
+        _add_ring3d(
+            ax,
+            (cx, cy, z),
+            (outer, 0.0, 0.0),
+            (0.0, outer, 0.0),
+            color="0.25",
+            lw=0.9,
+            zorder=3,
+        )
+        if inner > 0.0:
+            _add_ring3d(
+                ax,
+                (cx, cy, z),
+                (inner, 0.0, 0.0),
+                (0.0, inner, 0.0),
+                color="0.4",
+                lw=0.7,
+                ls="--",
+                zorder=3,
+            )
+    for turn in np.linspace(0.0, 2.0 * math.pi, 8, endpoint=False):
+        x, y = cx + outer * math.cos(turn), cy + outer * math.sin(turn)
+        ax.plot(
+            [x, x],
+            [y, y],
+            [record["z"], record["z_end"]],
+            color=record["color"],
+            lw=0.9,
+            zorder=2,
+        )
+
+
+def _source_label(
+    source: Mapping | None, laser: Mapping | None, laser_name: str | None
+) -> str:
+    """Short name of what emits: the particle gun, the decay source or the laser."""
+    if laser is not None and not source:
+        return "\n".join(_laser_lines(laser, laser_name)[:2])
+    lines = _source_lines(source)
+    if not lines:
+        return "source"
+    head = lines[0]
+    if head.startswith("beam: "):
+        head = "particle gun: " + head[len("beam: ") :]
+    return head
 
 
 def draw_layout(
@@ -771,417 +932,7 @@ def draw_layout(
             }
         )
 
-    # side-view limits and whether the source gap needs a broken/cropped view
-    intervals = []
-    for record in object_records:
-        intervals.append((record["z"], record["z_end"]))
     for record in slot_records:
-        intervals.append(
-            (
-                min(p[0] for p in record["side_envelope"]),
-                max(p[0] for p in record["side_envelope"]),
-            )
-        )
-    if intervals:
-        item_z0 = min(lo for lo, _ in intervals)
-        item_z1 = max(hi for _, hi in intervals)
-    else:
-        item_z0 = item_z1 = 0.0
-    item_span = max(item_z1 - item_z0, 1e-6)
-
-    source_upstream = False
-    if source_geom is not None:
-        if collimator_geom is not None:
-            ent = collimator_geom["entrance"]
-            source_upstream = ent[2] < item_z0
-            gap = item_z0 - ent[2] if source_upstream else 0.0
-        else:
-            at = source_geom["marker"]
-            source_upstream = at[2] < item_z0
-            gap = item_z0 - at[2] if source_upstream else 0.0
-    else:
-        gap = 0.0
-
-    cropped = bool(
-        source_geom is not None and source_upstream and gap > 2.5 * item_span
-    )
-    side_polygons = []
-    for record in object_records:
-        if record["shape"] == "ellipsoids":
-            zc = (record["z"] + record["z_end"]) / 2.0
-            side_polygons.append(
-                (zc - record["thickness"] / 2.0, zc + record["thickness"] / 2.0)
-            )
-        else:
-            side_polygons.append((record["z"], record["z_end"]))
-    for record in slot_records:
-        side_polygons.append(
-            (
-                min(p[0] for p in record["side_envelope"]),
-                max(p[0] for p in record["side_envelope"]),
-            )
-        )
-    if collimator_geom is not None and not cropped:
-        side_polygons.append(
-            (
-                min(p[0] for p in collimator_geom["side"]),
-                max(p[0] for p in collimator_geom["side"]),
-            )
-        )
-    if source_geom is not None and not cropped:
-        for key in ("marker", "arrow_start", "arrow_end"):
-            side_polygons.append((source_geom[key][2], source_geom[key][2]))
-    if not side_polygons:
-        side_polygons.append((0.0, 1.0))
-    side_z0 = min(lo for lo, _ in side_polygons)
-    side_z1 = max(hi for _, hi in side_polygons)
-    side_span = max(side_z1 - side_z0, 1e-3)
-    if cropped:
-        side_z0 = item_z0 - 0.12 * item_span
-        side_z1 = item_z1 + 0.12 * item_span
-        side_span = side_z1 - side_z0
-    else:
-        side_z0 -= 0.08 * side_span
-        side_z1 += 0.08 * side_span
-        side_span = side_z1 - side_z0
-
-    # transverse bounds
-    top_xs = []
-    top_ys = []
-    for record in object_records:
-        if record["shape"] == "ellipsoids":
-            a, b, _ = record["shells_mm"][0]
-            top_xs += [record["center"][0] - a, record["center"][0] + a]
-            top_ys += [record["center"][1] - b, record["center"][1] + b]
-        elif record["shape"] == "tube":
-            top_xs += [
-                record["center"][0] - record["outer_r"],
-                record["center"][0] + record["outer_r"],
-            ]
-            top_ys += [
-                record["center"][1] - record["outer_r"],
-                record["center"][1] + record["outer_r"],
-            ]
-        else:
-            xs = [p[0] for p in record["top"]]
-            ys = [p[1] for p in record["top"]]
-            top_xs += [min(xs), max(xs)]
-            top_ys += [min(ys), max(ys)]
-    for record in slot_records:
-        xs = [p[0] for p in record["top"]]
-        ys = [p[1] for p in record["top"]]
-        top_xs += [min(xs), max(xs)]
-        top_ys += [min(ys), max(ys)]
-    if collimator_geom is not None and not cropped:
-        xs = [p[0] for p in collimator_geom["top"]]
-        ys = [p[1] for p in collimator_geom["top"]]
-        top_xs += [min(xs), max(xs)]
-        top_ys += [min(ys), max(ys)]
-    if source_geom is not None and not cropped:
-        top_xs.append(source_geom["marker"][0])
-        top_ys.append(source_geom["marker"][1])
-    if not top_xs:
-        top_xs = [-1.0, 1.0]
-        top_ys = [-1.0, 1.0]
-    tx0, tx1 = min(top_xs), max(top_xs)
-    ty0, ty1 = min(top_ys), max(top_ys)
-    tx_span = max(tx1 - tx0, 1e-3)
-    ty_span = max(ty1 - ty0, 1e-3)
-    top_x0, top_x1 = tx0 - 0.10 * tx_span, tx1 + 0.10 * tx_span
-    top_y0, top_y1 = ty0 - 0.14 * ty_span, ty1 + 0.18 * ty_span
-
-    # side bounds y
-    side_ys = []
-    for record in object_records:
-        if record["shape"] == "ellipsoids":
-            b = record["shells_mm"][0][1]
-            side_ys += [record["center"][1] - b, record["center"][1] + b]
-        elif record["shape"] == "tube":
-            side_ys += [
-                record["center"][1] - record["outer_r"],
-                record["center"][1] + record["outer_r"],
-            ]
-        else:
-            ys = [p[1] for p in record["side"]]
-            side_ys += [min(ys), max(ys)]
-    for record in slot_records:
-        ys = [p[1] for p in record["side_envelope"]]
-        side_ys += [min(ys), max(ys)]
-    if collimator_geom is not None and not cropped:
-        ys = [p[1] for p in collimator_geom["side"]]
-        side_ys += [min(ys), max(ys)]
-    if source_geom is not None and not cropped:
-        side_ys.append(source_geom["marker"][1])
-    if not side_ys:
-        side_ys = [-1.0, 1.0]
-    sy0, sy1 = min(side_ys), max(side_ys)
-    sy_span = max(sy1 - sy0, 1e-3)
-    side_y0 = sy0 - 0.16 * sy_span
-    side_y1 = sy1 + 0.38 * sy_span
-
-    clipped_side = None
-    if cropped and source_geom is not None:
-        at_mm = source_geom["at"]
-        dir_mm = source_geom["direction"]
-        t_min = -float(source_geom["length"]) if collimator_geom is not None else 0.0
-        clipped_side = _clip_ray_to_box(
-            float(at_mm[2]),
-            float(at_mm[1]),
-            float(dir_mm[2]),
-            float(dir_mm[1]),
-            t_min,
-            side_z0,
-            side_z1,
-            side_y0,
-            side_y1,
-        )
-
-    figure = plt.figure(figsize=(15.8, 6.0), layout="constrained")
-    gs = figure.add_gridspec(1, 3, width_ratios=[1.7, 1.0, 0.62])
-    ax_side = figure.add_subplot(gs[0, 0])
-    ax_top = figure.add_subplot(gs[0, 1])
-    ax_notes = figure.add_subplot(gs[0, 2])
-    ax_notes.axis("off")
-
-    # side view drawing
-    for record in object_records:
-        if record["shape"] == "ellipsoids":
-            shells = record["shells_mm"]
-            a, b, c = shells[0]
-            zc = (record["z"] + record["z_end"]) / 2.0
-            edge = "black"
-            patch = mpatches.Ellipse(
-                (zc, record["center"][1]),
-                2 * c,
-                2 * b,
-                facecolor=record["color"],
-                edgecolor=edge,
-                alpha=0.38,
-                lw=1.0,
-                zorder=2,
-            )
-            ax_side.add_patch(patch)
-            for index, (ai, bi, ci) in enumerate(shells[1:], start=1):
-                ax_side.add_patch(
-                    mpatches.Ellipse(
-                        (zc, record["center"][1]),
-                        2 * ci,
-                        2 * bi,
-                        fill=False,
-                        edgecolor="0.35",
-                        ls="--",
-                        lw=0.8,
-                        zorder=2.2,
-                    )
-                )
-            ax_side.text(
-                zc,
-                record["center"][1],
-                record["name"],
-                ha="center",
-                va="center",
-                fontsize=8,
-                bbox={
-                    "facecolor": "white",
-                    "alpha": 0.65,
-                    "edgecolor": "none",
-                    "pad": 1.0,
-                },
-                zorder=5,
-            )
-        elif record["shape"] == "tube":
-            x = record["z"]
-            y0 = record["center"][1] - record["outer_r"]
-            height = 2 * record["outer_r"]
-            ax_side.add_patch(
-                mpatches.Rectangle(
-                    (x, y0),
-                    record["thickness"],
-                    height,
-                    facecolor=record["color"],
-                    edgecolor="black",
-                    alpha=0.42,
-                    lw=1.0,
-                    zorder=1.5,
-                )
-            )
-            for offset in (-record["inner_r"], record["inner_r"]):
-                if record["inner_r"] > 0 and record["z_end"] > record["z"]:
-                    ax_side.plot(
-                        [record["z"], record["z_end"]],
-                        [record["center"][1] + offset, record["center"][1] + offset],
-                        color="0.35",
-                        lw=0.7,
-                        ls="--",
-                        zorder=2,
-                    )
-        else:
-            xs = [p[0] for p in record["side"]]
-            ys = [p[1] for p in record["side"]]
-            ax_side.add_patch(
-                mpatches.Rectangle(
-                    (min(xs), min(ys)),
-                    max(xs) - min(xs),
-                    max(ys) - min(ys),
-                    facecolor=record["color"],
-                    edgecolor="black",
-                    alpha=0.45,
-                    lw=1.0,
-                    zorder=1.5,
-                )
-            )
-            hole = record.get("hole", 0.0)
-            if hole > 0:
-                for offset in (-hole, hole):
-                    ax_side.plot(
-                        [record["z"], record["z_end"]],
-                        [record["center"][1] + offset, record["center"][1] + offset],
-                        color="0.35",
-                        lw=0.7,
-                        ls="--",
-                        zorder=2,
-                    )
-
-    for record in slot_records:
-        color = record["style"]["color"]
-        ax_side.add_patch(
-            _polygon_patch(
-                record["side_envelope"],
-                facecolor=color,
-                edgecolor=color,
-                alpha=0.18,
-                lw=1.0,
-                zorder=2,
-            )
-        )
-        ax_side.add_patch(
-            _polygon_patch(
-                record["side_active"],
-                facecolor=color,
-                edgecolor="black",
-                alpha=0.38,
-                lw=1.1,
-                zorder=3,
-            )
-        )
-
-    if collimator_geom is not None and not cropped:
-        ax_side.add_patch(
-            _polygon_patch(
-                collimator_geom["side"],
-                facecolor=COLLIMATOR_COLOR,
-                edgecolor="0.3",
-                alpha=0.55,
-                lw=0.9,
-                hatch="//",
-                zorder=1.4,
-            )
-        )
-        for x0, y0, x1, y1 in collimator_geom["bore_side"]:
-            ax_side.plot([x0, x1], [y0, y1], color="0.2", lw=0.7, ls="--", zorder=2)
-
-    if source_geom is not None:
-        if not cropped:
-            xs, ys, zs = source_geom["marker"]
-            if source_geom["kind"] == "laser":
-                ax_side.plot(
-                    zs,
-                    ys,
-                    marker="*",
-                    markersize=13,
-                    color=SOURCE_COLOR,
-                    markeredgecolor="white",
-                    markeredgewidth=0.6,
-                    ls="none",
-                    zorder=6,
-                )
-            else:
-                ax_side.plot(
-                    zs,
-                    ys,
-                    marker="*",
-                    markersize=13,
-                    color=SOURCE_COLOR,
-                    markeredgecolor="white",
-                    markeredgewidth=0.6,
-                    ls="none",
-                    zorder=6,
-                )
-            start = source_geom["arrow_start"]
-            end = source_geom["arrow_end"]
-            ax_side.annotate(
-                "",
-                xy=(end[2], end[1]),
-                xytext=(start[2], start[1]),
-                arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 1.7},
-                zorder=6,
-            )
-        elif clipped_side is not None:
-            (z_in, y_in), (z_out, y_out), t_enter, t_exit = clipped_side
-            at_mm = source_geom["at"]
-            dir_mm = source_geom["direction"]
-            t_span = t_exit - t_enter
-            if t_span > 1e-12:
-                t_start = t_enter + 0.03 * t_span
-                t_end = t_enter + 0.13 * t_span
-            else:
-                t_start = t_enter
-                t_end = t_enter
-            z_start = float(at_mm[2]) + t_start * float(dir_mm[2])
-            y_start = float(at_mm[1]) + t_start * float(dir_mm[1])
-            z_end = float(at_mm[2]) + t_end * float(dir_mm[2])
-            y_end = float(at_mm[1]) + t_end * float(dir_mm[1])
-            ax_side.plot(
-                [z_in, z_out],
-                [y_in, y_out],
-                color=DIRECTION_COLOR,
-                lw=1.0,
-                ls=":",
-                alpha=0.75,
-                zorder=5.5,
-            )
-            ax_side.plot(
-                z_start,
-                y_start,
-                marker="*",
-                markersize=13,
-                color=SOURCE_COLOR,
-                markeredgecolor="white",
-                markeredgewidth=0.6,
-                ls="none",
-                zorder=6,
-            )
-            ax_side.annotate(
-                "",
-                xy=(z_end, y_end),
-                xytext=(z_start, y_start),
-                arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 1.7},
-                zorder=6,
-            )
-
-    ax_side.set_xlim(side_z0, side_z1)
-    ax_side.set_ylim(side_y0, side_y1)
-    ax_side.set_xlabel("z [mm]")
-    ax_side.set_ylabel("y [mm]")
-    ax_side.set_title("Side view (y–z)", fontsize=10)
-    ax_side.grid(True, color="0.9", lw=0.5, zorder=0)
-    side_ratio = (side_z1 - side_z0) / max(side_y1 - side_y0, 1e-9)
-    if 0.35 <= side_ratio <= 2.5:
-        ax_side.set_aspect("equal", adjustable="box")
-
-    # side-view labels of objects and slots
-    label_requests = []
-    for record in object_records:
-        if record["shape"] != "ellipsoids":
-            label_requests.append(
-                (
-                    (record["z"] + record["z_end"]) / 2.0,
-                    max(p[1] for p in record["side"]),
-                    record["name"],
-                )
-            )
-    for record in slot_records:
-        text = record["name"]
         tilt = []
         if record["rotation_x"]:
             tilt.append(f"rx={record['rotation_x']:g}°")
@@ -1191,10 +942,662 @@ def draw_layout(
             tilt.append(f"rz={record['rotation_z']}°")
         if record["facing"] != "upstream":
             tilt.append(record["facing"])
-        if tilt:
-            text += " (" + ", ".join(tilt) + ")"
-        label_requests.append((record["z_center"], record["top_y"], text))
-    for zc, anchor_y, text, lane in _visible_labels(label_requests, (side_z0, side_z1)):
+        record["label"] = record["name"] + (f" ({', '.join(tilt)})" if tilt else "")
+
+    # extents [mm] of the apparatus (slots and objects) and of the source
+    apparatus = [point for slot in layout.slots for point in _slot_points(slot)]
+    for record in object_records:
+        apparatus.extend(_object_corners(record))
+    apparatus_xyz = np.asarray(apparatus, dtype=float)
+    app_lo, app_hi = apparatus_xyz.min(axis=0), apparatus_xyz.max(axis=0)
+
+    has_source = source_geom is not None
+    kind = source_geom["kind"] if source_geom is not None else ""
+    marker = np.asarray(
+        source_geom["marker"] if source_geom is not None else (0.0, 0.0, 0.0),
+        dtype=float,
+    )
+    direction = np.asarray(
+        source_geom["direction"] if source_geom is not None else (0.0, 0.0, 1.0),
+        dtype=float,
+    )
+    arrow_from = np.asarray(
+        source_geom["arrow_start"] if source_geom is not None else (0.0, 0.0, 0.0),
+        dtype=float,
+    )
+    arrow_to = np.asarray(
+        source_geom["arrow_end"] if source_geom is not None else (0.0, 0.0, 0.0),
+        dtype=float,
+    )
+    label = _source_label(source, laser, laser_name)
+
+    # ---- side view (z-y): true coordinates at one scale for z and y. Long
+    # empty stretches of z are cut out and marked, so a far source stays at its
+    # own z instead of being moved into the picture.
+    occupied: list[tuple[float, float]] = []
+    y_values: list[float] = []
+    for record in object_records:
+        corners = _object_corners(record)
+        occupied.append((corners[0][2], corners[-1][2]))
+        y_values += [corners[0][1], corners[-1][1]]
+    for record in slot_records:
+        zs = [p[0] for p in record["side_envelope"]]
+        occupied.append((min(zs), max(zs)))
+        y_values += [record["bottom_y"], record["top_y"]]
+    y_apparatus = max(max(y_values) - min(y_values), 1e-6)
+    apparatus_front = min(lo for lo, _ in occupied)
+
+    side_arrow: tuple[tuple[float, float], tuple[float, float]] | None = None
+    in_plane = math.hypot(float(direction[2]), float(direction[1]))
+    if has_source:
+        y_values.append(float(marker[1]))
+        if kind == "laser":
+            tail = arrow_to - 0.2 * y_apparatus * direction
+            head = arrow_to
+        else:
+            length = 0.45 * y_apparatus
+            if kind == "collimator":
+                length = max(length, float(np.linalg.norm(arrow_to - arrow_from)))
+            elif direction[2] > 1e-9:
+                room = 0.9 * (apparatus_front - float(arrow_from[2])) / direction[2]
+                if 0.0 < room < length:
+                    length = room
+            tail = arrow_from
+            head = arrow_from + length * direction
+        if in_plane > 1e-9:
+            side_arrow = (
+                (float(tail[2]), float(tail[1])),
+                (float(head[2]), float(head[1])),
+            )
+        source_zs = [float(marker[2])]
+        if side_arrow is not None:
+            source_zs += [side_arrow[0][0], side_arrow[1][0]]
+            y_values += [side_arrow[0][1], side_arrow[1][1]]
+        if collimator_geom is not None:
+            source_zs += [p[0] for p in collimator_geom["side"]]
+            y_values += [p[1] for p in collimator_geom["side"]]
+        occupied.append(
+            (min(source_zs) - 0.15 * y_apparatus, max(source_zs) + 0.15 * y_apparatus)
+        )
+    y_lo, y_hi = min(y_values), max(y_values)
+    y_ref = max(y_hi - y_lo, 1e-6)
+
+    occupied.sort()
+    merged: list[list[float]] = []
+    for lo, hi in occupied:
+        if merged and lo <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    # (true z where a cut begins, where it ends, the width it is drawn with)
+    cuts: list[tuple[float, float, float]] = []
+    if merged[-1][1] - merged[0][0] > CUT_ABOVE_ASPECT * y_ref:
+        for (_, hi), (lo, _) in zip(merged, merged[1:], strict=False):
+            if lo - hi > y_ref:
+                cuts.append((hi + 0.1 * y_ref, lo - 0.1 * y_ref, 0.3 * y_ref))
+
+    def zmap(z: float) -> float:
+        """Where the true z [mm] is drawn in the side view."""
+        shift = 0.0
+        for lo, hi, shown in cuts:
+            if z >= hi:
+                shift += hi - lo - shown
+            elif z > lo:
+                return lo - shift + (z - lo) / (hi - lo) * shown
+        return z - shift
+
+    side_axis: list[tuple[float, float]] = []
+    if has_source and kind != "laser" and direction[2] > 1e-9:
+        stops = {float(arrow_from[2]), merged[-1][1] + 0.3 * y_ref}
+        for lo, hi, _ in cuts:
+            stops.update((lo, hi))
+        side_axis = [
+            (
+                z,
+                float(
+                    arrow_from[1] + (z - arrow_from[2]) * direction[1] / direction[2]
+                ),
+            )
+            for z in sorted(stops)
+            if z >= arrow_from[2]
+        ]
+
+    drawn_z0, drawn_z1 = zmap(merged[0][0]), zmap(merged[-1][1])
+    drawn_span = max(drawn_z1 - drawn_z0, 1e-6)
+    side_x0, side_x1 = drawn_z0 - 0.06 * drawn_span, drawn_z1 + 0.06 * drawn_span
+    side_y0, side_y1 = y_lo - 0.14 * y_ref, y_hi + 0.34 * y_ref
+    side_width, side_height = side_x1 - side_x0, side_y1 - side_y0
+    if side_width < SIDE_ASPECT[0] * side_height:
+        grow = (SIDE_ASPECT[0] * side_height - side_width) / 2.0
+        side_x0, side_x1 = side_x0 - grow, side_x1 + grow
+    elif side_width > SIDE_ASPECT[1] * side_height:
+        grow = (side_width / SIDE_ASPECT[1] - side_height) / 2.0
+        side_y0, side_y1 = side_y0 - grow, side_y1 + grow
+
+    # the first slot too thin to be resolved in the side view gets a zoom panel
+    zoom_record = None
+    for record in slot_records:
+        zs = [p[0] for p in record["side_envelope"]]
+        if max(zs) - min(zs) < ZOOM_BELOW * (side_x1 - side_x0):
+            zoom_record = record
+            break
+
+    def draw_side(ax, zf) -> None:
+        for record in object_records:
+            cy = record["center"][1]
+            if record["shape"] == "ellipsoids":
+                zc = zf((record["z"] + record["z_end"]) / 2.0)
+                for index, (_, b, c) in enumerate(record["shells_mm"]):
+                    ax.add_patch(
+                        mpatches.Ellipse(
+                            (zc, cy),
+                            2 * c,
+                            2 * b,
+                            facecolor=record["color"] if index == 0 else "none",
+                            edgecolor="black" if index == 0 else "0.35",
+                            alpha=0.38 if index == 0 else 1.0,
+                            ls="-" if index == 0 else "--",
+                            lw=1.0 if index == 0 else 0.8,
+                            zorder=2 + 0.1 * index,
+                        )
+                    )
+                continue
+            if record["shape"] == "tube":
+                half_y, bore = record["outer_r"], record["inner_r"]
+            else:
+                half_y, bore = record["side_y"] / 2.0, record.get("hole", 0.0)
+            z0, z1 = zf(record["z"]), zf(record["z_end"])
+            ax.add_patch(
+                mpatches.Rectangle(
+                    (z0, cy - half_y),
+                    z1 - z0,
+                    2 * half_y,
+                    facecolor=record["color"],
+                    edgecolor="black",
+                    alpha=0.45,
+                    lw=1.0,
+                    zorder=1.5,
+                )
+            )
+            if bore > 0:
+                for offset in (-bore, bore):
+                    ax.plot(
+                        [z0, z1],
+                        [cy + offset, cy + offset],
+                        color="0.35",
+                        lw=0.7,
+                        ls="--",
+                        zorder=2,
+                    )
+        for record in slot_records:
+            color = record["style"]["color"]
+            ax.add_patch(
+                _polygon_patch(
+                    [(zf(z), y) for z, y in record["side_envelope"]],
+                    facecolor=color,
+                    edgecolor=color,
+                    alpha=0.18,
+                    lw=1.0,
+                    zorder=2,
+                )
+            )
+            ax.add_patch(
+                _polygon_patch(
+                    [(zf(z), y) for z, y in record["side_active"]],
+                    facecolor=color,
+                    edgecolor="black",
+                    alpha=0.38,
+                    lw=1.1,
+                    zorder=3,
+                )
+            )
+        if collimator_geom is not None:
+            ax.add_patch(
+                _polygon_patch(
+                    [(zf(z), y) for z, y in collimator_geom["side"]],
+                    facecolor=COLLIMATOR_COLOR,
+                    edgecolor="0.3",
+                    alpha=0.55,
+                    lw=0.9,
+                    hatch="//",
+                    zorder=1.4,
+                )
+            )
+            for z0, y0, z1, y1 in collimator_geom["bore_side"]:
+                ax.plot(
+                    [zf(z0), zf(z1)], [y0, y1], color="0.2", lw=0.7, ls="--", zorder=2
+                )
+        if side_axis:
+            ax.plot(
+                [zf(z) for z, _ in side_axis],
+                [y for _, y in side_axis],
+                color=AXIS_COLOR,
+                lw=0.8,
+                ls="-.",
+                zorder=4,
+            )
+        if has_source:
+            ax.plot(
+                zf(float(marker[2])),
+                float(marker[1]),
+                marker="*",
+                markersize=13,
+                color=SOURCE_COLOR,
+                markeredgecolor="white",
+                markeredgewidth=0.6,
+                ls="none",
+                zorder=6,
+            )
+            if side_arrow is not None:
+                (z_tail, y_tail), (z_head, y_head) = side_arrow
+                ax.annotate(
+                    "",
+                    xy=(zf(z_head), y_head),
+                    xytext=(zf(z_tail), y_tail),
+                    arrowprops={
+                        "arrowstyle": "-|>",
+                        "color": DIRECTION_COLOR,
+                        "lw": 1.7,
+                    },
+                    zorder=6,
+                )
+
+    # ---- 3D view from the Geant4 viewpoint: one scale along x, y and z
+    scene = list(apparatus)
+    if has_source:
+        scene.append((float(marker[0]), float(marker[1]), float(marker[2])))
+        if collimator_geom is not None:
+            scene.extend(collimator_geom["corners"])
+    scene_xyz = np.asarray(scene, dtype=float)
+    app_size = float(np.max(app_hi - app_lo))
+    scene_size = float(np.max(scene_xyz.max(axis=0) - scene_xyz.min(axis=0)))
+    source_in_view = has_source and (
+        kind == "laser" or scene_size <= NEAR_SOURCE_RATIO * app_size
+    )
+    framed = scene_xyz if source_in_view else apparatus_xyz
+    centre = (framed.min(axis=0) + framed.max(axis=0)) / 2.0
+    half = 0.56 * float(np.max(framed.max(axis=0) - framed.min(axis=0)))
+    box_lo, box_hi = centre - half, centre + half
+
+    main_arrow = None  # (tail, head) of the direction arrow [mm]
+    main_axis = None  # the nominal beam axis inside the view [mm]
+    main_anchor = marker  # what the source label points at
+    main_note = label
+    if has_source and kind == "laser":
+        main_arrow = (arrow_to - 0.44 * half * direction, arrow_to)
+        main_anchor = main_arrow[0]
+        main_note = (
+            f"{label}\nfocus at ({marker[0]:.4g}, {marker[1]:.4g}, {marker[2]:.4g}) mm"
+        )
+    elif has_source:
+        through = _clip_line_to_box(arrow_from, direction, box_lo, box_hi)
+        reach = _clip_line_to_box(arrow_from, direction, app_lo, app_hi)
+        towards = (
+            f"direction ({direction[0]:.3g}, {direction[1]:.3g}, {direction[2]:.3g})"
+        )
+        if source_in_view:
+            length = max(float(np.linalg.norm(arrow_to - arrow_from)), 0.32 * half)
+            if reach is not None and 0.0 < 0.92 * reach[0] < length:
+                length = 0.92 * reach[0]
+            main_arrow = (arrow_from, arrow_from + length * direction)
+            if through is not None:
+                main_axis = (arrow_from, arrow_from + through[1] * direction)
+            main_note = (
+                f"{label}\nat ({marker[0]:.4g}, {marker[1]:.4g}, {marker[2]:.4g}) mm, "
+                f"{towards}"
+            )
+        else:
+            gap = float(app_lo[2] - marker[2])
+            main_note = f"{label}\n{gap:.4g} mm upstream, outside this view\n{towards}"
+            main_anchor = None
+            if through is not None and through[1] > max(through[0], 0.0):
+                t_in = max(through[0], 0.0)
+                t_stop = (
+                    reach[0]
+                    if reach is not None and reach[0] > t_in
+                    else t_in + 0.3 * (through[1] - t_in)
+                )
+                main_arrow = (
+                    arrow_from + (t_in + 0.02 * (through[1] - t_in)) * direction,
+                    arrow_from + (t_in + 0.85 * (t_stop - t_in)) * direction,
+                )
+                main_axis = (
+                    arrow_from + t_in * direction,
+                    arrow_from + through[1] * direction,
+                )
+                main_anchor = main_arrow[0]
+            else:
+                main_note += "\nbeam axis misses this view"
+
+    figure = plt.figure(figsize=(16.5, 7.0), layout="constrained")
+    gs = figure.add_gridspec(
+        2, 3, width_ratios=[1.2, 1.0, 0.56], height_ratios=[1.0, 0.8]
+    )
+    ax_main = figure.add_subplot(
+        gs[:, 0], projection="3d", computed_zorder=False, label="main"
+    )
+    ax_side = figure.add_subplot(
+        gs[0, 1] if zoom_record is not None else gs[:, 1], label="side"
+    )
+    ax_zoom = (
+        figure.add_subplot(gs[1, 1], label="zoom") if zoom_record is not None else None
+    )
+    ax_notes = figure.add_subplot(gs[:, 2], label="notes")
+    ax_notes.axis("off")
+
+    elevation, azimuth = _view_angles()
+    ax_main.set_proj_type("ortho")
+    ax_main.view_init(elev=elevation, azim=azimuth, vertical_axis="y")
+    ax_main.set_axis_off()
+    ax_main.set_title(
+        "3D view from the Geant4 viewpoint "
+        f"(θ = {VIEWPOINT_THETA_PHI[0]:g}°, φ = {VIEWPOINT_THETA_PHI[1]:g}°), "
+        "true proportions",
+        fontsize=10,
+    )
+
+    # objects as wireframes, as the Geant4 display draws them
+    for record in object_records:
+        cx, cy = record["center"]
+        if record["shape"] == "ellipsoids":
+            zc = (record["z"] + record["z_end"]) / 2.0
+            for index, semi_axes in enumerate(record["shells_mm"]):
+                _add_ellipsoid3d(
+                    ax_main,
+                    (cx, cy, zc),
+                    semi_axes,
+                    color=record["color"],
+                    inner=index > 0,
+                )
+        elif record["shape"] == "tube":
+            _add_tube3d(ax_main, record)
+        else:
+            _add_box3d(
+                ax_main,
+                _object_corners(record),
+                face=record["color"],
+                edge="0.25",
+                alpha=0.14,
+            )
+            hole = record.get("hole", 0.0)
+            if hole > 0:
+                for z in (record["z"], record["z_end"]):
+                    _add_ring3d(
+                        ax_main,
+                        (cx, cy, z),
+                        (hole, 0.0, 0.0),
+                        (0.0, hole, 0.0),
+                        color="0.4",
+                        lw=0.7,
+                        ls="--",
+                        zorder=3,
+                    )
+    for slot, record in zip(layout.slots, slot_records, strict=True):
+        color = record["style"]["color"]
+        envelope = _slot_points(slot)
+        _add_box3d(ax_main, envelope, face=color, edge=color, alpha=0.16, lw=0.8)
+        _add_box3d(
+            ax_main,
+            _slot_points(slot, active=True),
+            face=color,
+            edge="black",
+            alpha=0.36,
+            lw=1.0,
+        )
+        size = np.ptp(np.asarray(envelope, dtype=float), axis=0)
+        if float(np.max(size)) < 0.04 * 2.0 * half:
+            # too small to see at true size: a dot marks where the slot is
+            middle = np.mean(np.asarray(envelope, dtype=float), axis=0)
+            ax_main.plot(
+                [middle[0]],
+                [middle[1]],
+                [middle[2]],
+                marker="s",
+                markersize=4.5,
+                color=color,
+                markeredgecolor="black",
+                markeredgewidth=0.5,
+                ls="none",
+                zorder=5,
+            )
+    if collimator_geom is not None and source_in_view:
+        _add_box3d(
+            ax_main,
+            collimator_geom["corners"],
+            face=COLLIMATOR_COLOR,
+            edge="0.3",
+            alpha=0.4,
+        )
+        for end in ("entrance", "exit"):
+            _add_ring3d(
+                ax_main,
+                collimator_geom[end],
+                collimator_geom["radius"] * collimator_geom["first"],
+                collimator_geom["radius"] * collimator_geom["second"],
+                color="0.2",
+                lw=0.7,
+                ls="--",
+                zorder=3,
+            )
+    if main_axis is not None:
+        ax_main.plot(
+            [main_axis[0][0], main_axis[1][0]],
+            [main_axis[0][1], main_axis[1][1]],
+            [main_axis[0][2], main_axis[1][2]],
+            color=AXIS_COLOR,
+            lw=0.8,
+            ls="-.",
+            zorder=4,
+        )
+    if has_source and (source_in_view or kind == "laser"):
+        ax_main.plot(
+            [marker[0]],
+            [marker[1]],
+            [marker[2]],
+            marker="*",
+            markersize=15,
+            color=SOURCE_COLOR,
+            markeredgecolor="white",
+            markeredgewidth=0.6,
+            ls="none",
+            zorder=7,
+        )
+
+    ax_main.set_xlim(box_lo[0], box_hi[0])
+    ax_main.set_ylim(box_lo[1], box_hi[1])
+    ax_main.set_zlim(box_lo[2], box_hi[2])
+    ax_main.set_box_aspect((1.0, 1.0, 1.0))
+
+    def on_screen(points):
+        """Where 3D points [mm] fall in the 2D coordinates of the 3D panel."""
+        matrix = ax_main.get_proj()
+        points = np.atleast_2d(np.asarray(points, dtype=float))
+        x2, y2, _ = proj3d.proj_transform(
+            points[:, 0], points[:, 1], points[:, 2], matrix
+        )
+        return np.column_stack([np.asarray(x2), np.asarray(y2)])
+
+    # enlarge the picture until what is drawn fills the panel
+    shown = [framed]
+    if main_arrow is not None:
+        shown.append(np.asarray(main_arrow, dtype=float))
+    to_panel = ax_main.transData + ax_main.transAxes.inverted()
+    in_panel = to_panel.transform(on_screen(np.vstack(shown)))
+    middle = to_panel.transform(on_screen(centre))[0]
+    reach_panel = float(np.max(np.abs(in_panel - middle)))
+    ax_main.set_box_aspect(
+        (1.0, 1.0, 1.0), zoom=min(max(MAIN_FILL / max(reach_panel, 1e-9), 0.5), 3.0)
+    )
+    from_panel = ax_main.transAxes + ax_main.transData.inverted()
+
+    if main_arrow is not None:
+        tail_2d, head_2d = on_screen(main_arrow)
+        ax_main.annotate(
+            "",
+            xy=tuple(head_2d),
+            xytext=tuple(tail_2d),
+            arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 2.0},
+            zorder=8,
+        )
+    if has_source:
+        note_style = {
+            "ha": "right",
+            "va": "top",
+            "fontsize": 8.5,
+            "bbox": {
+                "facecolor": "white",
+                "alpha": 0.9,
+                "edgecolor": SOURCE_COLOR,
+                "pad": 3.0,
+            },
+            "zorder": 9,
+        }
+        if main_anchor is None:
+            ax_main.text2D(
+                0.99, 0.985, main_note, transform=ax_main.transAxes, **note_style
+            )
+        else:
+            ax_main.annotate(
+                main_note,
+                xy=tuple(on_screen(main_anchor)[0]),
+                xytext=(0.99, 0.985),
+                textcoords="axes fraction",
+                arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.6},
+                **note_style,
+            )
+
+    # names of slots and objects, each above its highest point on screen
+    main_labels = []
+    for slot, record in zip(layout.slots, slot_records, strict=True):
+        corners_2d = on_screen(_slot_points(slot))
+        top = corners_2d[int(np.argmax(corners_2d[:, 1]))]
+        main_labels.append((float(top[0]), float(top[1]), record["label"]))
+    for record in object_records:
+        cx, cy = record["center"]
+        if record["shape"] == "ellipsoids":
+            zc = (record["z"] + record["z_end"]) / 2.0
+            top = on_screen((cx, cy + record["shells_mm"][0][1], zc))[0]
+        else:
+            corners_2d = on_screen(_object_corners(record))
+            top = corners_2d[int(np.argmax(corners_2d[:, 1]))]
+        main_labels.append((float(top[0]), float(top[1]), record["name"]))
+    panel_x = (
+        float(from_panel.transform((0.0, 0.0))[0]),
+        float(from_panel.transform((1.0, 1.0))[0]),
+    )
+    for x2, y2, text, lane in _visible_labels(main_labels, panel_x, 430.0):
+        ax_main.annotate(
+            text,
+            xy=(x2, y2),
+            xytext=(0, 9 + 11 * lane),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=7.5,
+            bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "none", "pad": 0.6},
+            arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
+            zorder=9,
+        )
+
+    # axes triad; its arrows have one true length, which gives the scale
+    triad = _nice_length(0.4 * half)
+    origin_2d = np.asarray(from_panel.transform((0.2, 0.17)), dtype=float)
+    centre_2d = on_screen(centre)[0]
+    for name, step in (
+        ("x", (triad, 0, 0)),
+        ("y", (0, triad, 0)),
+        ("z", (0, 0, triad)),
+    ):
+        offset = on_screen(centre + np.asarray(step, dtype=float))[0] - centre_2d
+        tip = origin_2d + offset
+        ax_main.annotate(
+            "",
+            xy=tuple(tip),
+            xytext=tuple(origin_2d),
+            arrowprops={"arrowstyle": "-|>", "color": "0.2", "lw": 1.0},
+            annotation_clip=False,
+            zorder=8,
+        )
+        ax_main.annotate(
+            name,
+            xy=tuple(tip + 0.18 * offset),
+            ha="center",
+            va="center",
+            fontsize=8.5,
+            color="0.2",
+            annotation_clip=False,
+        )
+    ax_main.text2D(
+        0.02,
+        0.01,
+        f"x, y, z arrows: {triad:g} mm each (z is the beam axis)",
+        transform=ax_main.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=7.5,
+        color="0.25",
+    )
+
+    # ---- side view drawing
+    draw_side(ax_side, zmap)
+    ax_side.set_xlim(side_x0, side_x1)
+    ax_side.set_ylim(side_y0, side_y1)
+    ax_side.set_aspect("equal", adjustable="box")
+    ax_side.set_xlabel("z [mm]")
+    ax_side.set_ylabel("y [mm]")
+    ax_side.set_title(
+        "Side view (y–z), equal scale"
+        + (", long empty stretches of z cut out" if cuts else ""),
+        fontsize=10,
+    )
+    ax_side.grid(True, color="0.9", lw=0.5, zorder=0)
+    for lo, hi, _ in cuts:
+        left, right = zmap(lo), zmap(hi)
+        ax_side.axvspan(left, right, facecolor="0.9", edgecolor="none", zorder=0.6)
+        for edge in (left, right):
+            ax_side.axvline(edge, color="0.55", lw=0.8, ls=(0, (4, 3)), zorder=0.7)
+        ax_side.text(
+            (left + right) / 2.0,
+            0.5,
+            f"{hi - lo:.4g} mm not drawn",
+            transform=ax_side.get_xaxis_transform(),
+            rotation=90,
+            ha="center",
+            va="center",
+            fontsize=7.5,
+            color="0.3",
+            zorder=5,
+        )
+    if cuts:
+        # ticks at the true z of the source and of every slot and object
+        marks = [record["z"] for record in (*slot_records, *object_records)]
+        if has_source and kind != "laser":
+            marks.append(float(marker[2]))
+        ticks: list[tuple[float, str]] = []
+        for z in sorted(set(marks)):
+            drawn = zmap(z)
+            if not ticks or drawn - ticks[-1][0] > 0.09 * (side_x1 - side_x0):
+                ticks.append((drawn, f"{z:.5g}"))
+        ax_side.set_xticks([drawn for drawn, _ in ticks])
+        ax_side.set_xticklabels([text for _, text in ticks])
+
+    label_requests = []
+    for record in object_records:
+        corners = _object_corners(record)
+        label_requests.append(
+            (
+                zmap((corners[0][2] + corners[-1][2]) / 2.0),
+                corners[-1][1],
+                record["name"],
+            )
+        )
+    for record in slot_records:
+        label_requests.append(
+            (zmap(record["z_center"]), record["top_y"], record["label"])
+        )
+    for zc, anchor_y, text, lane in _visible_labels(
+        label_requests, (side_x0, side_x1), 330.0
+    ):
         ax_side.annotate(
             text,
             xy=(zc, anchor_y),
@@ -1207,306 +1610,102 @@ def draw_layout(
             arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
             zorder=7,
         )
-
-    if cropped:
-        distance_mm = gap
-        prefix = "source + collimator" if collimator_geom is not None else "source"
-        if clipped_side is None:
-            entry_note = "(beam misses visible window)"
+    if has_source:
+        if kind == "laser":
+            side_note = label.splitlines()[0]
+            if side_arrow is None:
+                side_note += " (along x, out of this plane)"
+            side_anchor = (
+                (zmap(float(marker[2])), float(marker[1]))
+                if side_arrow is None
+                else (zmap(side_arrow[0][0]), side_arrow[0][1])
+            )
         else:
-            (z_in, y_in), _, _, _ = clipped_side
-            if abs(z_in - side_z0) <= 1e-6 * max(side_span, 1e-6):
-                entry_note = "(beam enters from the left)"
-            elif abs(z_in - side_z1) <= 1e-6 * max(side_span, 1e-6):
-                entry_note = "(beam enters from the right)"
-            elif y_in >= side_y1 - 1e-6 * max(sy_span, 1e-6):
-                entry_note = "(beam enters from above)"
-            else:
-                entry_note = "(beam enters from below)"
-        label = f"{prefix} {distance_mm:.4g} mm upstream\n{entry_note}"
-        ax_side.text(
-            0.01,
-            0.97,
-            label,
-            transform=ax_side.transAxes,
+            side_note = f"{label}\nz = {marker[2]:.4g} mm"
+            side_anchor = (zmap(float(marker[2])), float(marker[1]))
+        ax_side.annotate(
+            side_note,
+            xy=side_anchor,
+            xytext=(0.02, 0.97),
+            textcoords="axes fraction",
             ha="left",
             va="top",
-            fontsize=8,
-            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "0.6", "pad": 2.0},
+            fontsize=7.8,
+            bbox={
+                "facecolor": "white",
+                "alpha": 0.9,
+                "edgecolor": SOURCE_COLOR,
+                "pad": 2.0,
+            },
+            arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.6},
             zorder=8,
         )
 
-    # transverse view drawing
-    for record in object_records:
-        if record["shape"] == "ellipsoids":
-            shells = record["shells_mm"]
-            a, b, _ = shells[0]
-            ax_top.add_patch(
-                mpatches.Ellipse(
-                    record["center"],
-                    2 * a,
-                    2 * b,
-                    facecolor=record["color"],
-                    edgecolor="black",
-                    alpha=0.38,
-                    lw=1.0,
-                    zorder=2,
-                )
-            )
-            for ai, bi, _ in shells[1:]:
-                ax_top.add_patch(
-                    mpatches.Ellipse(
-                        record["center"],
-                        2 * ai,
-                        2 * bi,
-                        fill=False,
-                        edgecolor="0.35",
-                        ls="--",
-                        lw=0.8,
-                        zorder=2.2,
-                    )
-                )
-            ax_top.text(
-                record["center"][0],
-                record["center"][1],
-                record["name"],
-                ha="center",
-                va="center",
-                fontsize=8,
-                bbox={
-                    "facecolor": "white",
-                    "alpha": 0.65,
-                    "edgecolor": "none",
-                    "pad": 1.0,
-                },
-                zorder=5,
-            )
-        elif record["shape"] == "tube":
-            ax_top.add_patch(
-                mpatches.Circle(
-                    record["center"],
-                    record["outer_r"],
-                    facecolor=record["color"],
-                    edgecolor="black",
-                    alpha=0.42,
-                    lw=1.0,
-                    zorder=1.5,
-                )
-            )
-            if record["inner_r"] > 0:
-                ax_top.add_patch(
-                    mpatches.Circle(
-                        record["center"],
-                        record["inner_r"],
-                        fill=False,
-                        edgecolor="0.35",
-                        ls="--",
-                        lw=0.8,
-                        zorder=2,
-                    )
-                )
-        else:
-            xs = [p[0] for p in record["top"]]
-            ys = [p[1] for p in record["top"]]
-            ax_top.add_patch(
-                mpatches.Rectangle(
-                    (min(xs), min(ys)),
-                    max(xs) - min(xs),
-                    max(ys) - min(ys),
-                    facecolor=record["color"],
-                    edgecolor="black",
-                    alpha=0.45,
-                    lw=1.0,
-                    zorder=1.5,
-                )
-            )
-            hole = record.get("hole", 0.0)
-            if hole > 0:
-                ax_top.add_patch(
-                    mpatches.Circle(
-                        record["center"],
-                        hole,
-                        fill=False,
-                        edgecolor="0.35",
-                        ls="--",
-                        lw=0.8,
-                        zorder=2,
-                    )
-                )
-
-    slot_groups = _group_slot_footprints(layout, devices, slot_style)
-    for group in slot_groups:
-        color = group["style"]["color"]
-        ax_top.add_patch(
-            _polygon_patch(
-                group["points"],
-                facecolor=color,
-                edgecolor=color,
-                alpha=0.20,
-                lw=1.2,
-                zorder=3,
-            )
+    # ---- zoom on the thin slot, again at one scale for z and y
+    if ax_zoom is not None and zoom_record is not None:
+        zs = [p[0] for p in zoom_record["side_envelope"]]
+        thick = max(zs) - min(zs)
+        tall = zoom_record["top_y"] - zoom_record["bottom_y"]
+        window_y = min(1.3 * tall, ZOOM_THICKNESSES * thick)
+        window_z = 1.45 * window_y
+        zoom_z = (min(zs) + max(zs)) / 2.0
+        zoom_y = (zoom_record["top_y"] + zoom_record["bottom_y"]) / 2.0
+        zoom_x0, zoom_x1 = zoom_z - window_z / 2.0, zoom_z + window_z / 2.0
+        zoom_y0, zoom_y1 = zoom_y - window_y / 2.0, zoom_y + window_y / 2.0
+        draw_side(ax_zoom, float)
+        ax_zoom.set_xlim(zoom_x0, zoom_x1)
+        ax_zoom.set_ylim(zoom_y0, zoom_y1)
+        ax_zoom.set_aspect("equal", adjustable="box")
+        ax_zoom.ticklabel_format(useOffset=False)
+        ax_zoom.set_xlabel("z [mm]")
+        ax_zoom.set_ylabel("y [mm]")
+        ax_zoom.set_title(f"Zoom on {zoom_record['name']}, equal scale", fontsize=10)
+        ax_zoom.grid(True, color="0.9", lw=0.5, zorder=0)
+        dims = device_info[zoom_record["device"]]
+        zoom_note = (
+            f"{zoom_record['device']}\n"
+            f"{dims['l_x'] * MM:g} × {dims['l_y'] * MM:g} × {dims['l_z'] * MM:g} mm "
+            "(x × y × z)"
         )
-    # draw edges on top to keep overlapped footprints visible
-    top_label_lanes: list[tuple[float, float]] = []
-    for group in slot_groups:
-        color = group["style"]["color"]
-        ax_top.add_patch(
-            _polygon_patch(
-                group["points"],
-                fill=False,
-                edgecolor="black",
-                lw=1.0,
-                zorder=3.1,
-            )
-        )
-        x, y = group["center"]
-        lane = 0
-        while lane < len(top_label_lanes) and top_label_lanes[lane]:
-            if abs(x - top_label_lanes[lane][0]) < 0.18 * (top_x1 - top_x0) and abs(
-                group["top_y"] - top_label_lanes[lane][1]
-            ) < 0.14 * (top_y1 - top_y0):
-                lane += 1
-            else:
-                break
-        if lane == len(top_label_lanes):
-            top_label_lanes.append((x, group["top_y"]))
-        else:
-            top_label_lanes[lane] = (x, group["top_y"])
-        ax_top.annotate(
-            group["label"],
-            xy=(x, group["top_y"]),
-            xytext=(0, 5 + 11 * lane),
-            textcoords="offset points",
-            ha="center",
-            va="bottom",
-            fontsize=7.5,
-            bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "none", "pad": 1.0},
-            arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
-            zorder=7,
-        )
-
-    if collimator_geom is not None:
-        ax_top.add_patch(
-            _polygon_patch(
-                collimator_geom["top"],
-                facecolor=COLLIMATOR_COLOR,
-                edgecolor="0.3",
-                alpha=0.45,
-                lw=0.8,
-                hatch="//",
-                zorder=1.3,
-            )
-        )
-        ax_top.add_patch(
-            mpatches.Circle(
-                collimator_geom["bore_center"],
-                collimator_geom["radius"],
-                fill=False,
-                edgecolor="0.25",
-                ls="--",
-                lw=0.8,
-                zorder=2.1,
-            )
-        )
-
-    if source_geom is not None and not cropped:
-        marker = source_geom["marker"]
-        start = source_geom["arrow_start"]
-        end = source_geom["arrow_end"]
-        ax_top.plot(
-            marker[0],
-            marker[1],
-            marker="*",
-            markersize=12,
-            color=SOURCE_COLOR,
-            markeredgecolor="white",
-            markeredgewidth=0.6,
-            ls="none",
-            zorder=6,
-        )
-        lateral = abs(end[0] - start[0]) + abs(end[1] - start[1])
-        if lateral > 1e-6 * max(top_x1 - top_x0, top_y1 - top_y0, 1e-6):
-            ax_top.annotate(
-                "",
-                xy=(end[0], end[1]),
-                xytext=(start[0], start[1]),
-                arrowprops={"arrowstyle": "-|>", "color": DIRECTION_COLOR, "lw": 1.7},
-                zorder=6,
-            )
-            if source_geom["kind"] == "laser":
-                ax_top.annotate(
-                    "laser focus",
-                    xy=(marker[0], marker[1]),
-                    xytext=(6, -10),
-                    textcoords="offset points",
-                    fontsize=7.5,
-                    bbox={
-                        "facecolor": "white",
-                        "alpha": 0.8,
-                        "edgecolor": "none",
-                        "pad": 0.5,
-                    },
-                    arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
-                    zorder=7,
-                )
-        else:
-            out_plane = "+z" if source_geom["direction"][2] >= 0 else "−z"
-            if source_geom["kind"] == "laser":
-                ax_top.annotate(
-                    f"laser focus (along {out_plane})",
-                    xy=(marker[0], marker[1]),
-                    xytext=(6, -10),
-                    textcoords="offset points",
-                    fontsize=7.5,
-                    bbox={
-                        "facecolor": "white",
-                        "alpha": 0.8,
-                        "edgecolor": "none",
-                        "pad": 0.5,
-                    },
-                    arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
-                    zorder=7,
-                )
-            else:
-                ax_top.annotate(
-                    f"beam along {out_plane} (out of plane)",
-                    xy=(marker[0], marker[1]),
-                    xytext=(6, -10),
-                    textcoords="offset points",
-                    fontsize=7.5,
-                    bbox={
-                        "facecolor": "white",
-                        "alpha": 0.8,
-                        "edgecolor": "none",
-                        "pad": 0.5,
-                    },
-                    arrowprops={"arrowstyle": "-", "color": "0.4", "lw": 0.5},
-                    zorder=7,
-                )
-
-    if source_geom is not None and cropped:
-        ax_top.text(
+        if window_y < tall:
+            zoom_note += f"\n{window_y:.3g} mm of its {tall:.4g} mm height shown"
+        ax_zoom.text(
             0.02,
-            0.98,
-            f"source {gap:.4g} mm upstream",
-            transform=ax_top.transAxes,
+            0.97,
+            zoom_note,
+            transform=ax_zoom.transAxes,
             ha="left",
             va="top",
-            fontsize=7.5,
-            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "0.6", "pad": 1.5},
-            zorder=7,
+            fontsize=7.8,
+            bbox={"facecolor": "white", "alpha": 0.9, "edgecolor": "0.6", "pad": 2.0},
+            zorder=8,
         )
-
-    ax_top.set_xlim(top_x0, top_x1)
-    ax_top.set_ylim(top_y0, top_y1)
-    ax_top.set_xlabel("x [mm]")
-    ax_top.set_ylabel("y [mm]")
-    ax_top.set_title("Transverse view (x–y)", fontsize=10)
-    ax_top.grid(True, color="0.9", lw=0.5, zorder=0)
-    top_ratio = (top_x1 - top_x0) / max(top_y1 - top_y0, 1e-9)
-    if top_ratio <= 5.0:
-        ax_top.set_aspect("equal", adjustable="box")
+        # where the zoom lies in the side view
+        box_x0, box_x1 = zmap(zoom_x0), zmap(zoom_x1)
+        ax_side.add_patch(
+            mpatches.Rectangle(
+                (box_x0, zoom_y0),
+                box_x1 - box_x0,
+                zoom_y1 - zoom_y0,
+                fill=False,
+                edgecolor="0.3",
+                lw=0.8,
+                ls=":",
+                zorder=7,
+            )
+        )
+        for corner_x, panel_x_ in ((box_x0, 0.0), (box_x1, 1.0)):
+            figure.add_artist(
+                mpatches.ConnectionPatch(
+                    xyA=(corner_x, zoom_y0),
+                    coordsA=ax_side.transData,
+                    xyB=(panel_x_, 1.0),
+                    coordsB=ax_zoom.transAxes,
+                    color="0.55",
+                    lw=0.6,
+                    ls=":",
+                )
+            )
 
     # notes column
     notes: list[str] = []
@@ -1613,7 +1812,7 @@ def draw_layout(
             )
         )
     if source_geom is not None:
-        source_label = "laser" if source_geom["kind"] == "laser" else "source"
+        source_label = "laser focus" if source_geom["kind"] == "laser" else "source"
         handles.append(
             Line2D(
                 [0],
@@ -1631,6 +1830,17 @@ def draw_layout(
         )
         handles.append(
             Line2D([0], [0], color=DIRECTION_COLOR, lw=1.7, label=direction_label)
+        )
+    if side_axis or main_axis is not None:
+        handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=AXIS_COLOR,
+                lw=0.8,
+                ls="-.",
+                label="nominal beam axis (no particle is simulated)",
+            )
         )
     if handles:
         figure.legend(
