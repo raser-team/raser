@@ -633,7 +633,7 @@ def _draw_resistive_schematic(
         color="#444444",
     )
 
-    if n_gnd > 0:
+    if n_gnd > 0 and is_grid:
         _wire(ax, xs[2], y_layer, xs[2] + 0.9, y_layer)
         _ground(ax, xs[2] + 0.9, y_layer)
         ax.text(
@@ -644,6 +644,46 @@ def _draw_resistive_schematic(
             va="bottom",
             fontsize=7.2,
         )
+    elif n_gnd > 0:
+        contacts = layer["grounded"]
+        count = my_d.x_ele_num
+        for side, x, names in (
+            (
+                "left",
+                xs[0] - 0.9,
+                [name for name, span in contacts.items() if span[0] == 0],
+            ),
+            (
+                "right",
+                xs[-1] + 0.9,
+                [name for name, span in contacts.items() if span[1] == count - 1],
+            ),
+        ):
+            if names:
+                _wire(ax, xs[0] if side == "left" else xs[-1], y_layer, x, y_layer)
+                _ground(ax, x, y_layer)
+                ax.text(
+                    x,
+                    y_layer + 0.15,
+                    f"GND ({', '.join(names)})",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.2,
+                )
+        interior = [
+            f"{name} {span}"
+            for name, span in contacts.items()
+            if span[0] != 0 and span[1] != count - 1
+        ]
+        if interior:
+            ax.text(
+                xs[0] - 0.45,
+                y_upper - 0.50,
+                f"Grounded: {', '.join(interior)}",
+                ha="left",
+                va="top",
+                fontsize=7.2,
+            )
 
     y_low = _draw_undepleted_block(ax, xs[1], y_back, values.get("undepleted_layer"))
     ax.set_xlim(0.3, xs[-1] + 1.8)

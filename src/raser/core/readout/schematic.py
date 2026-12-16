@@ -306,6 +306,53 @@ def _main_path(stage, links):
     return best
 
 
+def _resistive_row(stage, given):
+    """Order hinted single-row RC elements from the resistor chain outward."""
+    elements = stage["elements"]
+    if not elements or set(elements) != set(given):
+        return None
+    if any(not name.startswith(("Rxlayer_", "Clayer_", "Cpad_")) for name in elements):
+        return None
+    resistors = [name for name in elements if name.startswith("Rxlayer_")]
+    capacitors = [name for name in elements if name.startswith("Cpad_")]
+    if not resistors or not capacitors:
+        return None
+    groups: dict = {}
+    for name in capacitors:
+        first, second = elements[name]["between"]
+        groups.setdefault(second, []).append(name)
+    initial = groups.get(stage["ports"]["in"])
+    if not initial:
+        return None
+    seed = initial[len(initial) // 2]
+    ordered = [seed]
+    known = {elements[seed]["between"][0]}
+    remaining = list(resistors)
+    while True:
+        ready = [
+            name
+            for name in remaining
+            if GROUND not in elements[name]["between"]
+            and known.intersection(elements[name]["between"])
+        ]
+        if not ready:
+            break
+        for name in ready:
+            ordered.append(name)
+            known.update(elements[name]["between"])
+            remaining.remove(name)
+    if any(not known.intersection(elements[name]["between"]) for name in remaining):
+        return None
+    ordered.extend(remaining)
+    ordered.extend(name for name in elements if name.startswith("Clayer_"))
+    for group in groups.values():
+        middle = group[len(group) // 2]
+        ordered.extend(name for name in [middle, *group] if name not in ordered)
+    if len(ordered) != len(elements):
+        return None
+    return {name: given[name] for name in ordered}
+
+
 def arrange(stage, given=None):
     """Drawing hints of all elements of a stage, in the order layout is to
     put them down. given holds the hints the file itself has: they stand.
@@ -317,6 +364,9 @@ def arrange(stage, given=None):
     there is, and the branch runs on to the right.
     """
     given = given or {}
+    row = _resistive_row(stage, given)
+    if row is not None:
+        return row
     elements = stage["elements"]
     links = []  # (designator, from, to, whether it amplifies)
     grounded: dict = {}
