@@ -167,7 +167,7 @@ def draw_adc_code(folder, codes, names, bits):
             color=figures.HISTOGRAM,
         )
         axis.set_xlabel("ADC code")
-        figures.events(axis, counts=counts)
+        figures.events(axis)
         axis.set_ylabel("Samples")
         axis.set_title(name)
     for axis in axes[len(names) :]:

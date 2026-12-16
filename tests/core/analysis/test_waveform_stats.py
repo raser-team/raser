@@ -696,18 +696,18 @@ def _bins_and_text(path):
         saved.Close()
 
 
-# Deliberate change: the count axis back to `1.1 * top` (`2.0 * top` when
-# log), or a note back into the frame below the band (`DrawLatexNDC(0.54,
+# Deliberate change: the count axis back to `1.1 * top` (count axes are
+# linear), or a note back into the frame below the band (`DrawLatexNDC(0.54,
 # 0.62, ...)` in amplitude_fit, `(0.60, 0.59)` in gravity_center_error_fit):
 # the legend or a note then lies on the bins.
 @pytest.mark.root
 @pytest.mark.parametrize(
     "figure, log, texts",
     [
-        ("landau", True, 3),
+        ("landau", False, 3),
         ("no_landau", False, 1),
         ("time", False, 2),
-        ("residual", True, 3),
+        ("residual", False, 3),
         ("cluster_size", False, 1),
     ],
 )

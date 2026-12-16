@@ -18,12 +18,8 @@ def collection_label(values) -> str:
 
 def _room_above(axis, counts):
     """Room above the bars of a count axis for a legend or two lines of text,
-    which then cover no bar: the axis is 1.35 times the tallest bar high, and
-    a log one a decade above it."""
-    if figures.log_counts(counts):
-        axis.set_ylim(0.5, 10 * max(counts.max(), 1))
-    else:
-        axis.set_ylim(0, 1.35 * max(counts.max(), 1))
+    which then cover no bar: the axis is 1.35 times the tallest bar high."""
+    axis.set_ylim(0, 1.35 * max(counts.max(), 1))
 
 
 def draw_efficiencies(efficiencies, folder):
@@ -40,7 +36,7 @@ def draw_efficiencies(efficiencies, folder):
     )
     axis.set_xlabel(collection_label(efficiencies))
     _room_above(axis, counts)
-    figures.events(axis, counts=counts)
+    figures.events(axis)
     axis.legend()
     figures.save(figure, folder, "efficiency")
 
@@ -63,7 +59,7 @@ def draw_amplitudes(amplitudes, amplitude_threshold, events, folder):
     axis.axvline(threshold, color="black", linestyle="--", label=f"threshold {threshold:g} mV")
     axis.set_xlabel(figures.label("Amplitude", "mV"))
     _room_above(axis, counts)
-    figures.events(axis, counts=counts)
+    figures.events(axis)
     axis.legend()
     figures.save(figure, folder, "amplitude")
 
@@ -108,7 +104,7 @@ def draw_differences(times, widths, folder):
             fontsize=9, transform=axis.transAxes, va="top",
         )
         axis.set_xlabel(f"{name} - truth [ps]")
-        figures.events(axis, counts=counts)
+        figures.events(axis)
     for axis in axes.flat[len(names):]:
         axis.set_visible(False)
     figures.save(figure, folder, "time_difference")

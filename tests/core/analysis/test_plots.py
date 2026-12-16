@@ -62,7 +62,7 @@ def test_an_amplitude_bar_is_a_sixtieth_of_the_axis_it_shares_with_the_threshold
 # draw_efficiencies: bars as tall as the tallest stand all along the axis,
 # and the legend, wherever it goes, then lies on some of them.
 @pytest.mark.parametrize(
-    "quantity", ["amplitude", "efficiency", "efficiency on a log axis"]
+    "quantity", ["amplitude", "efficiency", "efficiency with one tall bin"]
 )
 def test_the_legend_of_a_count_histogram_lies_above_its_bars(
     tmp_path, drawn, quantity
@@ -73,13 +73,13 @@ def test_the_legend_of_a_count_histogram_lies_above_its_bars(
         line = 700.0
     else:
         values = (
-            np.concatenate([flat, np.full(400, 1.00)]) if "log" in quantity else flat
+            np.concatenate([flat, np.full(400, 1.00)]) if "tall" in quantity else flat
         )
         plots.draw_efficiencies(values, tmp_path)
         line = float(np.mean(values))
 
     (axis,) = drawn["figure"].axes
-    assert (axis.get_yscale() == "log") == ("log" in quantity)
+    assert axis.get_yscale() == "linear"
     _, counts = _bars(axis)
     left, bottom, right, _ = _legend_in_data(axis)
     assert bottom > counts.max()

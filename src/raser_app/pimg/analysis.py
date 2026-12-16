@@ -398,7 +398,7 @@ def draw_residual(e_out, kept, folder):
             label=f"cut {int((~kept & finite).sum())}, "
             f"outside [{ENERGY_MIN:g}, {ENERGY_MAX:g}] MeV {int((~finite).sum())}",
         )
-        figures.events(axis, counts=np.add(kept_counts, cut_counts))
+        figures.events(axis)
         axis.legend()
     axis.set_xlabel("E_out [MeV]")
     axis.set_title("Calorimeter residual proton energy")

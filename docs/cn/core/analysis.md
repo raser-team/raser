@@ -412,7 +412,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 
 ### 绘图输出
 
-下表列出链外直接调用 `WaveformStatistics` 各方法生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/latest/<点名>/analysis/` 下。计数直方图的图例与图注都画在最高一格（及拟合曲线顶）上方留出的空带里，不压数据：`WaveformStatistics` 的 ROOT 图计数轴高度取最高处的 `HEADROOM = 1.35` 倍（对数轴按对数刻度计），图注自图框左上角起排、图例在右上角；`efficiency`、`amplitude` 与 `time_difference` 的纵轴上限取最高一格的 `1.35` 倍（对数轴高出一个量级）：
+下表列出链外直接调用 `WaveformStatistics` 各方法生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/latest/<点名>/analysis/` 下。计数直方图的图例与图注都画在最高一格（及拟合曲线顶）上方留出的空带里，不压数据：`WaveformStatistics` 的 ROOT 图计数轴高度取最高处的 `HEADROOM = 1.35` 倍，图注自图框左上角起排、图例在右上角；`efficiency`、`amplitude` 与 `time_difference` 的纵轴上限取最高一格的 `1.35` 倍：
 
 | 文件名 | 内容 | 坐标单位 |
 | --- | --- | --- |

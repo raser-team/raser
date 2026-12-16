@@ -15,11 +15,11 @@ def _figure(monkeypatch, tmp_path, codes, names, bits):
     return captured[0]
 
 
-def test_skewed_code_counts_give_log_axis(monkeypatch, tmp_path):
-    # code 1 is hit 60 times, code 2 once: ratio 60 > 30
+def test_skewed_code_counts_stay_on_a_linear_axis(monkeypatch, tmp_path):
+    # code 1 is hit 60 times, code 2 once: the count axis is linear all the same
     codes = np.array([1] * 60 + [2])
     _, figure = _figure(monkeypatch, tmp_path, [codes], ["CH1"], 2)
-    assert figure.axes[0].get_yscale() == "log"
+    assert figure.axes[0].get_yscale() == "linear"
 
 
 def test_flat_code_counts_give_linear_axis(monkeypatch, tmp_path):

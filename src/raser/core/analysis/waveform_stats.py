@@ -109,19 +109,12 @@ def _style_fit(fit_func) -> None:
 
 
 def _count_axis(pad, histo, *curves) -> None:
-    """The count axis of `histo` in `pad` as `supports.figures` has it: log
-    when the bins call for it (`figures.log_counts`), linear with integer
-    ticks otherwise. The tallest bin and the top of every curve of `curves`
+    """The count axis of `histo` in `pad` as `supports.figures` has it: linear
+    with integer ticks. The tallest bin and the top of every curve of `curves`
     lie inside the frame, below the band HEADROOM leaves for the legend and
     the notes."""
     counts = [histo.GetBinContent(index) for index in range(1, histo.GetNbinsX() + 1)]
     top = max([max(counts), *(curve.GetMaximum(curve.GetXmin(), curve.GetXmax()) for curve in curves)])
-    if figures.log_counts(counts):
-        pad.SetLogy(1)
-        bottom = 0.5 * min(count for count in counts if count > 0)
-        histo.SetMinimum(bottom)
-        histo.SetMaximum(bottom * (top / bottom) ** HEADROOM)
-        return
     axis = histo.GetYaxis()
     axis.SetLimits(0.0, HEADROOM * top)
     figures.integers(axis)
