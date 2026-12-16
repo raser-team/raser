@@ -387,20 +387,20 @@ def test_canonical_section_reuses_node_across_ss_and_ls_and_resolves_on_bias_cha
     monkeypatch.setattr(field_stage, "_read_of", fake_read_of)
     monkeypatch.setattr(field_stage, "_parts", fake_parts)
 
-    # 1st solve: ATLAS18SS at -500 V -> 1 solve
+    # One central solve and four independent finite cuts.
     field_stage.solve(_parsed(ss_dict, "-bias", "-500", "-iv"))
-    assert len(solve_calls) == 1
+    assert len(solve_calls) == 5
     node_ss_500 = (tmp_path / "field" / "points" / "voltage_-500").resolve()
 
     # 2nd solve: ATLAS18LS at -500 V -> 0 new solves, identical node
     field_stage.solve(_parsed(ls_dict, "-bias", "-500", "-iv"))
-    assert len(solve_calls) == 1
+    assert len(solve_calls) == 5
     node_ls_500 = (tmp_path / "field" / "points" / "voltage_-500").resolve()
     assert node_ls_500 == node_ss_500
 
     # 3rd solve: changing effective bias to -300 V -> triggers a new solve & new node
     field_stage.solve(_parsed(ls_dict, "-bias", "-300", "-iv"))
-    assert len(solve_calls) == 2
+    assert len(solve_calls) == 9  # LS requires no rail
     assert solve_calls[-1][1] == -300.0
     node_ls_300 = (tmp_path / "field" / "points" / "voltage_-300").resolve()
     assert node_ls_300 != node_ss_500
@@ -520,7 +520,7 @@ def test_strip_event_keeps_uncovered_pairs_and_splits_a_step_between_rows(
     ],
 )
 def test_strip_drift_stops_in_its_own_section(
-    device, start, direction, axis, limit
+    device, start: tuple[float, float, float], direction, axis, limit
 ) -> None:
     d = Detector(device)
     field = _strip_field(d, direction)
@@ -555,6 +555,7 @@ def test_ls_reports_the_missing_dimensions_on_the_queried_side(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nominal: bool
 ) -> None:
     raw = device_json("ATLAS18LS")
+    raw["layout"]["sections"].pop("local")  # exercise central-only diagnostics
     if not nominal:
         raw["layout"]["inter_row_regions"][0]["kind"] = "unresolved"
     ls = Detector("ATLAS18LS", raw)
@@ -754,6 +755,10 @@ def test_real_devsim_central_section_reuse_bias_resolve_and_multirow_channels(
     ss_dict = device_json("ATLAS18SS")
     ls_dict = device_json("ATLAS18LS")
 
+    # Preserve the original central-only contract and exact solve counts.
+    for definition in (ss_dict, ls_dict):
+        definition["layout"]["sections"].pop("local")
+
     # 1. Solve ATLAS18SS central section at -500 V (DC + weighting field)
     field_stage.solve(_parsed(ss_dict, "-bias", "-500", "-iv", "-wf"))
     solves_after_ss = len(actual_solves)
@@ -772,8 +777,8 @@ def test_real_devsim_central_section_reuse_bias_resolve_and_multirow_channels(
     assert node_300 != node_500
 
     # 4. Assemble SS (4 rows) and LS (2 rows) on the reused -500 V node and check interface + mirror
-    ss = Detector("ATLAS18SS")
-    ls = Detector("ATLAS18LS")
+    ss = Detector("ATLAS18SS", ss_dict)
+    ls = Detector("ATLAS18LS", ls_dict)
     field_ss_500 = current_stage.solved(ss, {**_parsed(ss_dict), "field.mode": "full"})
     assert isinstance(field_ss_500, AssembledField)
     with pytest.raises(ValueError, match="temperature"):

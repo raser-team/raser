@@ -464,6 +464,8 @@ On constructing `DevsimField(device_name, voltage, read_out_contact, bounds, fie
 
 11. `AssembledField.from_central_section` checks node inputs and places one field in each row. `section_at` raises `OutsideSection` outside coverage. At nominal endpoints or outside known coverage, the error identifies missing data at the corresponding end. Outer ends use the layout’s `outer_pad_provenance` and inter-row boundaries use their own `provenance`. Strip capacitances scale by nominal length and couple neighbours within each row.
 
+With local sections, `AssembledField` blends potentials using w=t²(3−2t) in each overlap. The negative gradient includes −(V₂−V₁)∇w. The longitudinal coordinate is y minus the row boundary plus the cut half-length. Outer distances start at the corresponding die edge, reversing the normal field on the opposite side. Longitudinal blending precedes transverse blending, giving the side priority at corners. Gap weighting uses the tip contacts and transverse strip location. These 2D approximations omit 3D corner and pad detail.
+
 ### Importing TCAD Fields
 
 `tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr", *, threads=None)`:

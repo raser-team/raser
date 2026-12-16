@@ -167,7 +167,10 @@ _DEVICE_TREE: dict[str, Any] = {
     "layout": {
         **dict.fromkeys(("ac_pad_um", "outer_near_pad_um", "pad_spacing_um",
                          "outer_pad_provenance", "allow_predecessor_inheritance")),
-        "sections": {"central": dict.fromkeys(("name", "depth_um", "translation_invariant_axis"))},
+        "sections": {
+            "central": dict.fromkeys(("name", "depth_um", "translation_invariant_axis")),
+            "local": dict.fromkeys(("gap_um", "rail_gap_um", "rail_width_um", "overlap_um")),
+        },
         "rows": [{
             **dict.fromkeys(("name", "ends", "y_um", "readout_strips")),
             "field_shaping_strips": dict.fromkeys(("left", "right", "ac_pad")),
@@ -540,6 +543,7 @@ class Detector:
     material: str
     det_model: str
     read_out_contact: list[dict[str, Any]]
+    doping: dict[str, Any]
     read_ele_num: int
     x_ele_num: int
     y_ele_num: int

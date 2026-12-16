@@ -85,6 +85,8 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 `central_section_placements` 沿横向节距重复中央截面，深度止于 `layout.sections.central.depth_um`，不得超过物理厚度 `l_z`。`section_solve_device` 只接受沿条长平移不变的截面，按统一的区域名、场深及 1 cm 面外长度生成求解输入。几何、材料、温度、辐照、有效偏压和接线相同时，各排共用同一场节点。
 
+可选的 `layout.sections.local` 以 µm 给出假设的条端间隔、轨宽和重叠区尺寸。器件按条长方向生成无轨、有轨及外端截面，横向另生成包含首个读出条及场整形条的截面。中央放置范围及来源检查保持不变。
+
 ## 算法
 
 ### 内置常数

@@ -33,7 +33,9 @@ from ..device.geometry import first_edge
 from ..device.geometry import inter_row_regions
 from ..device.geometry import layout_rows
 from ..device.geometry import section_solve_device
+from ..device.strip_sections import local_devices, section_folder
 from ..model.material import Material
+from .strip_assembly import StripAssembly
 from .reading import changed
 from .assets import field_pickle_path
 from .gradient import gradient
@@ -1297,6 +1299,7 @@ class AssembledField:
             raise ValueError(f"{name}: AssembledField requires at least one placed section")
         self.name = name
         self.sections = items
+        self.joined: StripAssembly | None = None
         self._end_notes: tuple[tuple[StripRow, str, str], ...] = ()
         if len(dict(items)) != len(items):
             raise ValueError(f"{name}: duplicate placed section")
@@ -1359,6 +1362,23 @@ class AssembledField:
             if boundary.kind in ("unresolved", "nominal_partition"):
                 notes[i] = f"{boundary.name}: {boundary.provenance}"
         assembled._end_notes = tuple(zip(rows, notes[:-1], notes[1:], strict=True))
+        local_fields = {}
+        for kind, local in local_devices(my_d.device_dict, inputs["settings"]).items():
+            folder = section_folder(Path(field_directory).resolve(), local)
+            record = load_json_record(folder / "node.json")
+            if (record["state"] != "done" or record["inputs"]["section"] != local
+                    or record["inputs"]["settings"] != inputs["settings"]):
+                raise ValueError(f"{my_d.det_name}: incompatible {kind} field at {folder}")
+            field = DevsimField(
+                local["det_name"], bias, local["read_out_contact"],
+                bounds={"x": (0.0, local["l_x"]), "z": (0.0, depth_um)},
+                field_directory=folder,
+            )
+            if field.axes != base.axes or field.has_trapping != base.has_trapping:
+                raise ValueError(f"{my_d.det_name}: inconsistent {kind} axes or trapping")
+            local_fields[kind] = field
+        if local_fields:
+            assembled.joined = StripAssembly(my_d, base, local_fields)
         return assembled
 
     def _select(self, x: float, y: float, z: float) -> tuple[str, DevsimField]:
@@ -1385,24 +1405,38 @@ class AssembledField:
 
     def section_at(self, x: float, y: float, z: float) -> str:
         """Name of the placed section covering device coordinate `(x, y, z)` [um]."""
+        if self.joined is not None:
+            return self.joined.section_at(x, y, z)
         return self._select(x, y, z)[0]
 
     def get_potential(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.scalar("get_potential", x, y, z)
         return self._select(x, y, z)[1].get_potential(x, y, z)
 
     def get_e_field(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.electric(x, y, z)
         return self._select(x, y, z)[1].get_e_field(x, y, z)
 
     def get_doping(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.scalar("get_doping", x, y, z)
         return self._select(x, y, z)[1].get_doping(x, y, z)
 
     def get_trap_e(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.scalar("get_trap_e", x, y, z)
         return self._select(x, y, z)[1].get_trap_e(x, y, z)
 
     def get_trap_h(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.scalar("get_trap_h", x, y, z)
         return self._select(x, y, z)[1].get_trap_h(x, y, z)
 
     def get_conductive(self, x: float, y: float, z: float):
+        if self.joined is not None:
+            return self.joined.scalar("get_conductive", x, y, z)
         return self._select(x, y, z)[1].get_conductive(x, y, z)
 
     def get_w_p(self, x: float, y: float, z: float, i: int, offset=(0.0, 0.0)):
@@ -1413,6 +1447,8 @@ class AssembledField:
         row, strip = divmod(i, count)
         if not 0 <= row < len(self.sections):
             raise IndexError(f"channel {i} outside the assembled field")
+        if self.joined is not None:
+            return self.joined.weighting(x, y, z, row, strip)
         name, section = self._select(x, y, z)
         if name != self.sections[row][0]:
             return 0.0  # independent central regions
@@ -1422,7 +1458,14 @@ class AssembledField:
         return section.get_w_p(x, y, z, 0, (shift, 0.0))
 
     def field_segments(self, start, end):
+        if self.joined is not None:
+            return self.joined.field_segments(start, end)
         return self._select(*start[:3])[1].field_segments(start, end)
 
     def check_breakdown(self, my_d):
-        return max(section_field.check_breakdown(my_d) for _, section_field in self.sections)
+        fields = [self._base]
+        if self.joined is not None:
+            fields.extend(self.joined.fields.values())
+        else:
+            fields.extend(field for _, field in self.sections[1:])
+        return max(field.check_breakdown(my_d) for field in fields)

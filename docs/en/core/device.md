@@ -85,6 +85,8 @@ The half-section uses depth and lateral axes and rejects `mesh.plugin=true`. Sec
 
 `central_section_placements` repeats the central section at the transverse pitch down to `layout.sections.central.depth_um`, bounded by physical thickness `l_z`. For sections invariant along the strip, `section_solve_device` normalizes the region name, field depth and out-of-plane length of 1 cm. Rows share one node under identical geometry, material, temperature, irradiation, effective bias and wiring.
 
+Optional `layout.sections.local` specifies assumed tip gap, rail width and overlap dimensions in µm. The generated longitudinal cuts cover unrailed and railed gaps and outer tips. A transverse cut covers the first readout and shaping strip. Central placements and evidence checks retain their original bounds.
+
 ## Algorithms
 
 ### Built-in Constants

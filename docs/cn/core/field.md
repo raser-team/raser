@@ -464,6 +464,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 11. `AssembledField.from_central_section` 核对场节点的求解条件，按排放置同一份场。`section_at` 对未覆盖的位置报告 `OutsideSection`。在名义分区的端点或已知覆盖范围之外，异常会指出对应端部缺少的资料。外端引用布局的 `outer_pad_provenance`，排间引用相应边界的 `provenance`。重复条的电容按名义条长换算，同排相邻条之间使用条间电容，跨排的通道分开。
 
+启用局部截面后，`AssembledField` 在重叠区按三次函数 w=t²(3−2t) 混合电势。电场取混合电势的负梯度，包含 −(V₂−V₁)∇w。排间坐标为 y 减排界再加半截面长度。外端及两侧使用距相应切边的距离，反向放置时法向场反号。先处理纵向，再处理横向，角部以横截面为主。权重势在排间按条端接触和横向条位置分配。二维近似无法恢复三维角场或焊盘细节。
+
 ### TCAD 场的导入
 
 `tcad.import_field(tdr, my_d, folder, asked, flip, trapping="tdr", *, threads=None)`：

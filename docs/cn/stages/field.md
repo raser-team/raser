@@ -168,6 +168,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）、实验自带的场设置和节点号。自定义步长表的点名有 `mesh_<M[:12]>_` 前缀，表中另记 `values.mesh_id`。其余部分把要写的键按键名的字母序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法与长度上限同实验的点名：偏压和实验自带的场设置总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field`、实验补算场和实验复用已有场节点时都更新视图；复用时若另一个命令正在写 `field/points`，只打印一条提示。
 - **跨布局共享截面复用**：当器件文件通过 `layout.sections.central` 声明了可复用的平移不变二维中央截面时，`stages/field` 在查找、指纹计算与求解前检查排间来源和继承许可，再经 `section_solve_device` 将其归约为规范化截面输入（统一截面区域名、采用截面深度 `depth_um` 与单位面外长度 `area_factor = 1.0 cm`，省略与该截面边界条件无关的器件名、排数和条长）。在相同几何、材料、温度、辐照、有效偏压与端口条件下，两种布局命中同一节点号，第二次请求不再触发 DEVSIM 求解（新求解次数为 `0`）；改变有效偏压或任一截面物理输入后，指纹变化并触发实际重算。当命令在显式 `RASER_PROJECT_PATH` 工程内运行时，共享截面节点存放在该工程的 `field/nodes/`；当未设 `RASER_PROJECT_PATH` 而分别运行 `raser field <器件>` 时，共享截面节点存放在 `work/<截面名>/field/nodes/`，各器件的 `field/points/<点名>` 软链接指向该共享节点。
 
+启用 `layout.sections.local` 后，`raser field` 另按中央节点及局部截面定义在 `field/sections/` 中保存独立求解节点。使用 `-iv -wf` 计算完整的漂移输入。
+
 同一进程内再次求解共享截面时，`_parts` 在每个待求解部分开始前清除 DEVSIM 的上一个网格，保留线性求解器设置。已有完整结果时直接读取原节点。
 - **代码版本不一致只提示**：代码版本和运行状态另记在 `node.json` 里，指纹只取输入。当前代码版本和 `node.json` 记录的不一致时，只给一条提示，已有场节点照常复用。
 - **下游环节联动**：下游环节把上游各节点的节点号纳入自己的输入指纹。当 `field` 节点因输入改变而切换为新节点号时，依赖它的 `current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 指纹随之改变并算出新节点；`deposit` 节点只取自己的输入，照常复用。

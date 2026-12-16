@@ -39,6 +39,7 @@ from raser.core.device.build_device import validate_device_keys
 from raser.core.device.geometry import mesh_axes
 from raser.core.device.geometry import section_solve_device
 from raser.core.device.geometry import shared_central_section_name
+from raser.core.device.strip_sections import local_devices, section_folder
 from raser.core.field.assets import bias_file_name
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.assets import weighting_contacts
@@ -884,8 +885,35 @@ def solve(kwargs):
     )
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
+    if kwargs["input"] is None:
+        for local in local_devices(device, asked).values():
+            _solve_local(kwargs, folder, local, asked)
     _view(asked, raw_device, folder, kwargs, wait=True)
     return None
+
+
+def _solve_local(kwargs, central, local, asked):
+    """Solve each finite cut independently of the shared periodic node."""
+    from raser.lifecycle.workflow import _commit
+
+    folder = section_folder(central, local)
+    options = {
+        **kwargs,
+        "_shared_section": True,
+        "_files": {**kwargs["_files"], "device": local},
+    }
+    inputs = {"settings": asked, "section": local}
+    held = nodes.lock(folder, wait=True)
+    try:
+        if nodes.found(folder, inputs) is None:
+            part = nodes.start(folder, "field", inputs, {"code": _commit()}, held)
+            _parts({**options, "_run_path": str(part)})
+            nodes.finish(part)
+        else:
+            _parts({**options, "_run_path": str(folder)})
+    finally:
+        if held is not None:
+            held.close()
 
 
 def _solve_into(kwargs, device, asked, files):
@@ -1461,6 +1489,14 @@ def ready(options, files, iv_only=False):
     bias = float(asked["voltage"])
     if bias not in solved.get("potential", []):
         return None
+    for local in local_devices(device, asked).values():
+        path = section_folder(folder, local)
+        record = nodes.found(path, {"settings": asked, "section": local})
+        if record is None or bias not in record.get("solved", {}).get("potential", []):
+            return None
+        if not iv_only and (bias not in record["solved"].get("weighting", [])
+                            or not _weighting_written(path, local, bias)):
+            return None
     if iv_only:
         return folder
     if bias not in solved.get("weighting", []):

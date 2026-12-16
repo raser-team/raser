@@ -18,6 +18,7 @@ from contextlib import nullcontext
 import errno
 from functools import cached_property
 from types import SimpleNamespace
+from typing import Any
 
 import h5py
 import numpy as np
@@ -143,6 +144,7 @@ def _strip_step_parts(start, middle, pairs, field):
     """Split a uniform deposit at row, array and depth limits before sampling conductivity."""
     move = [2 * (m - s) for s, m in zip(start, middle, strict=True)]
     cuts = {0.0, 1.0}
+    joined = getattr(field, "joined", None)
     sections = dict(field.sections)
     for section in sections.values():
         for axis, low, high in section.placement.valid_um:
@@ -160,6 +162,15 @@ def _strip_step_parts(start, middle, pairs, field):
     for lo, hi in zip(edges, edges[1:]):
         point = at((lo + hi) / 2)
         count = pairs * (hi - lo)
+        if joined is not None:
+            try:
+                field.section_at(*point)
+            except OutsideSection:
+                yield point, count
+                continue
+            for x, y, z, number in split_at_conductor_edges(at(lo), point, count, field.get_conductive):
+                yield (x, y, z), number
+            continue
         try:
             section = sections[field.section_at(*point)]
         except OutsideSection:
@@ -468,8 +479,9 @@ class CalCurrent:
                     )
                 ]
             for (part_x, part_y, part_z), part_pairs in parts:
-                if self._is_in_sensor(part_x, part_y, part_z, my_d) and self._is_in_field_range(
-                    part_x, part_y, my_d
+                if self._is_in_sensor(part_x, part_y, part_z, my_d) and (
+                    (multirow and getattr(my_f, "joined", None) is not None)
+                    or self._is_in_field_range(part_x, part_y, my_d)
                 ):
                     starts.append((part_x, part_y, part_z, t))
                     pairs.append(part_pairs)
@@ -696,6 +708,8 @@ class CalCurrent:
         x_first = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
         rows = layout_rows(my_d)
         if rows:
+            if getattr(my_f, "joined", None) is not None:
+                return [(i, i, (0.0, 0.0)) for i in my_f.joined.channels(x, y)]
             return [
                 (index, index, (0.0, 0.0))
                 for i in range(max(x_num - x_span, 0), min(x_num + x_span + 1, my_d.x_ele_num))
@@ -1148,7 +1162,7 @@ def deposits_in(record, detector):
         [column[k] for k in kept]
         for column in (record.detector, record.x, record.y, record.z, record.t, record.e)
     )
-    optional = {
+    optional: dict[str, Any] = {
         name: None if column is None else [column[k] for k in kept]
         for name, column in (
             ("pairs", record.pairs),
