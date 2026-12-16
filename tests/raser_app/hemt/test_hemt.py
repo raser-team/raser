@@ -3,6 +3,7 @@ sweep of other voltages is another field."""
 
 import csv
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,14 @@ from raser.cli.raser import main
 pytestmark = [pytest.mark.devsim, pytest.mark.slow]
 
 DEVICE = "AlGaN_GaN_HEMT_TRANSPORT_V1"
-EXAMPLE = Path(__file__).resolve().parents[3] / "src" / "raser" / "templates" / "hemt" / "config.json"
+EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "src"
+    / "raser"
+    / "templates"
+    / "hemt"
+    / "config.json"
+)
 
 
 def _nodes(work: Path) -> set[str]:
@@ -25,19 +33,19 @@ def _nodes(work: Path) -> set[str]:
 
 @pytest.fixture(scope="module")
 def example_location(tmp_path_factory) -> Path:
-    """One project folder shared by the tests, so the example sweep is solved
-    once and its field node is reused by the sweep-cache test."""
-    return tmp_path_factory.mktemp("hemt")
+    """Solve the example once and keep it as an unmodified baseline."""
+    location = tmp_path_factory.mktemp("hemt")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(location)
+        patch.delenv("RASER_PROJECT_PATH", raising=False)
+        patch.delenv("RASER_CALL_PATH", raising=False)
+        (location / "config.json").write_text(EXAMPLE.read_text())
+        assert main(["hemt"]) == 0
+    return location
 
 
-def test_example_sweep_crosses_the_constant_current_threshold(example_location, monkeypatch):
+def test_example_sweep_crosses_the_constant_current_threshold(example_location):
     location = example_location
-    monkeypatch.chdir(location)
-    monkeypatch.delenv("RASER_PROJECT_PATH", raising=False)
-    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
-    (location / "config.json").write_text(EXAMPLE.read_text())
-    assert main(["hemt"]) == 0
-
     field = location / "points" / "latest" / "default" / "field"
     with (field / "HEMT_TRANSPORT_IdVg.csv").open() as table:
         rows = list(csv.DictReader(table))
@@ -52,10 +60,10 @@ def test_example_sweep_crosses_the_constant_current_threshold(example_location, 
 
 
 def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
-    example_location, monkeypatch, capsys
+    example_location, tmp_path, monkeypatch, capsys
 ):
-    location = example_location
-    example_solved = (location / "points" / "latest" / "default" / "field").exists()
+    location = tmp_path / "app"
+    shutil.copytree(example_location, location, symlinks=True)
     config = json.loads(EXAMPLE.read_text())
     config["field"].update(gate_start=-0.5, gate_stop=0.5, gate_step=0.25)
     monkeypatch.chdir(location)
@@ -72,11 +80,7 @@ def test_a_sweep_solved_is_done_and_another_sweep_is_another_field(
     assert main(["status"]) == 0
     status = capsys.readouterr().out
     assert "1/1 done" in status and "not started" not in status
-    if example_solved:
-        with_more = run(json.loads(EXAMPLE.read_text()))
-    else:
-        config["field"]["gate_start"] = -0.75
-        with_more = run(config)
+    with_more = run(json.loads(EXAMPLE.read_text()))
     assert with_more != first
     assert _nodes(location) == {first, with_more}
     # The two sweeps have point views of their own in the device's field.
