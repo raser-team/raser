@@ -527,6 +527,34 @@ def net_doping_colorbar(figure, axis, image):
     return ticks
 
 
+def front_implant_limit(depth_um, net):
+    """Return the lower edge [µm] of a front detail view, or None.
+
+    Compare signed doping in the front half to the central bulk, ignoring
+    the back contact. Use physical distances even on graded meshes.
+    """
+    depth = np.asarray(depth_um)
+    front, thickness = depth.min(), np.ptp(depth)
+    if not thickness:
+        return None
+    fraction = (depth - front) / thickness
+    bulk = net[(fraction >= 0.35) & (fraction <= 0.65)]
+    if not bulk.size:
+        return None
+    reference = np.median(bulk)
+    different = np.abs(net - reference) > 0.1 * abs(reference)
+    if different.ndim == 2:
+        different = different.any(axis=1)
+    features = fraction[different & (fraction < 0.5)]
+    if not features.size or features.max() >= 0.15:
+        return None
+    # Include the first bulk sample and leave context below the transition.
+    edge = fraction[fraction > features.max()].min()
+    if edge > 0.15:
+        return None
+    return float(front + 1.5 * edge * thickness)
+
+
 def doping(my_d, folder):
     """Draw a depth profile or the signed net concentration over one pitch."""
     if my_d.dimension == 1:
@@ -540,13 +568,27 @@ def doping(my_d, folder):
 
     vertical_um, horizontal_um, net = doping_section(my_d)
     _require_finite_doping(net, "NetDoping", my_d.det_name)
-    figure, axis = figures.new()
+    lateral = _is_lateral_2d(my_d)
+    end = None if lateral else front_implant_limit(vertical_um, net)
+    norm = net_doping_norm(net)
+    if end is None:
+        figure, axis = figures.new()
+        panels = axis
+    else:
+        figure, panels = figures.new(1, 2)
+        axis, detail = panels
+        depth, across, implants = doping_section(my_d, end_um=end)
+        _require_finite_doping(implants, "NetDoping", my_d.det_name)
+        norm = net_doping_norm(np.concatenate((net, implants)))
+        detail.pcolormesh(across, depth, implants, cmap="RdBu_r", norm=norm, shading="auto", rasterized=True)
+        detail.set(xlim=(0, my_d.p_x), ylim=(end, 0), title="Front implants",
+                   xlabel=figures.label("x", "um"), ylabel=figures.label("Depth", "um"))
     mesh = axis.pcolormesh(
-        horizontal_um, vertical_um, net, cmap="RdBu_r", norm=net_doping_norm(net),
+        horizontal_um, vertical_um, net, cmap="RdBu_r", norm=norm,
         shading="auto", rasterized=True
     )
     axis.set_xlim(0.0, my_d.p_x)
-    if _is_lateral_2d(my_d):
+    if lateral:
         axis.set_aspect("equal")
         axis.set_ylim(0.0, my_d.p_y)
         axis.set_xlabel(figures.label("x", "um"))
@@ -556,7 +598,7 @@ def doping(my_d, folder):
         axis.set_xlabel(figures.label("x", "um"))
         axis.set_ylabel(figures.label("Depth", "um"))
     axis.set_title(my_d.det_name)
-    net_doping_colorbar(figure, axis, mesh)
+    net_doping_colorbar(figure, panels, mesh)
     return figures.save(figure, folder, "doping")
 
 

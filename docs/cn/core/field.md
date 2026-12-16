@@ -634,7 +634,7 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
 
-运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。
+运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。含深度的二维和三维截面沿用器件图的浅表注入判定。满足条件时，右图 `Front implants` 放大同一组插值结果的正面区域，两图共用一个色标，深度从上向下增加。
 
 一维电场的符号约定：DEVSIM 场取边模型 `ElectricField = (Potential@n0 - Potential@n1) * EdgeInverseLength`，其中 n0、n1 是网格边沿 x 递增的两端，所以图上的 $E_x = -\mathrm{d}\psi/\mathrm{d}x$，正值指向深度增大的方向（x 从 $0$ 到 $l_z$），不取绝对值；TCAD 导入的场直接画文件里的 `ElectricField_0`（或标量 `ElectricField`），代码不翻转符号。DEVSIM 一维场的电场图另把未耗尽体区的深度区间画成浅灰色带，图例标 `Undepleted`：区间由 `conductive.undepleted_intervals` 取式 (19a) 的体区节点（多子未耗尽且 $\rho \ge 10\ \Omega\cdot\text{cm}$，电极下的重掺杂层不算），两端都是体区节点的网格区间，全耗尽时为空、图面不增加元素。
 
