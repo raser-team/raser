@@ -89,7 +89,7 @@ $$\text{upper} = \max_i M_i,\qquad \text{lower} = \min_i m_i$$
 | `digitizer.<槽位>.full_scale_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该器件槽位下所有数字化位置的满量程，可为 `null`；写了（包括 `null`）就覆盖共用值 |
 | `digitizer.offset_V` | `null` | `null` | $\text{V}$ | 作业级量程中心，各槽位共用，可为 `null` |
 | `digitizer.<槽位>.offset_V` | — | 继承共用值 | $\text{V}$ | 多位置实验中该器件槽位下所有数字化位置的量程中心，可为 `null`；写了（包括 `null`）就覆盖共用值 |
-| `digitizer.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 必填 | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
+| `digitizer.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 必填 | 事例（个） | 每个作业画 `samples_<事例号>` 的事例数上限 |
 
 设备的固定参数来自组件文件。在 `config.json` 中，可以把 `digitizer.device` 写成带 `name` 的对象来覆盖固定参数，例如 `{"name": "MXR608A", "bits": 12}`，等于换了一台假想的设备。采样率、满量程和量程中心直接写在 `digitizer` 段。换设备时把 `digitizer.device` 写成新的组件名字符串（或带新 `name` 的对象），原来对象里的覆盖键需一并去掉。各键的名字、单位和含义见[数字化器组件](../components/digitizer.md#键的含义)。示波器的触发条件写在 `trigger` 段（见[触发环节的设置](trigger.md#设置)）。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 

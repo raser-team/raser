@@ -169,7 +169,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
 | 段.键或命令行选项 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `[路径]` | 当前文件夹 | 无 | 实验文件夹 |
-| `current.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `current` 自己的图：漂移路径、电极电流和（条形/像素器件）收集电荷图的事例数上限，$\le 0$ 时不画；漂移路径用 `deposit` 交来的沉积列表画。多位置实验中每个位置各自从该位置有沉积的事例数起；改它让 `current` 及下游重算 |
+| `current.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 事例（个） | 每个作业画 `current` 自己的图：漂移路径、电极电流和（条形/像素器件）收集电荷图的事例数上限，$\le 0$ 时不画；漂移路径用 `deposit` 交来的沉积列表画。多位置实验中每个位置各自从该位置有沉积的事例数起；改它让 `current` 及下游重算 |
 | `current.record_steps` | 不写（可选设置，只能写 `true` 或 `null`） | 无 | 写 `true` 时每个作业另写逐步漂移记录 `drift_steps.h5`：每个团簇的路径、出发时的载流子数与各步末存活数（见[载流子漂移与感应电流](../core/current.md#drift_stepsh5-文件格式)）；文件大小随“团簇数 × 步数”增长。写 `null` 也不记录，但 `null` 是节点的一个输入值，与不写这个键不是同一个节点；写 `false` 或别的值报 `ValueError`，不要记录就不写这个键。`tct` 与 `cflm` 的 `config.json` 没有这个键 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 器件偏压，属于 `field` 段；决定取哪一档偏压的场，改它会让场、`current` 及下游重算 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量），属于 `field` 段；决定取哪一个注量的场，改它会让场、`current` 及下游重算 |
