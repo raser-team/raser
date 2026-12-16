@@ -91,7 +91,7 @@ def test_the_pictures_drawn_again_are_those_of_this_run_only(tmp_path) -> None:
 def test_the_current_figures_of_a_node_share_one_time_axis(
     tmp_path, monkeypatch
 ) -> None:
-    # one deposit near the surface at t = 0 and one deep, 1 ns later: their
+    # one deposit near the surface at t = 0 and one deep, 3 ns later: their
     # currents end at different times, yet both figures have the same axis
     # from zero to the later end, so the axis does not slide between events
     from raser.core.current import draw
@@ -109,7 +109,7 @@ def test_the_current_figures_of_a_node_share_one_time_axis(
                     1, ["d"], [50.0], [50.0], [5.0], [0.0], [0.01], pairs=[100.0]
                 ),
                 EventDeposits(
-                    2, ["d"], [50.0], [50.0], [45.0], [1e-9], [0.01], pairs=[100.0]
+                    2, ["d"], [50.0], [50.0], [45.0], [3e-9], [0.01], pairs=[100.0]
                 ),
             ],
         ),
@@ -138,13 +138,14 @@ def test_the_current_figures_of_a_node_share_one_time_axis(
         _UniformField(),
         2,
         str(tmp_path / "plots"),
+        seed=1,
     )
 
     assert seen[1][0] == seen[2][0]
     start, stop = seen[1][0]
     assert start <= 0.0
     assert stop == max(seen[1][2], seen[2][2])
-    assert seen[1][2] != seen[2][2]
+    assert seen[1][2] < seen[2][1] < seen[2][2]
 
 
 def test_a_job_warns_of_the_carriers_that_found_no_field_with_where(
@@ -702,8 +703,8 @@ def test_the_drift_paths_are_drawn_to_true_scale_in_a_slice_around_the_event(
         seen["note"] = [text.get_text() for text in space.texts]
         lines = [c for c in projection.collections if isinstance(c, LineCollection)]
         seen["widths"] = {
-            tuple(np.round(c.get_edgecolor()[0][:3], 3)): (
-                c.get_linewidth()[0],
+            tuple(np.round(np.asarray(c.get_edgecolor())[0, :3], 3)): (
+                np.asarray(c.get_linewidth())[0],
                 c.get_alpha(),
             )
             for c in lines

@@ -702,7 +702,9 @@ def test_hephy_resistive_schematic_marks_both_grounded_ends() -> None:
     net, vals = circuit_draw.device_circuit_of(det, electrodes, None, None, None, None)
     fig, ax = circuit_draw.plt.subplots()
     try:
-        circuit_draw._draw_resistive_schematic(ax, det, electrodes, net, vals)
+        circuit_draw._draw_resistive_schematic(
+            ax, det.device_dict["resistive_layer"], net, vals
+        )
         labels = {text.get_text(): text.get_position() for text in ax.texts}
         assert labels["GND (left)"][0] < 1.5
         assert labels["GND (right)"][0] > 5.9

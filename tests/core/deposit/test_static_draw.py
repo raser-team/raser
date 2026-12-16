@@ -10,6 +10,7 @@ from pathlib import Path
 
 import matplotlib.axes
 import matplotlib.figure
+import numpy as np
 import pytest
 
 from raser.cli.raser import main
@@ -89,10 +90,11 @@ def test_cflm_source_lines_use_gev_and_mm_and_omit_fictional_center_beam(
     )
     assert "MeV" not in "\n".join(unlabelled)
 
-    # Full `raser deposit --draw cflm` draws no fictional origin/+z beam.
-    monkeypatch.chdir(tmp_path)
+    # Exercise the generic renderer independently of the custom CFLM layout.
     captured, annotations = _capture_axes(monkeypatch)
-    assert main(["deposit", "--draw", "cflm"]) == 0
+    static_draw.draw_layout(
+        {"Device": Detector("HPK-Si-PiN")}, cflm_source, None, str(tmp_path / "layout")
+    )
 
     assert "21.9–26 GeV" in captured["notes"]
     assert "MeV" not in captured["notes"]
@@ -108,6 +110,37 @@ def test_cflm_source_lines_use_gev_and_mm_and_omit_fictional_center_beam(
     legend_labels = [label for group in captured["legends"] for label in group]
     assert "source" not in legend_labels
     assert "emission direction" not in legend_labels
+
+
+def test_cflm_layout_shows_the_three_actual_starts_and_energies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with project_root_context(tmp_path, Cflm.components):
+        _, source = load_component("source", "cflm_p1")
+    monkeypatch.chdir(tmp_path)
+    savefig = matplotlib.figure.Figure.savefig
+    figures: list[matplotlib.figure.Figure] = []
+
+    def record(figure, *args, **kwargs):
+        figures.append(figure)
+        return savefig(figure, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", record)
+    assert main(["deposit", "--draw", "cflm"]) == 0
+    figure = figures[0]
+    labels = [text.get_text() for legend in figure.legends for text in legend.get_texts()]
+    assert "21.906, 25.9726, 24.7832 GeV" in " ".join(labels)
+    assert "MeV" not in " ".join(labels)
+    assert "source" not in labels
+    assert "emission direction" not in labels
+    assert all(line.get_marker() != "*" for ax in figure.axes for line in ax.lines)
+    side, _, zoom = figure.axes
+    for axis in (side, zoom):
+        tracks = [np.asarray(line.get_xydata()) for line in axis.lines]
+        np.testing.assert_array_equal(
+            np.array([track[0] for track in tracks if len(track) == 2]),
+            np.asarray(source["par_in"])[:, [2, 0]],
+        )
 
 
 def test_cflm_cli_draw_needs_no_g4ppyy_and_reports_gev(tmp_path: Path) -> None:

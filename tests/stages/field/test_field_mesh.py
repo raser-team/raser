@@ -981,7 +981,12 @@ def test_a_sde_device_is_drawn_without_a_gmsh_mesh(
         raise AssertionError(f"a Gmsh mesh of {my_d.det_name} was prepared")
 
     monkeypatch.setattr(field, "ensure_gmsh_mesh", prepared)
-    field.run(vars(build_parser().parse_args(["field", "--draw", "3D-LGAD"])))
+    # Use the external mesh declaration from before 3D-LGAD moved to Gmsh.
+    device = device_json("3D-LGAD")
+    device["mesh"] = {"mesher": "sde"}
+    path = project / "3D-LGAD.json"
+    path.write_text(json.dumps(device))
+    field.run(vars(build_parser().parse_args(["field", "--draw", str(path)])))
     assert drawn == [{"files": {}}]
 
 

@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import warnings
 
+from matplotlib.figure import Figure
+from matplotlib.patches import Polygon
 import numpy as np
 import pytest
 
@@ -365,7 +367,7 @@ def test_the_pictures_of_a_point_count_hits_in_whole_numbers(
     monkeypatch.setattr(analysis, "energy_resolution", lambda values: {"events": 3})
     monkeypatch.setattr(analysis, "event_energies", lambda paths: [])
     monkeypatch.setattr(analysis, "energy_spread", lambda energies: {"events": 3})
-    drawn = {}
+    drawn: dict[str, Figure] = {}
     monkeypatch.setattr(
         figures, "save", lambda figure, folder, name: drawn.setdefault(name, figure)
     )
@@ -382,9 +384,8 @@ def test_the_pictures_of_a_point_count_hits_in_whole_numbers(
             ticks = axis.get_yticks()
             assert np.array_equal(ticks, np.round(ticks)), (name, ticks)
     # the three energies are apart, so no bin of the histogram holds two
-    assert (
-        max(patch.get_xy()[:, 1].max() for patch in drawn["energy_tof"].axes[0].patches)
-        == 1
-    )
+    (histogram,) = drawn["energy_tof"].axes[0].patches
+    assert isinstance(histogram, Polygon)
+    assert histogram.get_xy()[:, 1].max() == 1
     for figure in drawn.values():
         figures.plt.close(figure)
