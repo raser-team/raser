@@ -247,9 +247,22 @@ def _map_bounds(
     return first_x, last_x, first_y, last_y, n_x, n_y
 
 
-def draw_map(medians, bin_mm, half_x, half_y, label, head, offset, folder, name):
+def draw_map(
+    medians,
+    bin_mm,
+    half_x,
+    half_y,
+    label,
+    head,
+    offset,
+    folder,
+    name,
+    *,
+    title: str | None = None,
+):
     """A map of the medians of each bin: x and y [mm], equal aspect, the two
-    outlines of the head at the z of its centre."""
+    outlines of the head at the z of its centre with the outer one labelled
+    ``Skull boundary``; ``title`` is the figure's top title."""
     bounds = _map_bounds(medians, bin_mm, name) if medians else None
     figure, axis = figures.new()
     if bounds is not None:
@@ -263,19 +276,29 @@ def draw_map(medians, bin_mm, half_x, half_y, label, head, offset, folder, name)
         figure.colorbar(image, ax=axis, label=label)
     if isinstance(head, Mapping) and head.get("shape") == "ellipsoids":
         theta = np.linspace(0.0, 2.0 * np.pi, 361)
-        for shell in head["shells"]:
+        for idx, shell in enumerate(head["shells"]):
             a, b = shell["semi_axes"][0], shell["semi_axes"][1]
             axis.plot(
                 offset[0] / 1000.0 + a / 1000.0 * np.cos(theta),
                 offset[1] / 1000.0 + b / 1000.0 * np.sin(theta),
                 color="black",
                 linewidth=1,
+                label="Skull boundary" if idx == 0 else None,
+            )
+        if head["shells"]:
+            axis.legend(
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.01),
+                fontsize="small",
+                frameon=False,
             )
     axis.set_xlim(-half_x, half_x)
     axis.set_ylim(-half_y, half_y)
     axis.set_aspect("equal")
     axis.set_xlabel(figures.label("x", "mm"))
     axis.set_ylabel(figures.label("y", "mm"))
+    if title:
+        figure.suptitle(title)
     figures.save(figure, folder, name)
 
 
@@ -309,6 +332,7 @@ def draw_residual(e_out, kept, folder):
         figures.events(axis, counts=np.add(kept_counts, cut_counts))
         axis.legend()
     axis.set_xlabel("E_out [MeV]")
+    axis.set_title("Calorimeter residual proton energy")
     figures.save(figure, folder, "residual_energy")
 
 
@@ -499,6 +523,7 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         head.offset,
         pictures,
         "wepl",
+        title="Proton CT: Water-Equivalent Path Length (WEPL)",
     )
     draw_map(
         loss_medians,
@@ -510,15 +535,27 @@ def write_point(jobs, components, bin_mm, drawn, folder):
         head.offset,
         pictures,
         "energy_loss",
+        title="Proton CT: Energy Loss in Head Phantom",
     )
     draw_residual(e_out, kept, pictures)
+    head_band = (head.z / 1000.0, (head.z + head.thickness) / 1000.0, "Head phantom")
     left = drawn
     for index, tracks in drawable:
         if left <= 0:
             break
         chosen = tracks.columns["event"][tracks.columns["selected"]][:left]
         for event in chosen:
-            draw_track(tracks, int(event), pictures, job=index)
+            draw_track(
+                tracks,
+                int(event),
+                pictures,
+                job=index,
+                ref_label="Front tracker",
+                dut_label="Rear tracker",
+                fit_label="Incoming track (front fit)",
+                highlight_z_mm=head_band,
+                title=f"pimg event {int(event)}: proton deflection through head phantom",
+            )
         left -= len(chosen)
 
 

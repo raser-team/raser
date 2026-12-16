@@ -289,10 +289,27 @@ def residual_widths(tracks: list[TrackEvents]) -> dict:
     return widths
 
 
-def draw_track(tracks: TrackEvents, event: int, path, *, job: int | None = None) -> Path:
+def draw_track(
+    tracks: TrackEvents,
+    event: int,
+    path,
+    *,
+    job: int | None = None,
+    ref_label: str = "Reference",
+    dut_label: str = "DUT",
+    fit_label: str = "Fit to reference layers",
+    highlight_z_mm: tuple[float, float, str] | None = None,
+    title: str | None = None,
+) -> Path:
     """Draw the clusters and the fitted line of one selected event, X-Z
     (left) and Y-Z (right), as `track_<event>` or `track_job<job>_<event>`
-    when `job` is given. Return the path of the PNG in `path`."""
+    when `job` is given. Return the path of the PNG in `path`.
+
+    ``ref_label``, ``dut_label`` and ``fit_label`` are the legend entries of
+    the reference layers, the DUT layers and the fitted line. With
+    ``highlight_z_mm=(lo, hi, label)`` a vertical band spans z in [lo, hi]
+    [mm] behind the markers and the line, labelled ``label``; ``title`` is
+    the figure's top title."""
     rows = np.nonzero(tracks.columns["event"] == event)[0]
     if len(rows) == 0 or not tracks.columns["selected"][rows[0]]:
         raise ValueError(f"event {event} is not a selected event of the tracks")
@@ -307,11 +324,16 @@ def draw_track(tracks: TrackEvents, event: int, path, *, job: int | None = None)
     figure, axes = figures.new(1, 2)
     for ax, axis in zip(axes, ("x", "y")):
         position = tracks.columns[axis][row]
+        if highlight_z_mm is not None:
+            z_lo, z_hi, band_label = highlight_z_mm
+            ax.axvspan(
+                z_lo, z_hi, color="#d0d7de", alpha=0.45, label=band_label, zorder=1
+            )
         ax.scatter(
             z_mm[reference],
             position[reference],
             color=figures.HISTOGRAM,
-            label="Reference",
+            label=ref_label,
             zorder=3,
         )
         if not reference.all():
@@ -320,7 +342,7 @@ def draw_track(tracks: TrackEvents, event: int, path, *, job: int | None = None)
                 position[~reference],
                 facecolors="none",
                 edgecolors=figures.HOLE,
-                label="DUT",
+                label=dut_label,
                 zorder=3,
             )
         slope, intercept = (
@@ -331,11 +353,14 @@ def draw_track(tracks: TrackEvents, event: int, path, *, job: int | None = None)
             line * 1e-6 / figures.UNIT["mm"],
             slope * line + intercept,
             color="black",
-            label="Fit to reference layers",
+            label=fit_label,
+            zorder=2,
         )
         ax.set_xlabel(figures.label("z", "mm"))
         ax.set_ylabel(figures.label(axis, "um"))
         ax.legend()
+    if title:
+        figure.suptitle(title)
     if job is None:
         return figures.save(figure, path, "track", event)
     return figures.save(figure, path, "track", f"job{job}", event)

@@ -385,6 +385,50 @@ def test_track_png_can_include_the_job_number(tmp_path) -> None:
     assert job_png.stat().st_size > 0
 
 
+def test_draw_track_labels_layers_highlights_a_band_and_titles(
+    monkeypatch, tmp_path
+) -> None:
+    captured = []
+    monkeypatch.setattr(
+        tracking.figures,
+        "save",
+        lambda figure, folder, name, *suffixes: captured.append(figure),
+    )
+    tracks = track_events(*telescope(shift_x=3.0))
+
+    draw_track(
+        tracks,
+        1,
+        tmp_path,
+        job=0,
+        ref_label="Front tracker",
+        dut_label="Rear tracker",
+        fit_label="Incoming track (front fit)",
+        highlight_z_mm=(100.0, 200.0, "Head phantom"),
+        title="pimg event 1: proton deflection through head phantom",
+    )
+
+    figure = captured[0]
+    assert (
+        figure.get_suptitle() == "pimg event 1: proton deflection through head phantom"
+    )
+    for axis in figure.axes:
+        assert [text.get_text() for text in axis.get_legend().get_texts()] == [
+            "Head phantom",
+            "Front tracker",
+            "Rear tracker",
+            "Incoming track (front fit)",
+        ]
+        spans = [patch for patch in axis.patches if patch.get_zorder() == 1]
+        assert len(spans) == 1
+        span = spans[0]
+        assert (span.get_x(), span.get_x() + span.get_width()) == pytest.approx(
+            (100.0, 200.0)
+        )
+        assert all(collection.get_zorder() == 3 for collection in axis.collections)
+        assert [line.get_zorder() for line in axis.lines] == [2]
+
+
 def test_degenerate_residuals_keep_sample_statistics_and_draw_without_a_fit(
     tmp_path, monkeypatch
 ) -> None:
