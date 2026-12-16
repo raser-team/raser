@@ -74,7 +74,9 @@ def test_hurkx_e0_formulation_matches_hurkx_1992_eq_a2_and_a4(
     m_star = 0.25 * ELECTRON_MASS_KG
     # Eq. (A3): F_Gamma = sqrt(24 m* (kT)^3) / (q hbar) [V/cm]
     f_gamma = math.sqrt(24.0 * m_star * k_t**3) / (100.0 * ELEMENTARY_CHARGE_C * hbar)
-    assert f_gamma == pytest.approx(math.sqrt(3.0) * irr.hurkx_field_scale(k_t, 0.25), rel=1e-12)
+    assert f_gamma == pytest.approx(
+        math.sqrt(3.0) * irr.hurkx_field_scale(k_t, 0.25), rel=1e-12
+    )
 
     # Low-field branch (K > (2/3) DeltaE/kT, deep barrier): Eq. (A2)
     for field_v_cm in (3.0e4, 6.4e4, 1.4e5):
@@ -92,8 +94,10 @@ def test_hurkx_e0_formulation_matches_hurkx_1992_eq_a2_and_a4(
     half_gap_kt = 0.56 * ELEMENTARY_CHARGE_C / k_t
     quasi_fermi = half_gap_kt - delta_e_kt
     field_v_cm = 2.0 * irr.hurkx_field_scale(k_t, 0.25)
-    k_hurkx = (4.0 / 3.0) * math.sqrt(2.0 * m_star * delta_e_j**3) / (
-        100.0 * ELEMENTARY_CHARGE_C * hbar * field_v_cm
+    k_hurkx = (
+        (4.0 / 3.0)
+        * math.sqrt(2.0 * m_star * delta_e_j**3)
+        / (100.0 * ELEMENTARY_CHARGE_C * hbar * field_v_cm)
     )
     a_h = 0.375 * k_hurkx
     b_h = 0.5 * delta_e_kt - 0.75 * k_hurkx
@@ -105,7 +109,9 @@ def test_hurkx_e0_formulation_matches_hurkx_1992_eq_a2_and_a4(
         * math.exp((b_h**2 - a_h * c_h) / a_h)
         * math.erfc(b_h / math.sqrt(a_h))
     )
-    assert _gamma(monkeypatch, field_v_cm, quasi_fermi) == pytest.approx(gamma_a4, rel=1e-12)
+    assert _gamma(monkeypatch, field_v_cm, quasi_fermi) == pytest.approx(
+        gamma_a4, rel=1e-12
+    )
 
 
 def test_hurkx_endpoint_branch_and_smooth_zero_limits(
@@ -149,7 +155,10 @@ def test_hurkx_barrier_uses_band_edge_reference_for_both_carriers(
     # with the trap level (ln(N_c/n) and ln(N_v/p)), not midgap vs E_i which
     # differed by (1/2) ln(N_v/N_c). Verify across Slotboom BGN nodes and check
     # carrier & field derivatives against finite differences.
-    from raser.core.field.create_parameter import CreateGlobalConstant, CreateSiliconConstant
+    from raser.core.field.create_parameter import (
+        CreateGlobalConstant,
+        CreateSiliconConstant,
+    )
 
     mesh = {"mesh": "m"}
     bulk = {"device": "m", "region": "r"}
@@ -168,7 +177,9 @@ def test_hurkx_barrier_uses_band_edge_reference_for_both_carriers(
     devsim.set_node_values(**bulk, name="Acceptors", values=[1e15, 0.0, 0.0])
     CreateGlobalConstant(temperature, "m", "r")
     CreateSiliconConstant(temperature, "m", "r", "Slotboom")
-    irr.set_defect_parameters("m", "r", irr.CreateIrradiationModel_Schwandt("m", "r"), 0.0)
+    irr.set_defect_parameters(
+        "m", "r", irr.CreateIrradiationModel_Schwandt("m", "r"), 0.0
+    )
     devsim.node_solution(**bulk, name=irr.HURKX_FIELD_SQUARED)
     devsim.set_node_values(**bulk, name=irr.HURKX_FIELD_SQUARED, values=[1.0, 1.0, 1.0])
 
@@ -183,19 +194,34 @@ def test_hurkx_barrier_uses_band_edge_reference_for_both_carriers(
         ("Holes", n_v, "-E_t_Ip", (e_g - ip_depth_j) / k_t),
     ):
         name = f"Gamma{carrier}"
-        irr.create_hurkx_gamma("m", "r", name, carrier, level, dos="N_c" if carrier == "Electrons" else "N_v")
+        irr.create_hurkx_gamma(
+            "m",
+            "r",
+            name,
+            carrier,
+            level,
+            dos="N_c" if carrier == "Electrons" else "N_v",
+        )
         # Band-edge limit: carrier == N_band -> barrier is 0, Gamma is 0.
         devsim.set_node_values(**bulk, name=carrier, values=[dos, dos, dos])
-        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 0.0, atol=1e-12)
-        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=name), 0.0, atol=1e-18)
+        np.testing.assert_allclose(
+            devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 0.0, atol=1e-12
+        )
+        np.testing.assert_allclose(
+            devsim.get_node_model_values(**bulk, name=name), 0.0, atol=1e-18
+        )
 
         # Quasi-Fermi limited regime: carrier == N_band * exp(-3) -> barrier is 3.0 kT on all nodes.
         c3 = dos * math.exp(-3.0)
         devsim.set_node_values(**bulk, name=carrier, values=[c3, c3, c3])
-        np.testing.assert_allclose(devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 3.0, rtol=1e-12)
+        np.testing.assert_allclose(
+            devsim.get_node_model_values(**bulk, name=f"{name}Depth"), 3.0, rtol=1e-12
+        )
 
         # Check carrier derivative against central finite difference at quasi-Fermi regime.
-        d_ana = np.asarray(devsim.get_node_model_values(**bulk, name=f"{name}:{carrier}"))
+        d_ana = np.asarray(
+            devsim.get_node_model_values(**bulk, name=f"{name}:{carrier}")
+        )
         dc = c3 * 1e-6
         devsim.set_node_values(**bulk, name=carrier, values=[c3 + dc] * 3)
         gp = np.asarray(devsim.get_node_model_values(**bulk, name=name))
@@ -220,7 +246,16 @@ def test_removed_xingchen_and_unknown_irradiation_models_raise_value_error(
         irr.irradiation_defects("d", "r", "XingChen")
     with pytest.raises(ValueError, match="unknown irradiation_model 'NoSuchModel'"):
         irr.irradiation_defects("d", "r", "NoSuchModel")
-    custom = [{"name": "c", "type": "acceptor", "E_t_ev": 0.0, "g_int": 1.0, "sigma_n_irr": 1e-15, "sigma_p_irr": 1e-15}]
+    custom = [
+        {
+            "name": "c",
+            "type": "acceptor",
+            "E_t_ev": 0.0,
+            "g_int": 1.0,
+            "sigma_n_irr": 1e-15,
+            "sigma_p_irr": 1e-15,
+        }
+    ]
     assert irr.irradiation_defects("d", "r", "custom", custom_defect=custom) == custom
 
 
@@ -235,11 +270,27 @@ def test_band_edge_anchored_defects_keep_constant_distance_to_band_edges_across_
         n_c = BAND_STRUCTURE["Si"]["N_c"].value(T=temperature)
         n_v = BAND_STRUCTURE["Si"]["N_v"].value(T=temperature)
         k_t = BOLTZMANN_J_PER_K * temperature
-        params: dict[str, float] = {"E_g": e_g, "N_c": n_c, "N_v": n_v, "k_T": k_t, "T": temperature}
+        params: dict[str, float] = {
+            "E_g": e_g,
+            "N_c": n_c,
+            "N_v": n_v,
+            "k_T": k_t,
+            "T": temperature,
+        }
         models: dict[str, str] = {}
-        monkeypatch.setattr(irr.devsim, "get_material", lambda device, region: "Silicon")
-        monkeypatch.setattr(irr.devsim, "set_parameter", lambda device, region, name, value: params.__setitem__(name, value))
-        monkeypatch.setattr(irr, "CreateNodeModel", lambda _d, _r, name, expr: models.__setitem__(name, expr))
+        monkeypatch.setattr(
+            irr.devsim, "get_material", lambda device, region: "Silicon"
+        )
+        monkeypatch.setattr(
+            irr.devsim,
+            "set_parameter",
+            lambda device, region, name, value: params.__setitem__(name, value),
+        )
+        monkeypatch.setattr(
+            irr,
+            "CreateNodeModel",
+            lambda _d, _r, name, expr: models.__setitem__(name, expr),
+        )
         defects = irr.irradiation_defects("d", "r", model)
         irr.set_defect_parameters("d", "r", defects, flux=1e15)
         out: dict[str, tuple[float, float, float, float]] = {}
@@ -248,7 +299,12 @@ def test_band_edge_anchored_defects_keep_constant_distance_to_band_edges_across_
             e_t = float(eval(models[f"E_t_{name}"], {"__builtins__": {}}, params))
             ec_dist = (e_g / 2.0 - e_t) / ELEMENTARY_CHARGE_C
             ev_dist = (e_t + e_g / 2.0) / ELEMENTARY_CHARGE_C
-            out[name] = (ec_dist, ev_dist, e_g / ELEMENTARY_CHARGE_C, defect["depth_ev"])
+            out[name] = (
+                ec_dist,
+                ev_dist,
+                e_g / ELEMENTARY_CHARGE_C,
+                defect["depth_ev"],
+            )
         return out
 
     cold = eval_levels(253.15)
@@ -302,17 +358,15 @@ def _device_loop(name: str, voltage: float, folder: Path):
     return solve, runner
 
 
-@pytest.fixture(scope="module")
-def hptm_at_twenty_volts_reverse_bias(tmp_path_factory):
-    solver_section._forget_devices()
-    folder = tmp_path_factory.mktemp("hptm_twenty_volts")
+@pytest.fixture
+def hptm_at_twenty_volts_reverse_bias(no_devices, tmp_path: Path):
+    folder = tmp_path
     solve, runner = _device_loop("ITk-md8", -30, folder)
     for voltage in (0, -0.1, -0.3, -0.7, -1.5, -3, -5, -10, -20):
         runner.loop_solver(
             solve.bias_contact, voltage, solve.paras["area_factor"], on_curve=False
         )
-    yield solve, runner
-    solver_section._forget_devices()
+    return solve, runner
 
 
 @pytest.mark.devsim
@@ -397,7 +451,9 @@ def test_hptm_preserves_equilibrium_and_enhances_capture_at_high_field(
     assert "BandgapNarrowing" in devsim.get_node_model_list(**mesh)
     assert max(abs(currents(contact)) for contact in ("bot", "top")) < 1e-12
     n_i_nodes = values("n_i")
-    assert np.max(n_i_nodes) > 2.0 * np.min(n_i_nodes)  # heavy-doping contacts have larger n_i
+    assert np.max(n_i_nodes) > 2.0 * np.min(
+        n_i_nodes
+    )  # heavy-doping contacts have larger n_i
     assert values("Electrons") * values("Holes") == pytest.approx(
         n_i_nodes**2, rel=1e-5
     )
@@ -506,6 +562,4 @@ def test_su2020_diamond_keeps_static_low_bias_capacitance(
     assert devsim.get_parameter(**mesh, name="vel_mean") == 1e7
     for voltage in (0, 0.1):
         runner.loop_solver(solve.bias_contact, voltage, solve.paras["area_factor"])
-    assert runner.capacitance == pytest.approx(
-        [2.7844304, 2.7844304], rel=1e-4, abs=0
-    )
+    assert runner.capacitance == pytest.approx([2.7844304, 2.7844304], rel=1e-4, abs=0)
