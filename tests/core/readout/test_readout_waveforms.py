@@ -60,7 +60,10 @@ def test_job_opens_output_once_and_matches_individual_appends(tmp_path, monkeypa
     )
     assert len(opens) == 1
     for n, pulse in enumerate(pulses):
-        voltage = pulse * 50 if pulse.any() else np.empty((0, pulse.shape[1]))
+        # The longest input is 15 ps, so even the miss uses a 20 ps record.
+        voltage = np.zeros((int(pulse.any()), 4))
+        if pulse.any():
+            voltage[:, : pulse.shape[1]] = 50 * pulse
         record = EventWaveforms(n, 0.0, voltage, ["top"] if pulse.any() else [])
         append_waveforms(reference, ["top"], dt, 0.0, record, pulse_edge=["falling"])
     write_noise_spectra(reference, *spectra)

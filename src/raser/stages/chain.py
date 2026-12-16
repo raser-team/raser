@@ -690,7 +690,8 @@ def expand(
                         # noise spectra in the file, for the digitizer's noise windows;
                         # 4: event PWL current sources omit interior zero points
                         # (ngspice adaptive transient steps change).
-                        version=4,
+                        # 5: one standard record length across events.
+                        version=5,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -718,7 +719,8 @@ def expand(
                         # 3: noise_correlation of each window length, noise_count.
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
-                        version=5,
+                        # 6: standard full scale and offset steps.
+                        version=6,
                     )
                 )
                 if coincidence and at is not None:
@@ -738,7 +740,8 @@ def expand(
                             if joined
                             else (digitizer,),
                             # 1: the attributes mode and source.
-                            version=1,
+                            # 2: automatic levels rounded away from baseline to three significant figures.
+                            version=2,
                         )
                     )
                     last = (trigger, digitizer)
@@ -793,7 +796,8 @@ def expand(
             new_events=False,
             needs=tuple(coinc_digitizers),
             # 1: the attributes mode, require, slope, level_V, coincidence_window_s, slots, and stage datasets.
-            version=1,
+            # 2: automatic levels rounded as for single-channel edges.
+            version=2,
         )
         return (*pieces, *digitizers, trigger_slice, *others)
     if together:

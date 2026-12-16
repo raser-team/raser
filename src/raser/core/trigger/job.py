@@ -15,7 +15,7 @@ from .conditions import TriggerCondition
 from .conditions import TriggerConditions
 from .crossing import first_crossing, state_intervals
 from .draw import amplitude, draw_trigger_amplitude
-from .level import align_level_to_code, level_from_waveforms
+from .level import level_from_waveforms
 
 
 # The edge of the pulses a pattern channel waits for in its state: below the
@@ -203,16 +203,6 @@ def _slot_edge(path, digitized, slot, slope, level):
         value, baseline, noise = level_from_waveforms(volts, used["slope"])
     except ValueError as error:
         raise ValueError(f"{path}: slot {slot}: {error}") from error
-    if (
-        not digitized.ideal
-        and digitized.bits is not None
-        and math.isfinite(digitized.lsb_V)
-        and digitized.lsb_V > 0.0
-        and math.isfinite(digitized.offset_V)
-    ):
-        value = align_level_to_code(
-            value, used["slope"], digitized.bits, digitized.lsb_V, digitized.offset_V
-        )
     used.update(
         level_V=value,
         level_from="waveforms",
@@ -419,18 +409,6 @@ def _edge_from_digitized(paths, digitized, condition: TriggerCondition):
                 level, baseline, noise = level_from_waveforms(volts, slope)
             except ValueError as error:
                 raise ValueError(f"{paths[0]} {condition.channel}: {error}") from error
-            grids = {
-                (int(rec.bits), float(rec.lsb_V), float(rec.offset_V))
-                for rec in digitized
-                if not rec.ideal
-                and rec.bits is not None
-                and math.isfinite(rec.lsb_V)
-                and rec.lsb_V > 0.0
-                and math.isfinite(rec.offset_V)
-            }
-            if len(grids) == 1:
-                bits_g, lsb_g, offset_g = next(iter(grids))
-                level = align_level_to_code(level, slope, bits_g, lsb_g, offset_g)
             level_from = "waveforms"
             used.update(
                 baseline_V=baseline, noise_V=noise, samples_used=int(volts.size)
@@ -445,11 +423,9 @@ def edge_from_digitized_files(digitizer_paths, condition: TriggerCondition):
     All files belong to one scan point: their pulse_edge and their being
     ideal or real must agree. A slope left None takes the pulse_edge of the
     source electrode. A level left None is set from the pre-pulse samples of
-    the source channel over every event of every file (Eq. (4)) and aligned
-    onto the shared ADC code-centre grid when all non-ideal files share one
-    (bits, lsb_V, offset_V) range (files with differing ranges keep the
-    pooled continuous 5-sigma level); a channel
-    with no waveform at all gives NaN and level_from "none" before the
+    the source channel over every event of every file (Eq. (4)), rounded
+    once away from the baseline, regardless of the files' ADC ranges.
+    A channel with no waveform at all gives NaN and level_from "none" before the
     pre-window is even looked at. A level left None on an ideal digitizer is
     refused."""
     paths = list(digitizer_paths)

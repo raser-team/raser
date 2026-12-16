@@ -231,7 +231,7 @@ def test_invalid_window_on_a_miss_preserves_previous_waveforms(
     assert out.read_bytes() == previous
 
 
-def test_miss_keeps_the_window_without_padding_currents_or_adding_cable_delay(
+def test_miss_keeps_the_cable_window_without_allocating_padded_currents(
     tmp_path, monkeypatch
 ):
     currents = tmp_path / "currents.h5"
@@ -253,11 +253,11 @@ def test_miss_keeps_the_window_without_padding_currents_or_adding_cable_delay(
     (record,) = read_waveforms(out).events
     assert record.event == 7 and record.electrodes == []
     assert record.t0 == event.t0 - 3 * DT_S
-    assert record.voltage.shape == (0, 18)
+    assert record.voltage.shape == (0, 1600)  # 90 ps + 5.05 ns rounds up to 8 ns
 
 
 @pytest.mark.ngspice
-def test_waveforms_of_a_cable_are_longer_by_its_delay_and_come_later_by_it(tmp_path):
+def test_cable_window_covers_the_delay_and_the_pulse_comes_later_by_it(tmp_path):
     bins = 1000
     currents = tmp_path / "currents.h5"
     _pulse_events(currents, bins)
@@ -277,12 +277,11 @@ def test_waveforms_of_a_cable_are_longer_by_its_delay_and_come_later_by_it(tmp_p
     bare = read_waveforms(tmp_path / "bare.h5").events[0]
     delayed = read_waveforms(tmp_path / "cable.h5").events[0]
 
-    extra = math.ceil(ONE_METRE_S / DT_S)
     assert bare.voltage.shape == (1, bins)
-    assert delayed.voltage.shape == (1, bins + extra)
+    assert delayed.voltage.shape == (1, 4000)  # 5 ns + 5.05 ns rounds up to 20 ns
     assert delayed.t0 == bare.t0
     level = 0.5 * np.abs(bare.voltage).max()
-    times = np.arange(bins + extra) * DT_S
+    times = np.arange(4000) * DT_S
     shift = _crossing(times, -delayed.voltage[0], level) - _crossing(
         times[:bins], -bare.voltage[0], level
     )
@@ -313,7 +312,7 @@ def test_noise_of_a_cable_is_that_of_the_circuit_times_its_loss(tmp_path):
     noisy = read_waveforms(tmp_path / "noisy.h5").events[0].voltage[0]
 
     count = len(quiet)
-    assert count == bins + math.ceil(30.0 * ONE_METRE_S / DT_S)
+    assert count == 40000  # 5 ns + 151.6 ns rounds up to 200 ns
     frequencies, densities = noise_spectra(
         CHAIN, SOURCE_ON_50_OHM, LOWEST_NOISE_HZ, 0.5 / DT_S
     )

@@ -5,15 +5,22 @@ import math
 import os
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Lock
 
 import h5py
 import numpy as np
 
 from raser.core.current.currents import read_currents
 from raser.supports import process
+from raser.supports.steps import ceil_step
 
 from .cable import through_cable
-from .spectral_noise import noise_from_spectrum
+from .spectral_noise import (
+    band_power,
+    fft_bin_edges,
+    noise_from_bin_power,
+    power_spectrum,
+)
 from .spice import output_noise_spectrum
 from .spice import solve
 from .waveforms import EventWaveforms
@@ -116,13 +123,12 @@ def _hit(electrodes, event):
     ]
 
 
-def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
+def _small_signals(chain, currents, circuit, cable, part_of, before, longest, count):
     """Yield batches of (event, voltages) in input order. Cache probes for
     the full circuit or the most recently used local circuit and source pairs."""
     dt = currents.dt
-    longest = max((event.current.shape[1] for event in currents.events), default=0)
-    bins = longest + tail
-    # Linear convolution of the current with a response that includes the tail.
+    # The response covers the common record after its zero-current pre-window.
+    bins = count - before
     nfft = 1 << (longest + bins - 1).bit_length()
     probe_a = PROBE_CHARGE_C / dt
     row_of = {name: k for k, name in enumerate(currents.electrodes)}
@@ -155,7 +161,7 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
                 row[: len(trace)] = trace
             spectrum += np.fft.rfft(inputs, nfft)[:, None, :] * transfer
         # A zero-current pre-window is at rest. No need to transform it.
-        voltage = np.empty((len(events), len(part.outputs), before + bins))
+        voltage = np.empty((len(events), len(part.outputs), count))
         voltage[:, :, :before] = rest
         voltage[:, :, before:] = np.fft.irfft(spectrum, nfft)[:, :, :bins] + rest
         return voltage
@@ -187,8 +193,7 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, tail):
                 events = [batch[i] for i in indices]
                 voltages = convolve(part, events, key)
                 for i, voltage in zip(indices, voltages, strict=True):
-                    count = before + batch[i].current.shape[1] + tail
-                    result = dict(zip(part.outputs, voltage[:, :count], strict=True))
+                    result = dict(zip(part.outputs, voltage, strict=True))
                     if part_of is not None and (
                         not solved[i] or not _converged(solved[i], result)
                     ):
@@ -256,18 +261,17 @@ def write_waveforms(
         write_noise_spectra says.
     cable : None for a read-out without cable. Otherwise the cable.Cable
         behind the outputs, with a length for each output of the circuit. The
-        window of each event is lengthened by the greatest delay of the
-        outputs stored, its currents zero there, so that the pulse the
-        longest cable delays is whole in it; the file counts those bins. Each output stored has the losses of its cable applied
+        job allows for the greatest delay of all outputs, so that the pulse
+        the longest cable delays is whole. Each stored output has cable losses applied
         (cable.through_cable) and its noise spectrum is that of the circuit
         times the modulus of the transfer factor of its cable.
     pre_window_s, post_window_s : finite nonnegative lengths [s] added
         before and after the window of the currents of each event, their
         currents zero: n_pre = ceil(pre_window_s / dt) bins in front, which
         t0 of the file moves back by, and n_post = ceil(post_window_s / dt)
-        bins behind. The cable's lengthening comes after them. The circuit
-        is solved and the noise drawn over the whole of it, and the file
-        counts all its bins.
+        bins behind. Round the longest such window including cable delay up
+        to a standard duration. Pad each event with zero current at the end
+        and solve the circuit and draw noise over that common window.
     circuit_values : None, or the values the circuit is made of and where each
         is from, as device_circuit gives them: they are written to the file.
     pulse_edge : None, or the way the pulse of each output goes, as
@@ -308,12 +312,15 @@ def write_waveforms(
     before = math.ceil(round(pre_window_s / currents.dt, 9))
     after = math.ceil(round(post_window_s / currents.dt, 9))
 
-    def extra_bins(names):
-        """Bins that the greatest delay of the outputs takes."""
-        if cable is None:
-            return 0
-        delay = max((cable.delay_s(name) for name in names), default=0.0)
-        return math.ceil(round(delay / currents.dt, 9))
+    longest = max((event.current.shape[1] for event in currents.events), default=0)
+    delay = (
+        0.0
+        if cable is None
+        else max((cable.delay_s(name) for name in outputs), default=0.0)
+    )
+    needed = before + longest + after + math.ceil(round(delay / currents.dt, 9))
+    duration = ceil_step(needed * currents.dt) if needed else 0.0
+    count = max(needed, round(duration / currents.dt))
 
     if noise_seed is not None:
         # the spectrum of every output as its noise is drawn, cable included:
@@ -326,16 +333,31 @@ def write_waveforms(
             ]
         )
 
+        # Equal spectra (including cable loss) share one integral, even when
+        # two events first request it concurrently. Never cache random draws.
+        powers: dict[bytes, np.ndarray] = {}
+        lock = Lock()
+
+        def bin_power(density):
+            key = density.tobytes()
+            with lock:
+                if key not in powers:
+                    grid, psd = power_spectrum(frequencies, density)
+                    powers[key] = band_power(
+                        grid, psd, fft_bin_edges(count, currents.dt)
+                    )
+                return powers[key]
+
     def calculate(event):
+        bins = event.current.shape[1]
         hit = _hit(currents.electrodes, event)
         if not hit:
             solved = {}
         else:
-            # Solve for the longest delay, then trim to the outputs stored.
             longer = dataclasses.replace(
                 event,
                 current=np.pad(
-                    event.current, ((0, 0), (before, after + extra_bins(outputs)))
+                    event.current, ((0, 0), (before, count - before - bins))
                 ),
             )
             if part_of is None:
@@ -345,7 +367,6 @@ def write_waveforms(
         return waveform(event, solved)
 
     def waveform(event, solved):
-        bins = event.current.shape[1]
         swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}
         largest = max(swing.values(), default=0.0)
         names = [
@@ -353,10 +374,7 @@ def write_waveforms(
             for name in outputs
             if name in solved and largest > 0 and swing[name] >= PART_EDGE * largest
         ]
-        count = before + bins + after + extra_bins(names)
-        voltage = np.array([solved[name][:count] for name in names]).reshape(
-            len(names), count
-        )
+        voltage = np.array([solved[name] for name in names]).reshape(len(names), count)
         if cable is not None:
             voltage = np.array(
                 [
@@ -369,11 +387,9 @@ def write_waveforms(
         if noise_seed is not None and names:
             voltage = voltage + np.array(
                 [
-                    noise_from_spectrum(
-                        frequencies,
-                        spectra[place[name]],
+                    noise_from_bin_power(
+                        bin_power(spectra[place[name]]),
                         count,
-                        currents.dt,
                         np.random.default_rng([noise_seed, event.event, place[name]]),
                     )
                     for name in names
@@ -390,7 +406,7 @@ def write_waveforms(
         # Probe and convolve on the main thread. Each worker receives the
         # voltage of its own event, even when it finishes out of order.
         for batch in _small_signals(
-            chain, currents, circuit, cable, part_of, before, after + extra_bins(outputs)
+            chain, currents, circuit, cable, part_of, before, longest, count
         ):
             yield from _in_order(batch, lambda pair: waveform(*pair))
 
