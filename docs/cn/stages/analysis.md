@@ -19,7 +19,7 @@ raser analysis ./my-PiN/signal -s 2 --seed 1
 
 ### 单点统计与分布图
 
-每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算有对进入漂移（`sensitive_pairs > 0`）的事例的电荷收集效率（这样的事例不少于 `2` 个时画出 `efficiency.png`、`efficiency.pdf`）。再从各选中事例的团簇种子电极读取定时量与最早沉积时刻 `truth`，写入 `events.h5`，画出 `amplitude.png`、`amplitude.pdf`。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
+每个扫描点汇总测的是同一件事的全部已完成作业，不论种子、每个作业的事例数和 `plots`，规则见[片与重跑](../lifecycle/slices.md)。程序先算有对进入漂移（`sensitive_pairs > 0`）的事例的电荷收集效率（这样的事例不少于 `2` 个时画出 `efficiency.png`、`efficiency.pdf`）。再从各选中事例的团簇种子电极读取定时量与最早沉积时刻 `truth`，写入 `events.h5`，选中事例不少于 `2` 个时画出 `amplitude.png`、`amplitude.pdf`，单事例不画几乎空白的统计直方图。最后对 `ToA`、`CoG` 与各 `CFD*` 通道计算 `time - truth` 的核心宽度，画出 `time_difference` 与 `resolution_of_fraction`，各有 `.png`、`.pdf`。
 
 样本不足时作业照常完成：效率不足 `2` 个事例、全点 `0` 事例，或任一时间通道有效样本不足 `20` 个，原因写进 `result.json` 对应的 `error` 字段，相应的图跳过。某个作业在 `deposit` 里录得 `0` 个事例时，它的下游环节随之跳过，统计时也跳过它。
 
@@ -183,7 +183,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
      原因是同一作业的沉积文件与重建表不匹配；清理并重跑该作业。
    - 从同一个种子电极读取 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`CoG` 和每项 `CFD`，并记录作业下标、事例号与最早沉积时刻 `truth`。`CFD` 的形状必须与事例数、电极数及比例数一致，比例须通过 `constant_fractions` 校验，并由 `cfd_labels` 按百分数的六位有效数字生成互异的 `CFD<percent>` 键名。
    - 按作业拼接结果，`count` 包含重建表里的所有事例。种子边沿须一致，否则抛出 `ValueError`。统一边沿决定 `polarity` 为 `+1.0` 或 `-1.0`。没有可用于定时的事例时，沿用元数据里统一的边沿，缺少统一边沿时返回 `None`。零行表参与设置校验，并贡献空数组，跳过读取该作业的沉积文件。
-6. **写出 `events.h5` 与幅度直方图**：创建 `events.h5`（多位置时每个位置一个 `events.<位置>.h5`），将 `job` 与 `event` 转为 `int64`、多位置时的 `noise_only` 为 `bool`、其余列保持 `float64` 写入同名一维数据集。初始化 `result["timing"] = {"events": count, "selected": len(times["truth"]), "polarity": polarity}`，并调用 `plots.draw_amplitudes` 画出 `amplitude.png`、`amplitude.pdf`（幅度与 `tables[0][3].amplitude_threshold` 均除以 `figures.UNIT["mV"]` 换算为 `mV`，`60` 箱直方图，图例写 `<n> of <N> events`，阈值处画黑色虚线，图例写 `threshold <阈值> mV`）。
+6. **写出 `events.h5` 与幅度直方图**：创建 `events.h5`（多位置时每个位置一个 `events.<位置>.h5`），将 `job` 与 `event` 转为 `int64`、多位置时的 `noise_only` 为 `bool`、其余列保持 `float64` 写入同名一维数据集。初始化 `result["timing"] = {"events": count, "selected": len(times["truth"]), "polarity": polarity}`，选中事例不少于 `2` 个时调用 `plots.draw_amplitudes` 画出 `amplitude.png`、`amplitude.pdf`（幅度与 `tables[0][3].amplitude_threshold` 均除以 `figures.UNIT["mV"]` 换算为 `mV`，`60` 箱直方图，图例写 `<n> of <N> events`，阈值处画黑色虚线，图例写 `threshold <阈值> mV`）；选中事例少于 `2` 个时跳过这张统计直方图。
 7. **计算各通道时间分辨与绘制时间图（`time_widths`）**：按 `["ToA", "CoG"]` 及 `times` 中全部 `CFD*` 键顺序遍历通道 `name`：
    - 计算时间差 `difference = times[name] - times["truth"]`（`s`），令 `found = ~np.isnan(difference)`，调用 `core_width(difference[found])`（算法见 `core/analysis`）并附带 `"missing": int(np.sum(~found))`。
    - 若任一通道抛出 `TooFewValues`（`<len> values, fewer than 20` 或 `<inside> of <len> values are inside [<low>, <high>], fewer than 20`），`write_point` 捕获后写入 `result["timing"]["error"] = str(too_few)`，向 `missing` 追加 `no time resolution: <too_few>`，跳过 `time_difference` 与 `resolution_of_fraction` 两张图。
@@ -342,7 +342,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
 | 文件路径 | 生成条件 | 内容 | 坐标单位 |
 | --- | --- | --- | --- |
 | `points/latest/<点名>/analysis/plots/efficiency.png`、`.pdf` | 收集效率样本数 $\ge 2$ | 收集效率样本里全部事例每进入漂移的对收集电荷（无增益时即电荷收集效率）的 `60` 箱直方图、均值黑色虚线；没有对进入漂移、记在 `left_out` 的事例不在图中；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（存在任一事例值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`，均无量纲），纵轴 `Events` |
-| `points/latest/<点名>/analysis/plots/amplitude.png`、`.pdf` | 事例数 $\ge 1$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
+| `points/latest/<点名>/analysis/plots/amplitude.png`、`.pdf` | 选中事例数 $\ge 2$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
 | `points/latest/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验每个位置的这张图在 `plots/<位置>/` 下，$\Delta t$ 每对位置另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，每个子图叠画 S + B（各位置都选中的事例）、S、B 三条分布（图例写各自事例数和落在横轴之外的个数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
 | `points/latest/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
 | `points/latest/<点名>/analysis/plots/landau_<量>.png`、`.pdf`、`.root` | 对应量的有限值有展宽 | `<量>` 取 `charge`、`area`、`amplitude`、`tot`（`ToT` 的图）：`100` 箱直方图；朗道拟合优化成功时加 ROOT 朗道拟合曲线并标明 `MPV` 与尺度宽度 $\xi$ 及各自误差，否则标 `no Landau fit` | 横轴依次为 `Collected charge [fC]`、`Pulse area [mV ns]`、`Amplitude [mV]`、`ToT [ns]`，纵轴 `Events` |

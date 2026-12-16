@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 
@@ -17,6 +18,7 @@ from raser.core.deposit.laser import LaserInjection
 from raser.core.device.geometry import Placement
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 from raser.core.reconstruction.event_table import read_event_table
+from raser.core.trigger.job import read_triggered
 from raser.lifecycle import workflow
 from raser.lifecycle.slices import Ended
 from raser.lifecycle.slices import Shared
@@ -98,6 +100,13 @@ def test_the_example_reads_as_the_eight_sections_of_the_chain() -> None:
     assert config["set"]["deposit.laser"] == "PIL037_top_SiC"
     assert config["set"]["deposit.laser.fz_rel"] == 0.5
     assert config["set"]["digitizer.device"] == "MXR608A"
+    assert config["set"]["readout.max_post_window_ns"] == 25.0
+    assert config["set"]["trigger.mode"] == "all"
+    assert config["set"]["trigger.device"] is None
+    assert config["set"]["trigger.source"] is None
+    assert config["set"]["trigger.slope"] is None
+    assert config["set"]["trigger.level_V"] is None
+    assert config["set"]["trigger.channels"] is None
     assert config["scan"] == {}
 
 
@@ -132,9 +141,10 @@ def test_sections_without_settings_left_out_read_and_are_written_as_in_the_examp
     assert written_config(TCT, read) == example
 
 
-# Deliberate mistake that turns this red: the current drifting groups that are not those of deposit.h5,
-# or a pulse below the trigger taken for an error.
-def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
+# Deliberate mistake that turns this red: the current drifting groups that are not
+# those of deposit.h5, or the external trigger not recording every waveform event
+# (and drawing a threshold plot).
+def test_a_pulse_runs_the_chain_and_a_faint_pulse_is_recorded_but_not_selected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = tmp_path / "work"
@@ -187,12 +197,10 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
                 "deposit.laser": "LA01IR_top_Si",
                 "deposit.laser.groups": 32,
                 "deposit.laser.pairs_per_group": 1e9,
-                "digitizer.plots": 0,
+                "digitizer.plots": 1,
                 # the falling pulse of the toy front end, on a range of its own
                 "digitizer.full_scale_V": 0.04,
                 "digitizer.offset_V": -0.01,
-                "trigger.slope": "falling",
-                "trigger.level_V": -0.002,
             },
             "scan": {"deposit.laser.pulse_energy": [1.0e-18, 1.0e-11]},
             "names": {"deposit.laser.pulse_energy": "E"},
@@ -224,12 +232,26 @@ def test_a_pulse_runs_the_chain_and_one_below_the_trigger_records_no_event(
     assert bright.columns["event"].tolist() == [0]
     assert bool(bright.columns["selected"][0])
 
-    # the faint pulse makes pairs, but too few to trigger: a table of no event, not an error
+    # the faint pulse makes pairs and is recorded by the external trigger, but
+    # its waveform stays below the amplitude threshold and is not selected
     faint = read_event_table(str(node("E_1e-18", "reconstruction")))
-    assert len(faint) == 0
-    assert faint.electrodes == ["top"]
+    assert len(faint) == 1
+    assert faint.columns["event"].tolist() == [0]
+    assert faint.columns["selected"].tolist() == [False]
     summary = json.loads((experiment / "analysis" / "points.json").read_text())
     assert {row["point"]: row["selected"] for row in summary} == {"E_1e-11": 1, "E_1e-18": 0}
+
+    for point in ("E_1e-11", "E_1e-18"):
+        trigger_path = node(point, "trigger")
+        with h5py.File(trigger_path, "r") as file:
+            assert file.attrs["mode"] == "all"
+        assert read_triggered(str(trigger_path)).event.tolist() == [0]
+        assert not (trigger_path.parent / "plots" / "trigger_amplitude.png").exists()
+        digitizer_plots = node(point, "digitizer").parent / "plots"
+        assert (digitizer_plots / "samples_0.png").is_file()
+        assert (digitizer_plots / "codes.png").is_file()
+        analysis_view = experiment / "points" / "latest" / point / "analysis"
+        assert not (analysis_view / "plots" / "amplitude.png").exists()
 
 
 def test_a_pulse_of_no_energy_records_no_event_and_ends_the_job(

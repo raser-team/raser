@@ -47,4 +47,5 @@ def draw_codes(folder, codes, bits):
     )
     axis.set_xlabel("Code")
     figures.events(axis, counts=counts)
+    axis.set_ylabel("Samples")
     return figures.save(figure, folder, "codes")
