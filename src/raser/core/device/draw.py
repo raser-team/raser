@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import matplotlib.colors
 import matplotlib.patches
 import numpy as np
 from scipy.special import erf
@@ -243,6 +244,77 @@ def doping_section(my_d, depths=800, across=600, start_um=0.0, end_um=None):
     return vertical_um, horizontal_um, net
 
 
+def _outer_geometry(my_d, folder):
+    s = my_d.outer_edge_section
+    center = s["p_stop_center_um"]
+    half = s["p_stop_width_um"] / 2
+    bands = {
+        "Optical opening": (0, s["optical_opening_radius_um"]),
+        "Bias ring contact": s["bias_ring_contact_um"],
+        "Front / gain": (0, s["gain_half_width_um"]),
+        "JTE": (s["gain_half_width_um"], s["jte_outer_um"]),
+        "p-stop": (center - half, center + half),
+        "Guard implant": s["guard_ring_implant_um"],
+        "Guard contact": s["guard_ring_contact_um"],
+        "Channel stop": s["channel_stop_implant_um"],
+        "Back contact": (0, s["cut_edge_um"]),
+    }
+    fig, axis = figures.new()
+    fig.set_size_inches(10, 4.8)
+    for i, (start, end) in enumerate(bands.values()):
+        axis.barh(i, end - start, left=start, color=("#23788b", "#d48639")[i % 2], height=0.62)
+    axis.set_yticks(range(len(bands)), bands)
+    axis.invert_yaxis()
+    axis.set_xlim(0, my_d.l_x)
+    axis.axvline(s["active_half_width_um"], color="0.35", linestyle="--", label="Active half-width")
+    axis.axvline(s["cut_edge_um"], color="black", linewidth=3, label="Cut edge")
+    axis.set_xlabel("Distance from pad center (µm)")
+    axis.set_title(f"{my_d.det_name}  |  Mask intervals, {my_d.l_z:g} µm active depth")
+    axis.legend(loc="center left", fontsize=9)
+    return figures.save(fig, folder, "geometry")
+
+
+def _regional_doping(my_d):
+    """Sample each rectangular HEMT layer on its actual DEVSIM x,y bounds."""
+    by_region = my_d.doping["by_region"]
+    regions = my_d.mesh["2D_mesh"]["region"]
+    for region in regions:
+        if region["material"] == "air":
+            continue
+        name = region["region"]
+        spec = by_region[name]
+        x = np.linspace(region["xl"], region["xh"], 400)
+        y = np.linspace(region["yl"], region["yh"], 160)
+        net = np.zeros((len(y), len(x)))
+        for key, sign in (("Donors", 1), ("Acceptors", -1)):
+            for expression in (spec[key], spec.get(key + "_ir", "0")):
+                net += sign * doping_at(expression, x[None, :], y[:, None])
+        _require_finite_doping(net, name, my_d.det_name)
+        yield name, x * 1e4, y * 1e4, net
+
+
+def _section_doping(my_d, folder):
+    outer = "outer_edge_section" in my_d.device_dict
+    if outer:
+        z, r, net = doping_section(my_d, across=1501)
+        _require_finite_doping(net, "NetDoping", my_d.det_name)
+        layers = [("Full half-section", r, z, net), ("Front implants", r, z[z <= 3], net[z <= 3])]
+    else:
+        layers = list(_regional_doping(my_d))
+    fig, axes = figures.new(rows=len(layers))
+    fig.set_size_inches(11, 6)
+    limit = max(float(np.max(np.abs(layer[-1]))) for layer in layers)
+    norm = (matplotlib.colors.AsinhNorm(linear_width=1e12, vmin=-limit, vmax=limit)
+            if outer else matplotlib.colors.Normalize(vmin=-limit, vmax=limit))
+    for axis, (name, x, y, net) in zip(np.atleast_1d(axes), layers, strict=True):
+        mesh = axis.pcolormesh(x, y, net, shading="auto", cmap="RdBu_r", norm=norm, rasterized=True)
+        axis.set(xlim=(x[0], x[-1]), ylim=(y[-1], y[0]), ylabel="Depth (µm)", title=name)
+    fig.suptitle(my_d.det_name)
+    np.atleast_1d(axes)[-1].set_xlabel("Distance from pad center (µm)" if outer else "x (µm)")
+    fig.colorbar(mesh, ax=axes, label="Net doping (cm⁻³)")
+    return figures.save(fig, folder, "doping")
+
+
 def geometry(my_d, folder):
     """Draw the outline of a device and its read-out electrodes from above, in
     the x-y plane, into folder/geometry.png, and return that path.
@@ -254,6 +326,8 @@ def geometry(my_d, folder):
     where strip_bands_um places them; a
     pixel device the first six by six pixels; a pad device its whole face.
     """
+    if "outer_edge_section" in my_d.device_dict:
+        return _outer_geometry(my_d, folder)
     bands = strip_bands_um(my_d) if my_d.is_strip else None
     figure, axis = figures.new()
     if my_d.is_strip:
@@ -347,6 +421,8 @@ def doping(my_d, folder):
     coordinate of the device across the pitch, against the depth on a linear
     depth axis.
     """
+    if "outer_edge_section" in my_d.device_dict or "by_region" in my_d.device_dict["doping"]:
+        return _section_doping(my_d, folder)
     if my_d.dimension == 1:
         depth_um, donors, acceptors = doping_profile(my_d)
         _require_finite_doping(donors, "Donors", my_d.det_name)
@@ -395,6 +471,9 @@ def draw_inputs(my_d) -> dict[str, Any]:
         ]
     return {
         "kind": "device_draw",
+        **({"direct_edep": True} if my_d.direct_edep else {}),
+        **({"outer_edge_section": my_d.outer_edge_section} if "outer_edge_section" in my_d.device_dict else {}),
+        **({"regions": my_d.device_dict["mesh"]["2D_mesh"]["region"]} if "by_region" in my_d.device_dict.get("doping", {}) else {}),
         "det_name": my_d.det_name,
         "dimension": my_d.dimension,
         "electrodes": my_d.electrodes,
@@ -415,6 +494,9 @@ def draw_inputs(my_d) -> dict[str, Any]:
 
 
 def draw(my_d, folder: str | Path) -> list[Path]:
-    """Draw the geometry and the doping of `my_d` into `folder`, returning the two png paths."""
+    """Draw the geometry and the doping of `my_d` into `folder`, returning the available PNG paths."""
     destination = Path(folder)
-    return [geometry(my_d, destination), doping(my_d, destination)]
+    paths = [geometry(my_d, destination)]
+    if not my_d.direct_edep:
+        paths.append(doping(my_d, destination))
+    return paths
