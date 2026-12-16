@@ -60,7 +60,7 @@ def test_device_template_then_folder_then_current_directory_reuse(
     assert placed["Device"].l_z == 50
     assert record["inputs"] == {
         "slice": "deposit_vis",
-        "version": 2,
+        "version": 3,
         "components": {
             "devices": {"Device": placed["Device"].device_dict},
             "g4setup": setup,
@@ -180,7 +180,6 @@ def test_toy_mip_source_draws_a_layout(signal, viewer):
     [
         ("bmos", None),
         ("hbf", None),
-        ("cflm", None),
         ("NJU-PiN", "tct"),
         ("telescope", "TAICHU3"),
     ],
@@ -190,6 +189,16 @@ def test_builtin_templates_draw_layouts(template, sub, viewer):
     folder = project / sub if sub else project
     assert main(["deposit", "--draw", str(folder)]) == 0
     viewer.assert_called_once()
+
+
+def test_cflm_draws_its_own_whole_apparatus(viewer):
+    """cflm builds its own Geant4 world: its own layout draws the pipe and
+    the 24 pads in place of the general layout of a g4setup."""
+    folder = named_project("cflm")
+    assert main(["deposit", "--draw", str(folder)]) == 0
+    viewer.assert_not_called()
+    (picture,) = (folder / "nodes" / "deposit_vis").glob("*/plots/g4_geometry.png")
+    assert picture.stat().st_size > 10_000
 
 
 def test_workflow_without_a_deposit_slice_is_refused(viewer):
@@ -332,7 +341,7 @@ def test_real_static_draw_needs_no_g4ppyy_and_writes_a_png(tmp_path):
     image = node / "plots/g4_geometry.png"
     assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     record = nodes.read(node)
-    assert record["inputs"]["version"] == 2
+    assert record["inputs"]["version"] == 3
     assert "seed" not in record["inputs"] and "settings" not in record["inputs"]
     assert str(image) in result.stdout
     assert not list(tmp_path.rglob("*.part"))

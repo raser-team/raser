@@ -170,6 +170,9 @@ def draw(folder, workflow, device, kwargs):
         def render(output):
             if setup is not None and setup.get("geant4_model") == "gdml_import":
                 read_gdml(setup["gdml"])
+            if workflow.layout is not None:
+                workflow.layout(preview["devices"], preview["source"], output)
+                return
             draw_layout(
                 preview["devices"],
                 preview["source"],
@@ -190,9 +193,11 @@ def draw(folder, workflow, device, kwargs):
             components["laser"] = laser
         inputs = {
             "slice": "deposit_vis",
-            "version": 2,
+            "version": 3,
             "components": components,
         }
+        if workflow.layout is not None:
+            inputs["layout"] = f"{workflow.name}/1"
         node = nodes.node_dir(folder, "deposit_vis", nodes.node_of(inputs))
         _draw_node(node, inputs, render)
         print(node / "plots" / "g4_geometry.png")

@@ -23,6 +23,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .assets import field_pickle_path
 from . import circuit_draw
+from . import field_plots
 from .assets import bias_file_name
 from .assets import voltage_label
 from .assets import weighting_contacts
@@ -993,6 +994,11 @@ def import_field(tdr, my_d, folder, asked=None, flip=False, trapping="tdr", *, t
             if bias not in solved.setdefault(asset, []):
                 solved[asset].append(bias)
         removals = [] if trapping_entry["available"] else _trapping_files(folder, bias)
+        field_plots.draw_by_bias(folder, staging, record, staged_bias=bias)
+        for suffix in ("png", "pdf"):
+            overlay = Path("plots") / f"trapping_rate_by_bias.{suffix}"
+            if not (staging / overlay).exists():
+                removals.append(Path(folder) / overlay)
         _publish(staging, folder, removals, record)
         circuit_draw.maybe_draw_device_circuit(my_d, folder, bias=bias, is_tcad=True)
         return bias

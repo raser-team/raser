@@ -103,6 +103,8 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 
 - [`deposit`](../stages/deposit.md)：由 `src/raser_app/cflm/deposits.py` 替换标准单器件沉积，见上文第 1 步。
 - [`field`](../stages/field.md)：全部焊盘共用的单焊盘场节点。
+
+`raser deposit --draw cflm` 不启动 Geant4，只凭 `source/cflm_p1.json` 与焊盘器件文件，由 `src/raser_app/cflm/layout.py` 的 `draw_layout` 画出整个装置，三幅图都按真实比例（`mm`）：上为整根铜束流管的 `x-z` 侧视，画出两侧焊盘与 3 个丢失电子（从 `par_in` 沿 `par_direct` 画直线，到穿出管外表面或管尾为止，不含簇射）；左下为焊盘所在 $z$ 范围的 `x-y` 横截面，两侧各 6 块焊盘；右下为 `II` 侧焊盘附近的 `x-z` 局部放大。图写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`。按 `cflm_p1.json` 的起点，3 个丢失电子都从铜管壁内（$R = 28.00$–$28.05$ $\text{mm}$，介于 `Rmin` 与 `Rmax` 之间）出发，以 $1.5$–$1.9$ $\text{mrad}$ 的掠射角沿管壁前进，从焊盘下方经过。
 - [`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)、[`reconstruction`](../stages/reconstruction.md)：每个焊盘位置各一个切片 `<环节>.<pos>`，见上文第 3、4 步。
 - [`analysis`](../stages/analysis.md)：由 `src/raser_app/cflm/analysis.py` 实现，见上文第 5 步与“输出”。
 

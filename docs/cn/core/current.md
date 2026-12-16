@@ -482,11 +482,13 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
-| `drift_path_<event>.png`, `.pdf` | 上半图为三维器件边界框与沉积点（灰）、空穴（红）、电子（蓝）、增益空穴（橙）、增益电子（浅蓝）路径；下半图为 $x$-$z$ 平面投影，图例位于下半图坐标框上方，每行最多三项，开启雪崩增益时分两行显示 | 空间轴 $\mu\text{m}$ |
-| `current_<event>.png`, `.pdf`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；时间轴只画信号所在的一段（见[出图](../supports/figures.md#坐标轴与单位)） |
+| `drift_path_<event>.png`, `.pdf` | 三幅都按真实比例（三轴等长单位）。上半图为三维切片：横向以本事例全部路径和沉积点的 $x$、$y$ 包络为中心，每边取包络的 1.2 倍与器件厚度 $l_z$ 中较大者，夹在器件 $[0, l_x] \times [0, l_y]$ 内，深度取整个 $0 \ldots l_z$，画切片的边框；切片小于器件时框内左上角注明 `Slice x <x0>–<x1> µm, y <y0>–<y1> µm`。下左为 $x$-$z$ 投影，横向与切片相同，纵轴为整个器件深度；下右为 $x$-$y$ 俯视，范围取路径与沉积点的横向包络加边距，开启雪崩增益时每条增益路径的起点画成一个白边黑点（同一点出发的增益空穴和增益电子只画一个，图例 `gain starts`），与原生载流子穿过增益层的位置对照。沉积点为灰（有径迹号时逐径迹连成线），空穴红、电子蓝，原生路径线宽 1.3；增益空穴橙、增益电子浅蓝，线宽 0.5、半透明（$\alpha = 0.5$）。图例在两幅下图上方，每行最多三项，开启雪崩增益时分两行 | 空间轴 $\mu\text{m}$ |
+| `current_<event>.png`, `.pdf`（多个读出电极时为 `current_<event>_electrode_<k>`） | 仅对存在非零电流分量的第 $k$ 号电极（从 `1` 起）绘制 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）波形 | `Time [ns]`, `Current [μA]`；`write_induced_currents` 画的各事例共用一条时间轴：从时间零点（或更早的最早起点）到所画事例中最晚的电流末端，不随事例滑动，记录窗之外画零电平，曲线从零跳起、落回零；`draw_currents` 不给 `window` 时从时间零点画到本事例电流的末端（见[出图](../supports/figures.md#坐标轴与单位)） |
 | `charge_per_electrode_<event>.png`, `.pdf` | `is_strip` 为真时绘各条收集电荷散点图；`is_pixel` 为真时绘二维像素分布（viridis 色表，带色标，零电荷的格子留空）；数值为各电极的净电荷，纵轴（二维像素图为色轴）标题为 `Charge [fC]`；条形图横轴为各条中心的 `x [μm]`，像素图两轴为 `x [μm]`、`y [μm]`，格子按电极的实际位置排 | $\text{fC}$、$\mu\text{m}$ |
 
-`draw_drift_path` 在三维图和 $x$-$z$ 投影中逐条保留非空路径的所有采样点。各条路径的点数可以不同，只有起点的路径没有可绘制的线段。
+`draw_drift_path` 在三维图、$x$-$z$ 投影和 $x$-$y$ 俯视中逐条保留非空路径的所有采样点。各条路径的点数可以不同，只有起点的路径没有可绘制的线段。
+
+`write_induced_currents` 把事例的 `track_id` 列交给 `draw_drift_path` 的 `track_ids`：同一 `track_id` 的沉积点按步序连成一条线，次级粒子是另一条径迹、各自成线，不同径迹的沉积点不相连，只有一个沉积点的径迹只画点；沉积不带 `track_id`（该列只有 Geant4 步写出）时只画点。三个视图的图层自下而上为增益载流子、原生载流子、增益起点、沉积。$x$-$z$ 投影的纵轴总含器件的两个表面 $z = 0$ 与 $z = l_z$；所有团簇都没有漂移步时（例如沉积全落在导电区、当场收集），投影框内左上角注明 `No drifting carriers`。
 
 `draw_currents` 按时间箱中心计算信号范围，再向两侧各扩展半个箱宽，限于首箱左边界和末箱右边界之间。该函数可接收 `electrode_indices` 和 `n_electrodes`。稀疏输入中，波形数组第 `r` 行对应从 0 开始的电极编号 `electrode_indices[r]`。所有波形数组（包括传入的增益分量）须有相同的二维形状和至少一个时间箱，索引数须等于波形行数。稀疏模式须显式提供正整数 `n_electrodes`，表示器件的电极总数。仅当总数为 1 时，文件名才省略 `_electrode_<k>`。多电极器件即使只有一行活跃波形，也用 `k = electrode_indices[r] + 1`。稠密输入按行号编号，电极总数等于行数。`draw_currents` 返回所画每个电极的 PNG 路径（同名 PDF 存在同一目录）。
 

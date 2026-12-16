@@ -53,7 +53,7 @@ def draw_trigger_amplitude(folder, panels):
         if np.isfinite(level):
             axis.axvline(level, color="black", linestyle="--")
         axis.set_xlabel(figures.label("Amplitude", "mV"))
-        figures.events(axis, counts=np.concatenate([recorded_counts, discarded_counts]))
+        figures.events(axis)
         axis.set_title(title)
         axis.legend()
     return figures.save(figure, folder, "trigger_amplitude")

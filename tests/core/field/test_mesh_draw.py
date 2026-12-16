@@ -182,6 +182,23 @@ def test_the_net_doping_of_the_one_dimensional_pin_changes_sign_at_its_junction(
     assert len(data["net"]) == _node_count(device)
 
 
+def test_a_one_dimensional_mesh_draws_its_net_doping_and_no_mesh_figure(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+    data = mesh_draw.mesh_of(Detector("HPK-Si-PiN"))
+
+    drawn = mesh_draw.mesh_figures(data, tmp_path, "HPK-Si-PiN")
+
+    assert [path.name for path in drawn] == ["mesh_doping.png"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "mesh_doping.pdf",
+        "mesh_doping.png",
+    ]
+    with pytest.raises(ValueError, match="one-dimensional mesh has no mesh figure"):
+        mesh_draw.mesh(data, tmp_path, "HPK-Si-PiN")
+
+
 def test_runtime_profile_and_mesh_scatter_keep_devsim_concentrations(
     tmp_path, monkeypatch
 ):
@@ -471,9 +488,15 @@ def test_mesh_doping_2d_grid_beyond_the_pixel_limit_is_an_error(monkeypatch):
     image = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, AsinhNorm())
     assert np.ma.asarray(image.get_array()).shape == (201, 5)
 
+    # Past the limit both axes are coarsened by sqrt(1000 / 1005) to fit it.
     monkeypatch.setattr(mesh_draw, "RASTER_PIXEL_LIMIT", 1000)
-    with pytest.raises(ValueError, match=r"needs 201×5 pixels, more than 1000"):
-        mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, AsinhNorm())
+    image = mesh_draw._draw_regions_on_grid(Figure().subplots(), regions, AsinhNorm())
+    grid = np.ma.asarray(image.get_array())
+    assert grid.shape == (200, 4)
+    assert grid.size <= 1000
+    # The coarser grid still follows the doping falling with depth.
+    column = grid[:, 2]
+    assert np.all(np.diff(np.ma.getdata(column)) < 0)
 
 
 def test_mesh_of_cleans_up_devsim_when_doping_fails(tmp_path: Path) -> None:
@@ -660,17 +683,13 @@ def test_draw_regions_on_grid_checks_pixel_limit_before_triangulation(
     ]
     values = 10.0 ** (16.0 - depth.ravel())
 
-    def fail_triangulation(*args, **kwargs):
-        raise AssertionError("Triangulation must not run past the pixel limit")
-
-    monkeypatch.setattr(mesh_draw.matplotlib.tri, "Triangulation", fail_triangulation)
     monkeypatch.setattr(mesh_draw, "RASTER_PIXEL_LIMIT", 1000)
-    with pytest.raises(ValueError, match=r"needs 201×5 pixels, more than 1000"):
-        mesh_draw._draw_regions_on_grid(
-            Figure().subplots(),
-            [(lateral.ravel(), depth.ravel(), triangles, values)],
-            AsinhNorm(),
-        )
+    image = mesh_draw._draw_regions_on_grid(
+        Figure().subplots(),
+        [(lateral.ravel(), depth.ravel(), triangles, values)],
+        AsinhNorm(),
+    )
+    assert np.ma.asarray(image.get_array()).shape == (200, 4)
 
 
 def test_draw_regions_on_grid_row_blocks_match_single_block_output(monkeypatch) -> None:
@@ -692,3 +711,31 @@ def test_draw_regions_on_grid_row_blocks_match_single_block_output(monkeypatch) 
 
     assert np.array_equal(np.ma.getmaskarray(img_full), np.ma.getmaskarray(img_blocked))
     assert np.allclose(np.ma.getdata(img_full)[~np.ma.getmaskarray(img_full)], np.ma.getdata(img_blocked)[~np.ma.getmaskarray(img_blocked)])
+
+
+def test_a_slice_near_a_node_drops_its_sliver_and_the_section_draws() -> None:
+    # One tetrahedron whose apex sits 1e-9 um below the cut plane z = 1:
+    # the cut leaves a sliver 1e-9 um across, which used to ask for a grid
+    # of ~1e10 pixels per axis and raise.
+    points = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [5.0, 5.0, 2.0],
+            [0.0, 0.0, 1.0 - 1e-9],
+            [10.0, 0.0, 2.0],
+        ]
+    )
+    elements = np.array([[0, 1, 2, 3], [0, 1, 4, 5]])
+    values = np.array([1e15, 2e15, 3e15, 4e15, 5e15, 6e15])
+    h, v, tris, sliced = mesh_draw.slice_tetrahedra_on_plane(points, elements, values, 2, 1.0, 0, 1)
+    assert len(tris) >= 1
+    widths = np.ptp(np.asarray(h)[np.asarray(tris)], axis=1)
+    assert widths.min() > 1e-6
+    image = mesh_draw._draw_regions_on_grid(
+        Figure().subplots(), [(h, v, tris, sliced)], AsinhNorm(), invert_vertical=False
+    )
+    grid = np.ma.asarray(image.get_array())
+    assert grid.size <= mesh_draw.RASTER_PIXEL_LIMIT
+    assert grid.count() > 0

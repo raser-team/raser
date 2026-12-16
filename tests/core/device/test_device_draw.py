@@ -20,6 +20,7 @@ from raser.core.device.draw import doping_expressions
 from raser.core.device.draw import doping_profile
 from raser.core.device.draw import doping_section
 from raser.core.device.draw import draw_inputs
+from raser.core.device.draw import figure_names
 from raser.core.device.draw import geometry
 from raser.core.device.draw import strip_bands_um
 from raser.core.device.geometry import physical_electrodes
@@ -340,6 +341,39 @@ def test_the_command_draws_the_geometry_and_the_doping(tmp_path, monkeypatch) ->
     net = donors - acceptors
     assert net[np.argmin(np.abs(depth_um - 0.5))] > 0
     assert net[np.argmin(np.abs(depth_um - 10.0))] < 0
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["pCT_tracker", "pCT_calorimeter", "AlGaN_GaN_HEMT_TRANSPORT_V1", "Su2020-Diamond"],
+)
+def test_a_device_without_a_doping_profile_has_only_its_geometry_drawn(
+    name, tmp_path, monkeypatch, capsys
+) -> None:
+    # pCT_tracker: one acceptor concentration everywhere; pCT_calorimeter: no
+    # doping; the HEMT: doping by region; the diamond: none of either sign.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MPLBACKEND", "Agg")
+
+    assert main(["device", "--draw", name]) == 0
+    assert main(["device", "--draw", name]) == 0  # the whole node is found again
+
+    (node_json,) = (tmp_path / name / "device_draw").glob("*/node.json")
+    record = json.loads(node_json.read_text(encoding="utf-8"))
+    assert record["notes"]["plots"] == ["geometry.png"]
+    assert record["inputs"]["figures"] == ["geometry"]
+    assert sorted(path.name for path in (node_json.parent / "plots").iterdir()) == [
+        "geometry.pdf",
+        "geometry.png",
+    ]
+    assert f"{name} gives no doping profile" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["HPK-Si-PiN", "ITk-Si-strip", "3d_column_series"])
+def test_a_doping_that_changes_in_space_keeps_its_figure_and_its_node(name) -> None:
+    device = Detector(name)
+    assert figure_names(device) == ("geometry", "doping")
+    assert "figures" not in draw_inputs(device)
 
 
 def test_device_draw_diverging_inputs_and_external_path_stay_isolated(

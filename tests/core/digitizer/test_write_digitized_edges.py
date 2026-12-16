@@ -1,4 +1,4 @@
-"""Clipping counts, short events, empty readouts and the codes figure of write_digitized."""
+"""Clipping counts, short events, empty readouts and the adc_code figure of write_digitized."""
 
 import re
 
@@ -177,8 +177,8 @@ def test_a_readout_without_events_gives_an_empty_digitizer_file(tmp_path):
     assert read_digitized(output).events == []
 
 
-# Deliberate change: the y-axis label "Events" of the codes histogram changed.
-def test_the_codes_histogram_counts_events_on_its_y_axis(tmp_path, monkeypatch):
+# Deliberate change: the y-axis label "Samples" of the adc_code histogram changed.
+def test_the_adc_code_histogram_counts_samples_on_its_y_axis(tmp_path, monkeypatch):
     labels = []
 
     def intercept(figure, folder, name, *suffixes):
@@ -188,4 +188,4 @@ def test_the_codes_histogram_counts_events_on_its_y_axis(tmp_path, monkeypatch):
     readout = tmp_path / "readout.h5"
     _append(readout, ["a"], 1, np.zeros((1, 64)))
     _digitize(readout, tmp_path / "digitizer.h5", plots=1, plot_path=tmp_path / "p")
-    assert ("codes", "Code", "Events") in labels
+    assert ("adc_code", "ADC code", "Samples") in labels

@@ -363,7 +363,9 @@ def write_hbf_point(jobs, folder, time_bin):
                     counts, edges / nanosecond, fill=True, color=figures.HISTOGRAM,
                 )
             axes[index].set_ylim(bottom=0)
-            axes[index].set_title(f"{name} ({int(counts.sum())} hits)")
+            hit_count = int(counts.sum())
+            hit_word = "hit" if hit_count == 1 else "hits"
+            axes[index].set_title(f"{name} ({hit_count} {hit_word})")
             axes[index].set_ylabel("Events")
             axes[index].set_xlim(edges[0] / nanosecond, edges[-1] / nanosecond)
             figures.integers(axes[index], "y")
@@ -388,6 +390,7 @@ def write_hbf_point(jobs, folder, time_bin):
                   histtype="stepfilled", color=figures.HISTOGRAM)
         axis.set_xlabel("Energy from time of flight [MeV]")
         axis.set_ylabel("Events")
+        figures.integers(axis, "y")
         figures.save(figure, pictures, "energy_tof")
 
     if not len(hits["ToA"]):

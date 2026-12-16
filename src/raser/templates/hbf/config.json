@@ -19,10 +19,10 @@
     "require": "any",
     "coincidence_window_ns": null,
     "fano": true,
-    "plots": 1
+    "plots": 5
   },
   "current": {
-    "plots": 1
+    "plots": 5
   },
   "readout": {
     "amplifier": "SantaCruz+Gali52+Termination50",
@@ -36,7 +36,7 @@
     "sampling_rate_GSps": 16,
     "full_scale_V": null,
     "offset_V": null,
-    "plots": 1
+    "plots": 5
   },
   "trigger": {
     "device": null,

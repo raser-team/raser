@@ -15,6 +15,7 @@ from raser.stages import chain
 
 from .analysis import PADS
 from .analysis import analyse
+from .layout import draw_layout
 
 OPTIONAL_ANALYSIS = ("analysis.voltage_thresholds_mV",)
 
@@ -73,6 +74,7 @@ class Cflm(Experiment):
                 deposit_counts=(),
             ),
             analysis=analyse,
+            layout=draw_layout,
             devices=devices,
         )
 

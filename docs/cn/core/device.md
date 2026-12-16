@@ -165,7 +165,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、材料区域量 `material_values`（只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
 - `geometry.py`：器件坐标到场节点坐标的放置 `Placement`（周期重复 `Repeat`、范围外报错 `OutsideSection`）、节点轴序 `mesh_axes`、物理电极表 `physical_electrodes`（数据结构 `Electrode`）、通道名 `electrode_names`/`channel_names`/`channel_index`、阵列首边 `first_edge`、点所在单元的序号 `electrode_under`，以及多排条形布局的 `StripRow`, `InterRowRegion`, `layout_rows`, `inter_row_regions`, `central_section_placements`, `section_solve_device`。
-- `draw.py`：提供 `raser device --draw` 的纯绘图与输入投影逻辑（命令行入口与 1:1 节点化落盘由 `stages/device.py` 经 `lifecycle/nodes.py` 调度）。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`draw_inputs` 提取节点指纹输入，`geometry`、`doping`、`draw` 画图。
+- `draw.py`：提供 `raser device --draw` 的纯绘图与输入投影逻辑（命令行入口与 1:1 节点化落盘由 `stages/device.py` 经 `lifecycle/nodes.py` 调度）。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`figure_names` 定一个器件画哪几张图，`draw_inputs` 提取节点指纹输入，`geometry`、`doping`、`draw` 画图。
 
 ### 核心数据结构
 
@@ -268,14 +268,15 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 - **输入文件**：UTF-8 编码的器件 JSON 文件（`<project>/device.json`、`components/device/<device_name>.json` 或显式路径）以及通过 `Detector.file(name)` 解析的附属文件。
 - **输出文件与数据集**：无。`core/device` 仅在内存中构造 `Detector` 实例，不写出磁盘数据文件、属性或数据集。
-- `raser device --draw <器件>` 不求解场。它根据几何绘图版本 `geometry_version`、器件尺寸、电极布局、材料和掺杂计算指纹 `D`。节点记录位于 `<project>/device_draw/<D[:12]>/node.json`，图保存在同一节点的 `plots/` 下，每张都有 PNG 和 PDF 两种格式。相同输入复用已完成的节点，输入变化时另建节点。命令先加锁，绘图完成后再原子发布。裸名可触发内置模板复制，路径输入使用所在工程，详见[命令行接口](../cli.md)。命令拒绝向内置模板写入节点或图片。
+- `raser device --draw <器件>` 不求解场。它根据几何绘图版本 `geometry_version`（`2`）、掺杂图版式 `doping_layout`（`front_implants`）、器件尺寸、电极布局、材料和掺杂计算指纹 `D`；不画掺杂图的器件，`D` 另含 `figures`（`["geometry"]`）。节点记录位于 `<project>/device_draw/<D[:12]>/node.json`，图保存在同一节点的 `plots/` 下，每张都有 PNG 和 PDF 两种格式。相同输入复用已完成的节点，输入变化时另建节点。命令先加锁，绘图完成后再原子发布。裸名可触发内置模板复制，路径输入使用所在工程，详见[命令行接口](../cli.md)。命令拒绝向内置模板写入节点或图片。
 - `geometry.png` 左侧按所示窗口的真实长、宽和厚度绘制三维视图，正面在 $z=0$。右侧两轴等比例，空间坐标均为线性。底部图例区分读出电极、半导体体区或电极间隙、背电极或偏置接触。局部视图从窗口边缘起算。右图左右两侧的 ⋯ 或上下两侧的 ⋮ 表示该方向只显示了局部。
   - 单焊盘右图是 $x$–$z$ 纵截面，标注材料、宽度、厚度及正背电极。没有单独窗口尺寸的单像素器件也使用纵截面，读出侧按整个节距单元表示。器件提供 `metal_layers` 时，焊盘范围取各面最靠近体区的金属层。二维接触窗位于背面时，读出电极也标在背面。左图只显示底面电极与前侧或右侧底棱重合的部分。内缩的底面电极被体区遮挡，右图仍显示其实际位置和宽度。
   - 条形器件的局部窗口最多显示六条，沿条长方向最多显示与窗口宽度相同的长度。读出条范围取自 `resistive_layer.strips` 占用的格点，或 `2D_mesh` 中同名接触的 `yl`、`yh`。重复接触和阻性层格点阵列均在芯片上居中。超过六条时，重复接触显示六个节距，逐条给出范围的器件选取中间六条，窗口边界取相邻条带间隙的中点，外侧没有相邻条时取芯片边缘。图中只显示条带与窗口相交的部分。缺少横向范围或选中的条带与窗口完全不相交时抛出 `ValueError`。单排右图标明总条数、节距和实际条长。多排右图显示整片芯片，按 `layout.rows` 的 `y_um` 分区，标注每排条数、名义排长和横向节距。分界线表示排界，不能据此推断注入区端点。第一排名义中心处的 `3D slice` 标框按左图窗口的实际尺寸绘制，位于中央平移不变区。
   - 像素阵列最多显示 $6 \times 6$ 个单元。窗口尺寸取自 `e_width_x`、`e_width_y` 或 `window_um`，未提供时标示节距单元。阻性层焊盘按 `resistive_layer.pads` 的格点范围绘制。柱电极使用器件给出的 `column_radius_um`、`readout_column_x_um`、`readout_column_y_um` 和 `ground_columns_um`，只显示单元内的部分。
-- `doping.png` 直接计算器件的掺杂表达式。非有限浓度触发 `ValueError`，错误信息包含变量和器件名。没有单对掺杂表达式的器件（含分区掺杂和直接能损器件）也会触发 `ValueError`。
+- `doping.png` 直接计算器件的掺杂表达式，只在器件文件给出一对掺杂表达式、且它在所画的剖面或截面内随位置变化时绘制。没有单对掺杂表达式的器件（未写 `doping`，或分区掺杂 `by_region`）和处处同一浓度的器件只画 `geometry.png`，命令打印一行说明。非有限浓度触发 `ValueError`，错误信息包含变量和器件名。
   - 一维图沿深度显示施主和受主的原始浓度。取两条曲线中不低于 $10^{10}\,\mathrm{cm}^{-3}$ 的最小值 $m$ 和最大值 $M$。没有达到阈值的样本时使用全部正值。对数纵轴范围为 $[10^{\lfloor\log_{10}m\rfloor-1},10^{\lceil\log_{10}M\rceil+0.5}]$，单一正值时上限取 $10M$。零值保持原样，阶跃延伸至图框底边，零区不显示水平线。两条曲线全零时改用线性轴。
   - 二维和三维图显示一个节距内的净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$），正值为 n 型，负值为 p 型。横轴是 $x$，深度从零向下增加。三维图取另一横向节距的中点。横向二维器件（`mesh.plugin` 为真）显示 $x$–$y$ 平面，$y$ 从零向上增加。色标使用对称的 `AsinhNorm`，对净掺杂绝对值按上述规则选取 $m,M$，线性宽度为 $10^{\lfloor\log_{10}m\rfloor-1}$，两端为 $\pm 10^{\lceil\log_{10}M\rceil}$。刻度从线性宽度的十倍起，按十的整数次幂对称标出实际浓度和零点。全零时线性宽度和色标半幅均为 1，只标零。
+  - 对含深度的截面，`front_implant_limit` 以厚度 35% 至 65% 之间的净掺杂中位数为体区参考值。程序检查前半片内偏离参考值超过其绝对值 10% 的样本。如果存在这类样本，且它们都位于厚度的前 15% 以内，最后一个样本之后首次恢复到体区范围的采样点也不超过厚度的 15%，图中就会并排显示全厚截面和 `Front implants`。放大图从正面重新采样到该恢复点深度的 1.5 倍，两幅图共用同一条色标。背面注入不影响判定。均匀掺杂和横向截面只显示一幅图。
 
 ## 参考文献
 

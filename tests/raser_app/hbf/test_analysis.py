@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import warnings
 
+from matplotlib.figure import Figure
+from matplotlib.patches import Polygon
 import numpy as np
 import pytest
 
@@ -315,3 +317,75 @@ def test_flux_refuses_excessive_bin_allocation() -> None:
             {"pad1": 1.0e-4},
             1.0e-21,
         )
+
+
+def test_the_pictures_of_a_point_count_hits_in_whole_numbers(
+    tmp_path, monkeypatch
+) -> None:
+    """Three alphas, one on pad1 and two on pad2: the time panels are titled
+    with the hits of their pad, and the energy histogram, like them, counts
+    events on an axis of whole numbers."""
+    from types import SimpleNamespace
+
+    from raser.supports import figures
+    from raser_app.hbf import analysis
+
+    class Table:
+        electrodes = ["pad1", "pad2"]
+
+        def __len__(self) -> int:
+            return 3
+
+    toa = np.array([64.4e-9, 66.9e-9, 68.2e-9])
+    rows = {
+        "event": np.array([0, 1, 2], dtype="int64"),
+        "pad": np.array([0, 1, 1], dtype="int64"),
+        "ToA": toa,
+        "CFD50": toa + 0.1e-9,
+        "amplitude": np.array([0.5, 1.8, 0.9]),
+    }
+    deposits = SimpleNamespace(
+        events=[
+            SimpleNamespace(event=number, t=[time]) for number, time in enumerate(toa)
+        ]
+    )
+    monkeypatch.setattr(
+        analysis, "point_tables", lambda jobs: [(0, "exp", {}, Table())]
+    )
+    monkeypatch.setattr(analysis, "hit_rows", lambda table: rows)
+    monkeypatch.setattr(analysis, "slice_file", lambda *job: tmp_path / "deposit.h5")
+    monkeypatch.setattr(analysis, "read_deposits", lambda path: deposits)
+    monkeypatch.setattr(analysis, "flight_distance", lambda *job: 1.0)
+    monkeypatch.setattr(
+        analysis, "pad_areas", lambda *job: {"pad1": 1.0e-4, "pad2": 1.0e-4}
+    )
+    monkeypatch.setattr(analysis, "job_currents", lambda jobs, tables: ([], []))
+    monkeypatch.setattr(
+        analysis, "event_collection", lambda currents, no_drift: ([], [])
+    )
+    monkeypatch.setattr(analysis, "efficiency_spread", lambda values: {"events": 3})
+    monkeypatch.setattr(analysis, "energy_resolution", lambda values: {"events": 3})
+    monkeypatch.setattr(analysis, "event_energies", lambda paths: [])
+    monkeypatch.setattr(analysis, "energy_spread", lambda energies: {"events": 3})
+    drawn: dict[str, Figure] = {}
+    monkeypatch.setattr(
+        figures, "save", lambda figure, folder, name: drawn.setdefault(name, figure)
+    )
+
+    assert write_hbf_point([("exp", {})], tmp_path / "out", 1.0e-9) is None
+
+    assert [axis.get_title() for axis in drawn["hit_time"].axes] == [
+        "pad1 (1 hit)",
+        "pad2 (2 hits)",
+    ]
+    for name in ("hit_time", "energy_tof"):
+        for axis in drawn[name].axes:
+            drawn[name].canvas.draw()
+            ticks = axis.get_yticks()
+            assert np.array_equal(ticks, np.round(ticks)), (name, ticks)
+    # the three energies are apart, so no bin of the histogram holds two
+    (histogram,) = drawn["energy_tof"].axes[0].patches
+    assert isinstance(histogram, Polygon)
+    assert histogram.get_xy()[:, 1].max() == 1
+    for figure in drawn.values():
+        figures.plt.close(figure)

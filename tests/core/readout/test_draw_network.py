@@ -289,6 +289,60 @@ def test_schematic_labels_all_real_outputs_and_spaces_columns(tmp_path, monkeypa
     assert draw_network._hint("Cpad_node2 a b 1") == "Cpad_node2 a b 1 ; up 3"
 
 
+def test_hephy_row_schematic_preserves_symmetry_and_all_components(
+    tmp_path, monkeypatch
+):
+    from raser.core.readout import schematic as drawing
+    from raser.core.readout.circuit import read_subcircuit_text
+
+    device = Detector("Virtual-HEPHY-SiC-AC-LGAD", _device("Virtual-HEPHY-SiC-AC-LGAD"))
+    circuit, _ = device_row(
+        device, [f"node{k}" for k in range(1, 16)], solved_f=1.7168915175237016e-14
+    )
+    text = "\n".join(
+        [
+            ".subckt network pad1_pad pad2_pad",
+            *map(draw_network._hint, circuit.lines),
+            ".ends",
+        ]
+    )
+    stage = read_subcircuit_text("network", text)
+    nodes, placed = drawing.layout(
+        stage, drawing.arrange(stage, drawing.read_hints_text("network", text))
+    )
+    centers = {
+        name: tuple((a + b) / 2 for a, b in zip(*place["ends"]))
+        for name, place in placed.items()
+    }
+    assert len(centers) == len(set(centers.values())) == 36
+    axis = nodes["layer_node8"][0]
+    for prefix, pairs in (
+        ("Rxlayer_node", [(i, 15 - i) for i in range(1, 8)]),
+        ("Clayer_node", [(i, 16 - i) for i in range(2, 8)]),
+        ("Cpad_node", [(2, 14), (3, 13), (4, 12), (7, 9)]),
+    ):
+        for left, right in pairs:
+            a, b = centers[f"{prefix}{left}"], centers[f"{prefix}{right}"]
+            assert a[0] + b[0] == pytest.approx(2 * axis)
+            assert a[1] == pytest.approx(b[1])
+    assert nodes["pad1_pad"][0] + nodes["pad3_pad"][0] == pytest.approx(2 * axis)
+    assert nodes["pad2_pad"][0] == pytest.approx(axis)
+
+    captured = []
+    original_close = drawing.plt.close
+    monkeypatch.setattr(drawing.plt, "close", lambda figure=None: None)
+    try:
+        _assert_png(schematic(circuit, tmp_path))
+        captured = [text.get_text() for text in drawing.plt.gcf().axes[0].texts]
+    finally:
+        original_close("all")
+    assert {"pad1", "pad2", "pad3"}.issubset(captured)
+    assert all(
+        any(label.startswith(f"Cpad_node{i}\n") for label in captured)
+        for i in (2, 3, 4, 7, 8, 9, 12, 13, 14)
+    )
+
+
 def test_layout_of_a_device_without_a_resistive_layer_is_refused(tmp_path):
     my_d = Detector("HPK-Si-PiN", _device("HPK-Si-PiN"))
 
@@ -638,3 +692,21 @@ def test_layout_draws_and_clears_star_across_matplotlib_backends(
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def test_hephy_resistive_schematic_marks_both_grounded_ends() -> None:
+    from raser.core.field import circuit_draw
+
+    det = Detector("Virtual-HEPHY-SiC-AC-LGAD")
+    electrodes = circuit_draw.channel_names(det)
+    net, vals = circuit_draw.device_circuit_of(det, electrodes, None, None, None, None)
+    fig, ax = circuit_draw.plt.subplots()
+    try:
+        circuit_draw._draw_resistive_schematic(
+            ax, det.device_dict["resistive_layer"], net, vals
+        )
+        labels = {text.get_text(): text.get_position() for text in ax.texts}
+        assert labels["GND (left)"][0] < 1.5
+        assert labels["GND (right)"][0] > 5.9
+    finally:
+        circuit_draw.plt.close(fig)

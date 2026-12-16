@@ -10,7 +10,7 @@
       "name": "head_phantom",
       "source": "beam/proton_field"
     },
-    "events_per_job": 2000,
+    "events_per_job": 5000,
     "generated_per_job": null,
     "generated_limit": 10000000,
     "edep_min": null,
@@ -71,7 +71,7 @@
     "hits": "deposit"
   },
   "analysis": {
-    "wepl_bin": 2.0,
+    "wepl_bin": 5.0,
     "plots": 10
   },
   "names": {}

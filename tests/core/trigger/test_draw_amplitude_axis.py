@@ -15,10 +15,10 @@ def _scale(monkeypatch, tmp_path, recorded_V, discarded_V):
     return captured[0].axes[0].get_yscale()
 
 
-def test_skewed_amplitude_counts_give_log_axis(monkeypatch, tmp_path):
-    # 60 events in one bin and a single event in another: ratio 60 > 30
+def test_skewed_amplitude_counts_stay_on_a_linear_axis(monkeypatch, tmp_path):
+    # 60 events in one bin and a single event in another: still a linear axis
     recorded = np.array([-1.0] * 60 + [-0.5])
-    assert _scale(monkeypatch, tmp_path, recorded, np.array([])) == "log"
+    assert _scale(monkeypatch, tmp_path, recorded, np.array([])) == "linear"
 
 
 def test_flat_amplitude_counts_give_linear_axis(monkeypatch, tmp_path):

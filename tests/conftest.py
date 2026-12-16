@@ -163,8 +163,7 @@ def check_root_figure():
     the saved canvas is not 1200 x 800 pixels per pad, when a pad with a
     histogram or a graph has no ticks on its top or right side, or when an
     axis title or label is not in font 43. A histogram whose y axis is titled
-    `Events` is a count axis: its pad is log exactly when `figures.log_counts`
-    of its bins says so, a linear one has integer major ticks only, and the
+    `Events` is a count axis: its pad is linear with integer major ticks only, and the
     tallest bin and the top of every fitted curve lie inside the frame."""
 
     def check(folder, stem: str, columns: int = 1, rows: int = 1) -> None:
@@ -222,36 +221,30 @@ def check_root_figure():
                     for histogram in counted
                     for index in range(1, histogram.GetNbinsX() + 1)
                 ]
-                log = figures.log_counts(counts)
-                assert bool(pad.GetLogy()) == log, (
-                    f"{stem}: GetLogy {pad.GetLogy()} where log_counts is {log} "
-                    f"(bins from {min(count for count in counts if count > 0)} to {max(counts)})"
-                )
-                low = 10 ** pad.GetUymin() if log else pad.GetUymin()
-                high = 10 ** pad.GetUymax() if log else pad.GetUymax()
+                assert not pad.GetLogy(), f"{stem}: a count axis on a log scale"
+                low, high = pad.GetUymin(), pad.GetUymax()
                 assert max(counts) < high, f"{stem}: tallest bin {max(counts)} above the frame top {high}"
                 for curve in curves:
                     left = max(curve.GetXmin(), pad.GetUxmin())
                     right = min(curve.GetXmax(), pad.GetUxmax())
                     top = curve.GetMaximum(left, right)
                     assert top < high, f"{stem}: fitted curve reaches {top}, the frame ends at {high}"
-                if not log:
-                    divisions = counted[0].GetYaxis().GetNdivisions()
-                    primary = abs(divisions) % 100
-                    if divisions > 0:
-                        first, last, steps, step = (
-                            ctypes.c_double(),
-                            ctypes.c_double(),
-                            ctypes.c_int(),
-                            ctypes.c_double(),
-                        )
-                        ROOT.THLimitsFinder.Optimize(low, high, primary, first, last, steps, step, "")
-                        start, width = first.value, step.value
-                    else:
-                        start, width = low, (high - low) / primary
-                    assert width == round(width) and start == round(start), (
-                        f"{stem}: count ticks every {width} from {start}, not integers"
+                divisions = counted[0].GetYaxis().GetNdivisions()
+                primary = abs(divisions) % 100
+                if divisions > 0:
+                    first, last, steps, step = (
+                        ctypes.c_double(),
+                        ctypes.c_double(),
+                        ctypes.c_int(),
+                        ctypes.c_double(),
                     )
+                    ROOT.THLimitsFinder.Optimize(low, high, primary, first, last, steps, step, "")
+                    start, width = first.value, step.value
+                else:
+                    start, width = low, (high - low) / primary
+                assert width == round(width) and start == round(start), (
+                    f"{stem}: count ticks every {width} from {start}, not integers"
+                )
             assert drawn >= 1, f"{stem}.root has no pad with a histogram or a graph"
         finally:
             saved.Close()
