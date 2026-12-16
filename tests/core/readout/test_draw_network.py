@@ -1,4 +1,9 @@
+import io
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
@@ -485,25 +490,8 @@ def test_replacing_the_figures_never_loses_the_old_ones(tmp_path, monkeypatch):
     assert not (plots.parent / "plots.old").exists()
 
 
-@pytest.mark.parametrize(
-    "point_um",
-    [
-        (
-            250.0,
-            325.0,
-        ),  # edge-adjacent above pad1: previously overlapped star concentrically
-        (250.0, 250.0),  # pad1 center
-        (250.0, 300.0),  # pad1 top border
-        (250.0, 200.0),  # pad1 bottom border
-        (200.0, 250.0),  # pad1 left border
-        (300.0, 250.0),  # pad1 right border
-        (200.0, 200.0),  # pad1 bottom-left corner
-        (750.0, 225.0),  # inside pad2
-        (750.0, 750.0),  # center of pad3
-    ],
-)
-def test_lbnl_layout_pad_labels_never_overlap_impulse_star_or_other_pads(
-    tmp_path, monkeypatch, point_um
+def _assert_lbnl_layout_clear(
+    tmp_path, monkeypatch, point_um, *, expected_canvas=None, check_svg=False
 ):
     from matplotlib.transforms import Bbox
     from raser.supports import figures
@@ -514,40 +502,51 @@ def test_lbnl_layout_pad_labels_never_overlap_impulse_star_or_other_pads(
     real_save = figures.save
 
     def spy_save(figure, folder, name, *suffixes):
-        figure.canvas.draw()
-        renderer = figure.canvas.get_renderer()
-        axis = figure.axes[0]
-        axes_box = axis.get_window_extent(renderer)
-        star_lines = [line for line in axis.get_lines() if line.get_marker() == "*"]
-        assert len(star_lines) == 1
-        sx_px, sy_px = axis.transData.transform(
-            (float(star_lines[0].get_xdata()[0]), float(star_lines[0].get_ydata()[0]))
-        )
-        star_r_px = (6.0 + 0.8) * figure.dpi / 72.0
-        star_box = Bbox.from_extents(
-            sx_px - star_r_px, sy_px - star_r_px, sx_px + star_r_px, sy_px + star_r_px
-        )
-        pad_boxes = {}
-        for pad_name, (x0, x1, y0, y1) in geom["readouts"].items():
-            p0 = axis.transData.transform((x0, y0))
-            p1 = axis.transData.transform((x1, y1))
-            pad_boxes[pad_name] = Bbox.from_extents(
-                min(p0[0], p1[0]),
-                min(p0[1], p1[1]),
-                max(p0[0], p1[0]),
-                max(p0[1], p1[1]),
+        if expected_canvas is not None:
+            assert type(figure.canvas).__name__ == expected_canvas
+        with draw_network._measurement_renderer(figure) as renderer:
+            axis = figure.axes[0]
+            axes_box = axis.get_window_extent(renderer)
+            star_lines = [line for line in axis.get_lines() if line.get_marker() == "*"]
+            assert len(star_lines) == 1
+            sx_px, sy_px = axis.transData.transform(
+                (
+                    float(star_lines[0].get_xdata()[0]),
+                    float(star_lines[0].get_ydata()[0]),
+                )
             )
-        label_boxes = {}
-        for text in axis.texts:
-            label = text.get_text()
-            if label in geom["readouts"]:
-                patch = text.get_bbox_patch()
-                assert patch is not None
-                label_boxes[label] = patch.get_window_extent(renderer)
-        captured["axes_box"] = axes_box
-        captured["star_box"] = star_box
-        captured["pad_boxes"] = pad_boxes
-        captured["label_boxes"] = label_boxes
+            star_r_px = (6.0 + 0.8) * figure.dpi / 72.0
+            star_box = Bbox.from_extents(
+                sx_px - star_r_px,
+                sy_px - star_r_px,
+                sx_px + star_r_px,
+                sy_px + star_r_px,
+            )
+            pad_boxes = {}
+            for pad_name, (x0, x1, y0, y1) in geom["readouts"].items():
+                p0 = axis.transData.transform((x0, y0))
+                p1 = axis.transData.transform((x1, y1))
+                pad_boxes[pad_name] = Bbox.from_extents(
+                    min(p0[0], p1[0]),
+                    min(p0[1], p1[1]),
+                    max(p0[0], p1[0]),
+                    max(p0[1], p1[1]),
+                )
+            label_boxes = {}
+            for text in axis.texts:
+                label = text.get_text()
+                if label in geom["readouts"]:
+                    patch = text.get_bbox_patch()
+                    assert patch is not None
+                    label_boxes[label] = patch.get_window_extent(renderer)
+            captured["axes_box"] = axes_box
+            captured["star_box"] = star_box
+            captured["pad_boxes"] = pad_boxes
+            captured["label_boxes"] = label_boxes
+        if check_svg:
+            svg_buffer = io.BytesIO()
+            figure.savefig(svg_buffer, format="svg", bbox_inches="tight")
+            assert b"<svg" in svg_buffer.getvalue()
         return real_save(figure, folder, name, *suffixes)
 
     monkeypatch.setattr(figures, "save", spy_save)
@@ -573,3 +572,69 @@ def test_lbnl_layout_pad_labels_never_overlap_impulse_star_or_other_pads(
                 assert not lbox.overlaps(other_lbox), (
                     f"{name} label overlaps {other_name} label at {point_um}"
                 )
+
+
+@pytest.mark.parametrize(
+    "point_um",
+    [
+        (
+            250.0,
+            325.0,
+        ),  # edge-adjacent above pad1: previously overlapped star concentrically
+        (250.0, 250.0),  # pad1 center
+        (250.0, 300.0),  # pad1 top border
+        (250.0, 200.0),  # pad1 bottom border
+        (200.0, 250.0),  # pad1 left border
+        (300.0, 250.0),  # pad1 right border
+        (200.0, 200.0),  # pad1 bottom-left corner
+        (750.0, 225.0),  # inside pad2
+        (750.0, 750.0),  # center of pad3
+    ],
+)
+def test_lbnl_layout_pad_labels_never_overlap_impulse_star_or_other_pads(
+    tmp_path, monkeypatch, point_um
+):
+    _assert_lbnl_layout_clear(tmp_path, monkeypatch, point_um)
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected_canvas"),
+    [
+        ("Agg", "FigureCanvasAgg"),
+        ("pdf", "FigureCanvasPdf"),
+        ("svg", "FigureCanvasSVG"),
+    ],
+)
+def test_layout_draws_and_clears_star_across_matplotlib_backends(
+    tmp_path, backend, expected_canvas
+):
+    repo_root = Path(__file__).resolve().parents[3]
+    test_dir = Path(__file__).resolve().parent
+    point_dir = tmp_path / "point"
+    suptitle_dir = tmp_path / "suptitle"
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import matplotlib\n"
+        "import pytest\n"
+        f"assert matplotlib.get_backend().lower() == {backend!r}.lower()\n"
+        f"sys.path.insert(0, {str(test_dir)!r})\n"
+        "import test_draw_network\n"
+        "with pytest.MonkeyPatch.context() as mp:\n"
+        f"    test_draw_network._assert_lbnl_layout_clear(Path({str(point_dir)!r}), mp, (250.0, 325.0), expected_canvas={expected_canvas!r}, check_svg=True)\n"
+        "with pytest.MonkeyPatch.context() as mp:\n"
+        f"    test_draw_network.test_layout_of_a_pad_grid_draws_without_figure_suptitle(Path({str(suptitle_dir)!r}), mp)\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(repo_root / "src"),
+            "MPLBACKEND": backend,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr

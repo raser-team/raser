@@ -5,10 +5,12 @@ physical layout of the layer."""
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import matplotlib.patches
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.transforms import Bbox
 
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_M
@@ -255,6 +257,22 @@ def layout_geometry(my_d):
     }
 
 
+@contextmanager
+def _measurement_renderer(figure):
+    """Draw `figure` and yield a renderer without replacing a non-Agg canvas."""
+    canvas = figure.canvas
+    if hasattr(canvas, "get_renderer"):
+        canvas.draw()
+        yield canvas.get_renderer()
+        return
+    agg_canvas = FigureCanvasAgg(figure)
+    try:
+        agg_canvas.draw()
+        yield agg_canvas.get_renderer()
+    finally:
+        figure.set_canvas(canvas)
+
+
 def _place_readout_labels(
     figure,
     axis,
@@ -291,9 +309,20 @@ def _place_readout_labels(
     if not label_specs:
         return
 
-    figure.canvas.draw()
-    renderer = figure.canvas.get_renderer()
-    axes_box = axis.get_window_extent(renderer)
+    with _measurement_renderer(figure) as renderer:
+        axes_box = axis.get_window_extent(renderer)
+        measured_boxes = []
+        for name, rect, artist in label_specs:
+            patch = artist.get_bbox_patch()
+            box = (
+                patch.get_window_extent(renderer)
+                if patch is not None
+                else artist.get_window_extent(renderer)
+            )
+            measured_boxes.append(
+                (name, rect, artist, float(box.width), float(box.height))
+            )
+
     inv = axis.transData.inverted()
     origin_data = inv.transform((0.0, 0.0))
 
@@ -333,17 +362,9 @@ def _place_readout_labels(
         )
 
     placed_boxes: list[Bbox] = []
-    for name, (x0, x1, y0, y1), artist in label_specs:
+    for name, (x0, x1, y0, y1), artist, box_w_px, box_h_px in measured_boxes:
         cx = (x0 + x1) / 2.0
         cy = (y0 + y1) / 2.0
-        patch = artist.get_bbox_patch()
-        box = (
-            patch.get_window_extent(renderer)
-            if patch is not None
-            else artist.get_window_extent(renderer)
-        )
-        box_w_px = float(box.width)
-        box_h_px = float(box.height)
         data_span = inv.transform((box_w_px, box_h_px))
         half_w = abs(float(data_span[0] - origin_data[0])) / 2.0
         half_h = abs(float(data_span[1] - origin_data[1])) / 2.0
