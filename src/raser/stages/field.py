@@ -1275,6 +1275,9 @@ def _mesh_check_inputs(my_d, files):
     for extra in ("outer_edge_section", "boundary_conditions", "hemt_physics"):
         if extra in my_d.device_dict:
             inputs[extra] = my_d.device_dict[extra]
+    if my_d.dimension == 1:
+        # A one-dimensional mesh has no mesh.png: mesh_doping.png marks its nodes.
+        inputs["figures"] = ["mesh_doping"]
     return inputs
 
 
@@ -1295,7 +1298,7 @@ def _ready_mesh_check(folder: Path, inputs: dict) -> list[Path] | None:
             f"{folder} is not a completed field_mesh_check node: "
             f"remove {folder} and run again"
         )
-    stems = ("mesh", "mesh_doping")
+    stems = tuple(inputs.get("figures", ("mesh", "mesh_doping")))
     missing = [
         f"plots/{stem}{ext}"
         for stem in stems
@@ -1312,7 +1315,8 @@ def _ready_mesh_check(folder: Path, inputs: dict) -> list[Path] | None:
 
 def _draw_mesh_check(drawn: str) -> list[Path]:
     """Run `raser field --draw <device>` into
-    `<project>/field/mesh_check/<P[:12]>/plots/{mesh,mesh_doping}.png`."""
+    `<project>/field/mesh_check/<P[:12]>/plots/{mesh,mesh_doping}.png`
+    (`mesh_doping.png` alone in one dimension)."""
     # devsim is imported only when a mesh is drawn.
     from raser.core.field import mesh_draw as draw_module
     from raser.lifecycle.workflow import _commit
@@ -1661,7 +1665,8 @@ def register(subparsers):
         metavar="TARGET",
         help="replot a trusted saved field directory or point symlink without importing devsim, "
         "or draw the mesh and net doping of a device name, device.json or project directory "
-        "into <project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png) without solving",
+        "into <project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png; "
+        "mesh_doping.png alone in one dimension) without solving",
     )
     parser.add_argument(
         "--plot-dir", metavar="DIR",

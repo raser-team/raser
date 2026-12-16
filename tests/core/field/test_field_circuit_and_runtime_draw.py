@@ -264,7 +264,8 @@ def test_runtime_draw_doping_writes_mesh_and_mesh_doping_for_1d_and_2d(
             devsim.delete_mesh(mesh=det.device)
 
     plots = out_dir / "plots"
-    assert (plots / "mesh.png").is_file()
+    # One dimension has no mesh figure: mesh_doping marks its nodes.
+    assert (plots / "mesh.png").is_file() is not expect_1d_doping
     assert (plots / "mesh_doping.png").is_file()
     assert (plots / "doping.png").is_file() is expect_1d_doping
 
@@ -428,9 +429,9 @@ def test_full_1d_field_solve_writes_runtime_mesh_and_device_circuit_plots(
 
     (node_json,) = (tmp_path / "HPK-Si-PiN" / "field" / "nodes").glob("*/node.json")
     plots = node_json.parent / "plots"
+    assert not (plots / "mesh.png").exists()
     for name in (
         "doping.png",
-        "mesh.png",
         "mesh_doping.png",
         "iv.png",
         "cv.png",

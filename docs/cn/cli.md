@@ -19,7 +19,7 @@
 | `raser deposit [路径] [<source>]`（短命令 `dep`） | 在当前文件夹或给定路径的实验上跑到 `deposit`（用 Geant4 算粒子沉积的能量），缺的上游自动补上；`<source>` 可在命令行直接指定能量沉积源 | [stages/deposit.md](stages/deposit.md) |
 | `raser deposit --draw [路径]` | 只凭配置画装置与源的静态布局图，不启动 Geant4：左右两幅 `y-z` 侧视与 `x-y` 横截面图（坐标轴 `mm`、带图例与注记），画出槽位、物体、头模、准直器、源位置与发射方向箭头；图片写入 `nodes/deposit_vis/<节点号>/plots/g4_geometry.png`、`node.json` 位于其上一级节点目录 `nodes/deposit_vis/<节点号>/`；支持 `beam`、`decay_source`、`toy_mip`、自定义源与激光布局；拒绝 `-b/--batch`、`-t/--test`、`--dry-run`、`-s/--jobs`、`--seed`、`-mem` 和 `--run-job`，不接受 `--driver` | [stages/deposit.md](stages/deposit.md) |
 | `raser current [路径]`（短命令 `cur`） | 在当前文件夹或给定路径的实验上跑到 `current`（让载流子在场中漂移，算电极上的感应电流），缺的上游自动补上 | [stages/current.md](stages/current.md) |
-| `raser readout [路径]`（短命令 `rdo`） | 在当前文件夹或给定路径的实验上跑到 `readout`（把电流送进器件等效电路和前端放大器，得到波形），缺的上游自动补上；新建 `readout` 节点的 `plots/` 1:1 自带本次生效的前端电路图（既有已完成旧节点复用时不回补） | [stages/readout.md](stages/readout.md) |
+| `raser readout [路径]`（短命令 `rdo`） | 在当前文件夹或给定路径的实验上跑到 `readout`（把电流送进器件等效电路和前端放大器，得到波形），缺的上游自动补上；新建 `readout` 节点的 `plots/` 带本次生效的前端电路图（同一作业内链、器件与电容相同的槽位只在第一个节点留一份；既有已完成旧节点复用时不回补） | [stages/readout.md](stages/readout.md) |
 | `raser readout --draw [模式] [路径]` | 省略模式或 `schematic` 默认画放大器链静态前端原理图（不启动 `ngspice`），`impulse`（等同 `impulse_response`）在 `ngspice` 可用时画 $1\ \text{fC}$ 确定性冲激响应，`network` 绘制器件阻性层网络；`schematic` 与 `impulse_response` 将图写入 `./afe/<链名>/nodes/<节点号>/plots/`（`node.json` 位于其上一级 `./afe/<链名>/nodes/<节点号>/`）：`schematic` 仅按模式与放大器链快照定指纹（保持同一链及参数时换器件仍复用），`impulse_response` 另计入器件名称与电容等输入（改放大器参数或换器件均分叉新节点、同输入复用） | [stages/readout.md](stages/readout.md) |
 | `raser digitizer [路径]`（短命令 `digi`） | 在当前文件夹或给定路径的实验上跑到 `digitizer`（按示波器或数字化板的采样和量化把波形变成数字波形），缺的上游自动补上 | [stages/digitizer.md](stages/digitizer.md) |
 | `raser trigger [路径]`（短命令 `trig`） | 在当前文件夹或给定路径的实验上跑到 `trigger`（按真实触发设备的条件决定记录哪些事例），缺的上游自动补上 | [stages/trigger.md](stages/trigger.md) |
@@ -28,8 +28,8 @@
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <模板> <路径>` | 把内置模板 `<模板>` 的 `config.json` 原位复制成新 project `<路径>`，之后和模板互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，图片写入 `./model/<材料>/<M>/plots/`，`node.json` 保存在其上一级 `./model/<材料>/<M>/` | [core/model.md](core/model.md) |
-| `raser device --draw <器件>` | 画几何、电极、掺杂解析预览图，图片写入 `<project>/device_draw/<D>/plots/`，`node.json` 保存在其上一级 `<project>/device_draw/<D>/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
-| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/<P>/plots/`（`mesh.png`、`mesh_doping.png`），`node.json` 保存在其上一级 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出；环节命令里只有 `field`、`deposit` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
+| `raser device --draw <器件>` | 画几何、电极、掺杂解析预览图（没有单对掺杂表达式或掺杂处处相同的器件只画几何），图片写入 `<project>/device_draw/<D>/plots/`，`node.json` 保存在其上一级 `<project>/device_draw/<D>/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
+| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/<P>/plots/`（`mesh.png`、`mesh_doping.png`；一维器件只有 `mesh_doping.png`），`node.json` 保存在其上一级 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出；环节命令里只有 `field`、`deposit` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
 | `raser field --draw NODE [--plot-dir DIR]` | 从可信的已解场目录或指向该目录的软链接重画单偏压图和多偏压对比图等。命令不会导入 `devsim` 或修改求解数据。默认在原处更新图片。只有重画已解场时才能使用 `--plot-dir` 另存图片。 | [stages/field.md](stages/field.md) |
 
 ## 全局选项

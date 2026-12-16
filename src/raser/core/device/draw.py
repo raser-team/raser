@@ -615,8 +615,27 @@ def doping(my_d, folder):
     return figures.save(figure, folder, "doping")
 
 
+def figure_names(my_d) -> tuple[str, ...]:
+    """The figures `device --draw` draws of a device: its geometry, and its
+    doping when the device file gives one expression pair that changes over
+    the profile or the section drawn. A device without such a pair (no
+    "doping", or "by_region" in it) or with one doping everywhere has no
+    doping.png.
+    """
+    doping_dict = my_d.device_dict.get("doping")
+    if not isinstance(doping_dict, dict) or "by_region" in doping_dict:
+        return ("geometry",)
+    if my_d.dimension == 1:
+        _, donors, acceptors = doping_profile(my_d)
+        changes = np.ptp(donors) or np.ptp(acceptors)
+    else:
+        changes = np.ptp(doping_section(my_d)[2])
+    return ("geometry", "doping") if changes else ("geometry",)
+
+
 def draw_inputs(my_d) -> dict[str, Any]:
     """Canonical inputs that uniquely identify a `device --draw` node."""
+    names = figure_names(my_d)
     mesh = my_d.device_dict.get("mesh")
     mesh_2d = mesh.get("2D_mesh") if isinstance(mesh, dict) else None
     contacts = []
@@ -652,10 +671,13 @@ def draw_inputs(my_d) -> dict[str, Any]:
         "lateral_2d": _is_lateral_2d(my_d),
         "mesh_2d_contacts": contacts,
         "doping": my_d.device_dict.get("doping"),
+        # Names a node that holds no doping.png apart from one that does.
+        **({} if "doping" in names else {"figures": list(names)}),
     }
 
 
 def draw(my_d, folder: str | Path) -> list[Path]:
-    """Draw the geometry and the doping of `my_d` into `folder`, returning the two png paths."""
+    """Draw the figures `figure_names` gives of `my_d` into `folder`, returning their png paths."""
     destination = Path(folder)
-    return [geometry(my_d, destination), doping(my_d, destination)]
+    drawers = {"geometry": geometry, "doping": doping}
+    return [drawers[name](my_d, destination) for name in figure_names(my_d)]

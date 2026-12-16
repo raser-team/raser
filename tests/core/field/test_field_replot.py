@@ -224,11 +224,23 @@ def test_redraw_cli_needs_only_saved_assets_and_does_not_import_devsim(tmp_path)
         "trapping_rate_by_bias",
         "iv",
         "cv",
-        "mesh",
         "mesh_doping",
     ):
         for suffix in ("png", "pdf"):
             assert (destination / f"{stem}.{suffix}").stat().st_size > 0
+    assert not (destination / "mesh.png").exists()
+
+
+def test_redraw_of_a_one_dimensional_node_drops_an_earlier_mesh_figure(tmp_path):
+    _line_node(tmp_path)
+    plots = tmp_path / "plots"
+    plots.mkdir()
+    for suffix in ("png", "pdf"):
+        (plots / f"mesh.{suffix}").write_bytes(b"earlier")
+    assert main(["field", "--draw", str(tmp_path)]) == 0
+    assert (plots / "mesh_doping.png").stat().st_size > 0
+    assert not (plots / "mesh.png").exists()
+    assert not (plots / "mesh.pdf").exists()
 
 
 def test_missing_recorded_bias_does_not_replace_existing_figures(tmp_path):

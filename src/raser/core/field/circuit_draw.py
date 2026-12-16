@@ -647,7 +647,10 @@ def _draw_resistive_schematic(
         )
     elif n_gnd > 0:
         contacts = layer["grounded"]
-        count = my_d.x_ele_num
+        # The RC nodes run from 0 to the last one any strip or grounded span reaches.
+        count = 1 + max(
+            int(span[1]) for spans in (layer["strips"], contacts) for span in spans.values()
+        )
         for side, x, names in (
             (
                 "left",

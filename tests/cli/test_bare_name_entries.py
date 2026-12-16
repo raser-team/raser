@@ -79,7 +79,8 @@ def test_drawing_the_mesh_of_a_template_name_copies_the_template_first(
     (mesh_check_json,) = (here / "HPK-Si-PiN" / "field" / "mesh_check").glob(
         "*/node.json"
     )
-    assert (mesh_check_json.parent / "plots" / "mesh.png").is_file()
+    assert (mesh_check_json.parent / "plots" / "mesh_doping.png").is_file()
+    assert not (mesh_check_json.parent / "plots" / "mesh.png").exists()
     assert not (here / "HPK-Si-PiN" / "plots").exists()
     assert (here / "HPK-Si-PiN" / "signal" / "config.json").is_file()
 

@@ -429,8 +429,7 @@ def _redraw_fields(folder, output, record):
             "dimension": len(axes),
         }
         name = record.get("read", {}).get("attributes", {}).get("det_name", folder.name)
-        mesh_draw.mesh(mesh, output / "plots", name)
-        mesh_draw.mesh_doping(mesh, output / "plots", name)
+        mesh_draw.mesh_figures(mesh, output / "plots", name)
 
 
 def redraw(folder, plot_dir=None):
@@ -468,4 +467,8 @@ def redraw(folder, plot_dir=None):
         destination.mkdir(parents=True, exist_ok=True)
         for file in files:
             os.replace(file, destination / file.name)
+        if not hemt and len(record["axes"]) == 1:
+            # A one-dimensional node has no mesh figure: one an earlier version drew goes.
+            for suffix in (".png", ".pdf"):
+                (destination / f"mesh{suffix}").unlink(missing_ok=True)
     return destination
