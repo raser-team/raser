@@ -177,7 +177,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `pipe`, `vacuum`, `world`（`cflm_p1.json`） | `G4_Cu`（$R_{\min}=28$, $R_{\max}=31$, $Z=700\ \text{mm}$）, `G4_Galactic`, `"G4_AIR"` | $\text{mm}$, $\text{deg}$ | 铜束流管、管内真空圆柱与世界材料定义 |
 | `pads_from_z_mm`（`cflm_p1.json`） | `225` | $\text{mm}$ | 24 块焊盘沿束流方向的起始 $z$ 坐标 |
 | `BeamOn`, `NumofGun`（`cflm_p1.json`） | `1`, `3` | 束团, 粒子 | 每作业模拟的束团数与每束团同时发射的丢失电子数 |
-| `par_type`, `par_energy`, `par_in`, `par_direct`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向与焊盘内最大步长 |
+| `par_type`, `par_energy`, `par_in`, `par_direct`, `energy_unit`, `position_unit`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `"GeV"`, `"mm"`, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, 无, 无, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向、能量/位置单位元数据与焊盘内最大步长 |
 
 其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）由代码设定。
 

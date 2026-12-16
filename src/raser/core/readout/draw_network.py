@@ -5,10 +5,13 @@ physical layout of the layer."""
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import matplotlib.patches
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.transforms import Bbox
 
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_M
 from raser.core.field.circuit_parameters import sheet_resistance
@@ -31,12 +34,14 @@ MAX_SCHEMATIC_ELEMENTS = 80
 # the same style as an earlier one would hide it completely.
 WAVEFORM_LINESTYLES = ("-", "--", "-.", ":")
 
-# where the elements of the network are drawn, by the start of their names
+# where the elements of the network are drawn, by the start of their names,
+# and the grid step in that direction. Three steps give adjacent columns and
+# vertical branches enough room for their two-line value labels.
 HINTS = (
-    (("Rxlayer_", "Rlayer_"), "right"),
-    (("Rylayer_",), "up"),
-    (("Clayer_",), "down"),
-    (("Cpad_",), "up"),
+    (("Rxlayer_", "Rlayer_"), "right", 3),
+    (("Rylayer_",), "up", 3),
+    (("Clayer_",), "down", 3),
+    (("Cpad_",), "up", 3),
 )
 
 
@@ -121,9 +126,7 @@ def _edges(length_um, count, pitch_um):
 
 
 def _rectangle(axis, x0, x1, y0, y1, **style):
-    axis.add_patch(
-        matplotlib.patches.Rectangle((x0, y0), x1 - x0, y1 - y0, **style)
-    )
+    axis.add_patch(matplotlib.patches.Rectangle((x0, y0), x1 - x0, y1 - y0, **style))
 
 
 def _row_span(name, value):
@@ -254,6 +257,224 @@ def layout_geometry(my_d):
     }
 
 
+@contextmanager
+def _measurement_renderer(figure):
+    """Draw `figure` and yield a renderer without replacing a non-Agg canvas."""
+    canvas = figure.canvas
+    if hasattr(canvas, "get_renderer"):
+        canvas.draw()
+        yield canvas.get_renderer()
+        return
+    agg_canvas = FigureCanvasAgg(figure)
+    try:
+        agg_canvas.draw()
+        yield agg_canvas.get_renderer()
+    finally:
+        figure.set_canvas(canvas)
+
+
+def _place_readout_labels(
+    figure,
+    axis,
+    readouts,
+    *,
+    is_grid,
+    length_x,
+    length_y,
+    pitch_x,
+    pitch_y,
+    point_um,
+    scan_y_um,
+):
+    """Place each readout label clear of the impulse star, other pads, and scan line."""
+    label_specs = []
+    for name, rect in readouts.items():
+        x0, x1, y0, y1 = rect
+        cx = (x0 + x1) / 2.0
+        cy = (y0 + y1) / 2.0
+        artist = axis.text(
+            cx,
+            cy,
+            name,
+            rotation=0 if is_grid else 90,
+            ha="center",
+            va="center",
+            fontsize=10,
+            color="black",
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none", "pad": 0.8},
+            zorder=4,
+        )
+        label_specs.append((name, rect, artist))
+
+    if not label_specs:
+        return
+
+    with _measurement_renderer(figure) as renderer:
+        axes_box = axis.get_window_extent(renderer)
+        measured_boxes = []
+        for name, rect, artist in label_specs:
+            patch = artist.get_bbox_patch()
+            box = (
+                patch.get_window_extent(renderer)
+                if patch is not None
+                else artist.get_window_extent(renderer)
+            )
+            measured_boxes.append(
+                (name, rect, artist, float(box.width), float(box.height))
+            )
+
+    inv = axis.transData.inverted()
+    origin_data = inv.transform((0.0, 0.0))
+
+    star_px = None
+    star_box = None
+    px = py = 0.0
+    if point_um is not None:
+        point = np.asarray(point_um, dtype=np.float64).reshape(-1)
+        px = float(point[0])
+        py = float(point[1]) if point.size > 1 else length_y / 2.0
+        sx_px, sy_px = axis.transData.transform((px, py))
+        star_px = (float(sx_px), float(sy_px))
+        # Star marker is 12 pt with 0.8 pt edge; keep at least 4 pt of clearance.
+        star_r_px = (6.0 + 0.8 + 4.0) * figure.dpi / 72.0
+        star_box = Bbox.from_extents(
+            sx_px - star_r_px,
+            sy_px - star_r_px,
+            sx_px + star_r_px,
+            sy_px + star_r_px,
+        )
+
+    pad_px = 4.0 * figure.dpi / 72.0
+    pad_delta = inv.transform((pad_px, pad_px))
+    gap_x = abs(float(pad_delta[0] - origin_data[0]))
+    gap_y = abs(float(pad_delta[1] - origin_data[1]))
+
+    pad_boxes = {}
+    pad_margin_px = 2.0 * figure.dpi / 72.0
+    for name, (x0, x1, y0, y1), _ in label_specs:
+        p0 = axis.transData.transform((x0, y0))
+        p1 = axis.transData.transform((x1, y1))
+        pad_boxes[name] = Bbox.from_extents(
+            min(p0[0], p1[0]) - pad_margin_px,
+            min(p0[1], p1[1]) - pad_margin_px,
+            max(p0[0], p1[0]) + pad_margin_px,
+            max(p0[1], p1[1]) + pad_margin_px,
+        )
+
+    placed_boxes: list[Bbox] = []
+    for name, (x0, x1, y0, y1), artist, box_w_px, box_h_px in measured_boxes:
+        cx = (x0 + x1) / 2.0
+        cy = (y0 + y1) / 2.0
+        data_span = inv.transform((box_w_px, box_h_px))
+        half_w = abs(float(data_span[0] - origin_data[0])) / 2.0
+        half_h = abs(float(data_span[1] - origin_data[1])) / 2.0
+
+        def cand_box_px(cand_x: float, cand_y: float) -> Bbox:
+            c_px = axis.transData.transform((cand_x, cand_y))
+            return Bbox.from_bounds(
+                float(c_px[0]) - box_w_px / 2.0,
+                float(c_px[1]) - box_h_px / 2.0,
+                box_w_px,
+                box_h_px,
+            )
+
+        center_box = cand_box_px(cx, cy)
+        near_star = False
+        if point_um is not None:
+            if is_grid:
+                near_star = (
+                    x0 - 0.5 * pitch_x <= px <= x1 + 0.5 * pitch_x
+                    and y0 - 0.5 * pitch_y <= py <= y1 + 0.5 * pitch_y
+                ) or (star_box is not None and center_box.overlaps(star_box))
+            else:
+                near_star = (
+                    x0 - 0.5 * pitch_x <= px <= x1 + 0.5 * pitch_x
+                    and abs(py - cy) < max(0.18 * length_y, half_h)
+                ) or (star_box is not None and center_box.overlaps(star_box))
+
+        hits_scan_center = (
+            scan_y_um is not None and abs(float(scan_y_um) - cy) < half_h + gap_y
+        )
+        hits_other_center = any(
+            center_box.overlaps(other_box)
+            for other_name, other_box in pad_boxes.items()
+            if other_name != name
+        ) or any(center_box.overlaps(other_label) for other_label in placed_boxes)
+
+        if not near_star and not hits_scan_center and not hits_other_center:
+            placed_boxes.append(center_box)
+            continue
+
+        if is_grid:
+            candidates = [
+                (cx, cy),
+                (cx, y1 + half_h + gap_y),
+                (cx, y0 - half_h - gap_y),
+                (x0 - half_w - gap_x, cy),
+                (x1 + half_w + gap_x, cy),
+                (x0 - half_w - gap_x, y1 + half_h + gap_y),
+                (x1 + half_w + gap_x, y1 + half_h + gap_y),
+                (x0 - half_w - gap_x, y0 - half_h - gap_y),
+                (x1 + half_w + gap_x, y0 - half_h - gap_y),
+                (cx, y0 + 0.22 * (y1 - y0)),
+                (cx, y1 - 0.22 * (y1 - y0)),
+            ]
+        else:
+            candidates = [
+                (cx, cy),
+                (cx, 0.72 * length_y),
+                (cx, 0.22 * length_y),
+                (cx, 0.86 * length_y),
+                (cx, 0.14 * length_y),
+                (x0 - half_w - gap_x, cy),
+                (x1 + half_w + gap_x, cy),
+            ]
+
+        def score(cand: tuple[float, float]):
+            cand_x, cand_y = cand
+            cbox = cand_box_px(cand_x, cand_y)
+            clear_star = star_box is None or not cbox.overlaps(star_box)
+            clear_labels = not any(cbox.overlaps(prev) for prev in placed_boxes)
+            clear_pads = not any(
+                cbox.overlaps(other_box)
+                for other_name, other_box in pad_boxes.items()
+                if other_name != name
+            )
+            clear_scan = (
+                scan_y_um is None or abs(float(scan_y_um) - cand_y) >= half_h + gap_y
+            )
+            in_axes = (
+                cbox.x0 >= axes_box.x0
+                and cbox.x1 <= axes_box.x1
+                and cbox.y0 >= axes_box.y0
+                and cbox.y1 <= axes_box.y1
+            )
+            in_device = (
+                cand_x - half_w >= 0.0
+                and cand_x + half_w <= length_x
+                and cand_y - half_h >= 0.0
+                and cand_y + half_h <= length_y
+            )
+            if star_px is not None:
+                c_px = axis.transData.transform((cand_x, cand_y))
+                dist_px = float(np.hypot(c_px[0] - star_px[0], c_px[1] - star_px[1]))
+            else:
+                dist_px = 0.0
+            return (
+                clear_star,
+                clear_labels,
+                clear_pads,
+                clear_scan,
+                in_axes,
+                in_device,
+                dist_px,
+            )
+
+        best_x, best_y = max(candidates, key=score)
+        artist.set_position((best_x, best_y))
+        placed_boxes.append(cand_box_px(best_x, best_y))
+
+
 def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
     """Draw the physical layout of the resistive layer of a device into
     folder/network_layout.png and .pdf, and return the png path.
@@ -323,24 +544,6 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
             lw=1.4,
             zorder=2,
         )
-        label_y = (y0 + y1) / 2.0
-        if (
-            not is_grid
-            and scan_y_um is not None
-            and abs(float(scan_y_um) - label_y) < 0.15 * length_y
-        ):
-            label_y = 0.72 * length_y
-        axis.text(
-            (x0 + x1) / 2.0,
-            label_y,
-            name,
-            rotation=0 if is_grid else 90,
-            ha="center",
-            va="center",
-            fontsize=10,
-            color="black",
-            zorder=4,
-        )
 
     # the grounded contacts, hatched, once in the legend
     grounded = geometry["grounded"]
@@ -396,12 +599,9 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
     if "coupling" in layer:
         thickness = float(layer["coupling"]["thickness"])
         permittivity = float(layer["coupling"]["permittivity"])
-        per_area = (
-            VACUUM_PERMITTIVITY_F_M * permittivity / (thickness * 1e-6) * 1e6
-        )
+        per_area = VACUUM_PERMITTIVITY_F_M * permittivity / (thickness * 1e-6) * 1e6
         dielectric_line = (
-            f"d = {thickness:g} μm, εr = {permittivity:g}\n"
-            f"C'' = {per_area:.4g} pF/mm²"
+            f"d = {thickness:g} μm, εr = {permittivity:g}\nC'' = {per_area:.4g} pF/mm²"
         )
     else:
         dielectric_line = "DC direct contact"
@@ -440,14 +640,26 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
         va="top",
         fontsize=10,
     )
+    _place_readout_labels(
+        figure,
+        axis,
+        readouts,
+        is_grid=is_grid,
+        length_x=length_x,
+        length_y=length_y,
+        pitch_x=pitch_x,
+        pitch_y=pitch_y,
+        point_um=point_um,
+        scan_y_um=scan_y_um,
+    )
     return figures.save(figure, folder, "network_layout")
 
 
 def _hint(line):
     name = line.split()[0]
-    for starts, way in HINTS:
+    for starts, way, steps in HINTS:
         if name.startswith(starts):
-            return f"{line} ; {way}"
+            return f"{line} ; {way} {steps:g}"
     return line
 
 
@@ -473,10 +685,10 @@ def schematic(circuit, folder):
     """Draw the circuit of a device into folder/network_schematic.png, and
     return that path; None when the network is too large to draw.
 
-    circuit : DeviceCircuit of a device with a resistive layer. The first two
-        of its read-out nodes are the ports of the drawing, and the elements
-        of the layer are laid out in rows, with their couplings above and
-        below.
+    circuit : DeviceCircuit of a device with a resistive layer. All of its
+        read-out outputs are labelled by their real names; the first two are
+        used to choose the main path of the layout, and the elements of the
+        layer are laid out in rows, with their couplings above and below.
     folder : where the figure is written.
 
     The drawing is skipped, with one INFO line, when the circuit has more than
@@ -497,8 +709,9 @@ def schematic(circuit, folder):
             f"{MAX_SCHEMATIC_ELEMENTS} elements); see network_layout.png"
         )
         return None
-    ports = list(circuit.outputs.values())[:2]
-    lines = [f".subckt network {' '.join(ports)}"]
+    outputs = dict(circuit.outputs)
+    path_ports = list(outputs.values())[:2]
+    lines = [f".subckt network {' '.join(path_ports)}"]
     lines += [_hint(line) for line in circuit.lines]
     lines.append(".ends")
     path = Path(folder) / "network_schematic.png"
@@ -508,7 +721,7 @@ def schematic(circuit, folder):
     with tempfile.TemporaryDirectory() as directory:
         cir_path = Path(directory) / "network.cir"
         cir_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        schematic_module.draw(cir_path, path)
+        schematic_module.draw(cir_path, path, ports=outputs)
     return path
 
 
@@ -527,18 +740,12 @@ def draw_network_figures(folder, my_d, circuit, points_um, voltage, mode, sheet_
         )
     ]
     if mode == "scan":
+        written.append(sharing(points_um, voltage, electrodes, NETWORK_DT_S, folder))
         written.append(
-            sharing(points_um, voltage, electrodes, NETWORK_DT_S, folder)
-        )
-        written.append(
-            waveforms(
-                voltage[len(points_um) // 2], electrodes, NETWORK_DT_S, folder
-            )
+            waveforms(voltage[len(points_um) // 2], electrodes, NETWORK_DT_S, folder)
         )
     else:
-        written.append(
-            waveforms(voltage[0], electrodes, NETWORK_DT_S, folder)
-        )
+        written.append(waveforms(voltage[0], electrodes, NETWORK_DT_S, folder))
     drawn_schematic = schematic(circuit, folder)
     if drawn_schematic is not None:
         written.append(drawn_schematic)
@@ -562,9 +769,7 @@ def missing_figures(plots, mode, circuit):
     """The figures of `network_figures` that the folder `plots` lacks."""
     plots = Path(plots)
     return [
-        name
-        for name in network_figures(mode, circuit)
-        if not (plots / name).is_file()
+        name for name in network_figures(mode, circuit) if not (plots / name).is_file()
     ]
 
 

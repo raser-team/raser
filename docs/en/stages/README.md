@@ -160,7 +160,7 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Amplitude fractions for constant fraction discrimination (`CFD`) |
 | `reconstruction.edge` | `null` (inherits `pulse_edge` written by `readout`) | None | Pulse edge on which thresholds act: `"rising"` or `"falling"` |
 
-`raser deposit --draw` previews Geant4 geometry and generated tracks independently in the experiment directory without scheduling jobs; `--driver` selects offscreen output (writing `nodes/deposit_vis/<node_id>/plots/g4_geometry.png`) or an interactive window (creating no node).
+`raser deposit --draw` draws the static layout of the setup and source from configuration alone (`y-z` side and `x-y` transverse views in `mm`), starting no Geant4 and scheduling no jobs, and writes `nodes/deposit_vis/<node_id>/plots/g4_geometry.png`.
 
 ### Files Read and Written
 

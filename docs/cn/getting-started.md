@@ -2,7 +2,15 @@
 
 ## 1. 安装
 
-在干净 shell（例如集群登录节点）里，`conda` 默认不在 `PATH` 中，直接运行会报错退出（`Put conda on PATH or source its conda.sh before running this script.`）；需先把 `conda` 加入 `PATH` 或先 `source <conda>/etc/profile.d/conda.sh`（例如在 IHEP 集群上先执行 `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`），再运行安装脚本：
+纯 Python 主包可直接安装（Python 3.11）：
+
+```bash
+pip install raser
+```
+
+主包包含 `raser`、`raser_bench`、`raser_app` 三个包及器件、场求解（DEVSIM）、网格（Gmsh，Linux `aarch64` 平台除外）、载流子输运、绘图等依赖。Geant4 粒子输运是可选高级扩展：用 `pip install "raser[geant4]"` 安装 `g4ppyy` 绑定，并另备 Geant4 本体（`env/install_conda.sh` 或设置 `RASER_GEANT4_INSTALL`）；`ngspice` 是外部可执行程序，当电路超出[线性求解范围](core/readout.md)时，`readout` 波形和噪声谱求解以及 `readout --draw impulse|impulse_response|network` 才需要它，可用 `env/install-ngspice.sh` 或 conda 单独安装。未安装这些可选扩展时，运行到相应命令会报出缺失依赖及安装提示。
+
+需要从源码搭建包含 Geant4、ROOT 与 ngspice 的完整环境时，在干净 shell（例如集群登录节点）里，`conda` 默认不在 `PATH` 中，直接运行会报错退出（`Put conda on PATH or source its conda.sh before running this script.`）；需先把 `conda` 加入 `PATH` 或先 `source <conda>/etc/profile.d/conda.sh`（例如在 IHEP 集群上先执行 `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`），再运行安装脚本：
 
 ```bash
 env/install_conda.sh

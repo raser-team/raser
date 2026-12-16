@@ -590,9 +590,14 @@ def _npn(axis, base, collector, emitter):
     )
 
 
-def draw(path, figure_path, stage=None, *, hints=None, title=None):
+def draw(path, figure_path, stage=None, *, hints=None, title=None, ports=None):
     """Draw the schematic of the stage in the SPICE file path (or pre-parsed
-    ``stage`` and ``hints``) into figure_path."""
+    ``stage`` and ``hints``) into figure_path.
+
+    ``ports`` optionally maps displayed port labels to netlist nodes, replacing
+    the stage's own ``in``/``out`` labels (used for multi-output device
+    networks, where those two names are not the real read-out names).
+    """
     path_obj = None if path is None else Path(path)
     if stage is None:
         if path_obj is None:
@@ -656,7 +661,10 @@ def draw(path, figure_path, stage=None, *, hints=None, title=None):
                 meeting += 2
         if meeting > 2:
             axis.plot(*point, "o", color="black", ms=3.5, zorder=3)
-    for port, node in stage["ports"].items():
+    drawn_ports = stage["ports"] if ports is None else ports
+    for port, node in drawn_ports.items():
+        if node not in nodes:
+            continue
         x, y = nodes[node]
         axis.plot(x, y, "o", color="white", mec="black", ms=6, zorder=3)
         axis.text(x, y + 0.3, port, ha="center", va="bottom", fontsize=9, weight="bold")

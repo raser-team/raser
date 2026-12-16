@@ -239,8 +239,7 @@ def test_selected_path_and_node_fingerprint(
 
 
 @pytest.mark.parametrize("kind", ["name", "relative", "absolute"])
-@pytest.mark.parametrize("visual", [False, True])
-def test_stage_reaches_checked_constructor(project, board, kind, visual, monkeypatch):
+def test_stage_reaches_checked_constructor(project, board, kind, monkeypatch):
     settings_path = project / "signal/config.json"
     settings = json.loads(settings_path.read_text())
     if kind == "relative":
@@ -273,16 +272,12 @@ def test_stage_reaches_checked_constructor(project, board, kind, visual, monkeyp
     )
 
     def construct(*args, **kwargs):
-        if visual:
-            assert args[2] == setup
-            assert kwargs["output"] is None
         detector = fake.construct(board, setup={"gdml": setup["gdml"]})
         assert Path(detector.gdml_path) == board
         return True
 
     monkeypatch.setattr(deposit, "output", lambda *args: "unused")
     monkeypatch.setattr(deposit, "write_simulated_deposits", construct)
-    monkeypatch.setattr(deposit, "view_geometry", construct)
     options = {
         "det_name": "HPK-Si-PiN",
         "_files": {
@@ -299,14 +294,10 @@ def test_stage_reaches_checked_constructor(project, board, kind, visual, monkeyp
         "plots": 0,
     }
     with project_root_context(project), component_directory(project / "signal"):
-        if visual:
-            assert main(["deposit", "--draw", str(project / "signal"), "--driver", "TSG_QT_GLES"]) == 0
-            assert not (project / "signal/nodes/deposit_vis").exists()
-        else:
-            deposit.deposits(options)
+        deposit.deposits(options)
         assert seen == [board.read_bytes()]
         print(
-            f"stage visual={visual} kind={kind} path={board} node={node} digest={nodes.file_digest(board)}"
+            f"stage kind={kind} path={board} node={node} digest={nodes.file_digest(board)}"
         )
         board.write_bytes(_GDML.replace(b"G4_Si", b"G4_AIR"))
         with pytest.raises(ValueError):
@@ -414,12 +405,12 @@ def test_preview_follows_the_board_and_rechecks_it_before_rendering(
     root = project / "signal"
     argv = ["deposit", "--draw", str(root)]
 
-    def render(*args, output):
-        assert args[2]["gdml"]["sha256"] == nodes.file_digest(board)
+    def render(devices, source, setup, output, *, laser=None):
+        assert setup["gdml"]["sha256"] == nodes.file_digest(board)
         Path(output + ".png").write_bytes(b"image")
 
     viewer = Mock(side_effect=render)
-    monkeypatch.setattr(deposit, "view_geometry", viewer)
+    monkeypatch.setattr(deposit, "draw_layout", viewer)
     for material in (b"G4_Si", b"G4_AIR"):
         board.write_bytes(_GDML.replace(b"G4_Si", material))
         assert main(argv) == 0
@@ -436,9 +427,11 @@ def test_preview_follows_the_board_and_rechecks_it_before_rendering(
         return detectors(*args, **kwargs)
 
     monkeypatch.setattr(deposit, "detectors", change_after_snapshot)
-    for extra in ([], ["--driver", "TSG_QT_GLES"]):
-        board.write_bytes(_GDML.replace(b"G4_Si", b"G4_AIR"))
-        with pytest.raises(ValueError, match="GDML SHA-256 mismatch"):
-            main([*argv, "--seed", "2", *extra])
+    board.write_bytes(_GDML.replace(b"G4_Si", b"G4_AIR"))
+    changed = json.loads((root / "config.json").read_text())
+    changed["field"]["device"] = {"l_z": 60}
+    (root / "config.json").write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="GDML SHA-256 mismatch"):
+        main(argv)
     assert viewer.call_count == 2
     assert not list(root.rglob("*.part"))

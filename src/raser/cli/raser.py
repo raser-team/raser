@@ -153,6 +153,10 @@ def _tool(argv):
 class _Parser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         argv = list(sys.argv[1:] if args is None else args)
+        if not _tool(argv):
+            from raser.stages.stage_commands import normalize_readout_draw_args
+
+            argv = normalize_readout_draw_args(argv)
         tool = _tool(argv)
         if tool is not None:
             parsed = tool.parser().parse_args(argv[2:], namespace)
@@ -161,7 +165,7 @@ class _Parser(argparse.ArgumentParser):
             parsed.test = False
             parsed._run = tool.main
             return parsed
-        return super().parse_args(args, namespace)
+        return super().parse_args(argv, namespace)
 
 
 def build_parser():

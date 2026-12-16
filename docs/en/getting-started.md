@@ -2,7 +2,15 @@
 
 ## 1. Installation
 
-In a clean shell (such as a cluster login node) where `conda` is not on `PATH`, running the script directly exits with `Put conda on PATH or source its conda.sh before running this script.`; add `conda` to `PATH` or `source <conda>/etc/profile.d/conda.sh` first (for example, on the IHEP cluster run `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`), then run the installer:
+Install the pure-Python main package directly (Python 3.11):
+
+```bash
+pip install raser
+```
+
+The main package brings the three packages `raser`, `raser_bench`, and `raser_app` together with the dependencies for device definitions, field solving (DEVSIM), meshing (Gmsh, except on Linux `aarch64`), carrier transport, and plotting. Geant4 particle transport is an optional advanced extension: install the `g4ppyy` bindings with `pip install "raser[geant4]"` and provide a Geant4 installation (`env/install_conda.sh` or set `RASER_GEANT4_INSTALL`). `ngspice` is an external executable required for `readout` waveform and noise calculations and `readout --draw impulse|impulse_response|network` only when the circuit falls outside the [linear solver limits](core/readout.md). Install it separately with `env/install-ngspice.sh` or conda. Without these optional extensions, commands that need them report the missing dependency and how to install it.
+
+To build the full environment from source, including Geant4, ROOT, and ngspice, in a clean shell (such as a cluster login node) where `conda` is not on `PATH`, running the script directly exits with `Put conda on PATH or source its conda.sh before running this script.`; add `conda` to `PATH` or `source <conda>/etc/profile.d/conda.sh` first (for example, on the IHEP cluster run `source /cvmfs/common.ihep.ac.cn/software/anaconda/miniconda3-202505/etc/profile.d/conda.sh`), then run the installer:
 
 ```bash
 env/install_conda.sh
