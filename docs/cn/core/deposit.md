@@ -338,9 +338,9 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 ### 几何查看
 
-[沉积环节](../stages/deposit.md)的 `raser deposit --draw [experiment] [--driver ...] [--seed ...]` 调用 `view_geometry(devices, source, g4setup, events, g4_seed, driver, output)`，只生成预览事例，不写沉积文件。`events` 取 `deposit.plots`，零时取 `1`。种子默认为 `1`。预览拒绝批处理、测试、试运行、作业数、内存和单作业选项。 对带 `collimator` 的源，`view_geometry` 从出口面直接模拟 `events` 次全空间核素衰变。圆心和轴向由 `at` 和 `towards` 确定。预览只展示下游几何与示意径迹，省略准直孔输运，不生成出射块，不读写 `emission.h5`，也不写入 `deposit.h5`。查看真实重放径迹时，请设置 `deposit.plots > 0` 并运行 `raser deposit`。
+[沉积环节](../stages/deposit.md)的 `raser deposit --draw [experiment]` 调用 `static_draw.draw_layout(devices, source, g4setup, output, laser=...)`，只凭配置画静态布局图，不启动 Geant4、不读随机种子，不生成事例、不写沉积文件或出射块。`draw_layout` 读取 `layout_of(devices, g4setup)` 的槽位与物体、`source`/`laser` 与 `source_points` 的 `at`/`towards`/准直器：左侧主图是 Geant4 视角（$\theta = 70^\circ$、$\varphi = 25^\circ$，正交投影）的三维斜视图，$x$、$y$、$z$ 同一比例，画出槽位、物体、准直器、源与发射方向，并带长度注明的坐标箭头；源在装置上游远于 4 倍装置跨度时主图只画装置，源以文字框写明类型、上游距离与方向。右上为等比例 `y-z` 侧视图，按真实位置画源星标、发射方向箭头、准直器（外框与孔径）与名义束轴；沿 $z$ 的空白段长于 4.5 倍横向尺度时切去并在切口标明未画长度。器件远小于侧视范围时，右下另画一张等比例的局部放大图，并用虚线连到侧视图中的放大框、在框内写明器件名与尺寸（器件高度超出放大范围时注明只画出的长度）。右侧注记列出装置、源（粒子类型、能量、活度、准直器）与各槽位的位置和尺寸，坐标轴均为 `mm`。`box`/`tube`/`ellipsoids` 物体分别画成长方体/圆柱/椭球并画出内层壳；`gdml_import` 在绘制前重核 GDML 摘要并在注记中标出文件（器件框为包络）。命令通过 `<实验>/deposit_vis/plots/g4_geometry.png` 展示 `nodes/deposit_vis/<节点号>/plots/` 中的图，节点 `inputs` 为 `slice="deposit_vis"`、`version=3` 与 `components` 中器件、装置、源（激光或自定义源含配置快照）的完整指纹；完整指纹一致、状态 `done` 且图片非空时直接复用。常规 Geant4 作业在 `deposit.plots > 0` 时将记录事例的径迹写入 `<实验>/nodes/deposit/<节点号>/plots/g4_geometry.png`。
 
-默认驱动 `TSG_OFFSCREEN` 将图片写入 `<实验>/deposit_vis/plots/g4_geometry.png`。环节根据全部槽位器件、装置（含 GDML 摘要）、源、生成事例数、驱动、种子及切片名和版本计算指纹。`node.json` 记录的完整指纹一致、状态为 `done` 且图片非空时，程序直接复用图片。`TSG` 与 `TSG_FILE` 使用 Geant4 注册的 `TSG_OFFSCREEN` 输出 PNG，节点保留请求的驱动名。`TSG_QT_GLES` 和 `OGL` 使用 `output=None`，只打开窗口。常规 Geant4 作业在 `deposit.plots > 0` 时将记录事例的径迹写入 `<实验>/nodes/deposit/<节点号>/plots/g4_geometry.png`。
+`view_geometry(devices, source, g4setup, events, g4_seed, driver, output)` 仍是 Geant4 离屏视图库函数（命令行 `deposit --draw` 不再调用它），只生成预览事例，不写沉积文件。`events` 由调用方给出；对带 `collimator` 的源，它从出口面直接模拟 `events` 次全空间核素衰变，圆心和轴向由 `at` 和 `towards` 确定；它只展示下游几何与示意径迹，省略准直孔输运，不生成出射块，不读写 `emission.h5`，也不写入 `deposit.h5`。它的 `TSG_OFFSCREEN`/`TSG`/`TSG_FILE` 输出 PNG，`TSG_QT_GLES` 和 `OGL` 打开窗口（`output=None`）；节点复用与图片路径不由它管理。
 
 1. 记 `tsg` 为 `driver.upper()` 属于 `{"TSG", "TSG_FILE", "TSG_OFFSCREEN"}`。给了 `output` 而驱动既不是 TSG 也不以 `"OGL"` 开头时抛 `ValueError`。
 2. 以 `generated = events`、无能量窗合成配置并转动。
@@ -362,7 +362,8 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 - `ionization.py`：`PAIR_ENERGY_EV`、`pair_energy_ev`、`FANO_FACTOR` 与 `ionized_pairs`。
 - `deposits.py`：数据结构 `EventDeposits`、`Deposits`，以及 `deposits_of_steps`、`joined`、`write_deposits`、`read_deposits`，和按式 (19) 判断一个已记录事例是否命中某槽位的 `hits_slot(deposits, record, slot)`（能量窗取自 `Deposits.windows`）。
 - `laser.py`：`absorption_coefficient`、`LaserInjection`（载流子群、`deposits()`、`timePulse`、两张群分布图）、`laser_deposits` 与 `gaussian_time_pulse`（按 `temporal_FWHM` 计算的归一化高斯时间脉冲，供 `LaserInjection.timePulse` 使用）。
-- `view_geometry.py`：`view_geometry`。
+- `static_draw.py`：`draw_layout`，只凭配置画静态布局图（Geant4 视角三维斜视主图、等比例 `y-z` 侧视与器件局部放大，`mm` 坐标、图例与注记），不启动 Geant4。
+- `view_geometry.py`：`view_geometry`，Geant4 离屏视图库函数。
 - `vis_focus.py`：离屏视图的白底、视角、圆周分段、装置包围盒 `apparatus_bounds`、可见场景包围球半径 `scene_radius_um`、对焦与缩放 `camera_focus`、命令列表 `offscreen_focus_commands`、物体体积名 `object_volume_name`/`object_volume_names`（链上用 `geant4_volumes` 取「体积名→归属」表，`object_volume_names` 命令行流程不调用，供只取「物体名→逻辑体积名」字典的脚本与测试直接使用）与世界半边长 `world_half_side_for_vis`。
 - `geant4/interaction.py`：`GeneralG4Interaction`，一次 Geant4 运行的建立、运行、记录与释放。
 - `geant4/detector_construction.py`、`geant4/g4_gdml_import.py`：几何与材料；后者导入外部 GDML，GDML 文件名经组件加载器在 `components/g4setup/` 下找。
@@ -709,6 +710,7 @@ Geant4 在记录事例结束时按顶点和粒子的发射顺序读取初级方�
 | 文件 | 写出者 | 内容 | 坐标单位 |
 | --- | --- | --- | --- |
 | `<picture>.png` | `simulate_deposits`（`picture` 非空且 `drawn > 0`，仅 Geant4 源） | `TSG_OFFSCREEN` 画的几何（`vis.mac`：体积、坐标轴、按电荷着色的径迹与步点）与前 `drawn` 个记录事例；环节写作 `deposit` 节点里的 `plots/g4_geometry.png` | Geant4 坐标 |
+| `<output>.png` | `static_draw.draw_layout`（`deposit --draw`） | 装置与源的静态布局图：三维斜视主图、等比例 `y-z` 侧视与局部放大、槽位/物体/头模/准直器/源位置与方向箭头、图例与注记 | `mm` |
 | `<output>.png` | `view_geometry`（TSG 驱动） | 几何与生成事例的径迹 | Geant4 坐标 |
 | `<output>` 矢量图 | `view_geometry`（OGL 驱动） | 同上，`2000 × 2000`，白底 | Geant4 坐标 |
 | `pair_density_3d.png`, `.pdf` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的三维散点图，$50^3$ 个格点，每点取格点处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的格点不画，点按密度用 viridis 着色、带色标 `Pair density [μm⁻³]`，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |

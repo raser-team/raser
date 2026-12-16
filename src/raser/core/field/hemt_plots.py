@@ -1,14 +1,24 @@
 """Transfer and final-profile plots for one solved HEMT field node."""
 
+import csv
 import math
 from itertools import pairwise
 from statistics import median
+from typing import TypedDict
 
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure
 
 from raser.supports.paths import refuse_in_templates
+
+
+class _Sample(TypedDict):
+    region: str
+    x_um: float
+    y_nm: float
+    electrons_cm3: float
 
 
 def _gan_columns(profile):
@@ -58,8 +68,70 @@ def interface_sheet_density(profile, interface_nm):
     return result
 
 
-def plot_transport(folder, transfer, profile, interface_nm, sheet):
-    """Draw PNG and PDF files in the field node."""
+def _density_map(ax, profile, interface_nm) -> bool:
+    """Shade each material's grid, returning False for an all-zero profile."""
+    grids = []
+    for region in ("AlGaN_barrier", "GaN_buffer"):
+        x, y, density = np.array(
+            [
+                (row["x_um"], row["y_nm"], row["electrons_cm3"])
+                for row in profile
+                if row["region"] == region
+            ]
+        ).T
+        lateral, ix = np.unique(x, return_inverse=True)
+        depth, iy = np.unique(y, return_inverse=True)
+        grid = np.full((len(depth), len(lateral)), np.nan)
+        grid[iy, ix] = density
+        if grid.size != len(density) or not np.isfinite(grid).all():
+            raise ValueError(
+                f"{region}: expected one finite density at each grid point"
+            )
+        if (grid < 0).any():
+            raise ValueError(f"{region}: negative electron density")
+        grids.append((lateral, depth, grid))
+
+    # Zero is underflow. Clip only its colour, leaving the saved grid intact.
+    positive = [row["electrons_cm3"] for row in profile if row["electrons_cm3"] > 0]
+    if not positive:
+        return False
+    norm = LogNorm(min(positive), max(positive), clip=True)
+    for lateral, depth, grid in grids:
+        image = ax.pcolormesh(
+            lateral,
+            depth,
+            grid,
+            shading="gouraud",
+            norm=norm,
+            cmap="viridis",
+            rasterized=True,
+        )
+    ax.axhline(interface_nm, linestyle="--", color="white", linewidth=0.8)
+    ax.invert_yaxis()
+    ax.set(xlabel="Lateral position (µm)", ylabel="Depth (nm)")
+    ax.figure.colorbar(image, ax=ax, label="Electron concentration (cm⁻³)")
+    return True
+
+
+def plot_transport(folder, *, output=None):
+    """Draw the saved transfer and final profile without loading DEVSIM."""
+    with (folder / "HEMT_TRANSPORT_IdVg.csv").open(encoding="utf-8") as stream:
+        transfer = list(csv.DictReader(stream))
+    with (folder / "HEMT_TRANSPORT_final_profile.csv").open(encoding="utf-8") as stream:
+        profile: list[_Sample] = [
+            {
+                "region": row["region"],
+                "x_um": float(row["x_um"]),
+                "y_nm": float(row["y_nm"]),
+                "electrons_cm3": float(row["electrons_cm3"]),
+            }
+            for row in csv.DictReader(stream)
+        ]
+    interface_nm = min(r["y_nm"] for r in profile if r["region"] == "GaN_buffer")
+    sheet = interface_sheet_density(profile, interface_nm)
+    folder = folder if output is None else output
+    refuse_in_templates(folder)
+    folder.mkdir(parents=True, exist_ok=True)
 
     def figure():
         fig = Figure(figsize=(7.2, 4.8), layout="constrained")
@@ -76,27 +148,17 @@ def plot_transport(folder, transfer, profile, interface_nm, sheet):
 
     fig, ax = figure()
     ax.plot(
-        [r["Vg_V"] for r in transfer], [r["Id_mA_per_mm"] for r in transfer], "o-", ms=3
+        [float(r["Vg_V"]) for r in transfer],
+        [float(r["Id_mA_per_mm"]) for r in transfer],
+        "o-",
+        ms=3,
     )
     ax.set(xlabel="Gate voltage (V)", ylabel="Drain current magnitude (mA/mm)")
     ax.grid(alpha=0.3)
     save(fig, "IdVg")
 
-    positive = [r for r in profile if r["electrons_cm3"] > 0.0]
-    if positive:
-        fig, ax = figure()
-        points = ax.scatter(
-            [r["x_um"] for r in positive],
-            [r["y_nm"] for r in positive],
-            c=[math.log10(r["electrons_cm3"]) for r in positive],
-            s=5,
-            linewidths=0,
-            rasterized=True,
-        )
-        ax.axhline(interface_nm, linestyle="--", color="black", linewidth=1)
-        ax.invert_yaxis()
-        ax.set(xlabel="Lateral position (µm)", ylabel="Depth (nm)")
-        fig.colorbar(points, ax=ax, label="log₁₀ electron concentration (cm⁻³)")
+    fig, ax = figure()
+    if _density_map(ax, profile, interface_nm):
         save(fig, "electron_density_2D")
 
     columns = _gan_columns(profile)

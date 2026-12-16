@@ -355,6 +355,13 @@ def table_from_charges(
 
 
 _LOWER_WORDS = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
+# A hitmap is in mm when a side of the device is this long [um] or longer.
+HITMAP_MM_SIDE = 10_000.0
+# With more pixels than this along an axis, a hitmap marks each pixel that has
+# clusters by a dot: the pixel itself is too small to see.
+HITMAP_MARKED_PIXELS = 300
+# The room of a hitmap for its axis labels and colour bar [inches].
+HITMAP_MARGIN_INCHES = 2.0
 
 
 def _hitmap_suffix(slot: str) -> str:
@@ -369,19 +376,59 @@ def _hitmap_suffix(slot: str) -> str:
 
 def draw_hitmap(table: EventTable, device, path, slot: str | None = None) -> Path:
     """Draw the positions of the events with one cluster, a bin per pixel,
-    as `hitmap` or `hitmap_<slot>` in the folder `path`; returns the png."""
+    as `hitmap` or `hitmap_<slot>` in the folder `path`; returns the png.
+
+    The device keeps its proportions (equal scales of x and y), in mm when a
+    side is HITMAP_MM_SIDE or longer and in um otherwise. A pixel without a
+    cluster stays white. With more than HITMAP_MARKED_PIXELS pixels along an
+    axis a pixel is too small to see: each pixel with clusters is then a dot
+    of fixed size at its centre, in the colour of its count. The title is
+    the slot and the number of clusters drawn."""
     one = table.columns["clusters"] == 1
-    figure, axes = figures.new()
-    image = axes.hist2d(
+    counts, edges_x, edges_y = np.histogram2d(
         table.columns["cluster_x"][one],
         table.columns["cluster_y"][one],
         bins=[device.x_ele_num, device.y_ele_num],
         range=[[0, device.l_x], [0, device.l_y]],
-        cmap="viridis",
-    )[3]
-    figure.colorbar(image, ax=axes, label="Clusters")
-    axes.set_xlabel(figures.label("x", "um"))
-    axes.set_ylabel(figures.label("y", "um"))
+    )
+    unit = "mm" if max(device.l_x, device.l_y) >= HITMAP_MM_SIDE else "um"
+    to_unit = figures.UNIT["um"] / figures.UNIT[unit]
+    width, height = device.l_x * to_unit, device.l_y * to_unit
+    figure, axes = figures.new()
+    # the long side of the device takes the long side of the panel
+    side = figures.WIDTH_INCHES
+    figure.set_size_inches(
+        side * min(1.0, width / height) + HITMAP_MARGIN_INCHES,
+        side * min(1.0, height / width) + HITMAP_MARGIN_INCHES / 2,
+    )
+    limits = {"cmap": "viridis", "vmin": 1, "vmax": max(counts.max(), 2)}
+    if max(counts.shape) > HITMAP_MARKED_PIXELS:
+        i_x, i_y = np.nonzero(counts)
+        image = axes.scatter(
+            (edges_x[i_x] + edges_x[i_x + 1]) / 2 * to_unit,
+            (edges_y[i_y] + edges_y[i_y + 1]) / 2 * to_unit,
+            c=counts[i_x, i_y],
+            s=6,
+            linewidths=0,
+            **limits,
+        )
+    else:
+        image = axes.pcolormesh(
+            edges_x * to_unit,
+            edges_y * to_unit,
+            np.ma.masked_equal(counts, 0).T,
+            **limits,
+        )
+    axes.set_xlim(0, width)
+    axes.set_ylim(0, height)
+    axes.set_aspect("equal")
+    figures.integers(
+        figure.colorbar(image, ax=axes, label="Clusters per pixel").ax, "y"
+    )
+    axes.set_xlabel(figures.label("x", unit))
+    axes.set_ylabel(figures.label("y", unit))
+    drawn = f"{int(counts.sum())} single-cluster events"
+    axes.set_title(drawn if slot is None else f"{slot}: {drawn}")
     if slot is None:
         return figures.save(figure, path, "hitmap")
     return figures.save(figure, path, "hitmap", _hitmap_suffix(slot))

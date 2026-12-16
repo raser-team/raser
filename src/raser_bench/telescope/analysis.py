@@ -359,7 +359,15 @@ def write_point(
                 break
             chosen = tracks.columns["event"][tracks.columns["selected"]]
             for event in chosen[:remaining]:
-                draw_track(tracks, int(event), pictures, job=job_index)
+                row = int(np.flatnonzero(tracks.columns["event"] == event)[0])
+                draw_track(
+                    tracks,
+                    int(event),
+                    pictures,
+                    job=job_index,
+                    title=f"Job {job_index}, event {int(event)}: "
+                    f"χ²/ndf = {tracks.columns['chi2'][row]:.1f}/{2 * (role_list.count('reference') - 2)}",
+                )
                 remaining -= 1
     if selected_events > 0:
         for slot in widths:

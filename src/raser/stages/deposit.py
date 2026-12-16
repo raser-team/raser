@@ -13,9 +13,7 @@ from raser.core.device import build_device as bdv
 from raser.core.deposit.gdml import read_gdml
 from raser.core.deposit.generation import asked
 from raser.core.deposit.simulate_deposits import write_simulated_deposits
-from raser.core.deposit.view_geometry import _DRIVERS_WITHOUT_SESSION
-from raser.core.deposit.view_geometry import _TSG_DRIVERS
-from raser.core.deposit.view_geometry import view_geometry
+from raser.core.deposit.static_draw import draw_layout
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow as workflows
 from raser.lifecycle.slices import Ended
@@ -24,8 +22,6 @@ from raser.stages.emission import write_replayed_deposits
 from raser.stages.files import output
 from raser.stages.files import plots
 from raser.supports.components import component_directory
-from raser.supports.seeding import MAX_ROOT_SEED
-from raser.supports.seeding import as_positive_seed
 
 
 def detectors(kwargs, slots=None, slot_to_device=None):
@@ -59,78 +55,149 @@ def detectors(kwargs, slots=None, slot_to_device=None):
 
 
 def _preview_components(workflow, config, device):
-    """Use the run's device and setup readers without opening downstream components."""
+    """Read the configuration, device and source snapshots for the static layout."""
     piece = next((s for s in workflow.slices if s.name == "deposit"), None)
     if piece is None:
         raise SystemExit(f"raser deposit --draw: {workflow.name} has no deposit slice")
-    if "deposit.g4setup" not in piece.kinds:
-        raise SystemExit(f"raser deposit --draw: {workflow.name} has no Geant4 deposit setup")
+    kinds = set(piece.kinds)
+    if "deposit.g4setup" in kinds:
+        component_map = {"g4setup": "deposit.g4setup"}
+    elif "source" in kinds:
+        component_map = {"source": "deposit.source"}
+    elif "deposit.laser" in kinds:
+        component_map = {"laser": "deposit.laser"}
+    else:
+        raise SystemExit(
+            f"raser deposit --draw: {workflow.name} has no layout components to draw"
+        )
+    component_keys = tuple(workflow.components.get(kind, key) for kind, key in component_map.items())
 
     def relevant(key):
-        return key in workflow.in_file or key == "deposit.g4setup" or key.startswith(
-            ("deposit.g4setup.", "field.device.")
+        return (
+            key in workflow.in_file
+            or key in component_keys
+            or any(key.startswith(prefix + ".") for prefix in component_keys)
+            or key.startswith("field.device.")
         )
 
     for key in config.get("scan", {}):
-        if relevant(key) or key == "deposit.plots":
+        if relevant(key):
             raise SystemExit(f"raser deposit --draw requires a single value for {key}, not a scan")
     if isinstance(device, list):
         raise SystemExit("raser deposit --draw requires a single device, not a scan")
     options = {key: val for key, val in config["set"].items() if relevant(key)}
-    preview = replace(workflow, components={"g4setup": "deposit.g4setup"}, slices=(piece,))
+    preview = replace(workflow, components=component_map, slices=(piece,))
     args = {"det_name": device, "_device_of_config": True}
     _, files = workflows._point(preview, args, options)
-    kind = files["source"].get("kind")
-    if kind not in ("beam", "decay_source"):
-        raise SystemExit(f"raser deposit --draw requires a Geant4 source (beam or decay_source), got {kind!r}")
-    positions = chain._slot_to_device(workflow.devices) or None
-    placed = detectors({**args, "_files": files}, slot_to_device=positions)
-    return placed, files["source"], files["g4setup"]
+
+    if "g4setup" in component_map:
+        positions = chain._slot_to_device(workflow.devices) or None
+        placed = detectors({**args, "_files": files}, slot_to_device=positions)
+        return {
+            "devices": placed,
+            "source": files["source"],
+            "setup": files["g4setup"],
+            "laser": None,
+        }
+
+    if "laser" in component_map:
+        raw_laser = dict(files["laser"])
+        laser_name = options.get("deposit.laser")
+        if isinstance(laser_name, list):
+            raise SystemExit("raser deposit --draw requires a single value for deposit.laser, not a scan")
+        for key, value in options.items():
+            if key.startswith("deposit.laser.") and value is not None:
+                raw_laser[key.split(".", 2)[2]] = value
+        if laser_name is not None:
+            raw_laser["name"] = laser_name
+        if "device" in files:
+            det_dict = files["device"]
+            det_name = args.get("det_name") or det_dict.get("det_name")
+        else:
+            ((slot, entry),) = list(workflow.devices.items())
+            raw = entry[0]
+            if isinstance(files.get(slot), dict) and "device" in files[slot]:
+                det_dict = files[slot]["device"]
+            else:
+                det_dict = files["device"]
+            det_name = raw or det_dict.get("det_name")
+        placed = {"Device": bdv.Detector(det_name, det_dict)}
+        return {
+            "devices": placed,
+            "source": None,
+            "setup": None,
+            "laser": raw_laser,
+        }
+
+    # Custom source without a g4setup: draw the device and source summary.
+    if "device" in files:
+        det_dict = files["device"]
+        det_name = args.get("det_name") or det_dict.get("det_name")
+    else:
+        if len(workflow.devices) != 1:
+            raise SystemExit("raser deposit --draw: custom deposits need one device to draw")
+        slot, entry = next(iter(workflow.devices.items()))
+        if isinstance(files.get(slot), dict) and "device" in files[slot]:
+            det_dict = files[slot]["device"]
+        else:
+            raise SystemExit(f"raser deposit --draw: no device snapshot for {workflow.name}")
+        det_name = entry[0] or det_dict.get("det_name")
+    placed = {"Device": bdv.Detector(det_name, det_dict)}
+    source_snapshot = dict(files["source"])
+    source_name = options.get("deposit.source")
+    if isinstance(source_name, str) and "name" not in source_snapshot:
+        source_snapshot["name"] = source_name
+    return {
+        "devices": placed,
+        "source": source_snapshot,
+        "setup": None,
+        "laser": None,
+    }
 
 
 def draw(folder, workflow, device, kwargs):
-    """Preview generated events independently of recorded deposits and run views."""
+    """Draw the static layout of the experiment from its configuration alone."""
     config = workflows.read_config(workflow, folder)
     if not config:
         raise SystemExit(f"raser deposit --draw: no config.json in {folder}")
     workflow = workflows.of_run(workflow, config.get("set", {}))
-    driver = kwargs.get("driver")
-    driver = "TSG_OFFSCREEN" if driver is None else driver.upper()
-    if not driver.strip() or (driver in _DRIVERS_WITHOUT_SESSION and driver not in _TSG_DRIVERS):
-        raise SystemExit(f"raser deposit --draw: driver {driver!r} writes no picture to a given path")
-    seed = kwargs.get("seed")
-    try:
-        seed = as_positive_seed(1 if seed is None else seed, max_value=MAX_ROOT_SEED)
-    except ValueError as error:
-        raise SystemExit(f"raser deposit --draw: --{error}") from None
 
     with component_directory(folder):
-        placed, source, setup = _preview_components(workflow, config, device)
-        plots_count = config["set"].get("deposit.plots", 0)
-        if type(plots_count) is not int or plots_count < 0:
-            raise SystemExit("raser deposit --draw: deposit.plots must be a non-negative integer")
-        events = plots_count or 1
+        preview = _preview_components(workflow, config, device)
+        setup = preview["setup"]
+        laser = preview["laser"]
 
         def render(output):
-            if setup.get("geant4_model") == "gdml_import":
+            if setup is not None and setup.get("geant4_model") == "gdml_import":
                 read_gdml(setup["gdml"])
-            view_geometry(placed, source, setup, events, seed, driver, output=output)
+            if workflow.layout is not None:
+                workflow.layout(preview["devices"], preview["source"], output)
+                return
+            draw_layout(
+                preview["devices"],
+                preview["source"],
+                setup,
+                output,
+                laser=laser,
+            )
 
-        if driver not in _DRIVERS_WITHOUT_SESSION:
-            render(None)
-            return 0
-
+        components = {
+            "devices": {
+                slot: detector.device_dict
+                for slot, detector in preview["devices"].items()
+            },
+            "g4setup": setup,
+            "source": preview["source"],
+        }
+        if laser is not None:
+            components["laser"] = laser
         inputs = {
             "slice": "deposit_vis",
-            "version": 1,
-            "settings": {"events": events, "driver": driver},
-            "components": {
-                "devices": {slot: detector.device_dict for slot, detector in placed.items()},
-                "g4setup": setup,
-                "source": source,
-            },
-            "seed": seed,
+            "version": 3,
+            "components": components,
         }
+        if workflow.layout is not None:
+            inputs["layout"] = f"{workflow.name}/1"
         node = nodes.node_dir(folder, "deposit_vis", nodes.node_of(inputs))
         _draw_node(node, inputs, render)
         plots = nodes.publish_plots(node, folder / "deposit_vis")
@@ -152,14 +219,14 @@ def _draw_node(node, inputs, render):
         record = nodes.found(node, inputs)
         if complete(record):
             return
-        noted = {"code": workflows._commit(), "job": {"seed": inputs["seed"]}}
+        noted = {"code": workflows._commit()}
         part = nodes.start(node, "deposit_vis", inputs, noted=noted, held=held)
         try:
             image = part / "plots" / "g4_geometry.png"
             image.parent.mkdir()
             render(str(image.with_suffix("")))
             if not image.is_file() or not image.stat().st_size:
-                raise RuntimeError(f"Geant4 produced no nonempty picture at {image}")
+                raise RuntimeError(f"the static layout produced no nonempty picture at {image}")
             # finish keeps an existing node. Retire a damaged one only after
             # its replacement has rendered successfully under the same lock.
             if record is not None:

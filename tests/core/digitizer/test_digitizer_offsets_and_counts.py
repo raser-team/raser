@@ -193,13 +193,13 @@ def test_write_digitized_draws_the_first_stored_events_and_the_codes(tmp_path):
         plots,
     )
     assert sorted(path.name for path in plots.glob("*.png")) == [
-        "codes.png",
+        "adc_code.png",
         "samples_7.png",
         "samples_9.png",
     ]
 
 
-# Deliberate change: the codes figure drawn whatever plots is.
+# Deliberate change: the adc_code figure drawn whatever plots is.
 def test_write_digitized_without_plots_creates_no_folder(tmp_path):
     plots = tmp_path / "plots"
     write_digitized(

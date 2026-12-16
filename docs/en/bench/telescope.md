@@ -196,7 +196,7 @@ The `plots/` directory of each stage node contains the following plots (see [Plo
 | Stage | Plot Name | Content | Count |
 | --- | --- | --- | --- |
 | deposit | `g4_geometry` | Geant4 geometry of the telescope and tracks of the first `deposit.plots` events | One per node |
-| analysis | `track_job<job>_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`) | At most `analysis.plots` selected events, job after job |
+| analysis | `track_job<job>_<event>` | Left: $x$-$z$; right: $y$-$z$. Cluster centroids of each layer (filled for reference layers, open for DUTs; the vertical bar is one pixel pitch, legend `Pixel pitch <pitch> μm`) and the fitted straight line from Eq. (2) (`z [mm]`, `x [μm]`, `y [μm]`); top title `Job <job>, event <event>: χ²/ndf = <chi2>/<ndf>`, with $2(N_{\text{ref}}-2)$ degrees of freedom | At most `analysis.plots` selected events, job after job |
 | analysis | `residual_<slot>` | Left: $r_x$; right: $r_y$. DUT residual distributions (`Residual x [μm]`, `Events`) with Gaussian fit curves and $\sigma_{\text{Tol}}$ labeled | One per DUT |
 
 ## Single-layer strip angle (`raser telescope joint-strip`)

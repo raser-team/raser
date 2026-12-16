@@ -39,7 +39,7 @@ def _ready_device_draw(folder: Path, inputs: dict) -> list[Path] | None:
         raise RuntimeError(
             f"{folder} is not a completed device_draw node: remove {folder} and run again"
         )
-    stems = ("geometry", "doping")
+    stems = tuple(inputs.get("figures", ("geometry", "doping")))
     missing = [
         f"plots/{stem}{ext}"
         for stem in stems
@@ -55,8 +55,9 @@ def _ready_device_draw(folder: Path, inputs: dict) -> list[Path] | None:
 
 
 def draw(device_name: str) -> list[Path]:
-    """Draw the geometry and doping of `device_name` into
-    `<project>/device_draw/plots/` via a link to its fingerprinted node."""
+    """Draw the geometry of `device_name`, and its doping when the device file
+    gives one that changes in space, into
+    `<project>/device_draw/plots/` via a link to the fingerprinted node."""
     from raser.lifecycle.workflow import _commit
 
     project = (
@@ -66,6 +67,8 @@ def draw(device_name: str) -> list[Path]:
     )
     my_d = Detector(device_file(device_name).resolve())
     inputs = device_draw.draw_inputs(my_d)
+    if "figures" in inputs:
+        print(f"raser: {my_d.det_name} gives no doping profile: only its geometry is drawn")
     node_folder = project / "device_draw" / nodes.node_of(inputs)
     held = cast("IO[str] | None", nodes.lock(node_folder, wait=True))
     try:
@@ -107,6 +110,7 @@ def register(subparsers) -> None:
         required=True,
         help="draw the geometry, electrodes and doping of DEVICE into "
         "<project>/device_draw/plots/ (a built-in template is copied "
-        "to ./<device>/ first for bare names)",
+        "to ./<device>/ first for bare names; a device with no doping profile "
+        "has only geometry.png)",
     )
     parser.set_defaults(_run=run, _project="draw", _project_of=project_of)

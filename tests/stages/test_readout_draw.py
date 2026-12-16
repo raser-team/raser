@@ -27,13 +27,13 @@ def _afe_nodes(root: Path, chain_name: str) -> list[Path]:
     if not nodes_root.is_dir():
         return []
     return sorted(
-        path for path in nodes_root.iterdir() if path.is_dir() and (path / "node.json").is_file()
+        path
+        for path in nodes_root.iterdir()
+        if path.is_dir() and (path / "node.json").is_file()
     )
 
 
-def _write_fake_ir(
-    out: Path, device: str | None = None
-) -> list[Path]:
+def _write_fake_ir(out: Path, device: str | None = None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name in draw_chain.chain_figures("impulse_response", device):
@@ -153,6 +153,59 @@ def test_draw_reuses_identical_node_and_recovers_missing_figure(
     assert (node_dir / "plots" / "schematic.png").is_file()
     assert (node_dir / "plots" / "schematic.pdf").is_file()
     assert len(_afe_nodes(tmp_path, "Termination50")) == 1
+
+
+def test_draw_without_a_mode_defaults_to_schematic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    assert main(["readout", "--draw", str(folder)]) == 0
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["mode"] == "schematic"
+    assert (found[0] / "plots" / "schematic.png").is_file()
+    assert (found[0] / "plots" / "schematic.pdf").is_file()
+
+
+def test_draw_impulse_is_an_alias_of_impulse_response(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": "Termination50"},
+        },
+    )
+    recorded: list[tuple[str, object, object]] = []
+
+    def fake_impulse_responses(
+        chain_name, out, device=None, capacitance_pf=None, *, chain=None
+    ):
+        assert chain is not None
+        recorded.append((chain_name, device, capacitance_pf))
+        return _write_fake_ir(Path(out), device)
+
+    monkeypatch.setattr(draw_chain, "impulse_responses", fake_impulse_responses)
+    assert main(["readout", "--draw", "impulse", str(folder)]) == 0
+    assert len(recorded) == 1
+    assert recorded[0][:2] == ("Termination50", "HPK-Si-PiN")
+    found = _afe_nodes(tmp_path, "Termination50")
+    assert len(found) == 1
+    record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["mode"] == "impulse_response"
+    assert (found[0] / "plots" / "impulse_response.png").is_file()
 
 
 def test_draw_without_an_amplifier_names_the_key_it_reads(
@@ -548,9 +601,7 @@ def test_draw_schematic_single_loadless_stage_overrides_and_rejects_bad_multista
         {
             "workflow": "signal",
             "device": "HPK-Si-PiN",
-            "readout": {
-                "amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": None}}
-            },
+            "readout": {"amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": None}}},
         },
     )
     assert main(["readout", "--draw", "schematic", str(null_folder)]) == 0
@@ -571,9 +622,7 @@ def test_draw_schematic_single_loadless_stage_overrides_and_rejects_bad_multista
         {
             "workflow": "signal",
             "device": "HPK-Si-PiN",
-            "readout": {
-                "amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": 500.0}}
-            },
+            "readout": {"amplifier": {"name": "SantaCruz", "SantaCruz": {"R1": 500.0}}},
         },
     )
     assert main(["readout", "--draw", "schematic", str(override_folder)]) == 0
@@ -645,9 +694,7 @@ def test_draw_schematic_uses_single_read_snapshot_when_cir_changes_before_lock(
     cir_path = project / "components" / "afe" / "Termination50.cir"
     cir_path.parent.mkdir(parents=True)
     orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
-    cir_path.write_text(
-        orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8"
-    )
+    cir_path.write_text(orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8")
 
     orig_lock = nodes.lock
 
@@ -672,7 +719,9 @@ def test_draw_schematic_uses_single_read_snapshot_when_cir_changes_before_lock(
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
-    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"]["ohm"] == pytest.approx(67.0)
+    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"][
+        "ohm"
+    ] == pytest.approx(67.0)
     assert "R1\n67 Ω" in texts
     assert "R1\n68 Ω" not in texts
 
@@ -698,9 +747,7 @@ def test_draw_impulse_response_uses_single_read_snapshot_when_cir_changes_before
     cir_path = project / "components" / "afe" / "Termination50.cir"
     cir_path.parent.mkdir(parents=True)
     orig_cir = component_path("afe", "Termination50.cir").read_text(encoding="utf-8")
-    cir_path.write_text(
-        orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8"
-    )
+    cir_path.write_text(orig_cir.replace("R1 in 0 50", "R1 in 0 67"), encoding="utf-8")
 
     orig_lock = nodes.lock
     solved_ohms: list[float] = []
@@ -727,7 +774,9 @@ def test_draw_impulse_response_uses_single_read_snapshot_when_cir_changes_before
     found = _afe_nodes(tmp_path, "Termination50")
     assert len(found) == 1
     record = json.loads((found[0] / "node.json").read_text(encoding="utf-8"))
-    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"]["ohm"] == pytest.approx(67.0)
+    assert record["inputs"]["amplifier"]["load"]["elements"]["R1"][
+        "ohm"
+    ] == pytest.approx(67.0)
     assert solved_ohms == [pytest.approx(67.0), pytest.approx(67.0)]
     # Peak on 67 Ohm bare load matches 67/50 * peak(50 Ohm) and differs from 68 Ohm
     peak_50 = float(np.max(np.abs(orig_ir("Termination50", draw_chain.BARE_PF))))
@@ -919,3 +968,79 @@ def test_draw_impulse_response_truncates_overlong_device_name_without_enametoolo
         f"raser: wrote {found[0].parent.parent / 'plots' / png_path.name}"
         in capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--seed", "3"],
+        ["-s", "2"],
+        ["-mem", "2"],
+    ],
+)
+def test_default_draw_matches_explicit_schematic_with_separated_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(["readout", "--draw", "schematic", "HPK-Si-PiN", *extra]) == 0
+    explicit_nodes = _afe_nodes(tmp_path, "SantaCruz+Gali52+Termination50")
+    assert len(explicit_nodes) == 1
+
+    assert main(["readout", "--draw", "HPK-Si-PiN", *extra]) == 0
+    assert _afe_nodes(tmp_path, "SantaCruz+Gali52+Termination50") == explicit_nodes
+
+    assert main(["readout", "--draw=HPK-Si-PiN", *extra]) == 0
+    assert _afe_nodes(tmp_path, "SantaCruz+Gali52+Termination50") == explicit_nodes
+
+
+def test_readout_draw_rejects_invalid_mode_before_target_and_documents_optional_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as stopped:
+        main(["readout", "--draw", "unsupported", "HPK-Si-PiN"])
+    assert stopped.value.code == 2
+    assert "invalid choice: 'unsupported'" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as helped:
+        main(["readout", "--help"])
+    assert helped.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--draw [MODE]" in help_text
+    assert "raser readout --draw HPK-Si-PiN" in help_text
+
+
+def test_schematic_connects_sensor_and_amplifier_ports(tmp_path, monkeypatch):
+    """Follow the wires from the detector to the actual in/out nodes."""
+    monkeypatch.chdir(tmp_path)
+    chain = "SantaCruz+Gali52+Termination50"
+    folder = _experiment(
+        tmp_path,
+        {
+            "workflow": "signal",
+            "device": "HPK-Si-PiN",
+            "readout": {"amplifier": chain},
+        },
+    )
+    save = draw_chain.figures.save
+    figures = []
+
+    def capture(figure, *args):
+        figures.append(figure)
+        return save(figure, *args)
+
+    monkeypatch.setattr(draw_chain.figures, "save", capture)
+    assert main(["readout", "--draw", "schematic", str(folder)]) == 0
+    (axis,) = figures[0].axes
+    assert not axis.images
+    assert not axis.tables
+    wires = [line.get_xydata() for line in axis.lines if line.get_gid() == "interstage"]
+    assert len(wires) == 3
+    # SantaCruz rises one grid step. Gali52 has level input and output.
+    np.testing.assert_allclose(wires[1][0] - wires[0][-1], [8, 1])
+    np.testing.assert_allclose(wires[2][0] - wires[1][-1], [8, 0])
+    for wire in wires:
+        assert wire[0, 0] < wire[-1, 0]
+        assert wire[0, 1] == wire[-1, 1]
+    labels = {text.get_text() for text in axis.texts}
+    assert {"I_ind", "C_det", "SantaCruz", "Gali52", "Termination50"} <= labels

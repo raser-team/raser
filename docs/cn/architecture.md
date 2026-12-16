@@ -35,7 +35,7 @@ flowchart TD
     end
 ```
 
-- **一个分发**：`pip install raser` 同时装上 `raser`、`raser_bench`、`raser_app` 三个包。
+- **一个分发**：`pip install raser` 同时装上 `raser`、`raser_bench`、`raser_app` 三个包。主包安装纯 Python 核心、DEVSIM 与 Gmsh（Linux `aarch64` 平台除外）；Geant4 输运经可选依赖 `raser[geant4]`（`g4ppyy`）启用，`ngspice` 是外部可执行程序，两者都是可选高级扩展。
 - **依赖单向**：`raser_bench`、`raser_app` 导入 `raser`；`raser` 只含库和机制，具体的测试和应用都在两个平行包里。分层由 `pyproject.toml` 的 `import-linter` 契约检查。
 - **测试与应用全称**：测试类里，`timeres` 是 Time Resolution，`tct` 是 Transient Current Technique；应用类里，`bmos` 是 Beam Monitor Online System（在线束流监测系统），`cflm` 是 CEPC Fast Luminosity Monitor，`hbf` 是 Hydrogen–Boron Fusion（p–¹¹B，氢硼聚变），`pimg` 是 Proton Imaging（质子成像）。
 
@@ -68,7 +68,7 @@ flowchart TD
 
 ## 结果
 
-一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、各环节和扫描点的软链接（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，独立离屏预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
+一个实验的结果分两层存：底下是按内容存放的节点，上面是给人按扫描点看的视图。参数和结果靠指纹对应，不靠文件夹的名字。结果文件都在节点里。节点之外有设置文件 `config.json`、各环节和扫描点的软链接（参数表 `points.json` 也是链接，表本身是节点），以及运行记录 `runs/`：每跑一次命令，运行记录记下命令、种子、选项、作业数和各作业的日志；删掉不丢结果，下次照样复用节点。常规 Geant4 作业把几何与径迹图保存在 `deposit` 节点里，静态布局预览保存在 `deposit_vis` 节点里，两者都位于节点内的 `plots/g4_geometry.png`。结果存在 project 自己的文件夹里，和 SWB 的 project 一样。
 
 ```text
 ./HPK-Si-PiN/                      # 器件 project
@@ -84,7 +84,7 @@ flowchart TD
     ├── analysis -> .views/current/analysis
     ├── nodes/                        # 节点，按环节分开；结果文件都在这里
     │   ├── deposit/<节点号>/          #   这一环节写出的文件，加一份 node.json
-    │   ├── deposit_vis/<节点号>/      #   独立离屏预览 plots/g4_geometry.png，加一份 node.json
+    │   ├── deposit_vis/<节点号>/      #   静态布局预览 plots/g4_geometry.png，加一份 node.json
     │   ├── current/<节点号>/
     │   ├── …
     │   ├── across/<节点号>/          #   跨点的统计和趋势图
@@ -138,6 +138,8 @@ flowchart TD
 扫描点名包含所有扫描轴的取值，例如 `voltage_100`。作业完成后，程序根据参数表为共用同一节点的其他点建立链接。重新统计已发布的一代时，所有点的分析、跨点汇总和参数表也一起切换。
 
 旧目录在下一次完整运行发布时迁移。程序先保留原有参数表和分析结果，再切换视图。已有的普通文件或目录占用环节入口时，程序会报错并保留原内容。
+
+`runs/` 保存运行记录和作业日志；常规 Geant4 作业与静态布局预览的 `g4_geometry.png` 分别保存在 `nodes/deposit/<节点号>/plots/` 与 `nodes/deposit_vis/<节点号>/plots/`。
 
 独立绘图命令会在绘图完成或复用已有节点后，更新相对软链接 `plots/` 并打印这个路径。图和 `node.json` 仍保存在指纹节点中。
 

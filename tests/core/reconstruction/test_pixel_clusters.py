@@ -552,7 +552,7 @@ def test_draw_hitmap_uses_linear_axes_and_linear_color_scale(
     )
     table = table_from_deposits(deposits, "a", DEVICE)
 
-    captured: list[tuple[str, str, type, float, str, str, str]] = []
+    captured: list[tuple] = []
     real_save = figures.save
 
     def spy_save(figure, folder, name, *suffixes):
@@ -569,6 +569,10 @@ def test_draw_hitmap_uses_linear_axes_and_linear_color_scale(
                 axis.get_xlabel(),
                 axis.get_ylabel(),
                 cbar.get_ylabel(),
+                axis.get_title(),
+                axis.get_aspect(),
+                int(np.ma.getmaskarray(mesh.get_array()).sum()),
+                (mesh.norm.vmin, mesh.norm.vmax),
             )
         )
         return real_save(figure, folder, name, *suffixes)
@@ -583,11 +587,65 @@ def test_draw_hitmap_uses_linear_axes_and_linear_color_scale(
     for path in (png, png.with_suffix(".pdf"), slot_png, slot_png.with_suffix(".pdf")):
         assert path.is_file() and path.stat().st_size > 0
     assert len(captured) == 2
-    for xscale, yscale, norm_type, total, xlabel, ylabel, cbar_label in captured:
+    for (
+        xscale,
+        yscale,
+        norm_type,
+        total,
+        xlabel,
+        ylabel,
+        cbar_label,
+        _,
+        aspect,
+        empty,
+        limits,
+    ) in captured:
         assert xscale == "linear"
         assert yscale == "linear"
         assert norm_type is matplotlib.colors.Normalize
         assert total == pytest.approx(2.0, abs=1e-9)
         assert xlabel == "x [μm]"
         assert ylabel == "y [μm]"
-        assert cbar_label == "Clusters"
+        assert cbar_label == "Clusters per pixel"
+        # a 100 um x 200 um device keeps its proportions
+        assert aspect == 1.0
+        # both clusters are in one of the 16 pixels; the others stay white
+        assert empty == 15
+        assert limits == (1, 2)
+    assert [row[7] for row in captured] == [
+        "2 single-cluster events",
+        "dut1: 2 single-cluster events",
+    ]
+
+
+def test_hitmap_of_pixels_too_small_to_see_marks_each_hit_pixel_at_its_centre(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 20 mm x 80 mm of 200 um pixels: 100 x 400 of them
+    device = SimpleNamespace(l_x=20000.0, l_y=80000.0, x_ele_num=100, y_ele_num=400)
+    table = SimpleNamespace(
+        columns={
+            # two events in the first pixel, one in the last, one with two clusters
+            "clusters": np.array([1, 1, 1, 2]),
+            "cluster_x": np.array([100.0, 100.0, 19900.0, 5000.0]),
+            "cluster_y": np.array([100.0, 100.0, 79900.0, 5000.0]),
+        }
+    )
+    captured = []
+    monkeypatch.setattr(
+        figures, "save", lambda figure, folder, name, *suffixes: captured.append(figure)
+    )
+
+    draw_hitmap(table, device, tmp_path, "front1")
+
+    axis = captured[0].axes[0]
+    dots = axis.collections[0]
+    assert np.asarray(dots.get_offsets()) == pytest.approx(
+        np.array([[0.1, 0.1], [19.9, 79.9]])
+    )
+    assert dots.get_array().tolist() == [2.0, 1.0]
+    assert (axis.get_xlabel(), axis.get_ylabel()) == ("x [mm]", "y [mm]")
+    assert axis.get_xlim() == (0.0, 20.0)
+    assert axis.get_ylim() == (0.0, 80.0)
+    assert axis.get_aspect() == 1.0
+    assert axis.get_title() == "front1: 3 single-cluster events"

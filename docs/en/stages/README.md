@@ -149,8 +149,8 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 | `deposit.edep_min` | `null` (no lower bound) | $\text{MeV}$ | Lower bound on total deposited energy in the device for recording an event |
 | `deposit.edep_max` | `null` (no upper bound) | $\text{MeV}$ | Upper bound on total deposited energy in the device for recording an event |
 | `deposit.fano` | `true` | None | Whether to apply Fano fluctuation sampling when generating electron-hole pairs by ionization |
-| `deposit.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | events/job | Per job, `deposit` draws the Geant4 geometry and tracks of the first N recorded events ($\le 0$ disables plotting) |
-| `current.plots` | `100` (`0` in the `timeres`, `bmos`, and `cflm` examples) | events/job | Per job, `current` draws carrier drift paths and current waveforms for the first N recorded events ($\le 0$ disables plotting) |
+| `deposit.plots` | `100` (`0` in the `timeres` and `cflm` examples, `1` in `bmos`) | events/job | Per job, `deposit` draws the Geant4 geometry and tracks of the first N recorded events ($\le 0$ disables plotting) |
+| `current.plots` | `100` (`0` in the `timeres` and `cflm` examples, `1` in `bmos`) | events/job | Per job, `current` draws carrier drift paths and current waveforms for the first N recorded events ($\le 0$ disables plotting) |
 | `current.record_steps` | left out (optional, only `true` or `null` is taken) | None | Each job's `current` also writes the step-by-step drift record `drift_steps.h5`; without the key nothing is recorded and the node fingerprint is unchanged |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier stages and termination-load SPICE component names joined with `+` |
 | `readout.small_signal` | Optional, defaults to `false` | None | Boolean only. `true` enables [small-signal convolution](readout.md). Omit the key or set it to `false` for per-event transients |
@@ -160,7 +160,7 @@ An experiment whose `own_keys` hold `reconstruction.hits` decides which stages i
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | None | Amplitude fractions for constant fraction discrimination (`CFD`) |
 | `reconstruction.edge` | `null` (inherits `pulse_edge` written by `readout`) | None | Pulse edge on which thresholds act: `"rising"` or `"falling"` |
 
-`raser deposit --draw` previews Geant4 geometry and generated tracks independently in the experiment directory without scheduling jobs; `--driver` selects offscreen output (writing `deposit_vis/plots/g4_geometry.png`) or an interactive window (creating no node).
+`raser deposit --draw` draws the static layout of the setup and source from configuration alone (true-scale 3D oblique and `y-z` side views in `mm`), starting no Geant4 and scheduling no jobs, and writes `deposit_vis/plots/g4_geometry.png`.
 
 ### Files Read and Written
 

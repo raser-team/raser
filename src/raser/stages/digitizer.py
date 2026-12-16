@@ -133,7 +133,7 @@ def digitized(kwargs, position=None, *, slot=None, together=None):
     digitizer component of the slot digitizer.device, whose content lifecycle
     gives as kwargs["_files"]["digitizer"] and whose name is kwargs["device"]:
     digitizer.h5, and the pictures samples_<event> (the first kwargs["plots"]
-    events) and codes in plots/ of its node. The clock phase and the aperture
+    events) and adc_code in plots/ of its node. The clock phase and the aperture
     jitter are drawn from kwargs["seed"], an integer.
 
     With a position, the slice digitizer.<position> reads readout.<position>,

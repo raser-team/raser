@@ -35,7 +35,7 @@ flowchart TD
     end
 ```
 
-- **Single distribution**: `pip install raser` installs all three packages `raser`, `raser_bench`, and `raser_app` together.
+- **Single distribution**: `pip install raser` installs all three packages `raser`, `raser_bench`, and `raser_app` together. The main package installs the pure-Python core, DEVSIM, and Gmsh (except on Linux `aarch64`); Geant4 transport is enabled by the optional `raser[geant4]` extra (`g4ppyy`), and `ngspice` is an external executable; both are optional advanced extensions.
 - **One-way dependency**: `raser_bench` and `raser_app` import `raser`; `raser` contains only the library and mechanisms, while concrete benchmarks and applications live in the two parallel packages. Layering is checked by the `import-linter` contracts in `pyproject.toml`.
 - **Full names of benchmarks and applications**: Among benchmark classes, `timeres` is Time Resolution and `tct` is Transient Current Technique; among application classes, `bmos` is Beam Monitor Online System, `cflm` is CEPC Fast Luminosity Monitor, `hbf` is Hydrogen–Boron Fusion (p–¹¹B), and `pimg` is Proton Imaging.
 
@@ -68,7 +68,7 @@ Details of configuration merging, scan-point expansion, and job scheduling are i
 
 ## Results
 
-The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, the views `points/` made only of symlinks (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. A regular Geant4 job stores its geometry and track image in a `deposit` node, and an independent offscreen preview stores it in a `deposit_vis` node; both images live at `plots/g4_geometry.png` within their respective nodes. Results are stored in the folder of the project itself, just like an SWB project.
+The results of an experiment are stored in two layers: content-addressed nodes underneath, and human-readable views organized by scan point on top. Parameters and results are matched by fingerprint rather than by folder name. Result files are all in nodes. Outside the nodes are the settings file `config.json`, stage and scan links (the parameter table `points.json` is a link too, the table itself a node), and the run records `runs/`: each time a command runs, its run record keeps the command, seed, options, number of jobs and each job's log; deleting it loses no result, and the next run reuses the nodes as before. A regular Geant4 job stores its geometry and track image in a `deposit` node, and a static layout preview stores it in a `deposit_vis` node; both images live at `plots/g4_geometry.png` within their respective nodes. Results are stored in the folder of the project itself, just like an SWB project.
 
 ```text
 ./HPK-Si-PiN/                      # device project
@@ -84,7 +84,7 @@ The results of an experiment are stored in two layers: content-addressed nodes u
     ├── analysis -> .views/current/analysis
     ├── nodes/                        # nodes, separated by stage; all result files are here
     │   ├── deposit/<node_id>/        #   files written by this stage, plus a node.json
-    │   ├── deposit_vis/<node_id>/    #   independent offscreen preview plots/g4_geometry.png, plus a node.json
+    │   ├── deposit_vis/<node_id>/    #   static layout preview plots/g4_geometry.png, plus a node.json
     │   ├── current/<node_id>/
     │   ├── …
     │   ├── across/<node_id>/         #   cross-point statistics and trend plots
@@ -138,6 +138,8 @@ Each run builds a generation under `.views/`. Under `runs/latest.lock`, the prog
 Point names include the values of all scan axes, for example `voltage_100`. As jobs finish, the table supplies links for other points sharing their nodes. Reanalysis of a published generation switches the point analyses, summary and table together.
 
 The next complete run migrates an older layout. The program preserves the old table and analysis until the switch. A regular file or directory occupying a stage link causes an error and keeps its contents.
+
+`runs/` holds only run records and job logs; the `g4_geometry.png` images of regular Geant4 jobs and static layout previews are stored under `nodes/deposit/<node_id>/plots/` and `nodes/deposit_vis/<node_id>/plots/`, respectively.
 
 After drawing or reusing a complete node, each standalone drawing command updates a relative `plots/` symlink and prints the public path. Figures and `node.json` stay in the fingerprinted node.
 

@@ -149,8 +149,8 @@ raser readout HPK-Si-PiN/signal
 | `deposit.edep_min` | `null`（不设下限） | $\text{MeV}$ | 单事例在器件内总沉积能量的记录下限 |
 | `deposit.edep_max` | `null`（不设上限） | $\text{MeV}$ | 单事例在器件内总沉积能量的记录上限 |
 | `deposit.fano` | `true` | 无 | 电离产生电子-空穴对时是否做 Fano 涨落抽样 |
-| `deposit.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例/作业 | 每个作业 `deposit` 画 Geant4 几何和前若干个记录事例的径迹（$\le 0$ 不画） |
-| `current.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例/作业 | 每个作业 `current` 画前若干个记录事例的漂移路径和电流图（$\le 0$ 不画） |
+| `deposit.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 事例/作业 | 每个作业 `deposit` 画 Geant4 几何和前若干个记录事例的径迹（$\le 0$ 不画） |
+| `current.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 事例/作业 | 每个作业 `current` 画前若干个记录事例的漂移路径和电流图（$\le 0$ 不画） |
 | `current.record_steps` | 不写（可选，只能写 `true` 或 `null`） | 无 | 每个作业 `current` 另写逐步漂移记录 `drift_steps.h5`；不写这个键时不记录、节点指纹不变 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 用 `+` 串起的前端放大器级与末级负载 SPICE 组件名 |
 | `readout.small_signal` | 可选，默认 `false` | 无 | 仅接受布尔值。`true` 启用[小信号卷积](readout.md)，省略或填写 `false` 时逐事例求解瞬态 |
@@ -160,7 +160,7 @@ raser readout HPK-Si-PiN/signal
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无 | 恒比定时（`CFD`）的幅度比例 |
 | `reconstruction.edge` | `null`（沿用 `readout` 写出的 `pulse_edge`） | 无 | 阈值所在的脉冲边沿，取 `"rising"` 或 `"falling"` |
 
-`raser deposit --draw` 在实验目录独立预览 Geant4 几何与生成事例的径迹，不调度作业；`--driver` 选择离屏输出（写入 `deposit_vis/plots/g4_geometry.png`）或交互窗口（不写节点）。
+`raser deposit --draw` 只凭配置画装置与源的静态布局图（等比例三维斜视图与 `y-z` 侧视图，`mm` 坐标），不启动 Geant4、不调度作业，写入 `deposit_vis/plots/g4_geometry.png`。
 
 ### 读写的文件
 

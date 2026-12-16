@@ -264,7 +264,8 @@ def test_runtime_draw_doping_writes_mesh_and_mesh_doping_for_1d_and_2d(
             devsim.delete_mesh(mesh=det.device)
 
     plots = out_dir / "plots"
-    assert (plots / "mesh.png").is_file()
+    # One dimension has no mesh figure: mesh_doping marks its nodes.
+    assert (plots / "mesh.png").is_file() is not expect_1d_doping
     assert (plots / "mesh_doping.png").is_file()
     assert (plots / "doping.png").is_file() is expect_1d_doping
 
@@ -428,9 +429,9 @@ def test_full_1d_field_solve_writes_runtime_mesh_and_device_circuit_plots(
 
     (node_json,) = (tmp_path / "HPK-Si-PiN" / "field" / "nodes").glob("*/node.json")
     plots = node_json.parent / "plots"
+    assert not (plots / "mesh.png").exists()
     for name in (
         "doping.png",
-        "mesh.png",
         "mesh_doping.png",
         "iv.png",
         "cv.png",
@@ -511,7 +512,9 @@ def test_circuit_schematics_match_spice_netlist_branches_and_connections(
         )
         fig, ax = circuit_draw.plt.subplots()
         try:
-            circuit_draw._draw_resistive_schematic(ax, det_r, el_r, net_r, vals_r)
+            circuit_draw._draw_resistive_schematic(
+                ax, det_r.device_dict["resistive_layer"], net_r, vals_r
+            )
             labels = [t.get_text().replace("\n", " ") for t in ax.texts]
             assert any("Schematic RC ladder" in text for text in labels)
             assert any(expected_r in text for text in labels)
@@ -761,7 +764,9 @@ def test_resistive_layer_partial_depletion_excludes_undepleted_resistor(
     assert all(val < 100.0 for val in reps)
     fig, ax = circuit_draw.plt.subplots()
     try:
-        circuit_draw._draw_resistive_schematic(ax, det, electrodes, net, vals)
+        circuit_draw._draw_resistive_schematic(
+            ax, det.device_dict["resistive_layer"], net, vals
+        )
         seg_labels = [t.get_text() for t in ax.texts if "R_seg" in t.get_text()]
         assert seg_labels
         assert not any("kΩ" in text for text in seg_labels)

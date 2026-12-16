@@ -103,6 +103,8 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 
 - [`deposit`](../stages/deposit.md)：由 `src/raser_app/cflm/deposits.py` 替换标准单器件沉积，见上文第 1 步。
 - [`field`](../stages/field.md)：全部焊盘共用的单焊盘场节点。
+
+`raser deposit --draw cflm` 不启动 Geant4，只凭 `source/cflm_p1.json` 与焊盘器件文件，由 `src/raser_app/cflm/layout.py` 的 `draw_layout` 画出整个装置，三幅图都按真实比例（`mm`）：上为整根铜束流管的 `x-z` 侧视，画出两侧焊盘与 3 个丢失电子（从 `par_in` 沿 `par_direct` 画直线，到穿出管外表面或管尾为止，不含簇射）；左下为焊盘所在 $z$ 范围的 `x-y` 横截面，两侧各 6 块焊盘；右下为 `II` 侧焊盘附近的 `x-z` 局部放大。图写入 `deposit_vis/plots/g4_geometry.png`。按 `cflm_p1.json` 的起点，3 个丢失电子都从铜管壁内（$R = 28.00$–$28.05$ $\text{mm}$，介于 `Rmin` 与 `Rmax` 之间）出发，以 $1.5$–$1.9$ $\text{mrad}$ 的掠射角沿管壁前进，从焊盘下方经过。
 - [`current`](../stages/current.md)、[`readout`](../stages/readout.md)、[`digitizer`](../stages/digitizer.md)、[`trigger`](../stages/trigger.md)、[`reconstruction`](../stages/reconstruction.md)：每个焊盘位置各一个切片 `<环节>.<pos>`，见上文第 3、4 步。
 - [`analysis`](../stages/analysis.md)：由 `src/raser_app/cflm/analysis.py` 实现，见上文第 5 步与“输出”。
 
@@ -177,7 +179,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `pipe`, `vacuum`, `world`（`cflm_p1.json`） | `G4_Cu`（$R_{\min}=28$, $R_{\max}=31$, $Z=700\ \text{mm}$）, `G4_Galactic`, `"G4_AIR"` | $\text{mm}$, $\text{deg}$ | 铜束流管、管内真空圆柱与世界材料定义 |
 | `pads_from_z_mm`（`cflm_p1.json`） | `225` | $\text{mm}$ | 24 块焊盘沿束流方向的起始 $z$ 坐标 |
 | `BeamOn`, `NumofGun`（`cflm_p1.json`） | `1`, `3` | 束团, 粒子 | 每作业模拟的束团数与每束团同时发射的丢失电子数 |
-| `par_type`, `par_energy`, `par_in`, `par_direct`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向与焊盘内最大步长 |
+| `par_type`, `par_energy`, `par_in`, `par_direct`, `energy_unit`, `position_unit`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `"GeV"`, `"mm"`, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, 无, 无, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向、能量/位置单位元数据与焊盘内最大步长 |
 
 其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）由代码设定。
 

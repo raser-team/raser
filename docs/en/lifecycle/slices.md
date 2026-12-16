@@ -151,7 +151,7 @@ Parameter scans are configured by writing lists in scannable stage sections of `
 
 ### Files Read and Written
 
-Result files are all in nodes; outside the nodes are `config.json`, stage and scan links (`points.json` is a link too; the table itself is a node), and the run records `runs/`, which keep, for each time a command runs, the command, seed, options, number of jobs and each job's log; deleting them loses no result; an independent offscreen preview stores `node.json` and `plots/g4_geometry.png` under `nodes/deposit_vis/<node_id>/`, while interactive previews create no node.
+Result files are all in nodes; outside the nodes are `config.json`, stage and scan links (`points.json` is a link too; the table itself is a node), and the run records `runs/`, which keep, for each time a command runs, the command, seed, options, number of jobs and each job's log; deleting them loses no result; a static layout preview stores `node.json` and `plots/g4_geometry.png` under `nodes/deposit_vis/<node_id>/`.
 
 - `<experiment>/config.json`: Read-only in this module. Lists all settings used by the run, separated into the eight sections `field`, `deposit`, `current`, `readout`, `digitizer`, `trigger`, `reconstruction`, and `analysis`; see [Experiments, Scan Points, and Seeds](experiments.md) for the format.
 - `<experiment>/nodes/table/<node_id>/points.json`: Parameter table. Computed from `config.json` on each run, one row per scan point the run asks for, listing scan-axis values and the node ID used for each stage. `<experiment>/points.json` is a fixed symlink to `.views/current/points.json`.

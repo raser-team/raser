@@ -19,7 +19,7 @@ from .digital_waveforms import (
     append_digitized,
     create_digitized,
 )
-from .draw import draw_codes, draw_samples
+from .draw import RecordWindow, draw_adc_code, draw_samples
 from .noise_only import (
     baseline_rms,
     noise_statistics,
@@ -59,6 +59,7 @@ class DigitizerRange:
 
 _SampledPower = Callable[[np.ndarray], np.ndarray]
 _SpoolRow = tuple[int, np.ndarray, np.ndarray, np.ndarray]
+_SamplePlot = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]
 
 
 def _write_spool_row(
@@ -289,7 +290,8 @@ def _write_ideal(
         sampling_period=period,
     )
     create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
-    made_plots = 0
+    window = RecordWindow(readout.dt)
+    drawn: list[_SamplePlot] = []
     sampled_cache = {}
     for event, dt in events:
         places = [readout.electrodes.index(name) for name in event.electrodes]
@@ -352,21 +354,27 @@ def _write_ideal(
             ),
             readout.pulse_edge,
         )
-        if made_plots < plots and places:
+        if plots > 0 and places:
+            window.add(event.t0, event.voltage.shape[1])
+        if len(drawn) < plots and places:
             rows = [row for row in range(len(names)) if not noise_flags[row]]
             bin_times = (
                 event.t0 + (np.arange(event.voltage.shape[1]) + 0.5) * readout.dt
             )
-            draw_samples(
-                plot_path,
-                event.event,
-                bin_times,
-                event.voltage[[places.index(stored_places[row]) for row in rows]],
-                starts[rows, None] + np.arange(count)[None, :] * period,
-                voltage[rows],
-                [names[row] for row in rows],
+            drawn.append(
+                (
+                    event.event,
+                    bin_times,
+                    event.voltage[[places.index(stored_places[row]) for row in rows]],
+                    starts[rows, None] + np.arange(count)[None, :] * period,
+                    voltage[rows],
+                    [names[row] for row in rows],
+                )
             )
-            made_plots += 1
+    # one time window for the figures of the node, known after its last event
+    limits = window.limits()
+    for figure in drawn:
+        draw_samples(plot_path, *figure, window_s=limits)
 
 
 def write_digitized(
@@ -385,7 +393,7 @@ def write_digitized(
     """Write all readout events to a new sparse digitizer file.
 
     ``seed`` is an integer. ``plots`` is the number of ``samples`` figures;
-    ``plots > 0`` also draws ``codes``. ``resolved_range`` is the one range of
+    ``plots > 0`` also draws ``adc_code``. ``resolved_range`` is the one range of
     the scan point, from ``range_from_readout_files``; without it the range is
     set from this file.
 
@@ -546,7 +554,8 @@ def _write(
         create_digitized(
             digitizer_path, readout.electrodes, attributes, readout.pulse_edge
         )
-        made_plots = 0
+        window = RecordWindow(readout.dt)
+        drawn: list[_SamplePlot] = []
         all_codes = []
         sampled_cache: dict[int, _SampledPower] = {}
         spool_key = str(readout_path)
@@ -606,7 +615,9 @@ def _write(
                 )
                 if plots > 0:
                     all_codes.append(codes)
-                if made_plots < plots and places:
+                    if places:
+                        window.add(event.t0, event.voltage.shape[1])
+                if len(drawn) < plots and places:
                     filtered = filter_waveform(
                         event.voltage,
                         readout.dt,
@@ -617,28 +628,39 @@ def _write(
                     bin_times = (
                         event.t0 + (np.arange(filtered.shape[1]) + 0.5) * readout.dt
                     )
-                    draw_samples(
-                        plot_path,
-                        event.event,
-                        bin_times,
-                        filtered[[places.index(row) for row in rows]],
-                        starts[rows, None]
-                        + np.arange(codes.shape[1])[None, :] * settings.period_s,
-                        to_volts(
-                            codes[rows], settings.bits, settings.lsb_V, settings.offset_V
-                        ),
-                        [names[row] for row in rows],
+                    drawn.append(
+                        (
+                            event.event,
+                            bin_times,
+                            filtered[[places.index(row) for row in rows]],
+                            starts[rows, None]
+                            + np.arange(codes.shape[1])[None, :] * settings.period_s,
+                            to_volts(
+                                codes[rows],
+                                settings.bits,
+                                settings.lsb_V,
+                                settings.offset_V,
+                            ),
+                            [names[row] for row in rows],
+                        )
                     )
-                    made_plots += 1
             if spooled_iter is not None and next(spooled_iter, None) is not None:
                 raise ValueError(f"{readout_path}: spooled rows exceed readout events")
         finally:
             if spooled_iter is not None:
                 spooled_iter.close()
-        if plots > 0:
-            draw_codes(
+        # one time window for the figures of the node, known after its last event
+        limits = window.limits()
+        for figure in drawn:
+            draw_samples(plot_path, *figure, window_s=limits)
+        if plots > 0 and n_electrodes:
+            draw_adc_code(
                 plot_path,
-                np.concatenate([c.ravel() for c in all_codes] or [np.empty(0)]),
+                [
+                    np.concatenate([codes[place] for codes in all_codes] or [np.empty(0)])
+                    for place in range(n_electrodes)
+                ],
+                [f"CH{place + 1}" for place in range(n_electrodes)],
                 settings.bits,
             )
     finally:

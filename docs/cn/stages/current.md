@@ -169,7 +169,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
 | 段.键或命令行选项 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `[路径]` | 当前文件夹 | 无 | 实验文件夹 |
-| `current.plots` | `100`（`timeres`、`bmos`、`cflm` 示例为 `0`） | 事例（个） | 每个作业画 `current` 自己的图：漂移路径、电极电流和（条形/像素器件）收集电荷图的事例数上限，$\le 0$ 时不画；漂移路径用 `deposit` 交来的沉积列表画。多位置实验中每个位置各自从该位置有沉积的事例数起；改它让 `current` 及下游重算 |
+| `current.plots` | `100`（`timeres`、`cflm` 示例为 `0`，`bmos` 示例为 `1`） | 事例（个） | 每个作业画 `current` 自己的图：漂移路径、电极电流和（条形/像素器件）收集电荷图的事例数上限，$\le 0$ 时不画；漂移路径用 `deposit` 交来的沉积列表画。多位置实验中每个位置各自从该位置有沉积的事例数起；改它让 `current` 及下游重算 |
 | `current.record_steps` | 不写（可选设置，只能写 `true` 或 `null`） | 无 | 写 `true` 时每个作业另写逐步漂移记录 `drift_steps.h5`：每个团簇的路径、出发时的载流子数与各步末存活数（见[载流子漂移与感应电流](../core/current.md#drift_stepsh5-文件格式)）；文件大小随“团簇数 × 步数”增长。写 `null` 也不记录，但 `null` 是节点的一个输入值，与不写这个键不是同一个节点；写 `false` 或别的值报 `ValueError`，不要记录就不写这个键。`tct` 与 `cflm` 的 `config.json` 没有这个键 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 器件偏压，属于 `field` 段；决定取哪一档偏压的场，改它会让场、`current` 及下游重算 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 器件辐照注量（$1\ \text{MeV}$ 中子等效注量），属于 `field` 段；决定取哪一个注量的场，改它会让场、`current` 及下游重算 |
@@ -179,7 +179,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
 - **读：`deposit` 节点里的 `deposit.h5`**。`current` 从中读记录事例的 Geant4 编号 `event`、沉积步所属逻辑体名 `detector`、局部坐标 `x`/`y`/`z`（$\mu\text{m}$）、全局时间 `t`（$\text{s}$）及电子-空穴对数 `pairs`（对）；格式见[能量沉积环节（`stages/deposit`）](deposit.md)。
 - **读：`<器件 project>/field/nodes/<节点号>/` 里的场节点**。由 `raser field` 写出。`DevsimField` 读 `Potential_<V>V.pkl`、`Conductive_<V>V.pkl`、`NetDoping_0V.pkl`（TCAD 导入为 `NetDoping_<V>V.pkl`）、`TrappingRate_n_<V>V.pkl`、`TrappingRate_p_<V>V.pkl` 及 `weightingfield/<电极>/Potential_<V>V.pkl`；各文件的数据结构与单位见[场求解与加载（`core/field`）](../core/field.md)。
 - **写：`nodes/current/<节点号>/current.h5`**（多位置实验里同节点下每个位置一个文件 `current.<位置>.h5`）。上游 `deposit` 有记录事例、且（多位置实验中）该位置本作业有沉积步时写出，逐事例写入临时文件，全部写入和绘图成功后才替换旧文件。它交给 `readout` 求输出波形，`charge`（$\text{C}$）与 `sensitive_pairs`（对，进入漂移的对数；全部对数 `pairs` 同样写出）也交给 `analysis` 算电荷收集效率；HDF5 属性（`n_electrodes`、`dt`［$\text{s}$］）与全部数据集的形状、类型与单位见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
-- **写：`nodes/current/<节点号>/plots/` 里的单事例图**。`plots > 0` 时为前 `plots` 个事例写出（写前先删掉这个文件夹里上次留下的同类图），每张图有 `.png`、`.pdf` 两份：三维与 $x$-$z$ 平面漂移路径图 `drift_path_<事例号>`（坐标单位 $\mu\text{m}$）、电流分量波形图 `current_<事例号>`（多个读出电极时各非零电流电极一张 `current_<事例号>_electrode_<k>`，`<k>` 从 `1` 起；横轴 `Time [ns]`、纵轴 `Current [μA]`），以及条形（`strip`）或像素（`pixel`）器件的各电极电荷图 `charge_per_electrode_<事例号>`（数值为各电极的净电荷，单位 $\text{fC}$）；内容与坐标单位见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
+- **写：`nodes/current/<节点号>/plots/` 里的单事例图**。`plots > 0` 时为前 `plots` 个事例写出（写前先删掉这个文件夹里上次留下的同类图），每张图有 `.png`、`.pdf` 两份：三维与 $x$-$z$ 平面漂移路径图 `drift_path_<事例号>`（坐标单位 $\mu\text{m}$；沉积带 `track_id` 时同一径迹的沉积点按步序连成线）、电流分量波形图 `current_<事例号>`（多个读出电极时各非零电流电极一张 `current_<事例号>_electrode_<k>`，`<k>` 从 `1` 起；横轴 `Time [ns]`、纵轴 `Current [μA]`），以及条形（`strip`）或像素（`pixel`）器件的各电极电荷图 `charge_per_electrode_<事例号>`（数值为各电极的净电荷，单位 $\text{fC}$）；内容与坐标单位见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
 - **写：`nodes/current/<节点号>/drift_steps.h5`**（多位置实验里为 `drift_steps.<位置>.h5`）。只在 `current.record_steps` 为 `true` 时写出，与 `current.h5` 同时换成正式文件；该位置没有事例时写一个没有团簇的文件。
 - **写：`nodes/current/<节点号>/node.json`**。记下本节点的输入，以及代码版本和运行状态。
 - 完整运行发布后，从 `current/` 查看该环节的结果，扫描时使用 `points/<点名>/current/`。只有多个作业才在环节下按作业号分目录。只运行到本环节时，程序保留原有的公开视图。

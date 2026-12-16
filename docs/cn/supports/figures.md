@@ -21,7 +21,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 ## 坐标轴与单位
 
-轴标题用英文，写成 `量名 [单位]`：量名首字母大写、用完整的词；无量纲量不加方括号，例如 `Charge collection efficiency`。直方图等计数的纵轴写 `Events`，刻度只取整数，由 `events(axis)` 设好。计数轴按数据自己选线性或对数：最高的一格比最矮的非空一格高 30 倍以上时用对数轴，看得见稀疏的尾巴；否则用线性轴。电极编号这类只取整数的量，轴刻度也只取整数，由 `integers(axis)` 设好。单事例波形（感应电流、放大器输出）的时间轴只画信号所在的一段：取幅度超过峰值 1% 的第一个和最后一个时刻，两边各留出这段长度的 20%；整条波形都是零时画全程。
+轴标题用英文，写成 `量名 [单位]`：量名首字母大写、用完整的词；无量纲量不加方括号，例如 `Charge collection efficiency`。直方图等计数的纵轴写 `Events`，刻度只取整数，由 `events(axis)` 设好；ADC 码直方图 `adc_code` 的每格计的是采样点数，纵轴写 `Samples`，见[数字化器](../core/digitizer.md)。计数轴一律用线性轴。电极编号这类只取整数的量，轴刻度也只取整数，由 `integers(axis)` 设好。单事例波形的时间轴以时间零点为基准，不随单个事例或单个电极的峰移动：感应电流图同一节点画的各事例共用一条时间轴，从时间零点到其中最晚的电流末端，记录窗外画零电平（见[载流子漂移与感应电流](../core/current.md)）；采样波形图 `samples_<事例号>` 同一节点共用一个时间窗，是本节点各条记录的整个跨度（见[数字化器](../core/digitizer.md#绘图输出)）。
 
 画图时把数据换算成下表的单位：先把数据化成国际单位制（场求解给出的长度是 cm、电场是 V/cm、掺杂是 cm⁻³，要先化成 m、V/m、m⁻³），再除以 `UNIT[<单位>]`。刻度上不出现 `×10⁻⁹` 这类公共乘子；跨好几个数量级的量（漏电流、掺杂浓度、俘获率）用对数轴。
 
@@ -82,7 +82,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | 跨扫描点的趋势图 | `<实验>/analysis/plots/` |
 | 前端电路的原理图和冲击响应（`--draw`） | `./afe/<链名>/plots/`（正常仿真写入 `nodes/readout/<节点号>/plots/`） |
 | 材料模型的曲线（`raser model --draw <材料>`） | `./model/<材料>/plots/`（`node.json` 位于指纹节点根目录 `./model/<材料>/<M>/`） |
-| 独立绘图命令的链接（`--draw`） | `raser field --draw` 写入 `<project>/field/mesh_check/plots/`，`raser device --draw` 写入 `<project>/device_draw/plots/`，`raser deposit --draw` 离屏写入 `deposit_vis/plots/`（`node.json` 均保存在各指纹节点根目录） |
+| 独立绘图命令的链接（`--draw`） | `raser field --draw` 写入 `<project>/field/mesh_check/plots/`，`raser device --draw` 写入 `<project>/device_draw/plots/`，`raser deposit --draw` 写入 `deposit_vis/plots/`（`node.json` 均保存在各指纹节点根目录） |
 
 不扫描时，直接从 `<实验>/<环节>/` 查看结果，例如 `trigger/plots/trigger_amplitude.png` 和 `analysis/result.json`。扫描时，各点的环节位于 `points/<点名>/<环节>/`，例如 `points/voltage_100/current/`。只有多个作业时，按作业执行的环节才分为 `0/`、`1/` 等子目录。共享场和每个点的分析都不分作业。多槽位保留环节名中的槽位，例如 `reconstruction.front1`。 不扫描时，`analysis/` 指向该点的分析节点。扫描时，`points/<点名>/analysis/` 指向各点的分析节点。只有实验汇总多个扫描点时，根目录才有跨点的 `analysis/`，其中 `points.json` 保存统计表，`plots/` 保存趋势图。 独立绘图命令会在绘图完成或复用已有节点后，更新相对软链接 `plots/` 并打印这个路径。图和 `node.json` 仍保存在指纹节点中。
 
@@ -92,7 +92,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |
-| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/<M>/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
+| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 不画 `mesh`，同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
 | field | `doping` | 掺杂浓度沿深度的剖面 | 每个节点一张 |
 | field | `iv` | 漏电流随反向偏压 | 每个节点一张 |
 | field | `cv` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压 | 每个节点一张 |
@@ -101,17 +101,17 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | field | `trapping_rate_<V>V` | 电子和空穴的俘获率沿深度的剖面 | 有辐照时每个偏压一张 |
 | field | `device_circuit_<V>V` | 器件侧等效电路原理图与溯源参数表：按实际 SPICE 网表支路生成，为指向不可变电路指纹产物 `device_circuit_<V>V_<C[:12]>.{png,pdf}`（附 `.json`）的软链接；复用场节点但电路参数变化时新建 `<C[:12]>` 并更新软链接、不覆盖旧图且不改变场节点指纹（显式跳过 `direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层及重复条带 TCAD 导入） | 权重场电容与所需未耗尽层就绪后每个适用偏压一张 |
 | deposit | `g4_geometry` | Geant4 装置几何和前 `deposit.plots` 个记录事例的径迹，白底 | 使用 Geant4 源且 `deposit.plots > 0` 时每个沉积节点一张 PNG |
-| deposit_vis | `g4_geometry` | Geant4 装置几何和生成事例的径迹（对带准直孔的源在出口直接生成示意径迹以预览下游装置，不读取或生成出射块，也不写沉积文件；绘制经过准直孔输运的重放径迹请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 离屏输出 `deposit_vis/plots/g4_geometry.png`，交互窗口不写图 |
+| deposit_vis | `g4_geometry` | 只凭配置画出的装置与源静态布局图：等比例三维斜视图与 `y-z` 侧视图，`mm` 坐标，槽位/物体/头模/准直器/源位置与发射方向箭头、图例与注记；不启动 Geant4，不写沉积或出射文件（带记录事例径迹的 Geant4 图请设 `deposit.plots > 0` 并运行 `raser deposit`） | `raser deposit --draw` 写出 `deposit_vis/plots/g4_geometry.png` |
 | deposit | `deposited_energy` | 本节点全部事例在器件里的沉积能量分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
 | current | `drift_path_<事例号>` | 上：器件三维边界和电子、空穴的漂移轨迹；下：在 $x$-$z$ 平面的投影 | 单事例 |
 | current | `current_<事例号>` | 读出电极上电子、空穴、雪崩倍增载流子和总的感应电流；多个电极时每个电极一张，后接 `_electrode_<编号>` | 单事例 |
 | current | `charge_per_electrode_<事例号>` | 条形、像素器件各电极收集的电荷 | 单事例 |
 | current | `collected_charge` | 本节点全部事例收集的总电荷分布（规划设计，现行代码尚未生成） | 每个节点一张（待实现） |
-| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，优先复用同作业 `_job_cache` 或已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw schematic\|impulse_response` 按指纹节点写入 `./afe/<链名>/plots/` | 每个新建 `readout` 节点 1:1 自带 / 每组指纹输入一个节点 |
+| readout | `schematic`、`impulse_response`、`impulse_response_<安全器件名>`（阻性层器件另附 `network_layout`，规模未超上限时另附 `network_schematic.png`） | 前端放大器链各部件原理图与 $1\ \text{fC}$ 冲激响应（有器件结电容时额外产出 `impulse_response_<安全器件名>.{png,pdf}`，无电容器件仅画空载 `impulse_response.{png,pdf}`；文件名对特殊字符作单文件名编码）；正常仿真写入 `nodes/readout/<节点号>/plots/`，同一作业内链、器件与电容相同的槽位只画一份、写进第一个槽位的节点（由 `_job_cache` 记下，其余槽位不留副本），并优先取用已有独立节点（命中时 0 次额外 `ngspice` 求解；未命中时先求 1 次空载响应，仅器件有电容时再做第 2 次求解），独立 `raser readout --draw`（默认 `schematic`）或 `--draw impulse\|impulse_response` 按指纹节点写入 `./afe/<链名>/plots/` | 每个作业每组相同的链、器件与电容一份 / 每组指纹输入一个节点 |
 | readout | `network_layout`、`network_waveforms`、`network_sharing`、`network_schematic` | `raser readout --draw network` 绘制阻性层俯视布局和响应波形，扫描时另绘电荷共享图，小型网络另绘电路图 | 每个网络节点一组 |
 | digitizer | `samples_<事例号>` | 模拟波形叠上数字化后的样点 | 单事例 |
 | trigger | `trigger_amplitude` | 记录与丢弃的事例的幅度分布，画出触发阈值 | 每个节点一张 |
-| reconstruction | `hitmap`、`hitmap_<位置>` | 独立像素器件单团簇击中 $(\bar{x}_c, \bar{y}_c)$ 二维像素分布（线性坐标轴、线性色标；`<位置>` 仅含 `[a-z0-9]` 及单个内部 `_` 时原样保留，否则转为小写下划线并附原始槽位名 UTF-8 SHA-256 前 6 位十六进制） | 每个独立像素重建节点（有单团簇事例时）一张 |
+| reconstruction | `hitmap`、`hitmap_<位置>` | 独立像素器件单团簇击中 $(\bar{x}_c, \bar{y}_c)$ 二维像素分布（线性坐标轴、线性色标，$x$ 与 $y$ 等比例；`<位置>` 仅含 `[a-z0-9]` 及单个内部 `_` 时原样保留，否则转为小写下划线并附原始槽位名 UTF-8 SHA-256 前 6 位十六进制） | 每个独立像素重建节点（有单团簇事例时）一张 |
 | reconstruction | `features_<事例号>` | 数字波形的上升沿一段，标出基线、幅度、阈值线上的 ToA，以及配置里 `reconstruction.fractions` 各比例的 CFD 时刻（规划设计，现行代码尚未生成） | 单事例（待实现） |
 | analysis | `efficiency` | 电荷收集效率（任一事例值大于 `1 + 10⁻⁶` 时标为每沉积对收集电荷 `Collected charge per pair`）分布，虚线为均值 | 每个扫描点一张 |
 | analysis | `amplitude` | 记录事例的幅度分布，虚线为幅度阈值 | 每个扫描点一张 |
@@ -154,9 +154,9 @@ figures.save_canvas(canvas, folder, "charge_depth", 17)   # charge_depth_17.png�
 | `save_canvas(canvas, folder, name, *suffixes)` | 存 `.png`、`.pdf`、`.root` 三份，返回 png 的路径 |
 | `file_name(name, *suffixes)` | 按上面的规则拼出文件名（不含扩展名）。后缀可以是数、小写词，或“数和单位”的二元组：`file_name("electric_field", (200.0, "V"))` 为 `electric_field_200V`，`file_name("current", 17, "electrode", 2)` 为 `current_17_electrode_2` |
 | `label(quantity, unit=None, root=False)` | 拼轴标题：`label("Depth", "um")` 为 `Depth [μm]`，不给单位时只有量名 |
-| `events(axis, which="y", counts=None)` | 把计数轴的标题设为 `Events`、刻度只取整数；给了各格的计数 `counts` 时按上面的规则选线性或对数 |
+| `events(axis, which="y")` | 把计数轴的标题设为 `Events`，线性轴，刻度只取整数 |
 | `integers(axis, which="x")` | 让这根轴的刻度只取整数 |
-| `signal_window(time, values)` | 按上面的规则返回单事例波形时间轴的范围 `(起, 止)`，单位同 `time` |
+| `signal_window(time, values)` | 返回波形里信号所在的一段 `(起, 止)`，单位同 `time`：幅度超过峰值 1% 的第一个到最后一个时刻，两边各加这段长度的 20%，不超出 `time` 的范围；整条波形都是零时是全程 |
 | `UNIT` | 单位到国际单位制的倍数，例如 `UNIT["ns"] == 1e-9`；画图时用国际单位制的数据除以它。键为单位表里的全部单位，用 ASCII 写：`ns`、`ps`、`uA`、`A`、`V`、`mV`、`um`、`mm`、`kV/cm`、`cm-1`、`cm-3`、`s-1`、`pF`、`fC`、`keV` |
 | `ELECTRON`、`HOLE`、`GAIN_ELECTRON`、`GAIN_HOLE`、`TOTAL`、`DEPOSIT`、`HISTOGRAM` | 上面颜色表里的颜色 |
 | `series(count, ordered)` | 一张图里几条同类曲线的颜色：`ordered=True` 从 viridis 等距取，否则按 Okabe–Ito 依次取 |

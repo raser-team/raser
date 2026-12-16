@@ -22,6 +22,7 @@ from ..device.build_device import Detector
 from ..device.build_device import SOLVER
 from .create_mesh import DevsimMesh
 from . import circuit_draw
+from . import field_plots
 from . import saved_point
 from . import terminals
 from . import tcad
@@ -654,6 +655,7 @@ def main(kwargs):
     else:
         save_milestone.save_record(path, read=MyDetector.read)
 
+        field_plots.draw_by_bias(path, path, save_milestone.record_of(path))
         draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
         per_contact = loop.get_contact_currents()
         if per_contact:

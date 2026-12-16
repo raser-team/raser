@@ -453,12 +453,13 @@ def test_runtime_waveforms_writes_1to1_circuit_plots_for_planar_and_resistive_de
     assert not (pin_plots / "network_layout.png").exists()
 
 
-def test_runtime_cflm_24_pads_reuses_single_impulse_response_via_job_cache(
+def test_runtime_cflm_24_pads_leave_one_set_of_circuit_figures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Across 24 pads sharing one amplifier chain and capacitance in a single job,
-    _job_cache runs ngspice 1 fC impulse response and schematic rendering once
-    (not 24 times) and writes byte-identical figures into every pad node."""
+    the 1 fC impulse response and the schematic are the same: they are solved
+    and drawn once, into the node of the first pad, and the other 23 nodes
+    hold no copy."""
     _field_gives(monkeypatch)
     device = json.loads(device_file("NJU-PiN").read_text(encoding="utf-8"))
     pads = [f"pad_{i:02d}" for i in range(24)]
@@ -515,14 +516,16 @@ def test_runtime_cflm_24_pads_reuses_single_impulse_response_via_job_cache(
 
     assert schem_calls == 1
     assert ir_calls == 1
-    ref_schem = (tmp_path / "readout.pad_00" / "plots" / "schematic.png").read_bytes()
-    ref_ir = (
-        tmp_path / "readout.pad_00" / "plots" / "impulse_response_NJU-PiN.png"
-    ).read_bytes()
+    first = tmp_path / "readout.pad_00" / "plots"
+    for name in (
+        "schematic.png",
+        "impulse_response.png",
+        "impulse_response_NJU-PiN.png",
+    ):
+        assert (first / name).stat().st_size > 0
     for pad in pads[1:]:
-        pdir = tmp_path / f"readout.{pad}" / "plots"
-        assert (pdir / "schematic.png").read_bytes() == ref_schem
-        assert (pdir / "impulse_response_NJU-PiN.png").read_bytes() == ref_ir
+        assert not (tmp_path / f"readout.{pad}" / "plots").exists()
+        assert (tmp_path / f"readout.{pad}" / f"readout.{pad}.h5").is_file()
 
 
 def test_runtime_reuses_completed_afe_draw_node_read_only(
@@ -622,11 +625,10 @@ def test_runtime_job_cache_handles_device_name_with_slash(
         )
 
     p0 = tmp_path / "readout.slot0" / "plots" / "impulse_response_HPK_Si-PiN.png"
-    p1 = tmp_path / "readout.slot1" / "plots" / "impulse_response_HPK_Si-PiN.png"
     assert p0.is_file()
-    assert p1.is_file()
-    assert p0.read_bytes() == p1.read_bytes()
     assert not any(p.is_dir() for p in p0.parent.iterdir())
+    # the same chain, device and capacitance: the second slot repeats no figure
+    assert not (tmp_path / "readout.slot1" / "plots").exists()
 
 
 def test_runtime_circuit_plots_rejects_cir_drift_against_snapshot_sha256(
