@@ -105,9 +105,9 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
                 else np.concatenate(([0.0] if before else [], values, [0.0] if after else []))
                 for values in scaled
             ]
-        # the total first and wide, the parts over it: where a part is the
-        # whole current, as the holes after the electrons are collected,
-        # both stay in sight
+        # the parts wide underneath, the total narrow on top: the total runs
+        # unbroken over the whole axis, and where a part is the whole current,
+        # as the holes after the electrons are collected, both stay in sight
         lines = {}
         for values, color, width, name in zip(
             scaled,
@@ -118,12 +118,13 @@ def draw_currents(path, event, t0, dt, current, hole_current, electron_current,
                 figures.GAIN_HOLE,
                 figures.GAIN_ELECTRON,
             ),
-            (3, 2, 2, 2, 2),
+            (1.5, 3, 3, 3, 3),
             ("total", "holes", "electrons", "gain holes", "gain electrons"),
         ):
             if values is not None:
                 lines[name] = axis.stairs(
-                    values, edges, color=color, linewidth=width, baseline=None
+                    values, edges, color=color, linewidth=width, baseline=None,
+                    zorder=3 if name == "total" else 2,
                 )
         # the axis holds every curve, the ones of the parts included: on a
         # neighbouring electrode they can be larger than the total

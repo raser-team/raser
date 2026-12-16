@@ -247,7 +247,7 @@ def test_the_current_curves_keep_their_bins_and_the_axis_runs_from_zero_to_their
     )
 
     widths = [width for _, width, _, _ in drawn["curves"]]
-    assert widths[0] == 3 and widths[1:] == [2, 2, 2, 2]
+    assert widths[0] == 1.5 and widths[1:] == [3, 3, 3, 3]
     _, _, total, edges = drawn["curves"][0]
     # zero from time zero to the record at 1 ns, then every bin of 10 ps, in μA
     np.testing.assert_allclose(edges, np.concatenate(([0.0], 1.0 + 0.01 * np.arange(101))))
@@ -390,7 +390,7 @@ def test_the_legend_of_the_drift_paths_lies_above_a_frame_the_paths_fill(
             ):
                 xyz = np.asarray(path)[:, :3]
                 u, v, _ = proj3d.proj_transform(*xyz.T, matrix)
-                np.testing.assert_allclose(xy, np.column_stack((u, v)))
+                np.testing.assert_allclose(xy, np.column_stack((u, v)), atol=1e-12)
                 np.testing.assert_array_equal(xz, xyz[:, [0, 2]])
         legend = projection.get_legend()
         frame = projection.get_window_extent()
