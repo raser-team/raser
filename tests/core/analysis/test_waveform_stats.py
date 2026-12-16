@@ -204,6 +204,7 @@ def test_eta_calibration_titles_the_documented_intra_cell_axes(tmp_path, monkeyp
     (histo,) = made
     assert histo.GetXaxis().GetTitle() == "True intra-cell offset [pitch]"
     assert histo.GetYaxis().GetTitle() == "Reconstructed intra-cell offset [pitch]"
+    assert histo.GetZaxis().GetTitle() == "Events"
 
 
 # Deliberate change: the `None` filter of ita_calibration back to the
@@ -660,6 +661,90 @@ def test_a_single_channel_time_fit_is_saved_with_its_legend(tmp_path) -> None:
     finally:
         saved.Close()
     assert "TLegend" in kinds
+
+
+# the png is saved first: it paints the canvas, which gives its frame a range
+PAINTED = ("png", "root")
+
+
+def _bins_and_text(path):
+    """Of the count figure saved in `path`, as fractions of the height of its
+    frame: how high the tallest bin or curve reaches, and where the lowest
+    legend or note begins."""
+    saved = ROOT.TFile.Open(str(path))
+    try:
+        canvas = saved.Get(saved.GetListOfKeys().At(0).GetName())
+        tops, floors = [], []
+        for item in canvas.GetListOfPrimitives():
+            if item.InheritsFrom("TH1"):
+                tops.append(max(item.GetBinContent(index) for index in range(1, item.GetNbinsX() + 1)))
+            elif item.InheritsFrom("TF1"):
+                tops.append(item.GetMaximum(item.GetXmin(), item.GetXmax()))
+            elif item.InheritsFrom("TLegend"):
+                floors.append(item.GetY1NDC())
+            elif item.InheritsFrom("TLatex"):
+                floors.append(item.GetY())
+        top = math.log10(max(tops)) if canvas.GetLogy() else max(tops)
+        bottom = canvas.GetBottomMargin()
+        frame = 1.0 - canvas.GetTopMargin() - bottom
+        return (
+            (top - canvas.GetUymin()) / (canvas.GetUymax() - canvas.GetUymin()),
+            (min(floors) - bottom) / frame,
+            len(floors),
+        )
+    finally:
+        saved.Close()
+
+
+# Deliberate change: the count axis back to `1.1 * top` (`2.0 * top` when
+# log), or a note back into the frame below the band (`DrawLatexNDC(0.54,
+# 0.62, ...)` in amplitude_fit, `(0.60, 0.59)` in gravity_center_error_fit):
+# the legend or a note then lies on the bins.
+@pytest.mark.root
+@pytest.mark.parametrize(
+    "figure, log, texts",
+    [
+        ("landau", True, 3),
+        ("no_landau", False, 1),
+        ("time", False, 2),
+        ("residual", True, 3),
+        ("cluster_size", False, 1),
+    ],
+)
+def test_the_legend_and_the_notes_of_a_count_figure_lie_above_its_bins(tmp_path, figure, log, texts) -> None:
+    stats = _pad_stats(tmp_path)
+    rng = np.random.default_rng(5)
+    if figure == "landau":
+        rand = ROOT.TRandom3(42)
+        values = [value for value in (rand.Landau(25.0, 3.5) for _ in range(5000)) if value < 120.0]
+        fitted = stats.amplitude_fit(values, "charge", "landau", filename="figure", save_formats=PAINTED)
+        assert fitted["converged"]
+    elif figure == "no_landau":
+        fitted = stats.amplitude_fit(
+            [1.0] * 4 + [2.0] * 5 + [3.0], "charge", "landau", filename="figure", save_formats=PAINTED
+        )
+        assert not fitted["attempted"]
+    elif figure == "time":
+        fitted = stats.time_resolution_fit(
+            list(rng.normal(2.5e-10, 35.0e-12, 60)), "CFD50", "binned", filename="figure", save_formats=PAINTED
+        )
+        assert "error" not in fitted
+    elif figure == "residual":
+        fitted = stats.gravity_center_error_fit(
+            rng.normal(0.1, 0.05, 400), "error", "tag", filename="figure", save_formats=PAINTED, pitch_um=20.0
+        )
+        assert "error" not in fitted
+    else:
+        stats.cluster_size_fill([1, 2, 2, 3, 3, 3], "cluster_size", "cluster", filename="figure", save_formats=PAINTED)
+
+    saved = ROOT.TFile.Open(str(tmp_path / "figure.root"))
+    try:
+        assert bool(saved.Get(saved.GetListOfKeys().At(0).GetName()).GetLogy()) == log
+    finally:
+        saved.Close()
+    top, floor, count = _bins_and_text(tmp_path / "figure.root")
+    assert count == texts
+    assert top <= 1 / waveform_stats.HEADROOM + 1e-9 < floor
 
 
 # Deliberate change: hardcode `ROOT.TH1I("", "", 11, 0, 11)` in cluster_size_fill

@@ -23,10 +23,14 @@ LANDAU_PEAK = -0.22278298
 LANDAU_PARAMETERS = 3
 # the formats `supports.figures` saves a ROOT canvas in
 SAVE_FORMATS = ("png", "pdf", "root")
-# the room above the tallest bin or curve of a count axis: a factor of its
-# height on a linear axis, a factor of its value on a log axis
-LINEAR_HEADROOM = 1.1
-LOG_HEADROOM = 2.0
+# the height of a count axis over that of its tallest bin or curve, as the
+# axis is drawn, linear or log: the band this leaves at the top of the frame
+# holds the legend and the notes, which then cover no bin
+HEADROOM = 1.35
+# where the notes of a figure start in that band, in pad coordinates: the
+# left of the frame, and the first line and the one below it
+NOTE_X = 0.16
+NOTE_Y = (0.82, 0.75)
 
 
 def _finite_values(values, *, strict: bool = False) -> list[float]:
@@ -108,16 +112,18 @@ def _count_axis(pad, histo, *curves) -> None:
     """The count axis of `histo` in `pad` as `supports.figures` has it: log
     when the bins call for it (`figures.log_counts`), linear with integer
     ticks otherwise. The tallest bin and the top of every curve of `curves`
-    lie inside the frame, with room above them."""
+    lie inside the frame, below the band HEADROOM leaves for the legend and
+    the notes."""
     counts = [histo.GetBinContent(index) for index in range(1, histo.GetNbinsX() + 1)]
     top = max([max(counts), *(curve.GetMaximum(curve.GetXmin(), curve.GetXmax()) for curve in curves)])
     if figures.log_counts(counts):
         pad.SetLogy(1)
-        histo.SetMinimum(0.5 * min(count for count in counts if count > 0))
-        histo.SetMaximum(LOG_HEADROOM * top)
+        bottom = 0.5 * min(count for count in counts if count > 0)
+        histo.SetMinimum(bottom)
+        histo.SetMaximum(bottom * (top / bottom) ** HEADROOM)
         return
     axis = histo.GetYaxis()
-    axis.SetLimits(0.0, LINEAR_HEADROOM * top)
+    axis.SetLimits(0.0, HEADROOM * top)
     figures.integers(axis)
     histo.SetMinimum(axis.GetXmin())
     histo.SetMaximum(axis.GetXmax())
@@ -423,7 +429,7 @@ class WaveformStatistics:
         fit_func_1.Draw("same")
         leg.Draw("same")
         tex = _note()
-        tex.DrawLatexNDC(0.16, 0.82, f"#sigma = {sigma_ps:.2f} #pm {sigma_error_ps:.2f} ps")
+        tex.DrawLatexNDC(NOTE_X, NOTE_Y[0], f"#sigma = {sigma_ps:.2f} #pm {sigma_error_ps:.2f} ps")
         (self._kept if held is None else held).extend((histo, fit_func_1, leg, tex))
 
     def time_resolution_fit(
@@ -640,12 +646,12 @@ class WaveformStatistics:
                     mpv_text = f"MPV = {float(mpv_scaled):.3g}"
                     if mpv_error_scaled is not None:
                         mpv_text += f" #pm {mpv_error_scaled:.2g}"
-                    tex.DrawLatexNDC(0.54, 0.62, f"{mpv_text} {unit}")
+                    tex.DrawLatexNDC(NOTE_X, NOTE_Y[0], f"{mpv_text} {unit}")
                     tex.DrawLatexNDC(
-                        0.54, 0.54, f"#xi = {float(xi_scaled):.3g} #pm {float(xi_error_scaled):.2g} {unit}"
+                        NOTE_X, NOTE_Y[1], f"#xi = {float(xi_scaled):.3g} #pm {float(xi_error_scaled):.2g} {unit}"
                     )
                 else:
-                    tex.DrawLatexNDC(0.54, 0.62, "no Landau fit")
+                    tex.DrawLatexNDC(NOTE_X, NOTE_Y[0], "no Landau fit")
 
                 stem = _figure_stem(tag, model, filename)
                 save_canvas(canvas, self.output_path, stem, save_formats)
@@ -860,7 +866,7 @@ class WaveformStatistics:
                 fit_func_1.Draw("same")
                 leg.Draw("same")
                 tex = _note()
-                tex.DrawLatexNDC(0.60, 0.66, f"#sigma = {sigma:.3f} #pm {sigma_error:.3f} pitch")
+                tex.DrawLatexNDC(NOTE_X, NOTE_Y[0], f"#sigma = {sigma:.3f} #pm {sigma_error:.3f} pitch")
                 result = {
                     "events": len(data),
                     "mean": float(mean),
@@ -876,7 +882,9 @@ class WaveformStatistics:
                             "pitch_um": pitch,
                         }
                     )
-                    tex.DrawLatexNDC(0.60, 0.59, f"#sigma = {sigma * pitch:.3f} #pm {sigma_error * pitch:.3f} #mum")
+                    tex.DrawLatexNDC(
+                        NOTE_X, NOTE_Y[1], f"#sigma = {sigma * pitch:.3f} #pm {sigma_error * pitch:.3f} #mum"
+                    )
                 save_canvas(canvas, self.output_path, _figure_stem(tag, model, filename), save_formats)
             finally:
                 canvas.Close()
@@ -944,12 +952,14 @@ class WaveformStatistics:
 
             canvas = _canvas()
             try:
-                canvas.SetRightMargin(0.15)
+                canvas.SetRightMargin(0.18)
                 _style_histogram(
                     histo,
                     "True intra-cell offset [pitch]",
                     "Reconstructed intra-cell offset [pitch]",
                 )
+                histo.GetZaxis().SetTitle("Events")
+                histo.GetZaxis().SetTitleOffset(1.4)
                 histo.Draw("COLZ")
                 save_canvas(canvas, self.output_path, _figure_stem(tag, model, filename), save_formats)
             finally:

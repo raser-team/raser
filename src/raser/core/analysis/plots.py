@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 
+from raser.core.analysis.waveform_stats import bin_edges
 from raser.supports import figures
 
 
@@ -13,6 +14,16 @@ def collection_label(values) -> str:
     if any(float(value) > 1.0 + 1.0e-6 for value in values):
         return figures.label("Collected charge per pair")
     return figures.label("Charge collection efficiency")
+
+
+def _room_above(axis, counts):
+    """Room above the bars of a count axis for a legend or two lines of text,
+    which then cover no bar: the axis is 1.35 times the tallest bar high, and
+    a log one a decade above it."""
+    if figures.log_counts(counts):
+        axis.set_ylim(0.5, 10 * max(counts.max(), 1))
+    else:
+        axis.set_ylim(0, 1.35 * max(counts.max(), 1))
 
 
 def draw_efficiencies(efficiencies, folder):
@@ -28,6 +39,7 @@ def draw_efficiencies(efficiencies, folder):
         label=f"mean {np.mean(efficiencies):.4f}",
     )
     axis.set_xlabel(collection_label(efficiencies))
+    _room_above(axis, counts)
     figures.events(axis, counts=counts)
     axis.legend()
     figures.save(figure, folder, "efficiency")
@@ -35,19 +47,22 @@ def draw_efficiencies(efficiencies, folder):
 
 def draw_amplitudes(amplitudes, amplitude_threshold, events, folder):
     """Distribution of the amplitude of the events above the amplitude
-    threshold [V], out of `events` events. A sample of fewer than two events
+    threshold [V], out of `events` events, in 60 bins from the least to the
+    greatest of the amplitudes and the threshold: the axis holds the line of
+    the threshold and every bar, and a bar is 1/60 of that range wide however
+    close to each other the amplitudes lie. A sample of fewer than two events
     has no distribution; the analysis stage draws this figure from two
     selected events on."""
+    values = np.asarray(amplitudes) / figures.UNIT["mV"]
+    threshold = amplitude_threshold / figures.UNIT["mV"]
     figure, axis = figures.new()
     counts, _, _ = axis.hist(
-        np.asarray(amplitudes) / figures.UNIT["mV"], bins=60, histtype="stepfilled",
-        color=figures.HISTOGRAM, label=f"{len(amplitudes)} of {events} events",
+        values, bins=bin_edges(min(values.min(), threshold), max(values.max(), threshold), 60),
+        histtype="stepfilled", color=figures.HISTOGRAM, label=f"{len(amplitudes)} of {events} events",
     )
-    axis.axvline(
-        amplitude_threshold / figures.UNIT["mV"], color="black", linestyle="--",
-        label=f"threshold {amplitude_threshold / figures.UNIT['mV']:g} mV",
-    )
+    axis.axvline(threshold, color="black", linestyle="--", label=f"threshold {threshold:g} mV")
     axis.set_xlabel(figures.label("Amplitude", "mV"))
+    _room_above(axis, counts)
     figures.events(axis, counts=counts)
     axis.legend()
     figures.save(figure, folder, "amplitude")
@@ -81,18 +96,14 @@ def draw_differences(times, widths, folder):
         low, high = (edge / picosecond for edge in width["window"])
         edges = np.linspace(mean - 8 * sigma, mean + 8 * sigma, 65)
         counts, _, _ = axis.hist(difference, bins=edges, histtype="stepfilled", color=figures.HISTOGRAM)
-        # room above the bars for the two lines of text
-        if figures.log_counts(counts):
-            axis.set_ylim(0.5, 10 * max(counts.max(), 1))
-        else:
-            axis.set_ylim(0, 1.35 * max(counts.max(), 1))
+        _room_above(axis, counts)
         axis.axvspan(low, high, color="0.85", zorder=0)
         _window_gaussian(axis, width, edges, picosecond, color="black")
         axis.set_title(name)
         axis.text(
             0.03, 0.97,
             f"sigma68 {width['sigma68'] / picosecond:.1f} ps, "
-            f"sigma {sigma:.1f} +- {width['sigma_error'] / picosecond:.1f} ps\n"
+            f"sigma {sigma:.1f} \u00b1 {width['sigma_error'] / picosecond:.1f} ps\n"
             f"{width['window_events']} of {width['events']} events in the window",
             fontsize=9, transform=axis.transAxes, va="top",
         )
@@ -184,7 +195,7 @@ def draw_pixel_residuals(residuals, widths, folder):
             axis.axvspan(*width["window"], color="0.85", zorder=0)
             _window_gaussian(axis, width, edges, 1.0, color="black")
             note = (
-                f"sigma68 {width['sigma68']:.2f} \u03bcm, sigma {width['sigma']:.2f} +- {width['sigma_error']:.2f} \u03bcm\n"
+                f"sigma68 {width['sigma68']:.2f} \u03bcm, sigma {width['sigma']:.2f} \u00b1 {width['sigma_error']:.2f} \u03bcm\n"
                 f"{width['window_events']} of {width['events']} events in the window"
             )
         else:
