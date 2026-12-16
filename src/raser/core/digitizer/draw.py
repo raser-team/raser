@@ -6,94 +6,30 @@ import numpy as np
 
 from raser.supports import figures
 
-# a mean pulse counts where it stands this many times above the noise of the
-# mean, measured in the baseline before the earliest pulse of the node
-NOISE_GUARD = 5.0
-# the baseline shown in front of the mean pulse and behind it, in pulse lengths
-PULSE_MARGIN = 1.0
 ADC_CODE_COLUMNS = 4
 
 
-class PulseWindow:
-    """The time window all ``samples`` figures of one node share.
+class RecordWindow:
+    """The time window all ``samples`` figures of one node share: from the
+    earliest start to the latest end of the records of the node, so that no
+    figure slides with its own pulse."""
 
-    The analogue traces of every event of the node are averaged per electrode
-    on the readout bins, counted from the zero of time, so that the noise
-    averages out. ``limits`` gives the window of that mean pulse.
-    """
-
-    def __init__(self, dt_s, electrodes, pre_window_s):
-        """``dt_s`` is the readout bin (s), ``electrodes`` their number and
-        ``pre_window_s`` the baseline (s) in front of every record."""
+    def __init__(self, dt_s):
+        """``dt_s`` is the readout bin (s)."""
         self.dt = float(dt_s)
-        self.pre_window = float(pre_window_s)
-        self.total = np.zeros((int(electrodes), 0))
-        self.hits = np.zeros((int(electrodes), 0))
-        self.origin = 0
-        self.pulse_start = math.inf
+        self.start = math.inf
+        self.stop = -math.inf
 
-    def add(self, t0_s, places, voltage_V):
-        """Add the traces of one event: ``voltage_V`` is ``(len(places), bins)``
-        in V, starts at ``t0_s`` (s) and belongs to the electrodes ``places``."""
-        voltage = np.asarray(voltage_V, dtype=np.float64)
-        first = round(float(t0_s) / self.dt)
-        if not self.total.shape[1]:
-            self.origin = first
-        before = max(self.origin - first, 0)
-        after = max(first + voltage.shape[1] - self.origin - self.total.shape[1], 0)
-        if before or after:
-            self.total = np.pad(self.total, ((0, 0), (before, after)))
-            self.hits = np.pad(self.hits, ((0, 0), (before, after)))
-            self.origin -= before
-        span = slice(first - self.origin, first - self.origin + voltage.shape[1])
-        self.total[list(places), span] += voltage
-        self.hits[list(places), span] += 1
-        self.pulse_start = min(self.pulse_start, float(t0_s) + self.pre_window)
+    def add(self, t0_s, bins):
+        """Add a record of ``bins`` readout bins that starts at ``t0_s`` (s)."""
+        self.start = min(self.start, float(t0_s))
+        self.stop = max(self.stop, float(t0_s) + int(bins) * self.dt)
 
     def limits(self):
-        """Return the ``(start, stop)`` of the window in s, None without a trace.
-
-        Per electrode the baseline, the mean before the earliest pulse of the
-        node, is taken off the mean trace, and the mean pulse is kept where it
-        stands ``NOISE_GUARD`` times above the noise of the mean there. The
-        pulse runs from the first to the last bin where an electrode exceeds
-        ``figures.SIGNAL_FRACTION`` of the largest mean pulse; the window adds
-        ``PULSE_MARGIN`` of that length on each side, stays inside the records
-        and holds the zero of time. Without any pulse above the noise it is
-        the whole record.
-        """
-        if not self.total.shape[1]:
+        """Return the ``(start, stop)`` of the window in s, None without a record."""
+        if self.start > self.stop:
             return None
-        times = (self.origin + np.arange(self.total.shape[1]) + 0.5) * self.dt
-        quiet = times < self.pulse_start
-        pulses = np.zeros_like(self.total)
-        for row, (total, hits) in enumerate(zip(self.total, self.hits)):
-            seen = hits > 0
-            base = quiet & seen
-            if not seen.any():
-                continue
-            if base.any():
-                total = total - hits * (total[base].sum() / hits[base].sum())
-            # total / sqrt(hits) has the noise of one event wherever it is seen
-            scaled = np.divide(
-                total, np.sqrt(hits), out=np.zeros_like(total), where=seen
-            )
-            guard = (
-                NOISE_GUARD * math.sqrt(np.mean(scaled[base] ** 2))
-                if base.any()
-                else 0.0
-            )
-            mean = np.divide(total, hits, out=np.zeros_like(total), where=seen)
-            pulses[row] = np.where(np.abs(scaled) > guard, mean, 0.0)
-        amplitude = np.abs(pulses).max(axis=0)
-        edges = (self.origin * self.dt, (self.origin + len(times)) * self.dt)
-        if not amplitude.any():
-            return edges
-        above = np.flatnonzero(amplitude > figures.SIGNAL_FRACTION * amplitude.max())
-        first, last = times[above[0]], times[above[-1]]
-        margin = PULSE_MARGIN * max(last - first, self.dt)
-        start = max(edges[0], min(first - margin, 0.0))
-        return float(start), float(max(min(edges[1], last + margin), start + self.dt))
+        return self.start, self.stop
 
 
 def draw_samples(

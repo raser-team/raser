@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from raser.core.digitizer import draw
-from raser.core.digitizer.draw import PulseWindow
+from raser.core.digitizer.draw import RecordWindow
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
@@ -24,57 +24,18 @@ def _pulse(amplitude_V, shift=0):
     return trace
 
 
-def test_a_pulse_gets_one_length_of_baseline_on_each_side_and_the_zero_of_time():
-    window = PulseWindow(DT, 1, PRE)
-    window.add(-PRE, [0], [_pulse(-0.01)])
-    start, stop = window.limits()
-    # the pulse above 1 % of its peak runs from 0.5 ns to 1.5 ns
-    assert start == pytest.approx(-0.5e-9, abs=2 * DT)
-    assert stop == pytest.approx(2.5e-9, abs=2 * DT)
+def test_the_window_spans_every_record_of_the_node():
+    window = RecordWindow(DT)
+    window.add(-PRE, BINS)
+    # a record that starts 10 bins earlier and ends earlier
+    window.add(-PRE - 10 * DT, 100)
+    # one that starts 5 bins later and so ends later
+    window.add(-PRE + 5 * DT, BINS)
+    assert window.limits() == pytest.approx((-PRE - 10 * DT, -PRE + 5 * DT + BINS * DT))
 
 
-def test_a_late_pulse_keeps_the_zero_of_time_in_the_window():
-    window = PulseWindow(DT, 1, PRE)
-    window.add(-PRE, [0], [_pulse(0.01, shift=100)])
-    start, stop = window.limits()
-    # the pulse runs from 5.5 ns to 6.5 ns: its margin alone starts at 4.5 ns
-    assert start == 0.0
-    assert stop == pytest.approx(7.5e-9, abs=2 * DT)
-
-
-def test_pulses_below_the_noise_of_one_event_are_found_in_the_mean_of_the_node():
-    generator = np.random.default_rng(7)
-    window = PulseWindow(DT, 2, PRE)
-    for _ in range(200):
-        # 3 mV pulses in 1 mV of noise on the first electrode, noise on the second
-        noise = generator.normal(0.0, 1e-3, (2, BINS))
-        window.add(-PRE, [0, 1], noise + [_pulse(-3e-3), np.zeros(BINS)])
-    start, stop = window.limits()
-    assert start <= 0.0 and stop >= 1.5e-9
-    # much shorter than the record, which ends at 10 ns
-    assert -1.5e-9 < start and stop < 3e-9
-
-
-def test_noise_alone_shows_the_whole_record():
-    generator = np.random.default_rng(11)
-    window = PulseWindow(DT, 1, PRE)
-    for _ in range(20):
-        window.add(-PRE, [0], generator.normal(0.0, 1e-3, (1, BINS)))
-    assert window.limits() == pytest.approx((-PRE, -PRE + BINS * DT))
-
-
-def test_records_that_start_apart_are_averaged_on_the_same_times():
-    window = PulseWindow(DT, 1, PRE)
-    window.add(-PRE, [0], [_pulse(-0.01)])
-    # the same pulse in a record that starts 10 bins earlier and ends earlier
-    window.add(-PRE - 10 * DT, [0], [_pulse(-0.01, shift=10)[:100]])
-    start, stop = window.limits()
-    assert start == pytest.approx(-0.5e-9, abs=2 * DT)
-    assert stop == pytest.approx(2.5e-9, abs=2 * DT)
-
-
-def test_no_trace_gives_no_window():
-    assert PulseWindow(DT, 1, PRE).limits() is None
+def test_no_record_gives_no_window():
+    assert RecordWindow(DT).limits() is None
 
 
 def _settings():
@@ -94,7 +55,7 @@ def _settings():
     )
 
 
-def test_the_samples_figures_of_a_node_share_a_window_that_holds_the_pulse(
+def test_the_samples_figures_of_a_node_share_the_whole_record(
     tmp_path, monkeypatch
 ):
     saved = {}
@@ -127,9 +88,10 @@ def test_the_samples_figures_of_a_node_share_a_window_that_holds_the_pulse(
     windows = [figure.axes[0].get_xlim() for figure in samples.values()]
     assert windows[0] == windows[1] == windows[2]
     start, stop = windows[0]
-    # in ns: the zero of time and the pulses, which peak at 1.0 ns and 1.05 ns
-    # and end by 1.55 ns; the records go on to 10 ns
-    assert start <= 0.0 and 1.55 < stop < 4.0
+    # in ns: from the start of the records, 2 ns before the zero of time, to
+    # the end of the latest one, which starts one bin late and lasts 12 ns
+    assert start == pytest.approx(-PRE / 1e-9)
+    assert stop == pytest.approx((-PRE + DT + BINS * DT) / 1e-9)
     for figure in samples.values():
         for line in figure.axes[0].get_lines():
             times = line.get_xdata()

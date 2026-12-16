@@ -19,7 +19,7 @@ from .digital_waveforms import (
     append_digitized,
     create_digitized,
 )
-from .draw import PulseWindow, draw_adc_code, draw_samples
+from .draw import RecordWindow, draw_adc_code, draw_samples
 from .noise_only import (
     baseline_rms,
     noise_statistics,
@@ -289,7 +289,7 @@ def _write_ideal(
         sampling_period=period,
     )
     create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
-    window = PulseWindow(readout.dt, len(readout.electrodes), readout.pre_window)
+    window = RecordWindow(readout.dt)
     drawn = []
     sampled_cache = {}
     for event, dt in events:
@@ -354,7 +354,7 @@ def _write_ideal(
             readout.pulse_edge,
         )
         if plots > 0 and places:
-            window.add(event.t0, places, event.voltage)
+            window.add(event.t0, event.voltage.shape[1])
         if len(drawn) < plots and places:
             rows = [row for row in range(len(names)) if not noise_flags[row]]
             bin_times = (
@@ -553,7 +553,7 @@ def _write(
         create_digitized(
             digitizer_path, readout.electrodes, attributes, readout.pulse_edge
         )
-        window = PulseWindow(readout.dt, len(readout.electrodes), readout.pre_window)
+        window = RecordWindow(readout.dt)
         drawn = []
         all_codes = []
         sampled_cache: dict[int, _SampledPower] = {}
@@ -615,7 +615,7 @@ def _write(
                 if plots > 0:
                     all_codes.append(codes)
                     if places:
-                        window.add(event.t0, places, event.voltage)
+                        window.add(event.t0, event.voltage.shape[1])
                 if len(drawn) < plots and places:
                     filtered = filter_waveform(
                         event.voltage,
