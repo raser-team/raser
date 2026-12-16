@@ -210,6 +210,7 @@ def test_admittance_between_two_read_outs_joined_by_one_kiloohm_is_a_conductance
     )
 
     (tmp_path / ".spiceinit").write_text(settings + "\n")
+    monkeypatch.setattr("raser.core.readout.linear_mna.assemble", lambda *a, **kw: None)
     monkeypatch.chdir(tmp_path)
     # Include a rounding tie at the ninth significant digit of wrdata.
     y = admittance(circuit, [1e3, 1234.567895, 1e6, 1e9, 1234567894.56])
@@ -283,6 +284,7 @@ def test_admittance_refuses_an_invalid_port_table(monkeypatch, table):
     circuit = DeviceCircuit(
         lines=("R1 a b 1000",), sources={}, outputs={"a": "a", "b": "b"}
     )
+    monkeypatch.setattr("raser.core.readout.linear_mna.assemble", lambda *a, **kw: None)
     monkeypatch.setattr(np, "loadtxt", lambda *args, **kwargs: np.array(table))
     with pytest.raises(RuntimeError, match="ngspice"):
         admittance(circuit, [9e3])

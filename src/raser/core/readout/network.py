@@ -12,6 +12,7 @@ import numpy as np
 
 from raser.core.field.resistive_layer import shares
 
+from . import linear_mna
 from .spice import _ngspice, solve
 
 # The network of a resistive layer on a point: 1 fC in one bin of 10 ps.
@@ -110,8 +111,8 @@ def _port_netlist(circuit, driven, frequencies_hz, raws):
 
 
 def admittance(circuit, frequencies_hz):
-    """Admittance [S] between the read-outs of the circuit of a device, as
-    ngspice's AC small-signal analysis gives it, shape (frequencies, outputs,
+    """Admittance [S] between the read-outs of the circuit of a device,
+    from AC small-signal analysis, shape (frequencies, outputs,
     outputs), complex, the outputs in the order of circuit.outputs. Y[f, i, j]
     is the current [A] that flows from outside into the i-th read-out when 1 V
     of AC is put on the j-th, the other read-outs on AC ground and the induced
@@ -129,6 +130,9 @@ def admittance(circuit, frequencies_hz):
         )
     if np.any(np.diff(frequencies) <= 0):
         raise ValueError("The frequencies of the admittance must increase")
+    linear = linear_mna.assemble(circuit.lines, circuit.outputs.values(), ports=True)
+    if linear is not None:
+        return linear.admittance(frequencies)
     count = len(circuit.outputs)
     result = np.empty((frequencies.size, count, count), dtype=np.complex128)
     with tempfile.TemporaryDirectory() as folder:

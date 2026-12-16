@@ -312,6 +312,7 @@ def _afe_draw_inputs(
         }
     return {
         "mode": "impulse_response",
+        "version": 1,
         "amplifier": amp_payload,
         "device": device,
         "capacitance_pf": None if capacitance_pf is None else float(capacitance_pf),
@@ -384,7 +385,7 @@ def _draw_runtime_circuit_plots(
     (and ``network_schematic`` within size limits). Reuses rendered bytes across
     positions of the same job via ``_job_cache`` (and read-only from completed
     matching ``./afe/<chain>/nodes/<P[:12]>/`` nodes when present) so 24-pad
-    jobs never re-run ngspice 1 fC impulse responses 24 times."""
+    jobs never recompute the 1 fC impulse responses 24 times."""
     capacitance_pf = float(farad) * 1e12
     job_cache = kwargs.get("_job_cache")
     digests: dict[str, str] | None = None
@@ -896,6 +897,7 @@ def draw_network(kwargs):
     inputs = {
         "device": {"det_name": my_d.det_name, "definition": device},
         "field_node": field_dir.name,
+        "version": 1,
         "amplifier": {"name": settings["amplifier"], "chain": chain},
         "sheet_resistance": sheet_ohm,
         "mode": mode,

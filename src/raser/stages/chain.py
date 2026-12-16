@@ -688,7 +688,8 @@ def expand(
                         # 4: event PWL current sources omit interior zero points
                         # (ngspice adaptive transient steps change).
                         # 5: one standard record length across events.
-                        version=5,
+                        # 6: SciPy MNA for linear signals and thermal noise.
+                        version=6,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of

@@ -1,4 +1,4 @@
-"""Solve the device, the amplifier stages and the load in one ngspice netlist."""
+"""Solve the device, amplifier stages and load together, using ngspice for models."""
 
 import shutil
 import subprocess
@@ -10,6 +10,7 @@ import numpy as np
 from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 from raser.supports.dependency import MissingDependency
 
+from . import linear_mna
 from .circuit import subcircuit
 
 
@@ -19,17 +20,13 @@ def _bin_centres(dt, bins):
     return (np.arange(bins) + 1.5) * dt
 
 
-def _current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False):
-    """Lines of the induced current sources.
-
-    The run they are written for starts one bin before the first bin, with
-    the circuit at rest and no current in that bin.
-    """
-    if not dt > 0:
+def _sources(electrodes, dt, currents, circuit):
+    if not np.isfinite(dt) or not dt > 0:
         raise ValueError(f"The bin width must be positive, not {dt} s")
+    if currents.ndim != 2 or not np.isfinite(currents).all():
+        raise ValueError("The currents must be finite rows of time bins")
     if currents.shape[1] == 0:
         raise ValueError("The currents have no time bin")
-    since_start = _bin_centres(dt, currents.shape[1])
     if len(electrodes) != len(currents):
         raise ValueError(f"{len(currents)} currents for {len(electrodes)} electrodes")
     if sorted(electrodes) != sorted(circuit.sources):
@@ -37,9 +34,17 @@ def _current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False)
             f"The currents are of the electrodes {list(electrodes)}; the device "
             f"has current sources for {list(circuit.sources)}"
         )
+    return [circuit.sources[name] for name in electrodes]
+
+
+def _current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False):
+    """Lines of the induced current sources, starting one bin at rest."""
+    pairs = _sources(electrodes, dt, currents, circuit)
+    since_start = _bin_centres(dt, currents.shape[1])
     lines = []
-    for k, (electrode, current) in enumerate(zip(electrodes, currents), start=1):
-        source_from, source_to = circuit.sources[electrode]
+    for k, ((source_from, source_to), current) in enumerate(
+        zip(pairs, currents), start=1
+    ):
         if not current.any():
             lines.append(f"I{k} {source_from} {source_to} DC 0")
             continue
@@ -246,6 +251,11 @@ def solve(
     (outputs, bins), in the order of circuit.outputs, on the load of each
     output. The arguments are those of write_netlist."""
     currents = np.atleast_2d(np.asarray(currents, dtype=np.float64))
+    lines, outputs = _chain(chain, circuit, cable)
+    linear = linear_mna.assemble(lines[1:], outputs)
+    if linear is not None:
+        pairs = _sources(electrodes, dt, currents, circuit)
+        return linear.transient(pairs, dt, currents)
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         netlist = write_netlist(
@@ -284,6 +294,10 @@ def short_circuit_currents(electrodes, dt, currents, circuit):
     circuit.outputs. A positive current flows from the output node into the
     short."""
     currents = np.atleast_2d(np.asarray(currents, dtype=np.float64))
+    linear = linear_mna.assemble(circuit.lines, circuit.outputs.values(), ports=True)
+    if linear is not None:
+        pairs = _sources(electrodes, dt, currents, circuit)
+        return linear.transient(pairs, dt, currents)
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "out.raw"
         netlist = write_short_circuit_netlist(electrodes, dt, currents, circuit, raw)
@@ -320,7 +334,7 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
 
 
 def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
-    """Noise of the circuit at outputs, as ngspice calculates it from the
+    """Noise of the circuit at outputs, calculated from the
     thermal noise of the resistors and the noise of the device models:
     the frequencies [Hz], from lowest_hz to highest_hz, and
     the amplitude spectral density at them [V / sqrt(Hz)], shape (outputs,
@@ -334,6 +348,16 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
     The noise of one output is taken by itself: what several outputs have in
     common is not given.
     """
+    lines, nodes = _chain(chain, circuit)
+    linear = linear_mna.assemble(lines[1:], nodes)
+    if linear is not None:
+        if not 0 < lowest_hz < highest_hz < np.inf:
+            raise ValueError("Noise frequencies must be positive and increasing")
+        count = int(np.floor(PER_DECADE * np.log10(highest_hz / lowest_hz) + 1e-10)) + 1
+        frequencies = lowest_hz * 10 ** (np.arange(count) / PER_DECADE)
+        place = {name: k for k, name in enumerate(circuit.outputs)}
+        indices = [place[name] for name in (place if outputs is None else outputs)]
+        return frequencies, linear.spectrum(frequencies, indices)
     with tempfile.TemporaryDirectory() as folder:
         raws = {
             output: Path(folder) / f"noise{k}.raw"
