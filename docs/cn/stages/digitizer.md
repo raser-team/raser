@@ -60,7 +60,7 @@ $$\text{upper} = \max_i M_i,\qquad \text{lower} = \min_i m_i$$
 3. **带宽与采样**：按组件的 `response`（`"brickwall"` 或 `"none"`）限带宽，在采样时刻 $t_k = t_0 + \varphi + k\,T_s + \delta_k$ 按带限插值取电压（$\text{V}$）：$t_0$ 为 `readout.h5` 里该事例的 `t0`（$\text{s}$），$T_s = 10^{-9}/$`digitizer.sampling_rate_GSps`（$\text{s}$），$\varphi$ 在 $[0, T_s)$ 上均匀分布，$\delta_k$ 是均方根为 `aperture_jitter_ps`（$\text{ps}$）的高斯孔径抖动。每个电极取 $\lfloor n_{\text{bin}}\,\Delta t / T_s \rfloor$ 个点（$n_{\text{bin}}$、$\Delta t$ 为该事例 `readout` 波形的箱数和箱宽）。式子见[数字化器（`core/digitizer`）](../core/digitizer.md)。
 4. **量化**：$\text{LSB} = $`digitizer.full_scale_V`$/2^N$（$\text{V}$，多位置实验中取该位置所属槽位生效的满量程，即 `digitizer.<槽位>.full_scale_V`，没写则取共用键），$N$ 为组件的 `bits`；码 $= \lfloor(V - $`digitizer.offset_V`（多位置实验中取所属槽位生效的量程中心，即 `digitizer.<槽位>.offset_V`，没写则取共用键）$)/\text{LSB}\rfloor + 2^{N-1}$，截到 $[0,\ 2^N - 1]$。每个电极被截的点数逐个记下。
 5. **纯噪声道**：该事例列为纯噪声的道按其噪声谱资产抽出采样点上的噪声，再量化；点数和时钟相位与同一事例的其他道相同。多位置实验里，某槽位在某个事例未命中时，该槽位的全部电极均列为纯噪声道：窗的起点 `t0` 和长度取有这个事例的第一个别的位置（按片名排序）的窗，时钟相位由本位置的种子抽。写完后给每个电极记下数字化后噪声的均方根 $\sigma$ 和相邻两采样的相关系数 $\rho$：$\sigma^2 = \int S\,df$，$\rho = \int S \cos(2\pi f T_{\text{s}})\,df / \sigma^2$（Wiener–Khinchin），$S$ 是按本数字化器带宽和折叠采样后的噪声功率谱，$T_{\text{s}}$ 是采样周期；积分按抽噪声的 FFT 频点求和，直流格的频率取 0，最后一格取奈奎斯特频率；没有噪声功率的电极 $\sigma = 0$、$\rho = 1$。
-6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含任一位置的 `readout` 里有的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及真实数字化器每个节点一张 `codes`（码的直方图；理想数字化器没有码，只画 `samples_<事例号>`）；`digitizer.plots` 为 `0` 时都不画。
+6. **写出**：把数字波形文件 `digitizer.h5` 和本环节的图写进 `digitizer` 节点（多位置实验里每个位置的 `digitizer.<位置>.h5` 含任一位置的 `readout` 里有的全部事例，未命中的事例其电极标 `noise_only`）。图有两种：前 `digitizer.plots` 个存了波形的事例各一张 `samples_<事例号>`（带宽滤波后的模拟波形叠上数字化后的样点），以及真实数字化器每个节点一张 `adc_code`（各通道码的直方图；理想数字化器没有码，只画 `samples_<事例号>`）；`digitizer.plots` 为 `0` 时都不画。
 
 ### 种子
 
@@ -128,6 +128,6 @@ $$\text{upper} = \max_i M_i,\qquad \text{lower} = \min_i m_i$$
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64` | $\text{V}$ | 按 `code` 的方式展开的电压；只有理想数字化器，属性 `ideal` 为真 |
 
   码换回电压：$V = (\texttt{code} - 2^{N-1} + 0.5)\cdot\texttt{lsb\_V} + \texttt{offset\_V}$（单位 $\text{V}$），其中 $N$ 为属性 `bits`；每个存了波形的电极第 $k$ 个点（从 `0` 起）的标称时刻为该电极对应的 `t0` $+ k\cdot$`sampling_period`（单位 $\text{s}$）。第 $i$ 个事例（从 `0` 起）的码从 `code` 里前 $i$ 个事例 `stored * count` 之和处起，依次是该事例 `index` 所列各电极的 `count` 个点。
-- **写：本环节的图**：`samples_<事例号>` 和 `codes`（`codes` 只有真实数字化器），放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
+- **写：本环节的图**：`samples_<事例号>` 和 `adc_code`（`adc_code` 只有真实数字化器），放在本环节节点的 `plots/` 里，样式见[出图](../supports/figures.md)。
 - **写：`nodes/digitizer/<节点号>/node.json`**：记下本环节的输入、代码版本和运行状态。`digitizer` 采用节点版本 `6`（满量程与中心分档），版本 `5` 的自动量程计入含纯噪声窗在内的全部采样极值，版本 `4` 的自动量程未计入纯噪声窗，版本 `3` 没有 `noise_baseline_rms_V`，版本 `2` 的 `noise_correlation` 不分窗长、取 64 个采样的窗的频格，版本 `1` 的 `noise_correlation` 取的是频格两边界的中点，版本 `0` 的节点没有它，都重算。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/digitizer/<作业号>`**：参数表记各点 `digitizer` 用的节点号；视图软链接指向 `../../../../nodes/digitizer/<节点号>`。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。

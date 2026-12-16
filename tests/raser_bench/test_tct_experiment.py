@@ -249,7 +249,7 @@ def test_a_pulse_runs_the_chain_and_a_faint_pulse_is_recorded_but_not_selected(
         assert not (trigger_path.parent / "plots" / "trigger_amplitude.png").exists()
         digitizer_plots = node(point, "digitizer").parent / "plots"
         assert (digitizer_plots / "samples_0.png").is_file()
-        assert (digitizer_plots / "codes.png").is_file()
+        assert (digitizer_plots / "adc_code.png").is_file()
         analysis_view = experiment / "points" / "latest" / point / "analysis"
         assert not (analysis_view / "plots" / "amplitude.png").exists()
 
