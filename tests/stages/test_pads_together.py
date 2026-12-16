@@ -15,7 +15,7 @@ from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.readout.waveforms import EventWaveforms, append_waveforms
 import h5py
-from raser.core.digitizer.quantize import to_volts
+from raser.core.digitizer.bandwidth import samples_before_pulse
 from raser.core.trigger.job import read_triggered
 from raser.stages.digitizer import digitized
 from raser.core.reconstruction.event_table import reconstruct
@@ -152,24 +152,19 @@ def test_the_24_pads_of_a_job_share_one_range_and_one_level(tmp_path, capsys):
     # the band of the digitizer narrows the white noise of the readout
     assert 0.5 * NOISE_V < noise < NOISE_V
     assert abs(baseline) < 0.1 * noise
-    shared = files[PADS[0]]
-    assert shared.bits is not None
-    with h5py.File(
-        tmp_path / f"trigger.{PADS[0]}" / f"trigger.{PADS[0]}.h5", "r"
-    ) as h5f:
-        level_exact = float(h5f.attrs["level_V"])
-    raw_level = baseline - 5 * noise
-    assert raw_level - shared.lsb_V - 1e-4 <= level_exact <= raw_level + 1e-4
-    assert level == pytest.approx(level_exact, rel=1e-2)
-    code_idx = round(
-        (level_exact - shared.offset_V) / shared.lsb_V
-        + (1 << (shared.bits - 1))
-        - 0.5
-    )
-    assert level_exact == pytest.approx(
-        float(to_volts(code_idx, shared.bits, shared.lsb_V, shared.offset_V)),
-        abs=1e-15,
-    )
+    before = samples_before_pulse(PRE_WINDOW_S, far_record.sampling_period)
+    samples = np.concatenate([
+        trace_volts(record, event)[0, :before]
+        for record in files.values()
+        for event in record.events
+    ])
+    raw_level = samples.mean() - 5 * samples.std(ddof=1)
+    step = 10.0 ** (np.floor(np.log10(abs(raw_level))) - 2)
+    assert level == float(f"{level:.3g}")
+    assert level <= raw_level < level + step
+    for pad in PADS:
+        with h5py.File(tmp_path / f"trigger.{pad}" / f"trigger.{pad}.h5", "r") as h5f:
+            assert h5f.attrs["level_V"] == level
 
     selected = {}
     for pad in PADS:

@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import h5py
+from matplotlib.axes import Axes
 import numpy as np
 import pytest
 
@@ -203,7 +204,7 @@ def test_the_all_mode_records_every_event_of_an_ideal_digitizer(tmp_path: Path) 
 
 # Deliberate change: the level of each job set on its own, so the jobs of one
 # scan point trigger at different levels.
-def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
+def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path, capsys, monkeypatch) -> None:
     jobs = []
     for index in range(2):
         root = tmp_path / f"job{index}"
@@ -219,6 +220,15 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
         digitized(kwargs)
         jobs.append(kwargs)
 
+    positions = []
+    draw = Axes.axvline
+
+    def capture(axis, x, **kwargs):
+        if kwargs.get("linestyle") == "--":
+            positions.append(x)
+        return draw(axis, x, **kwargs)
+
+    monkeypatch.setattr(Axes, "axvline", capture)
     resolved = triggered_point(jobs)
 
     levels = []
@@ -229,6 +239,9 @@ def test_a_scan_point_triggers_every_job_with_one_level(tmp_path: Path) -> None:
         assert read_triggered(path).event.size == 10
     assert resolved[1]["level_V"] == levels[0] == levels[1]
     assert resolved[1]["level_from"] == "waveforms"
+    assert positions == [level / 1e-3 for level in levels]
+    assert levels[0] == float(f"{levels[0]:.3g}")
+    assert capsys.readouterr().out.count(f"falling at {levels[0]:.3g} V") == 2
 
 
 # Deliberate change: a missing trigger.mode answered with a default condition.

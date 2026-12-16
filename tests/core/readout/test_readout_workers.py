@@ -79,7 +79,9 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
     _write(tmp_path, "one", events[:1])
     assert not pools
     parallel = True
-    concurrent = _write(tmp_path, "parallel", events, seed=17)
+    with patch.object(job, "band_power", wraps=job.band_power) as integrate:
+        concurrent = _write(tmp_path, "parallel", events, seed=17)
+    integrate.assert_called_once()
     assert pools == [2]
     written = read_waveforms(concurrent).events
     assert [e.event for e in written] == [7, 2, 9, 4]
@@ -89,6 +91,42 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
         assert set(old) == set(new)
         for key in old:
             assert old[key][()].tobytes() == new[key][()].tobytes()
+
+
+@pytest.mark.parametrize("dt,count", [(5e-12, 20000), (10e-12, 10000), (3e-12, 33333)])
+def test_one_window_covers_the_longest_event_without_moving_the_pulse(
+    tmp_path, monkeypatch, dt, count
+):
+    source, target = tmp_path / "current.h5", tmp_path / "readout.h5"
+    with CurrentsWriter(source, ["top"], dt) as writer:
+        for i, bins in enumerate((7, round(94.585e-9 / dt) - 5, 0)):
+            current = np.zeros((1, bins))
+            current[:, :1] = 1e-6
+            writer.append(
+                EventCurrents(i, i * dt, current, current.sum(axis=1) * dt, 0)
+            )
+    monkeypatch.setattr(job, "solve", lambda *args, **kwargs: 50 * args[3])
+    job.write_waveforms(
+        source,
+        target,
+        named_chain("Termination50"),
+        planar_circuit("top", 1e-12),
+        None,
+        None,
+        pulse_edge=["rising"],
+        pre_window_s=2 * dt,
+        post_window_s=3 * dt,
+    )
+    result = read_waveforms(target)
+    assert result.pre_window == 2 * dt
+    assert len(result.events) == 3
+    for i, event in enumerate(result.events):
+        assert event.t0 == (i - 2) * dt
+        assert event.voltage.shape == (int(i != 2), count)
+        if i != 2:
+            expected = np.zeros(count)
+            expected[2] = 50 * 1e-6
+            np.testing.assert_array_equal(event.voltage[0], expected)
 
 
 def test_readout_caps_concurrent_events_at_four_on_large_hosts(tmp_path, monkeypatch):

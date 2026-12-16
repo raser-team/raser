@@ -1,6 +1,11 @@
 """The range of a digitizer taken from the waveforms of its node."""
 
+import math
+from decimal import Decimal, ROUND_HALF_UP
+
 import numpy as np
+
+from raser.supports.steps import ceil_step
 
 
 def range_from_waveforms(
@@ -15,9 +20,9 @@ def range_from_waveforms(
 
     ``maxima`` and ``minima`` are the largest and smallest sampled voltage of
     each sampled event (including pure-noise windows), in V. ``upper`` is the
-    overall maximum and ``lower`` is the overall minimum. The full scale puts
-    ``upper`` in the middle of the top code and ``lower`` in the middle of
-    code 0, half a code from either end, so that neither is clipped.
+    overall maximum and ``lower`` is the overall minimum. Round the minimum
+    span up to a standard full scale and the midpoint to a twentieth of it.
+    If either extreme would clip, advance to the next scale and recentre.
 
     Returns ``(full_scale_V, offset_V, lower, upper, beyond)``, where
     ``beyond`` is ``0`` because all finite extrema lie inside the range. Flat
@@ -50,22 +55,36 @@ def range_from_waveforms(
             f"{full_scale_key} and {offset_key}"
         )
 
-    codes = 1 << int(bits)
-    full_scale_V = (upper - lower) * codes / (codes - 1)
-    offset_V = (upper + lower) / 2
-    lsb_V = full_scale_V / codes
-    half_span = full_scale_V / 2
-    rail_low = offset_V - half_span
-    rail_high = offset_V + half_span
-    ends = np.floor((np.array([lower, upper]) - offset_V) / lsb_V) + codes // 2
-    if (
-        ends[0] != 0
-        or ends[1] != codes - 1
-        or not (rail_low <= lower and upper < rail_high)
-    ):
+    codes = 1 << bits
+
+    def covers(span, offset, *, end_codes=False):
+        half = span / 2
+        lsb = span / codes
+        low, high = offset - half, offset + half
+        if not (lsb > 0 and -math.inf < low <= lower <= upper < high < math.inf):
+            return False
+        first, last = np.floor((np.array([lower, upper]) - offset) / lsb) + codes // 2
+        if end_codes:
+            return first == 0 and last == codes - 1
+        return 0 <= first <= last < codes
+
+    # Check precision before rounding: a wider step can mask a lost ADC bin.
+    span_raw = (upper - lower) * codes / (codes - 1)
+    if not covers(span_raw, (upper + lower) / 2, end_codes=True):
         raise ValueError(
             f"the waveforms span {lower!r} V to {upper!r} V, too narrow to "
             f"quantize: the range has to be given in {full_scale_key} "
             f"and {offset_key}"
         )
-    return full_scale_V, offset_V, lower, upper, 0
+
+    midpoint = (Decimal(str(lower)) + Decimal(str(upper))) / 2
+    full_scale_V = ceil_step(span_raw)
+    while True:
+        step = Decimal(str(full_scale_V)) / 20
+        index = (midpoint / step).to_integral_value(rounding=ROUND_HALF_UP)
+        offset_V = float(index * step)
+        if covers(full_scale_V, offset_V):
+            return full_scale_V, offset_V, lower, upper, 0
+        # The next standard scale is always more than one centre step away.
+        increment = max(float(step), math.ulp(full_scale_V))
+        full_scale_V = ceil_step(full_scale_V + increment)

@@ -37,7 +37,7 @@ raser trig [路径]
 <trigger 文件>: trigger.slope rising is against the pulses of CH1, which go falling (pulse_edge)
 ```
 
-`level_V` 写 `null` 时，电平由波形定（式子见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）：命令行流水线按作业调用 `triggered`，基线取本节点（一个作业、一个位置）全部事例中信源通道脉冲前样点的平均值，噪声取它们的样本标准差，电平取基线减（下降沿）或加（上升沿）5 倍噪声并在当前量程的 `lsb_V` 码点中心网格上向远离基线方向对齐，同一扫描点的每个作业各定自己的电平（`hbf` 等示例这样定电平）。若直接调用本模块的点级入口 `triggered_point`（或 `resolve_point_edge`），则汇合同一扫描点全部作业的脉冲前样点定一个共享电平（各作业共量程时按共享 `lsb_V` 网格对齐，异量程时保留合并后的连续 5σ 电平），各作业都用这同一个电平触发（点级入口尚未接入命令行单作业调度）。只用脉冲前窗口，并减去数字化器零相位砖墙带宽滤波在脉冲前的 1 ns 预振铃。
+`level_V` 写 `null` 时，电平由波形定（式子见[触发（`core/trigger`）](../core/trigger.md#由波形定电平)）：命令行流水线按作业调用 `triggered`，基线取本节点（一个作业、一个位置）全部事例中信源通道脉冲前样点的平均值，噪声取它们的样本标准差，电平取基线减（下降沿）或加（上升沿）5 倍噪声，再向远离基线的方向取到 3 位有效数字，同一扫描点的每个作业各定自己的电平（`hbf` 等示例这样定电平）。若直接调用本模块的点级入口 `triggered_point`（或 `resolve_point_edge`），则汇合同一扫描点全部作业的脉冲前样点定一个共享电平（汇合后按同一规则取整），各作业都用这同一个电平触发（点级入口尚未接入命令行单作业调度）。只用脉冲前窗口，并减去数字化器零相位砖墙带宽滤波在脉冲前的 1 ns 预振铃。
 
 有留空的键时打印一行，例如：
 
@@ -111,5 +111,5 @@ raser trig [路径]
 
 - **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（真实数字化器为量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等，理想数字化器为电压 `voltage` 与 `sampling_period`，属性 `ideal` 区分两者），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
 - **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验独立触发设备为同一 `trigger` 节点下的 `trigger.<位置>.h5`，示波器各自触发为各位置节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；示波器触发写属性 `mode`（`"edge"`、`"pattern"` 或 `"all"`）与 `source`（边沿触发的信源通道，其余模式为空字符串）；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；独立触发设备另有数据集 `seen_event`、`slot_event`、`coincidence_event`（`int64`）与属性 `mode = "coincidence"`、`require`、`slope`、`level_V`、`coincidence_window_s`、`slots`；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
-- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。`trigger` 采用节点版本 `1`，版本 `0` 的文件没有 `mode`、`source`，重算。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
+- **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。`trigger` 采用节点版本 `2`，边沿和符合触发的自动电平取 3 位有效数字。版本 `1` 使用原来的自动电平，版本 `0` 的文件没有 `mode`、`source`，重算。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - **写：这一代的 `points/<代>/points.json` 与 `points/<代>/<点名>/trigger/<作业号>`**：参数表记各点 `trigger` 用的节点号；视图软链接指向 `../../../../nodes/trigger/<节点号>`。只跑到本环节的命令不发布这一代；跑完整条链发布后，同样的内容经 `points/latest/` 查看。
