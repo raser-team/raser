@@ -8,6 +8,16 @@
 
 ### 独立求解、导入、绘图与按实验补算
 
+运行 `raser field --redraw NODE` 可从可信的已求解场节点目录重画，`--plot-dir DIR` 可将图片另存到指定目录。命令读取 `node.json` 和节点数据，不启动求解器，不修改场数据、节点记录或点表。默认输出到节点的 `plots/`，HEMT 输运图默认保存在节点根目录。重画与求解、导入、批处理和 `--draw` 互斥。
+
+常规求解和重画均保留单偏压图。一个节点记录至少两档电势时，还会生成 `potential_by_bias`、`electric_field_by_bias` 和有非零俘获率时的一维 `trapping_rate_by_bias`（PNG 和 PDF）。重画还读取已有的 IV、CV、网格和 DEVSIM 权重场数据。电路图从附带的 JSON 重画，保留各自的电路指纹。旧版电路 JSON 若缺少绘图信息，命令会提示并保留原图。对于旧版一维 DEVSIM 场，命令按相邻节点的电势差恢复有符号边电场。旧节点若缺少施主和受主各自的浓度，命令只绘制净掺杂。若缺少准确的未耗尽区间或电极位置，命令会提示并省略相应的阴影或权重图。缺少必需的场文件或网格连接信息时报错。详见[器件场](../core/field.md)。
+
+下面的命令将一个已完成节点的图另存到 `comparison`。节点号以本机的求解结果为准。
+
+```bash
+raser field --redraw ./HPK-Si-PiN/field/nodes/ba34c2c9e8a1 --plot-dir ./comparison
+```
+
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，不给路径即取当前文件夹，当前文件夹须含有 `config.json`；给出路径时取相对或绝对路径。传入 `--draw <器件>` 时 `<器件>` 取代路径，是器件名或器件文件的路径（均按 `<器件场项目>` 统一落盘到 `<器件场项目>/field/mesh_check/<P[:12]>/plots/`，不写裸 `./<器件>/plots/`，也不再使外部器件文件的网格资产与图分家），命令不求解，只画该器件的网格和网格节点上的掺杂（见[选项与配置键](#选项与配置键)）；常规求解时根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标：
 
 - **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 里有自己的器件文件 `<project>/components/device/<名字>.json` 就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `./<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件 JSON 保留几何和默认网格。求解一维场时，可以用 `field.mesh` 选择另一份步长表。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。器件或工程写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。只写器件名时，config、器件、节点与点表都在同一个 project 里，project 按以下顺序定：设了 `RASER_PROJECT_PATH` 时取它（相对路径按命令所在目录化成绝对路径，交给作业的也是这个绝对路径）；否则当前文件夹名为 `field`、其 `config.json` 是这个器件的场（`workflow` 为 `"field"`，`device` 为这个名字）时取它的上一级；否则取命令所在目录下的 `./<器件>/`，它不存在而名字是内置模板时先把模板复制成 `./<器件>/`（模板带的 `field/config.json` 随之而来），不是模板时直接用 `./<器件>/`，没有就由这次运行建出。这个 project 的 `field/config.json` 不存在时（第一次求这个器件的场），命令以 `{"mode": "full", "irradiation_flux": null}`（与内置模板的场配置相同）求解，在占住要写的节点文件夹之后写出这份 `config.json`；`--dry-run` 与 `-b -t` 只打印，不建文件夹或文件；空的 `{}` 或断开软链接的 `config.json` 不覆盖，照样报 `config.json` 不存在。目标按这条判据是路径而不存在时，命令在读任何文件之前报 `FileNotFoundError: <目标>: no such file or directory`，不按同名器件求解，不建文件夹或锁。本页的 `<器件场项目>` 指按上述规则选定的项目，路径参数由 `project_of` 推断项目根目录。按名称绘图时跳过当前 `field/config.json` 的检查。网格缓存位于 `<器件场项目>/field/mesh/<M[:12]>/`，通常为 `./<器件>/field/mesh/<M[:12]>/`。

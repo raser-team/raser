@@ -30,10 +30,11 @@
 | `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，图片写入 `./model/<材料>/<M>/plots/`，`node.json` 保存在其上一级 `./model/<材料>/<M>/` | [core/model.md](core/model.md) |
 | `raser device --draw <器件>` | 画几何、电极、掺杂解析预览图，图片写入 `<project>/device_draw/<D>/plots/`，`node.json` 保存在其上一级 `<project>/device_draw/<D>/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
 | `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/<P>/plots/`（`mesh.png`、`mesh_doping.png`），`node.json` 保存在其上一级 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出；环节命令里只有 `field`、`deposit` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
+| `raser field --redraw NODE [--plot-dir DIR]` | 从可信的已求解场节点（含 `node.json` 和场数据的目录）重画单偏压图和多偏压对比图等。命令不启动 DEVSIM，不改动求解数据。默认在原处更新图片，使用 `--plot-dir` 可以另存。 | [stages/field.md](stages/field.md) |
 
 ## 全局选项
 
-- `-b`：把运行作业提交到集群队列；与绘图命令（`model --draw`、`device --draw`、`field --draw`、`deposit --draw`、`readout --draw`）不兼容，联用时报错退出。
+- `-b`：把运行作业提交到集群队列；与绘图命令（`model --draw`、`device --draw`、`field --draw`、`field --redraw`、`deposit --draw`、`readout --draw`）不兼容，联用时报错退出。
 - `-t`：与 `-b` 联用，只检查并预览提交信息，不真正提交作业；`-t` 只能写在子命令之前（`raser -b -t signal HPK-Si-PiN`，`-b` 在子命令前后都可以），写在子命令之后报 `unrecognized arguments`；不带 `-b` 单独给出时报 `-t/--test requires -b/--batch`，与上述绘图命令联用同样报错退出。
 - `-mem <档位>`：只能写在子命令之后；与 `-b` 联用，每个作业申请 `8000 × <档位>` MB 内存，默认 `1`；`-bb`、`-bbb` 连写时档位取 `b` 的个数和 `-mem` 中较大的一个。
 - `--help`：打印顶层或子命令的帮助信息并退出。
@@ -43,6 +44,6 @@
 
 - `-s`：指定每个扫描点并行运行的作业数；`deposit` 至 `analysis` 的环节命令、`signal`、`timeres`、`tct`、`telescope`、`bmos`、`cflm`、`hbf`、`pimg` 接受，`field`、`hemt`、`status`、`new`、`model`、`device` 不接受。
 - `--seed`：适用命令与 `-s` 相同（`deposit --draw` 亦接受，未给时固定默认 `1`）；指定整数随机种子，让仿真结果可重复；常规运行不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子。
-- `--dry-run`：只打印将要运行的扫描点、环节和作业状态，不启动实际计算；`status`、`new`、`model`、`device` 不接受，与 `field --draw`、`deposit --draw` 或 `readout --draw` 联用时报错退出。
+- `--dry-run`：只打印将要运行的扫描点、环节和作业状态，不启动实际计算；`status`、`new`、`model`、`device` 不接受，与 `field --draw`、`field --redraw`、`deposit --draw` 或 `readout --draw` 联用时报错退出。
 
 `config.json` 是实验设置的唯一来源，普通命令只读 `config.json`、不写回它；环节段里键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）。配置文件分段规则、扫描点展开与集群作业调度的细节见 [lifecycle/experiments.md](lifecycle/experiments.md) 和 [lifecycle/jobs.md](lifecycle/jobs.md)。

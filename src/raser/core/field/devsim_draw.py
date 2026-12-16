@@ -36,13 +36,34 @@ def draw_iv(V, I, path):  # noqa: E741
     V [V] and I [A] are lists of the same length; the figure shows |V| and |I|.
     """
     _write_curve(os.path.join(path, "iv.csv"), ("voltage_V", "current_A"), V, I)
+    draw_curve(os.path.join(path, "iv.csv"), path)
 
+
+def draw_curve(file, path):
+    """Render a saved IV or CV table without changing it."""
+    with open(file, newline="", encoding="utf-8") as stream:
+        rows = csv.reader(stream)
+        voltage, quantity = next(rows)
+        if voltage != "voltage_V":
+            raise ValueError(f"{file}: expected voltage_V, got {voltage}")
+        values = np.asarray(list(rows), dtype=float)
+        if values.ndim != 2 or values.shape[1] != 2:
+            raise ValueError(f"{file}: expected pairs of voltage and {quantity}")
+        voltages, samples = values.T
+    if quantity == "current_A":
+        _plot_iv(voltages, samples, path)
+    else:
+        powers = {column: power for power, column in CAPACITANCE_COLUMN.items()}
+        _plot_cv(voltages, samples, path, powers[quantity])
+
+
+def _plot_iv(voltage, amperes, path):
     figure, axis = figures.new()
     # a point far below the rest of its curve, as the one at 0 V beside
     # currents of pA, hides the curve on the log axis: it is left out of the
     # figure (the file keeps it). A curve that is small as a whole is drawn
     # as it is
-    bias, current = np.abs(V), np.abs(I)
+    bias, current = np.abs(voltage), np.abs(amperes)
     kept = current > np.median(current) / 10**OUTLIER_DECADES
     axis.plot(bias[kept], current[kept], color=figures.TOTAL, marker="o", markersize=3)
     axis.set_yscale("log")
@@ -58,7 +79,10 @@ def draw_cv(V, C, path, *, per_cm_power=0):
     shows C and 1/C^2 against |V|.
     """
     _write_curve(os.path.join(path, "cv.csv"), ("voltage_V", CAPACITANCE_COLUMN[per_cm_power]), V, C)
+    draw_curve(os.path.join(path, "cv.csv"), path)
 
+
+def _plot_cv(V, C, path, per_cm_power):
     bias = np.abs(V)
     capacitance = np.asarray(C, dtype=float)
     figure, (left, right) = figures.new(1, 2)
@@ -325,8 +349,12 @@ def profile_title(axes, start, along):
     axes the mesh_axes, start (d,) [cm] a point of the line, along its axis;
     the axis "z" is named "Depth".
     """
+    def coordinate(value):
+        um = float(_um(value))
+        return f"{um:.1f}" if np.isclose(um, round(um, 1), atol=1e-12, rtol=0) else f"{um:.4g}"
+
     parts = [
-        f"{'Depth' if axis == 'z' else axis} = {_um(start[index]):.1f}"
+        f"{'Depth' if axis == 'z' else axis} = {coordinate(start[index])}"
         for index, axis in enumerate(axes)
         if axis != along
     ]
@@ -392,7 +420,20 @@ def _should_use_equal_aspect(axes, dx, dy):
     )
 
 
-def draw_field_map(points, elements, values, axes, label, path, name, *suffixes, electrode=None, boundaries=()):
+def peak_depth_cm(points, elements, strength, axes):
+    """Depth of the strongest finite sample on the central field profile."""
+    if "z" not in axes:
+        return None
+    _, start, end, along = profile_positions(axes, points)[0]
+    depth, field = _along_line(points, elements, strength, axes, start, end, along)
+    finite = np.isfinite(field)
+    if not finite.any() or np.allclose(field[finite], field[finite][0], atol=0, rtol=1e-12):
+        return None
+    return float(depth[finite][np.argmax(field[finite])] * 1e-4)
+
+
+def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
+                   electrode=None, boundaries=(), strength=None):
     """Draw a field of a 2D or 3D device into `<path>/plots`: the slice, the
     profile along the depth and the profile across it.
 
@@ -440,9 +481,15 @@ def draw_field_map(points, elements, values, axes, label, path, name, *suffixes,
     if _should_use_equal_aspect(axes, *_slice_spans(axes, points)):
         surface.set_aspect("equal", adjustable="box")
 
-    for axis, (_, start, end, along) in zip(
-        (first, second), profile_positions(axes, points, electrode)
-    ):
+    profiles = profile_positions(axes, points, electrode)
+    if name in ("potential", "electric_field") and "z" in axes:
+        if strength is None:
+            strength = values if name == "electric_field" else field_strength_at_nodes(points, elements, values)
+        depth_cm = peak_depth_cm(points, elements, strength, axes)
+        if depth_cm is not None:
+            _, start, end, _ = profiles[1]
+            start[axes.index("z")] = end[axes.index("z")] = depth_cm
+    for axis, (_, start, end, along) in zip((first, second), profiles):
         if along == "z":
             for depth in boundaries:
                 axis.axvline(depth, color="0.5", linestyle="--", linewidth=0.8)

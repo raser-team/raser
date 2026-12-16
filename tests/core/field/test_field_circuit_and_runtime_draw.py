@@ -511,7 +511,9 @@ def test_circuit_schematics_match_spice_netlist_branches_and_connections(
         )
         fig, ax = circuit_draw.plt.subplots()
         try:
-            circuit_draw._draw_resistive_schematic(ax, det_r, el_r, net_r, vals_r)
+            circuit_draw._draw_resistive_schematic(
+                ax, det_r.device_dict["resistive_layer"], net_r, vals_r
+            )
             labels = [t.get_text().replace("\n", " ") for t in ax.texts]
             assert any("Schematic RC ladder" in text for text in labels)
             assert any(expected_r in text for text in labels)
@@ -761,7 +763,9 @@ def test_resistive_layer_partial_depletion_excludes_undepleted_resistor(
     assert all(val < 100.0 for val in reps)
     fig, ax = circuit_draw.plt.subplots()
     try:
-        circuit_draw._draw_resistive_schematic(ax, det, electrodes, net, vals)
+        circuit_draw._draw_resistive_schematic(
+            ax, det.device_dict["resistive_layer"], net, vals
+        )
         seg_labels = [t.get_text() for t in ax.texts if "R_seg" in t.get_text()]
         assert seg_labels
         assert not any("kΩ" in text for text in seg_labels)

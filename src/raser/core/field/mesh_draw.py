@@ -5,6 +5,7 @@ The mesh is the one the ``mesh`` section of the device file describes and
 ``DevsimMesh`` builds; the doping is the ``NetDoping`` model on its nodes.
 """
 
+import pickle
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,7 +17,10 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 
 from raser.core.device.draw import NET_DOPING_LABEL, front_implant_limit, net_doping_colorbar, net_doping_norm
+from raser.core.device.draw import plot_doping_profile
 from raser.core.device.geometry import mesh_axes
+from raser.core.field.assets import written_whole
+from raser.core.field.devsim_draw import doping_boundaries, _um
 from raser.core.field.devsim_draw import _axis_label
 from raser.core.field.reading import Reading
 from raser.supports import figures
@@ -782,6 +786,29 @@ def slice_tetrahedra_on_plane(
         np.asarray(out_tris, dtype=int),
         np.asarray(out_val, dtype=float),
     )
+
+
+def save_and_draw(data, name, folder):
+    """Persist mesh coordinates, region connectivity and raw concentrations."""
+    file = Path(folder).parent / "mesh.pkl"
+    with written_whole(file, "wb") as stream:
+        pickle.dump({**data, "name": name}, stream)
+    return draw_saved(file, folder)
+
+
+def draw_saved(file, folder):
+    """Draw the original mesh and doping without a live DEVSIM device."""
+    with file.open("rb") as stream:
+        data = pickle.load(stream)
+    if "profile" in data:
+        x, donors, acceptors = data["profile"]
+        depth = _um(x)
+        figure, axis = figures.new()
+        plot_doping_profile(axis, depth, donors, acceptors)
+        for boundary in doping_boundaries(depth, donors - acceptors):
+            axis.axvline(boundary, color="0.5", linestyle="--", linewidth=0.8)
+        figures.save(figure, folder, "doping")
+    return [mesh(data, folder, data["name"]), mesh_doping(data, folder, data["name"])]
 
 
 def draw_devsim(my_d, folder):

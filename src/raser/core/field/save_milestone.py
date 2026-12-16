@@ -8,7 +8,7 @@
 import json
 import os
 import pickle
-import re
+from pathlib import Path
 
 import devsim
 import numpy as np
@@ -16,7 +16,7 @@ import numpy as np
 from .assets import field_pickle_path
 from .assets import bias_file_name
 from .assets import written_whole
-from . import devsim_draw
+from . import field_plots
 from .conductive import conductive
 from .conductive import undepleted_bulk
 from .conductive import undepleted_intervals
@@ -28,11 +28,6 @@ from raser.supports.output import create_path
 def _depth_um(x_cm):
     """Positions [cm] of the field solver in um, the unit of the depth axis."""
     return np.asarray(x_cm) * 1e-2 / figures.UNIT["um"]
-
-
-def _electric_field_kv_per_cm(field):
-    """Electric field [V/cm] in kV/cm."""
-    return np.asarray(field) * 1e2 / figures.UNIT["kV/cm"]
 
 
 def _region_elements(device, region, offset, dimension):
@@ -87,24 +82,6 @@ def _electrode_points(device, contact_name, dimension, is_flip=False):
         raise ValueError(f"electrode {contact_name} has no nodes")
     points = np.concatenate(points)
     return points[:, ::-1] if is_flip else points
-
-
-def _depth_boundaries(axes, points, doping_points, doping, electrode=None):
-    """Depths [um] of the boundaries inside the device on the depth profile of
-    a mesh `points` (cm), found in the net doping `doping` at `doping_points`;
-    none for a mesh without a depth."""
-    if "z" not in axes:
-        return []
-    _, start, end, along = devsim_draw.profile_positions(axes, points, electrode)[0]
-    return devsim_draw.boundaries_on_line(doping_points, doping, axes, start, end, along)
-
-
-def _stored_doping_boundaries(field_path, axes, points, electrode):
-    """The boundaries of a weighting field, solved with a constant doping:
-    from the net doping stored at 0 V in the field folder."""
-    with open(field_pickle_path(field_path, "NetDoping", 0), "rb") as file:
-        doping = pickle.load(file)
-    return _depth_boundaries(axes, points, np.asarray(doping["points"]), doping["values"], electrode)
 
 
 def _axes_required(axes):
@@ -286,18 +263,6 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
             json.dump(layer, file, indent=2, allow_nan=False)
         save_solved(path, "undepleted", float(v))
 
-    boundaries = devsim_draw.doping_boundaries(_depth_um(x), NetDoping)
-    devsim_draw.draw_profile(
-        _depth_um(x), [(Potential, figures.TOTAL, None)],
-        figures.label("Potential", "V"), path, "potential", (v, "V"), boundaries=boundaries)
-    if save_trapping and (TrappingRate_n.any() or TrappingRate_p.any()):
-        devsim_draw.draw_profile(
-            _depth_um(x),
-            [(TrappingRate_n / figures.UNIT["s-1"], figures.ELECTRON, "electrons"),
-             (TrappingRate_p / figures.UNIT["s-1"], figures.HOLE, "holes")],
-            figures.label("Trapping rate", "s-1"), path, "trapping_rate", (v, "V"), log=True,
-            boundaries=boundaries)
-
     field_values: list[float] = []
     if is_tcad:
         for region in regions:
@@ -311,10 +276,8 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
                     f"the region {region} of the TCAD file holds no {E} or ElectricField"
                 )
         ElectricField = np.array(field_values)[order]
-        devsim_draw.draw_profile(
-            _depth_um(x), [(_electric_field_kv_per_cm(ElectricField), figures.TOTAL, None)],
-            figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
-            boundaries=boundaries)
+        field_points = x
+        undepleted = []
     else:
         edge_midpoints: list[float] = []
         for region in regions:
@@ -326,10 +289,7 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
         mid_order = np.argsort(x_mid, kind="stable")
         x_mid = x_mid[mid_order]
         ElectricField = ElectricField[mid_order]
-        devsim_draw.draw_profile(
-            _depth_um(x_mid), [(_electric_field_kv_per_cm(ElectricField), figures.TOTAL, None)],
-            figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"),
-            boundaries=boundaries, undepleted=undepleted)
+        field_points = x_mid
 
     metadata = {}
     metadata['voltage'] = v
@@ -354,6 +314,10 @@ def milestone_save_1D(device, v, path, is_tcad, trapping_rates=None):
             data['values'] = values
             data['points'] = x
             data['metadata'] = metadata
+            if name == "Potential":
+                data["metadata"] = {**metadata, "profile": {
+                    "points_cm": field_points, "field": ElectricField, "undepleted_um": undepleted,
+                }}
             pickle.dump(data, file)
 
 def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
@@ -379,34 +343,13 @@ def milestone_save_wf_1D(device, v, path, contact_name, is_tcad):
     x_mid = np.array(edge_midpoints) # get x-node values
     ElectricField = np.array(field_values) # get y-node values
 
-    # `path` is the weightingfield folder of the field folder, which holds the plots
-    field_path = os.path.dirname(os.path.normpath(path))
-    electrode = re.sub(r"[^a-z0-9_]", "_", contact_name.lower())
-    # the weighting field is solved with a constant doping: the boundaries
-    # come from the doping of the field, which the field folder holds
-    with open(field_pickle_path(field_path, "NetDoping", 0), "rb") as file:
-        doping = pickle.load(file)
-    boundaries = devsim_draw.doping_boundaries(_depth_um(np.asarray(doping["points"])), doping["values"])
-    devsim_draw.draw_profile(
-        _depth_um(x), [(Potential, figures.TOTAL, None)],
-        "Weighting potential", field_path, "weighting_potential", electrode, (v, "V"),
-        boundaries=boundaries)
-    devsim_draw.draw_profile(
-        _depth_um(x_mid), [(ElectricField * 1e2 / figures.UNIT["cm-1"], figures.TOTAL, None)],
-        figures.label("Weighting field", "cm-1"), field_path, "weighting_field", electrode, (v, "V"),
-        boundaries=boundaries)
+    metadata = {
+        "voltage": v, "dimension": 1,
+        "profile": {"points_cm": x_mid, "field": ElectricField, "undepleted_um": []},
+    }
+    with written_whole(field_pickle_path(save_wf_path, "Potential", v), "wb") as file:
+        pickle.dump({"values": Potential, "points": x, "metadata": metadata}, file)
 
-    metadata = {}
-    metadata['voltage'] = v
-    metadata['dimension'] = 1
-    
-    for name in ['Potential']: # scalar field on mesh point (instead of on edge)
-        with open(field_pickle_path(save_wf_path, name, v),'wb') as file:
-            data: dict[str, object] = {}
-            data['values'] = eval(name) # refer to the object with given name
-            data['points'] = x
-            data['metadata'] = metadata
-            pickle.dump(data, file)
 
 def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trapping_rates=None):
     if is_tcad:
@@ -508,23 +451,6 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y])
-    boundaries = _depth_boundaries(axes, points, points, NetDoping)
-    devsim_draw.draw_field_map(
-        points, elements, Potential, axes, figures.label("Potential", "V"), path, "potential", (v, "V"),
-        boundaries=boundaries)
-    # the same for the DEVSIM and the TCAD field: the modulus of the gradient of the potential
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
-    devsim_draw.draw_field_map(
-        points, elements, _electric_field_kv_per_cm(strength), axes,
-        figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"), boundaries=boundaries)
-    if save_trapping and (TrappingRate_n.any() or TrappingRate_p.any()):
-        devsim_draw.draw_depth_profiles(
-            points, elements,
-            [(TrappingRate_n / figures.UNIT["s-1"], figures.ELECTRON, "electrons"),
-             (TrappingRate_p / figures.UNIT["s-1"], figures.HOLE, "holes")],
-            axes, figures.label("Trapping rate", "s-1"), path, "trapping_rate", (v, "V"), log=True,
-            boundaries=boundaries)
-
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 2
@@ -544,13 +470,15 @@ def milestone_save_2D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
     if v == 0 or is_tcad:
         fields["NetDoping"] = NetDoping
 
-    transposed_list = list(map(list, zip(x, y)))
+    transposed_list = points.tolist()
     for name, values in fields.items():  # scalar field on mesh point (instead of on edge)
         with open(field_pickle_path(path, name, v), 'wb') as file:
             data: dict[str, object] = {}
             data['values'] = values
             data['points'] = transposed_list
             data['metadata'] = metadata
+            if name == "Potential" and "triangles" not in metadata:
+                data["metadata"] = {**metadata, "plot_triangles": elements}
             pickle.dump(data, file)
 
 
@@ -583,37 +511,21 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
     elements = np.concatenate(elements)
     points = np.column_stack([x, y])
     electrode_points = _electrode_points(device, contact_name, 2, is_flip)
-    # `path` is the weightingfield folder of the field folder, which holds the plots
-    field_path = os.path.dirname(os.path.normpath(path))
-    electrode = re.sub(r"[^a-z0-9_]", "_", contact_name.lower())
-    boundaries = _stored_doping_boundaries(field_path, axes, points, electrode_points)
-    devsim_draw.draw_field_map(
-        points, elements, Potential, axes, "Weighting potential", field_path,
-        "weighting_potential", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
-    devsim_draw.draw_field_map(
-        points, elements, strength * 1e2 / figures.UNIT["cm-1"], axes,
-        figures.label("Weighting field", "cm-1"), field_path,
-        "weighting_field", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
-
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 2
     if not is_tcad and len(regions) == 1:
         metadata['triangles'] = elements
+    else:
+        metadata['plot_triangles'] = elements
+    metadata['electrode_cm'] = electrode_points
     if cells_either_side is not None:
         # the potential is on a row of cells, the electrode in the middle one
         metadata['cells_either_side'] = cells_either_side
 
-    for name in ['Potential']: # scalar field on mesh point (instead of on edge)
-        with open(field_pickle_path(save_wf_path, name, v),'wb') as file:
-            data: dict[str, object] = {}
-            data['values'] = eval(name) # refer to the object with given name
-            merged_list = [x, y]
-            transposed_list = list(map(list, zip(*merged_list)))
-            data['points'] = transposed_list
-            data['metadata'] = metadata
-            pickle.dump(data, file)
+    with written_whole(field_pickle_path(save_wf_path, "Potential", v), "wb") as file:
+        pickle.dump({"values": Potential, "points": points.tolist(), "metadata": metadata}, file)
+
 
 def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trapping_rates=None):
     if is_tcad:
@@ -725,23 +637,6 @@ def milestone_save_3D(device, v, path, is_tcad, is_flip=False, axes=None, trappi
         # the same reversal of the coordinates as the conductive part and the
         # weighting field of an imported field take
         points = points[:, ::-1]
-    boundaries = _depth_boundaries(axes, points, points, NetDoping)
-    devsim_draw.draw_field_map(
-        points, elements, Potential, axes, figures.label("Potential", "V"), path, "potential", (v, "V"),
-        boundaries=boundaries)
-    # the same for the DEVSIM and the TCAD field: the modulus of the gradient of the potential
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
-    devsim_draw.draw_field_map(
-        points, elements, _electric_field_kv_per_cm(strength), axes,
-        figures.label("Electric field", "kV/cm"), path, "electric_field", (v, "V"), boundaries=boundaries)
-    if save_trapping and (TrappingRate_n.any() or TrappingRate_p.any()):
-        devsim_draw.draw_depth_profiles(
-            points, elements,
-            [(TrappingRate_n / figures.UNIT["s-1"], figures.ELECTRON, "electrons"),
-             (TrappingRate_p / figures.UNIT["s-1"], figures.HOLE, "holes")],
-            axes, figures.label("Trapping rate", "s-1"), path, "trapping_rate", (v, "V"), log=True,
-            boundaries=boundaries)
-
     metadata = {
         "voltage": v,
         "dimension": 3,
@@ -805,23 +700,11 @@ def milestone_save_wf_3D(device, v, path, contact_name, is_tcad, is_flip=False, 
     if is_flip:
         points = points[:, ::-1]
     electrode_points = _electrode_points(device, contact_name, 3, is_flip)
-    # `path` is the weightingfield folder of the field folder, which holds the plots
-    field_path = os.path.dirname(os.path.normpath(path))
-    electrode = re.sub(r"[^a-z0-9_]", "_", contact_name.lower())
-    boundaries = _stored_doping_boundaries(field_path, axes, points, electrode_points)
-    devsim_draw.draw_field_map(
-        points, elements, Potential, axes, "Weighting potential", field_path,
-        "weighting_potential", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
-    strength = devsim_draw.field_strength_at_nodes(points, elements, Potential)
-    devsim_draw.draw_field_map(
-        points, elements, strength * 1e2 / figures.UNIT["cm-1"], axes,
-        figures.label("Weighting field", "cm-1"), field_path,
-        "weighting_field", electrode, (v, "V"), electrode=electrode_points, boundaries=boundaries)
-
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 3
     metadata['contact_name'] = contact_name
+    metadata['electrode_cm'] = electrode_points
 
     with open(field_pickle_path(save_wf_path, "Potential", v), 'wb') as file:
         data: dict[str, object] = {}
@@ -889,3 +772,12 @@ def save_milestone(
             milestone_save_3D(
                 device, v, path, is_tcad, is_flip=is_flip, axes=axes, trapping_rates=trapping_rates
             )
+
+    # Only published files feed the renderer, even during a solve.
+    folder = Path(path).parent if is_wf else Path(path)
+    field_plots.draw_bias(
+        folder, v, tuple(axes or ("z",)), folder,
+        contact=contact_name if is_wf else None,
+        imported=is_tcad,
+        trapping=not is_wf and (not is_tcad or trapping_rates is not None),
+    )

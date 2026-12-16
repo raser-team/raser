@@ -1238,14 +1238,16 @@ def project_of(target, here=True):
 
 
 def _refuse_with_draw(kwargs):
-    """Exit for a --draw command that is given what it does not take."""
+    """Reject solving options on both plotting routes."""
     from raser.stages.stage_commands import disallowed_draw_flags
 
     flags = disallowed_draw_flags(kwargs, "field")
+    option = "--redraw" if kwargs.get("redraw") else "--draw"
     if flags:
-        raise SystemExit(f"raser field --draw: does not support {', '.join(flags)}")
+        raise SystemExit(f"raser field {option}: does not support {', '.join(flags)}")
     if kwargs["det_name"] is not None:
-        raise SystemExit("raser field: give a device or an experiment folder, or --draw DEVICE, not both")
+        target = "--redraw NODE" if kwargs.get("redraw") else "--draw DEVICE"
+        raise SystemExit(f"raser field: give a device or an experiment folder, or {target}, not both")
 
 
 def _mesh_check_inputs(my_d, files):
@@ -1362,6 +1364,18 @@ def run(kwargs):
     fields the points of that experiment need, as its own command would
     solve them before its jobs start; raser field --draw <device>: the mesh
     of that device and the net doping on its nodes, without solving."""
+    if kwargs.get("redraw") is not None:
+        from raser.core.field.field_plots import redraw
+
+        _refuse_with_draw(kwargs)
+        node = paths.calling_folder() / Path(kwargs["redraw"]).expanduser()
+        destination = kwargs.get("plot_dir")
+        if destination is not None:
+            destination = paths.calling_folder() / Path(destination).expanduser()
+        print(f"raser: redrew figures in {redraw(node, destination)}")
+        return None
+    if kwargs.get("plot_dir") is not None:
+        raise SystemExit("raser field: --plot-dir requires --redraw NODE")
     drawn = kwargs.get("draw")
     if drawn is not None:
         _refuse_with_draw(kwargs)
@@ -1643,13 +1657,16 @@ def register(subparsers):
         nargs="?",
         help="a device, or an experiment folder whose points' fields to solve",
     )
-    parser.add_argument(
+    drawing = parser.add_mutually_exclusive_group()
+    drawing.add_argument(
         "--draw",
         metavar="DEVICE",
         help="draw the mesh of DEVICE and the net doping on its nodes into "
         "<project>/field/mesh_check/<P[:12]>/plots/ (mesh.png, mesh_doping.png; a built-in "
         "template is copied to ./<device>/ first for bare names), and solve nothing",
     )
+    drawing.add_argument("--redraw", metavar="NODE", help="redraw a trusted saved field node without solving")
+    parser.add_argument("--plot-dir", metavar="DIR", help="write --redraw figures to DIR")
     parser.add_argument("-iv", help="the field and its IV", action="store_true")
     parser.add_argument(
         "-cv",
@@ -1703,6 +1720,8 @@ def _project_target(kwargs):
     """The project of a field command: that of the device drawn with --draw,
     once the options it does not take are refused, and whatever field
     folder the command runs in; else that of the device or the folder given."""
+    if kwargs.get("redraw") is not None or kwargs.get("plot_dir") is not None:
+        return paths.calling_folder()
     if kwargs.get("draw") is not None:
         _refuse_with_draw(kwargs)
         return project_of(kwargs["draw"], here=False)

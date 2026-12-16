@@ -8,6 +8,7 @@ import json
 import math
 import os
 import secrets
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from raser.core.device.geometry import mesh_axes
 from raser.core.field.circuit_parameters import device_circuit_of
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import undepleted_layer_of
+from raser.core.field.device_circuit import DeviceCircuit
 from raser.core.field.reading import Reading
 from raser.core.field.solved import record_of
 from raser.supports import figures
@@ -552,12 +554,11 @@ def _representative_resistors(circuit: Any) -> list[float]:
 
 
 def _draw_resistive_schematic(
-    ax, my_d: Detector, electrodes: list[str], circuit: Any, values: dict[str, Any]
+    ax, layer: dict[str, Any], circuit: Any, values: dict[str, Any]
 ) -> None:
     rc_cap = values["rc_node_capacitance"]["farad"]
     sheet = values["sheet_resistance"]["ohm"]
     coupling_area = values.get("coupling_per_area_f_m2")
-    layer = my_d.device_dict["resistive_layer"]
     is_grid = "pads" in layer
     n_out = len(layer["pads"] if is_grid else layer["strips"])
     n_gnd = len(layer.get("grounded", {}))
@@ -762,6 +763,57 @@ def _parameter_rows(
     return rows
 
 
+def render_saved(file: Path, plots_dir: Path) -> None:
+    """Render a recorded circuit without constructing a detector or a new netlist."""
+    data = json.loads(file.read_text(encoding="utf-8"))
+    if "rows" not in data:
+        warnings.warn(f"{file}: missing circuit plot inputs, leaving old figure intact", stacklevel=2)
+        return
+    voltage, cid = data["bias_V"], data["circuit_id"]
+    circuit = DeviceCircuit(tuple(data["lines"]), data["sources"], data["outputs"])
+    electrodes, values = data["electrodes"], data["values"]
+    matplotlib.rcParams.update(figures.STYLE)
+    figure = plt.figure(figsize=(8.4, 5.9), layout="constrained")
+    grid = figure.add_gridspec(2, 1, height_ratios=[1.55, 1.0])
+    ax_sch = figure.add_subplot(grid[0])
+    ax_tbl = figure.add_subplot(grid[1])
+
+    ax_sch.set_aspect("equal")
+    ax_sch.axis("off")
+    if data["resistive_layer"] is not None:
+        _draw_resistive_schematic(ax_sch, data["resistive_layer"], circuit, values)
+    elif _between_farads(values):
+        _draw_strip_row_schematic(ax_sch, electrodes, circuit, values)
+    else:
+        _draw_planar_schematic(ax_sch, electrodes, circuit, values)
+    ax_sch.set_title(
+        f"{data['device']}: equivalent device circuit ({voltage:g} V, circuit {cid})",
+        fontsize=10.5,
+    )
+
+    ax_tbl.axis("off")
+    rows = data["rows"]
+    table = ax_tbl.table(
+        cellText=[[k, v, src] for k, v, src in rows],
+        colLabels=["Parameter", "Value", "Source"],
+        colWidths=[0.28, 0.54, 0.18],
+        loc="center",
+        cellLoc="left",
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(8.5)
+    table.scale(1.0, 1.35)
+    for (r, _c), cell in table.get_celld().items():
+        cell.set_edgecolor("#cccccc")
+        if r == 0:
+            cell.set_facecolor("#e8eff6")
+            cell.set_text_props(weight="bold")
+        elif r % 2 == 0:
+            cell.set_facecolor("#f8fafc")
+
+    figures.save(figure, plots_dir, "device_circuit", (voltage, "V"), cid)
+
+
 def draw_device_circuit(
     my_d: Any,
     folder: str | Path,
@@ -794,46 +846,6 @@ def draw_device_circuit(
     pdf_link = plots_dir / f"{stem_plain}.pdf"
 
     if not (png_id.is_file() and pdf_id.is_file() and meta_id.is_file()):
-        matplotlib.rcParams.update(figures.STYLE)
-        figure = plt.figure(figsize=(8.4, 5.9), layout="constrained")
-        grid = figure.add_gridspec(2, 1, height_ratios=[1.55, 1.0])
-        ax_sch = figure.add_subplot(grid[0])
-        ax_tbl = figure.add_subplot(grid[1])
-
-        ax_sch.set_aspect("equal")
-        ax_sch.axis("off")
-        if "resistive_layer" in det.device_dict:
-            _draw_resistive_schematic(ax_sch, det, electrodes, circuit, values)
-        elif _between_farads(values):
-            _draw_strip_row_schematic(ax_sch, electrodes, circuit, values)
-        else:
-            _draw_planar_schematic(ax_sch, electrodes, circuit, values)
-        ax_sch.set_title(
-            f"{det.det_name}: equivalent device circuit ({voltage:g} V, circuit {cid})",
-            fontsize=10.5,
-        )
-
-        ax_tbl.axis("off")
-        rows = _parameter_rows(det, voltage, electrodes, circuit, values)
-        table = ax_tbl.table(
-            cellText=[[k, v, src] for k, v, src in rows],
-            colLabels=["Parameter", "Value", "Source"],
-            colWidths=[0.28, 0.54, 0.18],
-            loc="center",
-            cellLoc="left",
-        )
-        table.auto_set_font_size(False)
-        table.set_fontsize(8.5)
-        table.scale(1.0, 1.35)
-        for (r, _c), cell in table.get_celld().items():
-            cell.set_edgecolor("#cccccc")
-            if r == 0:
-                cell.set_facecolor("#e8eff6")
-                cell.set_text_props(weight="bold")
-            elif r % 2 == 0:
-                cell.set_facecolor("#f8fafc")
-
-        figures.save(figure, plots_dir, "device_circuit", (voltage, "V"), cid)
         tmp_meta = meta_id.with_name(
             f".{meta_id.name}.{os.getpid()}_{secrets.token_hex(4)}.tmp"
         )
@@ -841,6 +853,9 @@ def draw_device_circuit(
             json.dumps(
                 {
                     "device": det.det_name,
+                    "electrodes": electrodes,
+                    "rows": _parameter_rows(det, voltage, electrodes, circuit, values),
+                    "resistive_layer": det.device_dict.get("resistive_layer"),
                     "bias_V": voltage,
                     "circuit_id": cid,
                     "lines": list(circuit.lines),
@@ -856,6 +871,7 @@ def draw_device_circuit(
             encoding="utf-8",
         )
         os.replace(tmp_meta, meta_id)
+        render_saved(meta_id, plots_dir)
 
     _atomic_symlink(png_link, png_id.name)
     _atomic_symlink(pdf_link, pdf_id.name)
