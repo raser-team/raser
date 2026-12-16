@@ -92,7 +92,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 
 | 环节 | 图名 | 画的是 | 张数 |
 | --- | --- | --- | --- |
-| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 不画 `mesh`，同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
+| field | `mesh`、`mesh_doping` | DEVSIM 1D/2D/3D 场节点建网自动产出的网格与节点净掺杂图（1D 不画 `mesh`，同时保留 `doping.{png,pdf}`；外接 TCAD `-ext` 与 `sde` 跳过 `mesh_draw`）；Gmsh 网格资产发布时在 `field/mesh/<M>/plots/mesh.{png,pdf}` 产出纯网格图；`raser field --draw <器件>` 写入 `<project>/field/mesh_check/plots/` | 每个 DEVSIM 场节点一张 / 每个 Gmsh 网格资产或 `mesh_check` 节点一张 |
 | field | `doping` | 掺杂浓度沿深度的剖面 | 每个节点一张 |
 | field | `iv` | 漏电流随反向偏压 | 每个节点一张 |
 | field | `cv` | 左：电容随反向偏压；右：$1/C^2$ 随反向偏压 | 每个节点一张 |

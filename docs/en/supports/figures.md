@@ -92,7 +92,7 @@ Beyond figures specific to individual experiments and applications, each stage d
 
 | Stage | Figure name | What is plotted | Count |
 | --- | --- | --- | --- |
-| field | `mesh`, `mesh_doping` | Mesh and nodal net-doping figures written automatically when building a 1D/2D/3D DEVSIM field node (1D draws no `mesh` and keeps `doping.{png,pdf}`; external TCAD `-ext` and `sde` skip `mesh_draw`); Gmsh mesh assets publish pure-mesh `field/mesh/plots/mesh.{png,pdf}`; `raser field --draw <device>` writes `<project>/field/mesh_check/plots/` | One per DEVSIM field node / one per Gmsh mesh asset or `mesh_check` node |
+| field | `mesh`, `mesh_doping` | Mesh and nodal net-doping figures written automatically when building a 1D/2D/3D DEVSIM field node (1D draws no `mesh` and keeps `doping.{png,pdf}`; external TCAD `-ext` and `sde` skip `mesh_draw`); Gmsh mesh assets publish pure-mesh `field/mesh/<M>/plots/mesh.{png,pdf}`; `raser field --draw <device>` writes `<project>/field/mesh_check/plots/` | One per DEVSIM field node / one per Gmsh mesh asset or `mesh_check` node |
 | field | `doping` | Doping concentration profile along depth | One per node |
 | field | `iv` | Leakage current versus reverse bias | One per node |
 | field | `cv` | Left: capacitance versus reverse bias; right: $1/C^2$ versus reverse bias | One per node |
