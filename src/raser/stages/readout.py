@@ -317,6 +317,7 @@ def _afe_draw_inputs(
         }
     return {
         "mode": "impulse_response",
+        "version": 1,
         "amplifier": amp_payload,
         "device": device,
         "capacitance_pf": None if capacitance_pf is None else float(capacitance_pf),
@@ -887,6 +888,7 @@ def draw_network(kwargs):
     inputs = {
         "device": {"det_name": my_d.det_name, "definition": device},
         "field_node": field_dir.name,
+        "version": 1,
         "amplifier": {"name": settings["amplifier"], "chain": chain},
         "sheet_resistance": sheet_ohm,
         "mode": mode,

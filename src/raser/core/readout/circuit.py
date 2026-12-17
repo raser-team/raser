@@ -15,19 +15,21 @@ from raser.supports.paths import component_path
 # what an element is, by the quantity it carries: the letter SPICE knows it by
 KINDS = {"ohm": "R", "farad": "C", "henry": "L", "volt": "V"}
 QUANTITIES = {letter: quantity for quantity, letter in KINDS.items()}
-# SPICE scale factors; "meg" has to be tried before "m"
+# SPICE scale factors. Try "meg" and "mil" before "m".
 SCALES = {
     "t": 1e12,
     "g": 1e9,
     "meg": 1e6,
+    "mil": 25.4e-6,
     "k": 1e3,
     "m": 1e-3,
     "u": 1e-6,
     "n": 1e-9,
     "p": 1e-12,
     "f": 1e-15,
+    "a": 1e-18,
 }
-NUMBER = re.compile(r"([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*", re.I)
+NUMBER = re.compile(r"([-+]?\d*\.?\d+(?:e[-+]?\d+)?)(meg|mil|[tgkmunpfa])?[a-z]*", re.I)
 
 
 def spice_number(text):

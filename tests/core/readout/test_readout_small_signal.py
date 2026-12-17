@@ -106,7 +106,6 @@ def test_only_local_circuits_evict_the_least_recently_used_source(
             assert event.voltage[0, 8] == pytest.approx(50e-6)
 
 
-@pytest.mark.ngspice
 def test_parallel_noise_keeps_event_order_and_one_probe_across_batches(
     tmp_path, monkeypatch
 ):
@@ -143,7 +142,6 @@ def test_parallel_noise_keeps_event_order_and_one_probe_across_batches(
         np.testing.assert_array_equal(a.voltage, b.voltage)
 
 
-@pytest.mark.ngspice
 @pytest.mark.parametrize(
     "chain",
     [
@@ -154,6 +152,7 @@ def test_parallel_noise_keeps_event_order_and_one_probe_across_batches(
     ],
 )
 def test_lti_chain_matches_transients_and_rc_step(tmp_path, chain, monkeypatch):
+    monkeypatch.setenv("PATH", "")
     circuit = planar_circuit("top", 10e-12)
     step = np.full((1, 450), 1e-6)
     late = np.zeros((1, 517))
@@ -166,7 +165,10 @@ def test_lti_chain_matches_transients_and_rc_step(tmp_path, chain, monkeypatch):
     def counted(*args, **kwargs):
         assert kwargs["compress_zeros"] is True
         probes.append(args[3].copy())
-        return solve(*args, **kwargs)
+        voltage = solve(*args, **kwargs)
+        # A probe starting in bin 1 leaves the preceding rest voltage exact.
+        np.testing.assert_array_equal(voltage[:, 0], 0)
+        return voltage
 
     monkeypatch.setattr(job, "solve", counted)
     result = _read(tmp_path, circuit, chain=chain, small_signal=True)
@@ -193,7 +195,6 @@ def test_lti_chain_matches_transients_and_rc_step(tmp_path, chain, monkeypatch):
         )
 
 
-@pytest.mark.ngspice
 def test_two_sources_superpose_on_one_dc_level_in_file_order(tmp_path, monkeypatch):
     circuit = DeviceCircuit(
         lines=("Vbias bias 0 0.2", "Rbias bias pad 50"),
@@ -222,7 +223,6 @@ def test_two_sources_superpose_on_one_dc_level_in_file_order(tmp_path, monkeypat
     )
 
 
-@pytest.mark.ngspice
 def test_cable_delay_losses_and_seeded_noise_are_shared(tmp_path, monkeypatch):
     circuit = planar_circuit("top", 10e-12)
     cable = Cable(read_cable("Belden8259"), {"top": 0.1})

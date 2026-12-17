@@ -10,6 +10,7 @@ import pytest
 from raser.core.field.device_circuit import planar_circuit
 from raser.core.field.device_circuit import side_by_side
 from raser.core.readout import spice
+from raser.core.readout.circuit import named_chain
 
 DT_S = 1e-9
 BINS = 4
@@ -41,7 +42,7 @@ def _solve(monkeypatch, written):
         [planar_circuit("left", 1e-12), planar_circuit("right", 1e-12)]
     )
     return spice.solve(
-        {"stages": {}, "load": LOAD},
+        named_chain("SantaCruz+Termination50"),
         ["left", "right"],
         DT_S,
         np.zeros((2, BINS)),

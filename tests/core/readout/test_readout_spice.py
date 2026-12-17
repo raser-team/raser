@@ -142,6 +142,8 @@ def test_a_spiceinit_that_asks_wrdata_for_another_table_changes_nothing(
         sources={"left": ("a", "0"), "right": ("b", "0")},
         outputs={"left": "a", "right": "b"},
     )
+    # Test the ngspice table format even on this simple calibration circuit.
+    monkeypatch.setattr("raser.core.readout.linear_mna.assemble", lambda *a, **kw: None)
     step = np.where(_times() > 0, 1e-6, 0.0)
     plain = solve(ON_THE_LOAD, ["left", "right"], DT_S, [step, -2 * step], circuit)
     frequencies, noise = output_noise_spectrum(ON_THE_LOAD, circuit, 1e3, 1e9)
@@ -179,13 +181,15 @@ def test_noise_refuses_inconsistent_tables(monkeypatch, second):
     tables = iter([[[1e3, 1e-9], [2e3, 1e-9]], second])
     monkeypatch.setattr(np, "loadtxt", lambda *args, **kwargs: np.array(next(tables)))
     with pytest.raises(RuntimeError, match="ngspice"):
-        output_noise_spectrum(ON_THE_LOAD, circuit, 1e3, 2e3)
+        output_noise_spectrum(named_chain("SantaCruz+Termination50"), circuit, 1e3, 2e3)
 
 
 def test_noise_refuses_an_empty_two_column_table(monkeypatch):
     monkeypatch.setattr(np, "loadtxt", lambda *args, **kwargs: np.empty((0, 2)))
     with pytest.raises(RuntimeError, match="Invalid ngspice noise table"):
-        output_noise_spectrum(ON_THE_LOAD, FULLY_DEPLETED, 1e3, 2e3)
+        output_noise_spectrum(
+            named_chain("SantaCruz+Termination50"), FULLY_DEPLETED, 1e3, 2e3
+        )
 
 
 def test_currents_on_rc_nodes_are_read_out_on_a_strip_they_lie_beside():

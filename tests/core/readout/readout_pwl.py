@@ -1,5 +1,6 @@
 import sys
 from contextlib import contextmanager
+from unittest.mock import patch
 
 import numpy as np
 
@@ -21,7 +22,9 @@ def pwl_sources(*, dense=False):
     previous = sys.getprofile()
     sys.setprofile(observe)
     try:
-        yield sources
+        # These tests specifically check the ngspice deck, including on RC probes.
+        with patch("raser.core.readout.linear_mna.assemble", return_value=None):
+            yield sources
     finally:
         sys.setprofile(previous)
 
