@@ -197,6 +197,7 @@ _DEVICE_TREE: dict[str, Any] = {
             "interface": [{**_BOUNDS_2D, **dict.fromkeys(("name", "region0", "region1"))}],
         },
         "gmsh_mesh": {
+            "tetrahedral_quadrature": None,
             "file": None,
             "region": [dict.fromkeys(("gmsh_name", "material", "region"))],
             "contact": [dict.fromkeys(("gmsh_name", "material", "name", "region"))],

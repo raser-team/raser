@@ -26,6 +26,8 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r \tag{3}$$
 - $U$：净复合率，$\text{cm}^{-3}\,\text{s}^{-1}$；$U_{\text{const}}$ 为附加复合率，等于器件文件中体产生率 `G_const` 的相反数；$U_r$ 为辐照缺陷的复合率，见式 (12)；
 - $G_{\text{ii}}$：碰撞电离产生率，$\text{cm}^{-3}\,\text{s}^{-1}$，见式 (7)；不启用雪崩项时为零。
 
+三维单区域 Gmsh 贴体网格可以设置 `mesh.gmsh_mesh.tetrahedral_quadrature: true`。此选项用于由坐标表达式 `Donors` 和 `Acceptors` 定义的分区常量掺杂。每个四面体按行列式绝对值的六分之一计算体积（cm³），四个顶点各分得四分之一。求解器把节点分得的体积之和指定为 DEVSIM 的 `node_volume_model`，计算未耗尽区时使用同一体积。静电初值和漂移扩散的泊松方程都在单元重心计算施主和受主浓度，把各自的浓度乘以单元体积后平分给四个顶点，再除以节点体积。这样共享节点两侧的固定电荷按各自的体积计入。接触、迁移率、掺杂图和输出的 `NetDoping` 仍使用节点坐标处的值。权重场不引入固定掺杂电荷。边通量系数保持原值。此积分不适用于跨越掺杂界面的单元。非正或非有限的体积、负值或非有限的单元浓度会导致求解失败。
+
 电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
 
 $$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta_n) - n_0 B(\Delta_n)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta_p) - p_0 B(-\Delta_p)\Bigr] \tag{4}$$
@@ -206,7 +208,7 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 - 体区节点的条件是有净掺杂、$n_{\text{maj}} > 0.5|N_{\text{net}}|$（多子同式 (18)）且 $\rho \ge 10\ \Omega\cdot\text{cm}$（电极下的重掺杂层不算）；体区节点的电导率 $q(\mu_n n + \mu_p p)$ 不是有限正数（如迁移率为零）时没有电阻率可求和，抛出 `ValueError`；
 - 1D：求和遍及相邻两节点都属于未耗尽体区的网格区间 $k$；$w_k$ 为区间宽度（cm），$\bar\rho_k$ 为两端节点电阻率的平均（$\Omega\cdot\text{cm}$）；
-- 2D、3D：求和遍及未耗尽体区节点 $i$；$V_i$ 为节点体积（DEVSIM 的 `NodeVolume`，2D 为 $\text{cm}^2$，3D 为 $\text{cm}^3$），$\rho_i$ 为节点电阻率；$S$ 为网格在电极平面内的跨度（2D 为横向宽度 cm，3D 为横向面积 $\text{cm}^2$）；$W_{\text{und}}$ 为未耗尽层的平均厚度；
+- 2D、3D：求和遍及未耗尽体区节点 $i$；$V_i$ 为节点体积（DEVSIM 的 `node_volume_model` 指定的体积，默认是 `NodeVolume`，2D 为 $\text{cm}^2$，3D 为 $\text{cm}^3$），$\rho_i$ 为节点电阻率；$S$ 为网格在电极平面内的跨度（2D 为横向宽度 cm，3D 为横向面积 $\text{cm}^2$）；$W_{\text{und}}$ 为未耗尽层的平均厚度；
 - $r$：$\Omega\cdot\text{cm}^2$；$c$：$\text{F/cm}^2$；$\varepsilon$：区域参数 `Permittivity`，$\text{F/cm}$；
 - $A$：1D 取 `area_factor`，2D、3D 取 $l_x l_y$，$\text{cm}^2$。
 
@@ -470,7 +472,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 0. **读器件**：`tcad.read_of(my_d)` 只读导入要用的 `bias.electrode`、`dimension`、`read_out_contact` 与坐标轴，返回 `{"read": ..., "axes": [...]}`。`import_field` 先做这一步。TCAD 文件的内容不进 `read`，它的 SHA-256、`trapping` 模式与 `-flip` 记在场节点的设置里，也参与节点号。
 1. **偏压**：读 `/collection/geometry_0/state_0` 中名为 `ContactExternalVoltage` 的数据集，取 `bias.electrode` 的电压。文件没有电极电压且 `field.voltage` 为 `null` 时、没有该电极时、或给出的偏压与文件不符时抛出 `ValueError`。
-2. **转换网格**：`tdr_reader.read_tdr` 读几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集，并保留每个数据集的 HDF5 `unit:name` 与 `conversion factor` 元数据；元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`）。1D TDR 的线段单元（`dimension == 1`、2 节点边）与点单元（`dimension == 0` 的接触）同样读入，顶点只有一个坐标时补零到三维。`conversion factor` 拒绝布尔（含 `np.bool_`）、`number of rows`、数据集的 `region`、`structure type` 与 `location type` 都用严格整数解析：拒绝布尔与带小数的值（如 `1.5`、`0.5`、`True`），不把 `int(0.5)` 截成 `0` 混过校验；同一区域内重复的同名数据集抛 `ValueError`；检查俘获率/寿命目标名称时连同 `location type != 0` 的非节点数据集一起看，同名但非节点标量数据抛 `ValueError` 而不是当作缺失。`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`，其中坐标仍为 TDR 文件的微米。存场坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm。
+2. **转换网格**：`tdr_reader.read_tdr` 读几何与节点数据集（只读体区域、位于节点上的标量或矢量数据集，并保留每个数据集的 HDF5 `unit:name` 与 `conversion factor` 元数据；元素类型混杂、区域多于一部分等情况抛出 `RuntimeError`）。1D TDR 的线段单元（`dimension == 1`、2 节点边）与点单元（`dimension == 0` 的接触）同样读入，顶点只有一个坐标时补零到三维。`conversion factor` 拒绝布尔（含 `np.bool_`）、`number of rows`、数据集的 `region`、`structure type` 与 `location type` 都用严格整数解析：拒绝布尔与带小数的值（如 `1.5`、`0.5`、`True`），不把 `int(0.5)` 截成 `0` 混过校验；同一区域的同名数据集通常触发 `ValueError`。若节点数据恰好包含一份标量和一份多分量的 `ElectricField`，读取器和元数据索引把标量命名为 `ElectricFieldMagnitude`，矢量保留原名，导入时各分量依次命名为 `ElectricField_0` 等。两份数据各自保留单位和换算因子。名称冲突仍然报错；检查俘获率/寿命目标名称时连同 `location type != 0` 的非节点数据集一起看，同名但非节点标量数据抛 `ValueError` 而不是当作缺失。`tdr_import.import_tdr` 建 DEVSIM 网格与节点解（多行数据集命名为 `<name>_<row>`），写 `converted.devsim`，其中坐标仍为 TDR 文件的微米。存场坐标由 $\mu\text{m}$ 乘 `1e-4` 换成 cm。
 3. **载流子数据、俘获率与存场**：半导体体区域是材料（不区分大小写）属于 `SEMICONDUCTORS`（`Silicon`、`SiliconCarbide`，即 `PERMITTIVITY` 中的半导体）的区域，以及材料不是 `Aluminum`、`Tungsten`、`air` 且含 `eDensity`、`hDensity`、`DopingConcentration`、`eMobility`、`hMobility` 任一的区域；`Oxide` 等介质、空气与金属不含这五项时不算。存场之前 `carriers_of` 逐区域检查这五项：缺任一项（`SEMICONDUCTORS` 材料的区域五项全缺也一样）抛出写明区域与所缺数据集的 `ValueError`，不发布节点，已有节点不变，并说明器件文件成对的 `undepleted_resistance_ohm`、`undepleted_capacitance_pF` 只替代读出的未耗尽体区，替代不了这些数据；值须有限，给了 `unit:name` 时密度须为 `"cm^-3"`、迁移率须为 `"cm^2*V^-1*s^-1"`（如 `"m^2*V^-1*s^-1"` 被拒绝，不做换算），密度与迁移率不得为负（净掺杂保留符号）；第 4 步的导电区与第 5 步的未耗尽体区都用这同一份检查过的数据。随后对这些区域按显式模式 `trapping` 解析俘获率，再由 `save_milestone(..., is_tcad=True)` 写出 `ElectrostaticPotential`、`DopingConcentration`、`eDensity`、`hDensity`（对应 `Potential`、`NetDoping`、`Electrons`、`Holes`），不读取 `SpaceCharge` 或 `eGapStatesRecombination`/`hGapStatesRecombination`。未耗尽体区见第 5 步。模式如下：
    - **默认模式 `trapping="tdr"`**：检查所有半导体体区域是否成对存在自定义标量节点数据集 `TrappingRate_n` 与 `TrappingRate_p`。成对齐全时校验每个区域的 `unit:name` 为 `"s^-1"` 或 `"1/s"`、`conversion factor` 为有限正数、**原始值**与乘以换算因子后的值都有限且 $\ge 0$（先查原始值符号，防止 $-10^{-300}\times10^{-100}$ 下溢成 `-0.0` 混过非负检查），写出 `TrappingRate_n_<V>V.pkl`、`TrappingRate_p_<V>V.pkl` 并记该偏压的 `{"available": true, "source": "tdr"}`；仅给出其一或仅覆盖部分半导体区域、单位不符、缺失单位或含负值/非有限值时抛出 `ValueError`。两者均不存在时不写 `TrappingRate_n/p_<V>V.pkl`、不画俘获率图，绝不静默改用复合率或寿命字段，并记该偏压的 `{"available": false, "source": "none"}`；下游 `DevsimField` 允许无俘获加载该偏压，但在调用 `get_trap_e`/`get_trap_h` 或开启俘获时立即抛出 `ValueError`。
    - **显式单有效寿命近似 `trapping="lifetime"`**（默认关闭，须经命令行 `--tcad-trapping lifetime` 或参数显式指定）：要求所有半导体体区域同时提供标量节点数据集 `eLifetime` 与 `hLifetime`，校验 `unit:name` 为 `"s"`、`conversion factor` 为有限正数、**原始值**与换算后值都有限且 $> 0$，且倒数 $1/\text{eLifetime}$、$1/\text{hLifetime}$ 有限，按 `TrappingRate_n = 1 / eLifetime`、`TrappingRate_p = 1 / hLifetime`（$\text{s}^{-1}$）计算并写出 `TrappingRate_n/p_<V>V.pkl`，记该偏压的 `{"available": true, "source": "lifetime"}`；缺字段、错单位、$\le 0$ 或倒数溢出时抛出 `ValueError`。
@@ -642,7 +644,9 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 | `plots/trapping_rate_<V>V`（`.png/.pdf`） | 2D、3D 电子（蓝）与空穴（红）俘获率的深度剖面，同画一张，对数纵轴；全为零（无辐照）时不画 | μm；$\text{s}^{-1}$ |
 | `plots/weighting_potential_<contact>_<V>V`, `plots/weighting_field_<contact>_<V>V`（均有 `.png/.pdf`） | 2D、3D 每个读出电极的权重势、权重场，三幅同上；轴 `Weighting potential`、`Weighting field [cm⁻¹]` | μm；无、$\text{cm}^{-1}$ |
 
-运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。含深度的二维和三维截面沿用器件图的浅表注入判定。满足条件时，右图 `Front implants` 放大同一组插值结果的正面区域，两图共用一个色标，深度从上向下增加。
+启用 `tetrahedral_quadrature` 时，求解前的 `mesh.pkl` 还保存按四面体排列的 `cell_net`（单元重心的施主浓度减受主浓度，cm⁻³）。`mesh_doping` 在 y 中面与每个四面体相交，截面三角形沿用所属单元的浓度，保留掺杂界面的突变。旧文件没有单元值时仍按节点插值。
+
+其他情况下，运行期与 `raser field --draw` 的 `mesh_doping` 都按节点净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$）着色，使用[器件图](device.md#输入输出文件与绘图输出)的对称 `AsinhNorm` 和浓度刻度。一维散点图的纵轴也使用反双曲正弦刻度。二维和三维先在各区域的三角形内按实际浓度线性插值，再映射为颜色。三维优先使用最接近 $y$ 中点的节点层的共面四面体面。若有跨层四面体则在该层求交，若没有共面面片则在中点求交。规则图像网格超过 $5\times10^7$ 像素时报错。含深度的二维和三维截面沿用器件图的浅表注入判定。满足条件时，右图 `Front implants` 放大同一组插值结果的正面区域，两图共用一个色标，深度从上向下增加。
 
 一维电场的符号约定：DEVSIM 场取边模型 `ElectricField = (Potential@n0 - Potential@n1) * EdgeInverseLength`，其中 n0、n1 是网格边沿 x 递增的两端，所以图上的 $E_x = -\mathrm{d}\psi/\mathrm{d}x$，正值指向深度增大的方向（x 从 $0$ 到 $l_z$），不取绝对值；TCAD 导入的场直接画文件里的 `ElectricField_0`（或标量 `ElectricField`），代码不翻转符号。DEVSIM 一维场的电场图另把未耗尽体区的深度区间画成浅灰色带，图例标 `Undepleted`：区间由 `conductive.undepleted_intervals` 取式 (19a) 的体区节点（多子未耗尽且 $\rho \ge 10\ \Omega\cdot\text{cm}$，电极下的重掺杂层不算），两端都是体区节点的网格区间，全耗尽时为空、图面不增加元素。
 
