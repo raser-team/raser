@@ -144,7 +144,7 @@ def mesh_data_from_devsim(my_d):
     points = np.concatenate([b["points"] for b in region_blocks], axis=0)
     elements = np.concatenate(combined_elements, axis=0)
     net = np.concatenate([b["net"] for b in region_blocks], axis=0)
-    return {
+    data = {
         "dimension": my_d.dimension,
         "points": points,
         "elements": elements,
@@ -152,6 +152,16 @@ def mesh_data_from_devsim(my_d):
         "axes": _figure_axes(my_d),
         "regions": region_blocks,
     }
+    if my_d.dimension == 3 and my_d.device_dict["mesh"]["gmsh_mesh"].get("tetrahedral_quadrature"):
+        # Each centroid model is repeated at the six edges of its tetrahedron.
+        def density(name):
+            values = devsim.get_element_model_values(
+                device=my_d.device, region=regions[0], name=name
+            )
+            return np.asarray(values).reshape(len(elements), 6)[:, 0]
+
+        data["cell_net"] = density("Cell_Donors") - density("Cell_Acceptors")
+    return data
 
 
 def mesh_data_from_msh(msh_path, dimension, axes, region_gmsh_names=None):
@@ -315,6 +325,8 @@ def mesh_of(my_d):
             The node indices of each element.
         "net" : ndarray of float, shape (nodes,)
             The net doping N_D - N_A on the nodes, in cm^-3.
+        "cell_net" : optional ndarray of float, shape (elements,)
+            Net doping in cm^-3 at tetrahedron centroids used by quadrature.
         "axes" : tuple of str
             The physical axis of each column of ``points``, from ``_figure_axes``.
 
@@ -548,7 +560,8 @@ def mesh_doping(mesh_data, folder, name):
     name : str
         The device name in the title.
 
-    Each node is coloured by N_D - N_A [cm^-3] on a symmetric asinh
+    With cell_net the central slice is flat-shaded per tetrahedron.
+    Otherwise each node is coloured by N_D - N_A [cm^-3] on a symmetric asinh
     scale: a scatter against the depth in one dimension; in two and three the
     values linearly interpolated over triangles onto a regular grid with
     RASTER_SAMPLES_PER_SPACING points per smallest extent of a triangle along
@@ -598,6 +611,26 @@ def mesh_doping(mesh_data, folder, name):
         y_span = float(y_vals.max() - y_vals.min())
         y_tol = 1e-12 * max(1.0, y_span)
         middle = 0.5 * (y_vals.min() + y_vals.max())
+        if "cell_net" in mesh_data:
+            cell_net = np.asarray(mesh_data["cell_net"], dtype=float)
+            if cell_net.shape != (len(elements),) or not np.isfinite(cell_net).all():
+                raise ValueError(f"{name}: expected one finite concentration per tetrahedron")
+            lateral, depth, triangles, face_net = slice_tetrahedra_on_plane(
+                points, elements, net, normal, middle, h_idx, v_idx, cell_values=cell_net
+            )
+            if not len(triangles):
+                raise ValueError(f"{name}: empty doping section at y = {middle} um")
+            figure, axis = figures.new()
+            drawn = axis.tripcolor(
+                lateral, depth, triangles, facecolors=face_net, shading="flat",
+                cmap="RdBu_r", norm=net_doping_norm(cell_net), rasterized=True,
+                edgecolors="none", antialiased=False,
+            )
+            _section_axes(axis, lateral, depth)
+            axis.set_title(name)
+            figures.in_frame_note(axis, f"cell doping at y = {middle:.4g} um")
+            net_doping_colorbar(figure, axis, drawn)
+            return figures.save(figure, folder, "mesh_doping")
         layers = np.unique(y_vals)
         layer = min(layers, key=lambda value: (abs(value - middle), value))
         triangles = faces_on_plane(points, elements, normal, layer)
@@ -670,10 +703,11 @@ def _doping_section(regions, norm, folder, name, depth_axis, note=None):
 
 
 def slice_tetrahedra_on_plane(
-    points, elements, values, normal_axis, position, h_axis, v_axis
+    points, elements, values, normal_axis, position, h_axis, v_axis, *, cell_values=None
 ):
     """Intersect 3D tetrahedra with `points[:, normal_axis] == position` and
-    linearly interpolate `values` on the cut edges.
+    linearly interpolate `values` on the cut edges. With `cell_values`,
+    instead return one value per triangle from its parent tetrahedron.
 
     Returns `(lateral, depth, triangles, sliced_values)` with edge-key vertex
     deduplication, skipping zero-area / zero-extent degenerate cuts."""
@@ -700,6 +734,7 @@ def slice_tetrahedra_on_plane(
     out_v: list[float] = []
     out_val: list[float] = []
     out_tris: list[tuple[int, int, int]] = []
+    face_values = []
     seen_tris: set[tuple[int, int, int]] = set()
 
     def add_vertex(key: tuple[Any, ...], h: float, v: float, val: float) -> int:
@@ -732,8 +767,10 @@ def slice_tetrahedra_on_plane(
         ):
             seen_tris.add(tri_key)
             out_tris.append((i0, i1, i2))
+            if cell_values is not None:
+                face_values.append(cell_values[cell])
 
-    for tet in elements:
+    for cell, tet in enumerate(elements):
         d = diff[tet]
         neg = [int(v) for v, dv in zip(tet, d) if dv < -tol]
         pos = [int(v) for v, dv in zip(tet, d) if dv > tol]
@@ -797,7 +834,7 @@ def slice_tetrahedra_on_plane(
         np.asarray(out_h, dtype=float),
         np.asarray(out_v, dtype=float),
         np.asarray(out_tris, dtype=int),
-        np.asarray(out_val, dtype=float),
+        np.asarray(out_val if cell_values is None else face_values, dtype=float),
     )
 
 

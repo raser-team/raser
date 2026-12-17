@@ -7,6 +7,7 @@
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import devsim
@@ -469,6 +470,46 @@ def validate_hemt_doping(doping):
                 _require_zero_ir(local[name], f"doping.by_region[{region}].{name}")
 
 
+def _tetrahedral_quadrature(device, region, doping):
+    """Lump each linear tetrahedron's volume onto its four nodes, in cm³."""
+    mesh = dict(device=device, region=region)
+    points = np.column_stack([
+        devsim.get_node_model_values(**mesh, name=axis) for axis in "xyz"
+    ])
+    cells = np.asarray(devsim.get_element_node_list(**mesh), dtype=np.intp)
+    vertices = points[cells]
+    share = np.abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1])) / 24
+    volume = np.bincount(cells.ravel(), np.repeat(share, 4), minlength=len(points))
+    if not np.all(np.isfinite(volume)) or np.any(volume <= 0) or np.any(share <= 0):
+        raise ValueError("tetrahedra and nodes must have finite positive volumes")
+    devsim.node_solution(**mesh, name="TetrahedronVolume")
+    devsim.set_node_values(**mesh, name="TetrahedronVolume", values=volume.tolist())
+    devsim.set_parameter(**mesh, name="node_volume_model", value="TetrahedronVolume")
+    if doping is None:
+        return
+    if set(doping) != {"Donors", "Acceptors"}:
+        raise ValueError("tetrahedral quadrature requires only Donors and Acceptors")
+
+    for axis in "xyz":
+        devsim.element_from_node_model(**mesh, node_model=axis)
+        terms = "+".join(f"{axis}@en{i}" for i in range(4))
+        devsim.element_model(**mesh, name=f"Centre_{axis}", equation=f"0.25*({terms})")
+    for name in ("Donors", "Acceptors"):
+        expr = re.sub(r"\b([xyz])\b", r"Centre_\1", str(doping[name]))
+        devsim.element_model(**mesh, name=f"Cell_{name}", equation=expr)
+        # DEVSIM lists each tetrahedron at its six edges. The centroid is common.
+        density = np.asarray(devsim.get_element_model_values(
+            **mesh, name=f"Cell_{name}"
+        )).reshape(len(cells), 6)[:, 0]
+        if np.any(density < 0) or not np.all(np.isfinite(density)):
+            raise ValueError(f"invalid cell concentration for {name}")
+        amount = np.bincount(cells.ravel(), np.repeat(share * density, 4))
+        devsim.node_solution(**mesh, name=f"Integrated{name}")
+        devsim.set_node_values(**mesh, name=f"Integrated{name}", values=(amount / volume).tolist())
+    model_create.CreateNodeModel(device, region, "IntegratedDoping", "IntegratedDonors-IntegratedAcceptors")
+
+
+
 class DevsimMesh:
     def __init__(self, my_d: Detector, devsim_solve_paras, output_directory=None, cells_either_side=0):
         # The mesh of the device is one cell of a row of equal electrodes:
@@ -506,6 +547,16 @@ class DevsimMesh:
             raise ValueError(self.dimension)
 
         self.setDoping()
+        if self.dimension == 3:
+            mesh = self.device_dict["mesh"]["gmsh_mesh"]
+            quadrature = mesh.get("tetrahedral_quadrature", False)
+            if not isinstance(quadrature, bool):
+                raise ValueError("tetrahedral_quadrature must be a boolean")
+            if quadrature:
+                if len(mesh["region"]) != 1:
+                    raise ValueError("tetrahedral quadrature requires a single region")
+                doping = None if self.solve_paras["weightfield"] else self.device_dict["doping"]
+                _tetrahedral_quadrature(self.device, self.region, doping)
         if self._is_outer_edge() and not self.solve_paras["weightfield"]:
             self._outer_surfaces()
         if not write:

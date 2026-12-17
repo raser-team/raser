@@ -11,6 +11,8 @@ FINE = 0.1  # cell size on the column, the shell and the tip [um]
 COARSE = 4.0  # cell size far from them [um]
 GRADING = 5.0  # distance over which the size grows from FINE to COARSE [um]
 RIM = 0.05  # chord on the front rim of the column [um]
+BOUNDARY = 0.8  # trench and substrate [um]
+GAP = 0.3  # axis between the column end and substrate [um]
 
 
 def write(device: dict, output: Path) -> None:
@@ -81,7 +83,20 @@ def write(device: dict, output: Path) -> None:
         field.setNumber(2, "SizeMax", COARSE)
         field.setNumber(2, "DistMin", FINE)
         field.setNumber(2, "DistMax", GRADING)
-        field.setAsBackgroundMesh(2)
+        # Here x is depth. Limit the size on both sides of the p+ boundary
+        # and along the short path from the tip to the substrate.
+        field.add("MathEval", 3)
+        wall_distance = f"{half - width}-Max(Abs(y-{half}),Abs(z-{half}))"
+        field.setString(3, "F", f"{BOUNDARY}+0.5*Max(0,Min({epi}-x,{wall_distance}))")
+        field.add("MathEval", 4)
+        field.setString(
+            4,
+            "F",
+            f"{GAP}+0.5*Sqrt((y-{half})^2+(z-{half})^2+Max(0,Max({length}-x,x-{epi}))^2)",
+        )
+        field.add("Min", 5)
+        field.setNumbers(5, "FieldsList", [2, 3, 4])
+        field.setAsBackgroundMesh(5)
         for option, value in (
             ("MeshSizeExtendFromBoundary", 0),
             ("MeshSizeFromPoints", 0),

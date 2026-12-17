@@ -59,6 +59,12 @@ def GetContactBiasName(contact):
 def GetContactNodeModelName(contact):
     return "{0}nodemodel".format(contact)
 
+def _fixed_charge_doping(device, region):
+    if InNodeModelList(device, region, "IntegratedDoping"):
+        return "IntegratedDoping"
+    return "NetDoping"
+
+
 def CreateSiliconPotentialOnly(device, region, *, front_sheet=False):
     """
     Creates the physical models for a Silicon region
@@ -68,7 +74,7 @@ def CreateSiliconPotentialOnly(device, region, *, front_sheet=False):
         CreateSolution(device, region, "Potential")
     elec_i = "n_i*exp(Potential/Volt_thermal)"
     hole_i = "n_i^2/IntrinsicElectrons"
-    charge_i = "kahan3(IntrinsicHoles, -IntrinsicElectrons, NetDoping)"
+    charge_i = f"kahan3(IntrinsicHoles, -IntrinsicElectrons, {_fixed_charge_doping(device, region)})"
     pcharge_i = "-ElectronCharge * IntrinsicCharge"
     if front_sheet:
         pcharge_i += " - ElectronCharge * FrontSheetDensity"
@@ -302,9 +308,10 @@ def CreateHCE(device, region, mu_p, impact_ionization):
     
 
 def CreatePE(device, region, irradiation_model, *, front_sheet=False):
-    pne = "-ElectronCharge*kahan3(Holes, -Electrons, NetDoping)"
+    doping = _fixed_charge_doping(device, region)
+    pne = f"-ElectronCharge*kahan3(Holes, -Electrons, {doping})"
     if irradiation_model is not None:
-        pne = "-ElectronCharge*kahan3(Holes, -Electrons, kahan3(NetDoping, TrappedHoles, -TrappedElectrons))"
+        pne = f"-ElectronCharge*kahan3(Holes, -Electrons, kahan3({doping}, TrappedHoles, -TrappedElectrons))"
 
     if front_sheet:
         pne += " - ElectronCharge * FrontSheetDensity"

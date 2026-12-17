@@ -112,6 +112,8 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 多排条形器件的 `layout` 包含中央截面（`sections.central`）、各排（`rows`）、排间区域（`inter_row_regions`）和焊盘参数。加载器逐层检查键名，保留外端焊盘资料说明 `layout.outer_pad_provenance` 和二维网格选项 `mesh.2D_mesh.symmetric_triangles`。
 
+三维 Gmsh 网格还可以设置布尔选项 `mesh.gmsh_mesh.tetrahedral_quadrature`，用于[四面体体积与固定电荷积分](field.md)，默认关闭。
+
 外缘截面器件是 `outer_edge_section` 或 `boundary_conditions` 去掉 `comment` 后非空的器件。它另有 `outer_edge_section`（截面尺寸，`mesh_lateral_spacing_um` 只放行 `core_um`/`edge_fine_um`/`guard_ring_um`/`outer_um`）、`boundary_conditions`（`cut_edge`、`front_passivation` 两段逐层检查，`ports` 只放行 `bias_ring`/`guard_ring`/`back`/`channel_stop`，每个端口只放行 `dc`/`signal`/`provenance`），顶层 `doping` 另放行 `profiles_cm3`（只放行 `front`/`jte`/`guard_ring`/`bulk`/`gain`/`p_stop`/`channel_stop`/`back`）与 `provenance` 两个键；其他器件和 `by_region` 的各区域出现这两个键按未知键报错。这些键名在加载时检查，取值与必填项在构造 `Detector` 时校验。
 
 ### `Detector` 构造、派生属性与布局校验
@@ -273,6 +275,8 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
   - 单焊盘右图是 $x$–$z$ 纵截面，标注材料、宽度、厚度及正背电极。没有单独窗口尺寸的单像素器件也使用纵截面，读出侧按整个节距单元表示。器件提供 `metal_layers` 时，焊盘范围取各面最靠近体区的金属层。二维接触窗位于背面时，读出电极也标在背面。左图只显示底面电极与前侧或右侧底棱重合的部分。内缩的底面电极被体区遮挡，右图仍显示其实际位置和宽度。
   - 条形器件的局部窗口最多显示六条，沿条长方向最多显示与窗口宽度相同的长度。读出条范围取自 `resistive_layer.strips` 占用的格点，或 `2D_mesh` 中同名接触的 `yl`、`yh`。重复接触和阻性层格点阵列均在芯片上居中。超过六条时，重复接触显示六个节距，逐条给出范围的器件选取中间六条，窗口边界取相邻条带间隙的中点，外侧没有相邻条时取芯片边缘。图中只显示条带与窗口相交的部分。缺少横向范围或选中的条带与窗口完全不相交时抛出 `ValueError`。单排右图标明总条数、节距和实际条长。多排右图显示整片芯片，按 `layout.rows` 的 `y_um` 分区，标注每排条数、名义排长和横向节距。分界线表示排界，不能据此推断注入区端点。第一排名义中心处的 `3D slice` 标框按左图窗口的实际尺寸绘制，位于中央平移不变区。
   - 像素阵列最多显示 $6 \times 6$ 个单元。窗口尺寸取自 `e_width_x`、`e_width_y` 或 `window_um`，未提供时标示节距单元。阻性层焊盘按 `resistive_layer.pads` 的格点范围绘制。柱电极使用器件给出的 `column_radius_um`、`readout_column_x_um`、`readout_column_y_um` 和 `ground_columns_um`，只显示单元内的部分。
+三维器件给出 `trench_depth_um` 时，公式掺杂图显示到沟槽底部，并把该深度计入绘图指纹。
+
 - `doping.png` 直接计算器件的掺杂表达式，只在器件文件给出一对掺杂表达式、且它在所画的剖面或截面内随位置变化时绘制。没有单对掺杂表达式的器件（未写 `doping`，或分区掺杂 `by_region`）和处处同一浓度的器件只画 `geometry.png`，命令打印一行说明。非有限浓度触发 `ValueError`，错误信息包含变量和器件名。
   - 一维图沿深度显示施主和受主的原始浓度。取两条曲线中不低于 $10^{10}\,\mathrm{cm}^{-3}$ 的最小值 $m$ 和最大值 $M$。没有达到阈值的样本时使用全部正值。对数纵轴范围为 $[10^{\lfloor\log_{10}m\rfloor-1},10^{\lceil\log_{10}M\rceil+0.5}]$，单一正值时上限取 $10M$。零值保持原样，阶跃延伸至图框底边，零区不显示水平线。两条曲线全零时改用线性轴。
   - 二维和三维图显示一个节距内的净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$），正值为 n 型，负值为 p 型。横轴是 $x$，深度从零向下增加。三维图取另一横向节距的中点。横向二维器件（`mesh.plugin` 为真）显示 $x$–$y$ 平面，$y$ 从零向上增加。色标使用对称的 `AsinhNorm`，对净掺杂绝对值按上述规则选取 $m,M$，线性宽度为 $10^{\lfloor\log_{10}m\rfloor-1}$，两端为 $\pm 10^{\lceil\log_{10}M\rceil}$。刻度从线性宽度的十倍起，按十的整数次幂对称标出实际浓度和零点。全零时线性宽度和色标半幅均为 1，只标零。
