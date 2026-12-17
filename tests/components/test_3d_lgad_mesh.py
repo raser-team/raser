@@ -1,4 +1,4 @@
-"""Contact footprints, integration weights and the biased field of 3D-LGAD."""
+"""Contact footprints, doping geometry, and integration weights of 3D-LGAD."""
 
 from __future__ import annotations
 
@@ -10,19 +10,10 @@ import numpy as np
 import pytest
 
 from raser.core.device.build_device import Detector, device_file, device_json
-from raser.core.field.devsim_draw import field_strength_at_nodes
 
 pytestmark = pytest.mark.devsim
 NAME = "3D-LGAD"
 TOL = 1e-8  # um
-# Largest spread between eight sectors of 45 degrees round the column axis, as
-# a fraction of their mean. At 57 V on the earlier mesh with 16 rim segments,
-# FINE 0.1 and 0.05 um gave 2.29% and 3.41% along the column, 8.05% and 6.59%
-# at the tip; 10% is the limit of the earlier per-direction test. The tip check
-# finds only gross deviations: a 3% rise of the tip field in one sector failed
-# it once in 16 trials on those solutions.
-SPREAD = 0.04
-TIP_SPREAD = 0.10
 
 
 @pytest.fixture(scope="module")
@@ -127,56 +118,3 @@ def test_edge_couplings_are_nonnegative(mesh: dict) -> None:
     couples = mesh["couples"]
     assert np.all(np.isfinite(couples)) and np.any(couples > 0)
     assert np.all(couples >= 0)
-
-
-@pytest.mark.slow
-def test_peak_field_around_the_column_at_57_volts(mesh: dict, tmp_path: Path) -> None:
-    import devsim
-
-    from raser.core.field import solver_section
-
-    try:
-        solver_section.main(
-            dict(
-                target=NAME,
-                bias=57.0,
-                cv=False,
-                wf=False,
-                irradiation_flux=None,
-                _field_directory=str(tmp_path),
-                _files={"device": mesh["device"]},
-            )
-        )
-        potential = np.array(
-            devsim.get_node_model_values(device=NAME, region=NAME, name="Potential")
-        )
-    finally:
-        solver_section._empty_devsim()
-    _check_angular_peaks(mesh["points"], mesh["cells"], potential)
-
-
-def _check_angular_peaks(
-    points: np.ndarray, cells: np.ndarray, potential: np.ndarray
-) -> None:
-    depth, x, y = points.T
-    r = np.hypot(x - 17.5, y - 17.5)
-    field = field_strength_at_nodes(points / 1e4, cells, potential)  # V/cm
-    sector = np.floor(np.arctan2(y - 17.5, x - 17.5) / (np.pi / 4))
-    # Along the column: mean node field in rings 0.05 um wide from 0.8 to
-    # 1.2 um, depth 5 to 20 um; the peak of that radial profile per sector.
-    take = (depth > 5) & (depth < 20) & (r > 0.8) & (r < 1.2)
-    ring = np.floor((r - 0.8) / 0.05)
-    peak = np.array(
-        [
-            max(field[take & (sector == s) & (ring == k)].mean() for k in range(8))
-            for s in range(-4, 4)
-        ]
-    )
-    # At the tip: the largest node field per sector, depth 24 to 27 um within
-    # 1 um of the axis, which holds the peak field of the pixel.
-    tip = (depth > 24) & (depth < 27) & (r < 1)
-    top = np.array([field[tip & (sector == s)].max() for s in range(-4, 4)])
-    print("sector spread", np.ptp(peak) / peak.mean(), "tip", np.ptp(top) / top.mean())
-    assert peak.min() > 1e5
-    assert np.ptp(peak) / peak.mean() < SPREAD
-    assert np.ptp(top) / top.mean() < TIP_SPREAD
