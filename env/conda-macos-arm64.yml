@@ -1,11 +1,12 @@
 name: raser
 channels:
   - conda-forge
+# ROOT 6.42 replaces cppyy with cppjit; g4ppyy 0.1.0 segfaults on it.
 dependencies:
   - python=3.11
   - uv=0.11.23
   - git
-  - root_base
+  - root_base<6.42
   - geant4=11.3.2
   - c-compiler
   - cxx-compiler
