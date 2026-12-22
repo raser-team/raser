@@ -121,6 +121,7 @@ def generate_mesh(filename, device_dict, output_path) -> dict:
     generator = registered_generator(filename)
     geometry = project_geometry(generator, device_dict)
     gmsh_mesh = _gmsh_mesh(device_dict)
+    validator.validate_gmsh_groups(output_path, gmsh_mesh, generator.dimension)
     begun = time.perf_counter()
     generator.generate(geometry, gmsh_mesh, Path(output_path))
     summary = validator.validate_msh(output_path, gmsh_mesh, generator.dimension)

@@ -24,8 +24,8 @@
     "y_ele_num" : 1,
 
     "doping": {
-        "Acceptors" : "1e19*step(1.225e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
-        "Donors" : "1e13+1e19*(step(1.225e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
+        "Acceptors" : "1e19*step(1.22507e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
+        "Donors" : "1e13+1e19*(step(1.22507e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
     },
 
     "bias" : {

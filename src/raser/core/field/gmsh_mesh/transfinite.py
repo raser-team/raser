@@ -20,7 +20,7 @@ This module bridges Gmsh's structured `Recombine` quads/hexahedra to DEVSIM:
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -133,13 +133,15 @@ def split_quads_optimal_diagonal(
     points: np.ndarray,
     quads: np.ndarray,
     *,
-    tie_tol: float = 1e-12,
+    tie_tol: float = 1e-7,
+    tie_breaker: Callable[[np.ndarray, int, int, int, int], bool] | None = None,
 ) -> np.ndarray:
     """Split 2D cyclic quadrilaterals into positively oriented triangles by
     choosing the diagonal that minimizes the maximum interior angle.
 
-    Ties (within `tie_tol`) keep diagonal `(q0, q2)` so mirror-symmetric quad
-    orientations across reflected blocks produce mirror-symmetric triangles.
+    When both diagonals tie within `tie_tol`, calls `tie_breaker(pts2, q0, q1,
+    q2, q3)` if provided (`True` selects diagonal `(q0, q2)`, `False` selects
+    `(q1, q3)`), otherwise keeps diagonal `(q0, q2)`.
     """
     pts = np.asarray(points, dtype=float)
     qs = np.asarray(quads, dtype=np.intp)
@@ -172,7 +174,14 @@ def split_quads_optimal_diagonal(
         if valid_a and valid_b:
             score_a = min(_min_cosine_2d(p0, p1, p2), _min_cosine_2d(p0, p2, p3))
             score_b = min(_min_cosine_2d(p0, p1, p3), _min_cosine_2d(p1, p2, p3))
-            use_a = score_a >= score_b - tie_tol
+            if abs(score_a - score_b) <= tie_tol:
+                use_a = (
+                    True
+                    if tie_breaker is None
+                    else bool(tie_breaker(pts2, q0, q1, q2, q3))
+                )
+            else:
+                use_a = score_a > score_b
         else:
             use_a = valid_a
 
@@ -295,14 +304,26 @@ def split_hexahedra_dompierre(points: np.ndarray, hexes: np.ndarray) -> np.ndarr
                     np.stack([pts[tet[1]] - p0, pts[tet[2]] - p0, pts[tet[3]] - p0])
                 )
             )
-            if not np.isfinite(vol6) or vol6 == 0.0:
+            if not np.isfinite(vol6) or vol6 <= 0.0:
                 raise ValueError(
-                    f"hexahedron {row} produced degenerate tetrahedron {tet}"
+                    f"hexahedron {row} is folded or degenerate: tetrahedron {tet} has 6*V={vol6}"
                 )
-            if vol6 < 0.0:
-                tet = (tet[0], tet[1], tet[3], tet[2])
             tets.append(tet)
     return np.asarray(tets, dtype=np.intp)
+
+
+def _cluster_axis_1d(values: np.ndarray, tol: float) -> np.ndarray:
+    """Assign 1D coordinates separated by at most `tol` to the same sorted
+    plane index using gap clustering (immune to half-step rounding boundaries)."""
+    order = np.argsort(values, kind="mergesort")
+    sorted_vals = values[order]
+    jumps = np.empty(len(values), dtype=np.intp)
+    jumps[0] = 0
+    if len(values) > 1:
+        jumps[1:] = np.cumsum(np.diff(sorted_vals) > tol)
+    labels = np.empty(len(values), dtype=np.intp)
+    labels[order] = jumps
+    return labels
 
 
 def lexicographic_node_order(
@@ -311,13 +332,13 @@ def lexicographic_node_order(
     rtol: float = 1e-7,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return `(sorted_points, old_to_new)` ordering 3D nodes lexicographically
-    by scale-quantized `(x, y, z)` coordinates.
+    by gap-clustered `(x, y, z)` plane indices.
 
-    Quantizing relative to the bounding-box span (`rtol * span`) absorbs Gmsh's
-    ~1e-9 progression rounding jitter across opposite edges of a graded block so
-    every axis-aligned structured hexahedron selects Dompierre's `(1, 1, 1)`
-    Kuhn 6-tet split, giving exact Voronoi `NodeVolume` conservation
-    (`signed == unsigned`) in DEVSIM.
+    Clustering consecutive sorted coordinates within `rtol * span` absorbs
+    Gmsh's ~1e-9 progression rounding jitter across opposite edges without
+    introducing half-step `round()` boundary artifacts, so every axis-aligned
+    structured hexahedron selects Dompierre's `(1, 1, 1)` Kuhn 6-tet split and
+    preserves exact Voronoi `NodeVolume` (`signed == unsigned`) in DEVSIM.
     """
     pts = np.asarray(points, dtype=float)
     if pts.ndim != 2 or pts.shape[1] != 3:
@@ -325,9 +346,11 @@ def lexicographic_node_order(
     if len(pts) == 0:
         return pts.copy(), np.empty(0, dtype=np.intp)
     span = float(np.max(np.ptp(pts, axis=0)))
-    step = rtol * span if span > 0.0 else 1.0
-    quantized = np.round(pts / step)
-    order = np.lexsort((quantized[:, 2], quantized[:, 1], quantized[:, 0]))
+    tol = rtol * span if span > 0.0 else 0.0
+    cx = _cluster_axis_1d(pts[:, 0], tol)
+    cy = _cluster_axis_1d(pts[:, 1], tol)
+    cz = _cluster_axis_1d(pts[:, 2], tol)
+    order = np.lexsort((cz, cy, cx))
     old_to_new = np.empty(len(pts), dtype=np.intp)
     old_to_new[order] = np.arange(len(pts), dtype=np.intp)
     return pts[order], old_to_new
@@ -342,7 +365,9 @@ def _simplex_sizes(points: np.ndarray, elements: np.ndarray, dim: int) -> np.nda
         return 0.5 * np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1)
     if dim == 3:
         return (
-            np.abs(np.einsum("ij,ij->i", edges[:, 0], np.cross(edges[:, 1], edges[:, 2])))
+            np.abs(
+                np.einsum("ij,ij->i", edges[:, 0], np.cross(edges[:, 1], edges[:, 2]))
+            )
             / 6.0
         )
     raise ValueError(f"unsupported simplex dimension: {dim}")
@@ -404,7 +429,7 @@ def write_msh22(
         handle.write("$EndPhysicalNames\n")
         handle.write(f"$Nodes\n{len(pts)}\n")
         for node_id, (x, y, z) in enumerate(pts, start=1):
-            handle.write(f"{node_id} {x:.16g} {y:.16g} {z:.16g}\n")
+            handle.write(f"{node_id} {x:.17g} {y:.17g} {z:.17g}\n")
         handle.write("$EndNodes\n")
         handle.write(f"$Elements\n{total_elements}\n")
         elem_id = 1
@@ -417,11 +442,59 @@ def write_msh22(
         handle.write("$EndElements\n")
 
 
+def max_triangle_angle_deg(points: np.ndarray, triangles: np.ndarray) -> float:
+    """Maximum interior angle (degrees) across 2D triangles `(M, 3)`."""
+    pts = np.asarray(points, dtype=float)[:, :2]
+    tris = np.asarray(triangles, dtype=np.intp)
+    if len(tris) == 0:
+        return 0.0
+    p0, p1, p2 = pts[tris[:, 0]], pts[tris[:, 1]], pts[tris[:, 2]]
+    a = np.linalg.norm(p1 - p2, axis=1)
+    b = np.linalg.norm(p0 - p2, axis=1)
+    c = np.linalg.norm(p0 - p1, axis=1)
+    cosines = np.column_stack(
+        [
+            np.clip((b * b + c * c - a * a) / (2.0 * b * c), -1.0, 1.0),
+            np.clip((a * a + c * c - b * b) / (2.0 * a * c), -1.0, 1.0),
+            np.clip((a * a + b * b - c * c) / (2.0 * a * b), -1.0, 1.0),
+        ]
+    )
+    return float(np.degrees(np.arccos(cosines)).max())
+
+
+def _check_3d_contact_faces_conform(
+    groups: Sequence[tuple[int, str, np.ndarray]],
+) -> None:
+    """Verify every 2D contact triangle is a face of at least one 3D tetrahedron."""
+    tet_faces: set[tuple[int, int, int]] = set()
+    for dim, _, arr in groups:
+        if dim != 3:
+            continue
+        for a, b, c, d in arr.tolist():
+            tet_faces.add(tuple(sorted((a, b, c))))  # type: ignore[arg-type]
+            tet_faces.add(tuple(sorted((a, b, d))))  # type: ignore[arg-type]
+            tet_faces.add(tuple(sorted((a, c, d))))  # type: ignore[arg-type]
+            tet_faces.add(tuple(sorted((b, c, d))))  # type: ignore[arg-type]
+    for dim, name, arr in groups:
+        if dim != 2:
+            continue
+        missing = sum(
+            1 for a, b, c in arr.tolist() if tuple(sorted((a, b, c))) not in tet_faces
+        )
+        if missing:
+            raise ValueError(
+                f"3D surface physical group {name!r} has {missing} triangles that "
+                "do not conform to any volume tetrahedron face"
+            )
+
+
 def export_recombined_msh22(
     output_path: str | Path,
     dimension: int,
     *,
     sort_3d_nodes: bool = True,
+    quad_tie_breaker: Callable[[np.ndarray, int, int, int, int], bool] | None = None,
+    max_2d_angle_deg: float | None = None,
 ) -> None:
     """Export the active Gmsh model's recombined transfinite mesh to MSH 2.2
     simplices (2D triangles or 3D tetrahedra) plus lower-dimension contact
@@ -429,7 +502,8 @@ def export_recombined_msh22(
 
     Must be called after `gmsh.model.mesh.generate(dimension)` inside an active
     Gmsh session. Rejects unsupported element types (such as un-recombined
-    prisms or pyramids in 3D) instead of silently skipping them.
+    prisms or pyramids in 3D), non-conforming 3D contact triangles, and
+    optionally 2D triangles exceeding `max_2d_angle_deg`.
     """
     if dimension not in (2, 3):
         raise ValueError(f"dimension must be 2 or 3, got {dimension}")
@@ -465,7 +539,9 @@ def export_recombined_msh22(
                         f"element type {et} ({prop}); expected recombined simplices/quads/hexes"
                     )
                 n_per = gmsh.model.mesh.getElementProperties(et)[3]
-                mapped = tag_to_idx[np.asarray(nodes_flat, dtype=np.intp)].reshape(-1, n_per)
+                mapped = tag_to_idx[np.asarray(nodes_flat, dtype=np.intp)].reshape(
+                    -1, n_per
+                )
                 by_type.setdefault(et, []).append(mapped)
         raw_groups.append((int(pg_dim), name, by_type))
 
@@ -503,7 +579,11 @@ def export_recombined_msh22(
             if 3 in by_type:
                 quads = remap[np.vstack(by_type[3])]
                 if dimension == 2:
-                    parts.append(split_quads_optimal_diagonal(pts, quads))
+                    parts.append(
+                        split_quads_optimal_diagonal(
+                            pts, quads, tie_breaker=quad_tie_breaker
+                        )
+                    )
                 else:
                     # 3D contact surface quads must match Dompierre's volume faces.
                     parts.append(split_quads_by_min_vertex(quads))
@@ -516,5 +596,17 @@ def export_recombined_msh22(
         if not parts:
             raise ValueError(f"physical group {name!r} (dim {pg_dim}) has no elements")
         out_groups.append((pg_dim, name, np.vstack(parts)))
+
+    if dimension == 2 and max_2d_angle_deg is not None:
+        for pg_dim, name, arr in out_groups:
+            if pg_dim == 2:
+                worst = max_triangle_angle_deg(pts, arr)
+                if worst > max_2d_angle_deg:
+                    raise ValueError(
+                        f"2D physical group {name!r} has maximum triangle angle "
+                        f"{worst:.2f} deg exceeding limit {max_2d_angle_deg:.2f} deg"
+                    )
+    if dimension == 3:
+        _check_3d_contact_faces_conform(out_groups)
 
     write_msh22(output_path, pts, out_groups)

@@ -48,8 +48,10 @@ def test_split_quads_optimal_diagonal_picks_acute_split_on_sheared_trapezoid() -
     assert _max_triangle_angle_deg(pts, tris) == pytest.approx(90.0, abs=1e-9)
     # Positive orientation for both output triangles.
     areas = 0.5 * (
-        (pts[tris[:, 1], 0] - pts[tris[:, 0], 0]) * (pts[tris[:, 2], 1] - pts[tris[:, 0], 1])
-        - (pts[tris[:, 1], 1] - pts[tris[:, 0], 1]) * (pts[tris[:, 2], 0] - pts[tris[:, 0], 0])
+        (pts[tris[:, 1], 0] - pts[tris[:, 0], 0])
+        * (pts[tris[:, 2], 1] - pts[tris[:, 0], 1])
+        - (pts[tris[:, 1], 1] - pts[tris[:, 0], 1])
+        * (pts[tris[:, 2], 0] - pts[tris[:, 0], 0])
     )
     assert np.all(areas > 0)
     assert areas.sum() == pytest.approx(1.0)
@@ -71,8 +73,12 @@ def test_split_quads_optimal_diagonal_preserves_mirror_symmetry_on_ties() -> Non
     right = split_quads_optimal_diagonal(pts, np.array([[0, 1, 2, 3]]))
     left = split_quads_optimal_diagonal(pts, np.array([[0, 4, 5, 3]]))
     # Diagonal on right connects 0-2; mirrored diagonal on left connects 0-5.
-    right_edges = {frozenset(e) for t in right for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
-    left_edges = {frozenset(e) for t in left for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
+    right_edges = {
+        frozenset(e) for t in right for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+    }
+    left_edges = {
+        frozenset(e) for t in left for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+    }
     assert frozenset({0, 2}) in right_edges
     assert frozenset({0, 5}) in left_edges
 
@@ -82,9 +88,18 @@ def test_split_hexahedra_dompierre_is_conforming_across_rotated_seams() -> None:
     # local Hex8 axes intentionally rotated and flipped relative to the first.
     pts = np.array(
         [
-            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
-            [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
-            [2, 0, 0], [2, 1, 0], [2, 1, 1], [2, 0, 1],
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+            [1, 0, 1],
+            [1, 1, 1],
+            [0, 1, 1],
+            [2, 0, 0],
+            [2, 1, 0],
+            [2, 1, 1],
+            [2, 0, 1],
         ],
         dtype=float,
     )
@@ -98,7 +113,9 @@ def test_split_hexahedra_dompierre_is_conforming_across_rotated_seams() -> None:
         inv = np.empty_like(perm)
         inv[perm] = np.arange(len(pts))
         p_perm = pts[perm]
-        h_perm = np.array([[inv[v] for v in hex0], [inv[v] for v in hex1]], dtype=np.intp)
+        h_perm = np.array(
+            [[inv[v] for v in hex0], [inv[v] for v in hex1]], dtype=np.intp
+        )
         tets = split_hexahedra_dompierre(p_perm, h_perm)
 
         # Positive signed volume summing to exact total volume 2.0.
@@ -127,8 +144,14 @@ def test_split_hexahedra_dompierre_is_conforming_across_rotated_seams() -> None:
 def test_split_hexahedra_dompierre_handles_all_four_canonical_cases() -> None:
     cube = np.array(
         [
-            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
-            [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+            [1, 0, 1],
+            [1, 1, 1],
+            [0, 1, 1],
         ],
         dtype=float,
     )
@@ -181,18 +204,28 @@ def test_export_recombined_3d_graded_box_conserves_devsim_node_volume(
         gmsh.model.add("graded_box")
         geo = gmsh.model.geo
         p = [
-            geo.addPoint(0, 0, 0), geo.addPoint(side, 0, 0),
-            geo.addPoint(side, side, 0), geo.addPoint(0, side, 0),
-            geo.addPoint(0, 0, side), geo.addPoint(side, 0, side),
-            geo.addPoint(side, side, side), geo.addPoint(0, side, side),
+            geo.addPoint(0, 0, 0),
+            geo.addPoint(side, 0, 0),
+            geo.addPoint(side, side, 0),
+            geo.addPoint(0, side, 0),
+            geo.addPoint(0, 0, side),
+            geo.addPoint(side, 0, side),
+            geo.addPoint(side, side, side),
+            geo.addPoint(0, side, side),
         ]
         e = [
-            geo.addLine(p[0], p[1]), geo.addLine(p[1], p[2]),
-            geo.addLine(p[2], p[3]), geo.addLine(p[3], p[0]),
-            geo.addLine(p[4], p[5]), geo.addLine(p[5], p[6]),
-            geo.addLine(p[6], p[7]), geo.addLine(p[7], p[4]),
-            geo.addLine(p[0], p[4]), geo.addLine(p[1], p[5]),
-            geo.addLine(p[2], p[6]), geo.addLine(p[3], p[7]),
+            geo.addLine(p[0], p[1]),
+            geo.addLine(p[1], p[2]),
+            geo.addLine(p[2], p[3]),
+            geo.addLine(p[3], p[0]),
+            geo.addLine(p[4], p[5]),
+            geo.addLine(p[5], p[6]),
+            geo.addLine(p[6], p[7]),
+            geo.addLine(p[7], p[4]),
+            geo.addLine(p[0], p[4]),
+            geo.addLine(p[1], p[5]),
+            geo.addLine(p[2], p[6]),
+            geo.addLine(p[3], p[7]),
         ]
         for ei in (e[0], e[4]):
             geo.mesh.setTransfiniteCurve(ei, 6, "Progression", 1.5)
@@ -232,14 +265,24 @@ def test_export_recombined_3d_graded_box_conserves_devsim_node_volume(
     assert summary["physical_groups"]["bulk"]["elements"] == 5 * 4 * 4 * 6
 
     devsim.create_gmsh_mesh(mesh="tf3d", file=str(msh_path))
-    devsim.add_gmsh_region(mesh="tf3d", gmsh_name="bulk", region="r", material="Silicon")
-    devsim.add_gmsh_contact(mesh="tf3d", gmsh_name="bot", name="bot", region="r", material="metal")
-    devsim.add_gmsh_contact(mesh="tf3d", gmsh_name="top", name="top", region="r", material="metal")
+    devsim.add_gmsh_region(
+        mesh="tf3d", gmsh_name="bulk", region="r", material="Silicon"
+    )
+    devsim.add_gmsh_contact(
+        mesh="tf3d", gmsh_name="bot", name="bot", region="r", material="metal"
+    )
+    devsim.add_gmsh_contact(
+        mesh="tf3d", gmsh_name="top", name="top", region="r", material="metal"
+    )
     devsim.finalize_mesh(mesh="tf3d")
     devsim.create_device(mesh="tf3d", device="tf3d")
     try:
-        ec = np.asarray(devsim.get_edge_model_values(device="tf3d", region="r", name="EdgeCouple"))
-        nv = np.asarray(devsim.get_node_model_values(device="tf3d", region="r", name="NodeVolume"))
+        ec = np.asarray(
+            devsim.get_edge_model_values(device="tf3d", region="r", name="EdgeCouple")
+        )
+        nv = np.asarray(
+            devsim.get_node_model_values(device="tf3d", region="r", name="NodeVolume")
+        )
         assert np.all(ec >= 0.0)
         assert nv.sum() == pytest.approx(side**3, rel=1e-9)
     finally:
@@ -253,3 +296,91 @@ def test_lexicographic_node_order_is_bijection() -> None:
     assert sorted_pts.tolist() == [[0.0, 1.0, 5.0], [0.0, 2.0, 1.0], [1.0, 2.0, 3.0]]
     for old_i, new_i in enumerate(old_to_new):
         np.testing.assert_allclose(sorted_pts[new_i], pts[old_i])
+
+
+def test_lexicographic_node_order_gap_clustering_immune_to_half_step_jitter() -> None:
+    # 257 planes at i / 256 (exact binary fractions that hit .5 under round())
+    # with 1e-12 jitter across two copies per plane must never split a plane.
+    rng = np.random.default_rng(7)
+    base_x = np.linspace(0.0, 1.0, 257)
+    pts = np.column_stack(
+        [
+            np.repeat(base_x, 2) + rng.uniform(-1e-12, 1e-12, 257 * 2),
+            np.tile([0.0, 1.0], 257),
+            np.zeros(257 * 2),
+        ]
+    )
+    sorted_pts, _ = lexicographic_node_order(pts)
+    # Within every plane pair, y=0 must precede y=1.
+    for plane in range(257):
+        assert sorted_pts[2 * plane, 1] == 0.0
+        assert sorted_pts[2 * plane + 1, 1] == 1.0
+
+
+def test_split_hexahedra_dompierre_rejects_folded_hexahedron() -> None:
+    pts = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [-0.026, 1.103, 0.664],  # folded inward so one Dompierre tet inverts
+            [0.0, 1.0, 1.0],
+        ],
+        dtype=float,
+    )
+    with pytest.raises(ValueError, match="folded or degenerate"):
+        split_hexahedra_dompierre(pts, np.array([[0, 1, 2, 3, 4, 5, 6, 7]]))
+
+
+def test_export_recombined_3d_rejects_nonconforming_contact_triangle(
+    tmp_path: Path,
+) -> None:
+    gmsh = pytest.importorskip("gmsh")
+    initialize(gmsh)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.add("bad_contact")
+        vol = gmsh.model.addDiscreteEntity(3)
+        surf = gmsh.model.addDiscreteEntity(2)
+        coords = [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+        ]
+        gmsh.model.mesh.addNodes(3, vol, list(range(1, 9)), coords)
+        # Single Hex8 whose bottom face (1,2,3,4) splits along canonical diagonal 1-3.
+        gmsh.model.mesh.addElementsByType(vol, 5, [1], [1, 2, 3, 4, 5, 6, 7, 8])
+        # Contact surface uses the WRONG diagonal 2-4 -> does not match any tet face.
+        gmsh.model.mesh.addElementsByType(surf, 2, [2, 3], [1, 2, 4, 2, 3, 4])
+        gmsh.model.addPhysicalGroup(3, [vol], name="bulk")
+        gmsh.model.addPhysicalGroup(2, [surf], name="bot")
+        with pytest.raises(
+            ValueError, match="do not conform to any volume tetrahedron face"
+        ):
+            export_recombined_msh22(tmp_path / "bad.msh", dimension=3)
+    finally:
+        gmsh.finalize()

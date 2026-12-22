@@ -7,10 +7,15 @@ shells. Lengths in the output MSH 2.2 file are cm; device keys are in um.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from raser.core.field.gmsh_mesh import transfinite
 from raser.core.field.gmsh_mesh.validator import initialize
+
+if TYPE_CHECKING:
+    import numpy as np
 
 filename = "3d_column_series.msh"
 spec_version = 2
@@ -37,11 +42,13 @@ _N_SHELL = 4
 _N_BULK = 22
 _PROG_BULK = 1.08
 _TOL_UM = 1e-9
+_MIN_DIFFUSION_UM = 1e-3
+_MAX_ANGLE_DEG = 95.0
 
 
 def _validate_periodic_cell(geometry: dict) -> tuple[float, float, float, float]:
-    """Validate that `geometry` describes a symmetric periodic column cell with
-    the readout column at `(W/2, H/2)` and ground columns on all four corners."""
+    """Validate that `geometry` describes a square periodic column cell with
+    the readout column at `(W/2, W/2)` and ground columns on all four corners."""
     width = float(geometry["column_cell_x_um"])
     height = float(geometry["column_cell_y_um"])
     radius = float(geometry["column_radius_um"])
@@ -54,6 +61,16 @@ def _validate_periodic_cell(geometry: dict) -> tuple[float, float, float, float]
         raise ValueError(
             "column_cell_x_um, column_cell_y_um, column_radius_um must be positive "
             "and column_diffusion_um must be non-negative"
+        )
+    if abs(width - height) > _TOL_UM:
+        raise ValueError(
+            f"3d_column_series transfinite O-grid requires a square cell "
+            f"(column_cell_x_um == column_cell_y_um), got {width:g} x {height:g} um"
+        )
+    if 0.0 < diffusion < _MIN_DIFFUSION_UM:
+        raise ValueError(
+            f"column_diffusion_um must be 0 or at least {_MIN_DIFFUSION_UM:g} um, "
+            f"got {diffusion:g} um"
         )
     hx, hy = width / 2.0, height / 2.0
     if abs(rx - hx) > _TOL_UM or abs(ry - hy) > _TOL_UM:
@@ -92,14 +109,49 @@ def _validate_periodic_cell(geometry: dict) -> tuple[float, float, float, float]
 
     shell = radius + diffusion
     # Shortest distance from a column center to the quadrant midline joining
-    # (W/2, 0) and (0, H/2) is (hx * hy) / hypot(hx, hy).
-    midline_clearance = (hx * hy) / math.hypot(hx, hy)
-    if shell >= 0.9 * midline_clearance:
+    # (W/2, 0) and (0, W/2) is (W/2) / sqrt(2). Keeping shell below 50% of this
+    # clearance prevents obtuse bulk triangles that inflate DEVSIM NodeVolume.
+    midline_clearance = hx / math.sqrt(2.0)
+    if shell >= 0.5 * midline_clearance:
         raise ValueError(
-            f"column radius + diffusion ({shell:g} um) is too large for the "
-            f"{width:g} x {height:g} um cell midline clearance ({midline_clearance:g} um)"
+            f"column radius + diffusion ({shell:g} um) must be below 50% of the "
+            f"quadrant midline clearance ({0.5 * midline_clearance:g} um) on a "
+            f"{width:g} x {height:g} um cell"
         )
     return width, height, radius, diffusion
+
+
+def _square_cell_tie_breaker(
+    width: float,
+) -> Callable[[np.ndarray, int, int, int, int], bool]:
+    """8-fold mirror-invariant tie breaker for isosceles-trapezoid quads around
+    the five column centers of a square `width x width` cell (in cm).
+
+    Connects the inner corner closer to a cardinal axis (larger |cos 2*theta|)
+    to the outer corner closer to a 45-deg diagonal (smaller |cos 2*theta|),
+    preserving exact mirror symmetry across x = W/2, y = W/2, and x = y.
+    """
+    half = width / 2.0
+    centers = ((half, half), (0.0, 0.0), (0.0, width), (width, 0.0), (width, width))
+
+    def _score_pair(pts: np.ndarray, a: int, b: int, cx: float, cy: float) -> float:
+        dx0, dy0 = float(pts[a, 0] - cx), float(pts[a, 1] - cy)
+        dx1, dy1 = float(pts[b, 0] - cx), float(pts[b, 1] - cy)
+        r0 = math.hypot(dx0, dy0)
+        r1 = math.hypot(dx1, dy1)
+        c2_0 = abs((dx0 * dx0 - dy0 * dy0) / (r0 * r0)) if r0 > 0.0 else 0.0
+        c2_1 = abs((dx1 * dx1 - dy1 * dy1) / (r1 * r1)) if r1 > 0.0 else 0.0
+        # Larger when smaller-r vertex has larger |cos 2*theta| (cardinal) and
+        # larger-r vertex has smaller |cos 2*theta| (diagonal).
+        return (r1 - r0) * (c2_0 - c2_1)
+
+    def _pick_a(pts: np.ndarray, q0: int, q1: int, q2: int, q3: int) -> bool:
+        mx = 0.25 * float(pts[q0, 0] + pts[q1, 0] + pts[q2, 0] + pts[q3, 0])
+        my = 0.25 * float(pts[q0, 1] + pts[q1, 1] + pts[q2, 1] + pts[q3, 1])
+        cx, cy = min(centers, key=lambda c: (mx - c[0]) ** 2 + (my - c[1]) ** 2)
+        return _score_pair(pts, q0, q2, cx, cy) >= _score_pair(pts, q1, q3, cx, cy)
+
+    return _pick_a
 
 
 def generate(geometry: dict, gmsh_mesh: dict, output_path: Path) -> None:
@@ -234,6 +286,11 @@ def generate(geometry: dict, gmsh_mesh: dict, output_path: Path) -> None:
         gmsh.model.addPhysicalGroup(1, readout_curves, name=readout_name)
         gmsh.model.addPhysicalGroup(1, ground_curves, name=ground_name)
         gmsh.model.mesh.generate(2)
-        transfinite.export_recombined_msh22(Path(output_path), dimension=2)
+        transfinite.export_recombined_msh22(
+            Path(output_path),
+            dimension=2,
+            quad_tie_breaker=_square_cell_tie_breaker(width),
+            max_2d_angle_deg=_MAX_ANGLE_DEG,
+        )
     finally:
         gmsh.finalize()

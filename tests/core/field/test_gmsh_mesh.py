@@ -283,45 +283,77 @@ def test_the_column_cell_is_symmetric_and_conforms_to_the_doping_shells(
         points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] * 1e4
         index = {int(tag): number for number, tag in enumerate(tags)}
         tris = np.vectorize(index.get)(
-            np.asarray(gmsh.model.mesh.getElementsByType(2)[1], dtype=int).reshape(-1, 3)
+            np.asarray(gmsh.model.mesh.getElementsByType(2)[1], dtype=int).reshape(
+                -1, 3
+            )
         )
     finally:
         gmsh.finalize()
 
-    # Exact 8-fold mirror symmetry of the node set around (25, 25) um.
+    # Exact 8-fold mirror symmetry of BOTH nodes AND triangles around (25, 25) um.
     from scipy.spatial import cKDTree
 
     tree = cKDTree(points)
+    tri_set = {frozenset(tri.tolist()) for tri in tris}
     for reflected in (
         np.column_stack([50.0 - points[:, 0], points[:, 1]]),
         np.column_stack([points[:, 0], 50.0 - points[:, 1]]),
         np.column_stack([points[:, 1], points[:, 0]]),
     ):
-        assert float(tree.query(reflected)[0].max()) < 1e-7
+        dists, perm = tree.query(reflected)
+        assert float(dists.max()) < 1e-7
+        assert all(frozenset(perm[tri].tolist()) in tri_set for tri in tris)
 
     # No triangle crosses the r = 3.5 um doping shell of the center or corner columns.
     shell_r = device["column_radius_um"] + device["column_diffusion_um"]
     for cx, cy in [(25.0, 25.0), (0.0, 0.0), (0.0, 50.0), (50.0, 0.0), (50.0, 50.0)]:
         radii = np.hypot(points[tris, 0] - cx, points[tris, 1] - cy)
-        crosses = (radii.min(axis=1) < shell_r - 1e-5) & (radii.max(axis=1) > shell_r + 1e-5)
+        crosses = (radii.min(axis=1) < shell_r - 1e-5) & (
+            radii.max(axis=1) > shell_r + 1e-5
+        )
         assert not np.any(crosses)
+
+    # Every node on the r = 3.5 um shell circles evaluates cleanly on the doped side
+    # of 3d_column_series.json's doping expressions (no IEEE-754 half-doped rings).
+    x_cm, y_cm = points[:, 0] * 1e-4, points[:, 1] * 1e-4
+    env = {
+        "x": x_cm,
+        "y": y_cm,
+        "pow": np.power,
+        "step": lambda v: (v > 0).astype(float),
+    }
+    acc = eval(device["doping"]["Acceptors"], {"__builtins__": {}}, env)
+    don = eval(device["doping"]["Donors"], {"__builtins__": {}}, env)
+    r_center = np.hypot(points[:, 0] - 25.0, points[:, 1] - 25.0)
+    on_readout_shell = np.abs(r_center - shell_r) < 1e-4
+    assert int(on_readout_shell.sum()) == 80
+    assert np.all(acc[on_readout_shell] == 1e19)
+    for gx, gy in [(0.0, 0.0), (0.0, 50.0), (50.0, 0.0), (50.0, 50.0)]:
+        on_ground_shell = (
+            np.abs(np.hypot(points[:, 0] - gx, points[:, 1] - gy) - shell_r) < 1e-4
+        )
+        assert int(on_ground_shell.sum()) == 21
+        assert np.all(don[on_ground_shell] > 1e18)
 
     # Triangle quality: max angle <= 92.5 deg (theoretical limit 90 + 45 / (2 * 10) = 92.25 deg).
     p0, p1, p2 = points[tris[:, 0]], points[tris[:, 1]], points[tris[:, 2]]
     a = np.linalg.norm(p1 - p2, axis=1)
     b = np.linalg.norm(p0 - p2, axis=1)
     c = np.linalg.norm(p0 - p1, axis=1)
-    cosines = np.column_stack([
-        np.clip((b * b + c * c - a * a) / (2 * b * c), -1.0, 1.0),
-        np.clip((a * a + c * c - b * b) / (2 * a * c), -1.0, 1.0),
-        np.clip((a * a + b * b - c * c) / (2 * a * b), -1.0, 1.0),
-    ])
+    cosines = np.column_stack(
+        [
+            np.clip((b * b + c * c - a * a) / (2 * b * c), -1.0, 1.0),
+            np.clip((a * a + c * c - b * b) / (2 * a * c), -1.0, 1.0),
+            np.clip((a * a + b * b - c * c) / (2 * a * b), -1.0, 1.0),
+        ]
+    )
     assert float(np.degrees(np.arccos(cosines)).max()) < 92.5
 
 
-def test_asymmetric_column_cell_is_refused(tmp_path: Path) -> None:
+def test_asymmetric_or_invalid_column_cell_is_refused(tmp_path: Path) -> None:
     pytest.importorskip("gmsh")
     device = device_json("3d_column_series")
+
     shifted = copy.deepcopy(device)
     shifted["readout_column_x_um"] = 20.0
     with pytest.raises(ValueError, match="requires readout column at cell center"):
@@ -331,6 +363,38 @@ def test_asymmetric_column_cell_is_refused(tmp_path: Path) -> None:
     missing_corner["ground_columns_um"] = [[0, 0], [50, 50]]
     with pytest.raises(ValueError, match="four corner ground columns"):
         gmsh_mesh.generate_mesh(NAME, missing_corner, tmp_path / "missing.msh")
+
+    nonsquare = copy.deepcopy(device)
+    nonsquare["column_cell_y_um"] = 100.0
+    nonsquare["readout_column_y_um"] = 50.0
+    nonsquare["ground_columns_um"] = [[0, 0], [0, 100], [50, 0], [50, 100]]
+    with pytest.raises(ValueError, match="requires a square cell"):
+        gmsh_mesh.generate_mesh(NAME, nonsquare, tmp_path / "nonsquare.msh")
+
+    oversized = copy.deepcopy(device)
+    oversized["column_diffusion_um"] = 12.0
+    with pytest.raises(ValueError, match="below 50%"):
+        gmsh_mesh.generate_mesh(NAME, oversized, tmp_path / "oversized.msh")
+
+    tiny_shell = copy.deepcopy(device)
+    tiny_shell["column_diffusion_um"] = 1e-8
+    with pytest.raises(ValueError, match="must be 0 or at least"):
+        gmsh_mesh.generate_mesh(NAME, tiny_shell, tmp_path / "tiny.msh")
+
+
+def test_generate_mesh_refuses_missing_groups_with_key_path_value_error(
+    tmp_path: Path,
+) -> None:
+    device = device_json("3d_column_series")
+    no_contact = copy.deepcopy(device)
+    del no_contact["mesh"]["gmsh_mesh"]["contact"]
+    with pytest.raises(ValueError, match=r"gives no mesh\.gmsh_mesh\.contact$"):
+        gmsh_mesh.generate_mesh(NAME, no_contact, tmp_path / "no_contact.msh")
+
+    empty_region = copy.deepcopy(device)
+    empty_region["mesh"]["gmsh_mesh"]["region"] = []
+    with pytest.raises(ValueError, match=r"gives no mesh\.gmsh_mesh\.region$"):
+        gmsh_mesh.generate_mesh(NAME, empty_region, tmp_path / "empty_region.msh")
 
 
 def _group_nodes(path: Path, name: str) -> np.ndarray:
