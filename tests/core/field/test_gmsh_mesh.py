@@ -188,10 +188,17 @@ _CELL_KEYS = {
     "column_cell_x_um": 60,
     "column_cell_y_um": 60,
     "column_radius_um": 4,
+    "column_diffusion_um": 0.8,
     "readout_column_x_um": 20,
     "readout_column_y_um": 30,
     "ground_columns_um": [[0, 0], [0, 50], [50, 0]],
 }
+
+
+def test_mesh_fingerprint_includes_shared_transfinite_source_hash() -> None:
+    inputs = gmsh_mesh.mesh_fingerprint_inputs(NAME, device_json("3d_column_series"))
+    assert set(inputs["code_hashes"]) == {"generator", "validator", "transfinite"}
+    assert all(len(digest) == 64 for digest in inputs["code_hashes"].values())
 
 
 @pytest.mark.parametrize("key", sorted(_CELL_KEYS))
@@ -242,7 +249,7 @@ def test_the_mesh_made_is_that_of_its_inputs_whatever_the_options_of_the_user(
 ) -> None:
     pytest.importorskip("gmsh")
     plain = tmp_path / "plain.msh"
-    gmsh_mesh.generate_mesh(NAME, device_json("3d_column_series"), plain)
+    expected = gmsh_mesh.generate_mesh(NAME, device_json("3d_column_series"), plain)
     coarse = tmp_path / "coarse.msh"
 
     read, printed = _with_options_of_the_user(
@@ -254,8 +261,76 @@ def test_the_mesh_made_is_that_of_its_inputs_whatever_the_options_of_the_user(
         "print(s['nodes'], s['elements'])",
     )
 
-    assert (read, printed) == (False, "4525 8826")
+    assert (read, printed) == (False, f"{expected['nodes']} {expected['elements']}")
     assert coarse.read_bytes() == plain.read_bytes()
+
+
+def test_the_column_cell_is_symmetric_and_conforms_to_the_doping_shells(
+    tmp_path: Path,
+) -> None:
+    """The 2D transfinite O-grid preserves 8-fold symmetry on a square cell,
+    places no triangles across the r = 3.5 um doping shell boundary, and keeps
+    maximum triangle angles near the 90 deg isosceles-trapezoid limit."""
+    gmsh = pytest.importorskip("gmsh")
+    device = device_json("3d_column_series")
+    path = tmp_path / NAME
+    gmsh_mesh.generate_mesh(NAME, device, path)
+
+    gmsh.initialize(readConfigFiles=False)
+    try:
+        gmsh.open(str(path))
+        tags, coordinates, _ = gmsh.model.mesh.getNodes()
+        points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] * 1e4
+        index = {int(tag): number for number, tag in enumerate(tags)}
+        tris = np.vectorize(index.get)(
+            np.asarray(gmsh.model.mesh.getElementsByType(2)[1], dtype=int).reshape(-1, 3)
+        )
+    finally:
+        gmsh.finalize()
+
+    # Exact 8-fold mirror symmetry of the node set around (25, 25) um.
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(points)
+    for reflected in (
+        np.column_stack([50.0 - points[:, 0], points[:, 1]]),
+        np.column_stack([points[:, 0], 50.0 - points[:, 1]]),
+        np.column_stack([points[:, 1], points[:, 0]]),
+    ):
+        assert float(tree.query(reflected)[0].max()) < 1e-7
+
+    # No triangle crosses the r = 3.5 um doping shell of the center or corner columns.
+    shell_r = device["column_radius_um"] + device["column_diffusion_um"]
+    for cx, cy in [(25.0, 25.0), (0.0, 0.0), (0.0, 50.0), (50.0, 0.0), (50.0, 50.0)]:
+        radii = np.hypot(points[tris, 0] - cx, points[tris, 1] - cy)
+        crosses = (radii.min(axis=1) < shell_r - 1e-5) & (radii.max(axis=1) > shell_r + 1e-5)
+        assert not np.any(crosses)
+
+    # Triangle quality: max angle <= 92.5 deg (theoretical limit 90 + 45 / (2 * 10) = 92.25 deg).
+    p0, p1, p2 = points[tris[:, 0]], points[tris[:, 1]], points[tris[:, 2]]
+    a = np.linalg.norm(p1 - p2, axis=1)
+    b = np.linalg.norm(p0 - p2, axis=1)
+    c = np.linalg.norm(p0 - p1, axis=1)
+    cosines = np.column_stack([
+        np.clip((b * b + c * c - a * a) / (2 * b * c), -1.0, 1.0),
+        np.clip((a * a + c * c - b * b) / (2 * a * c), -1.0, 1.0),
+        np.clip((a * a + b * b - c * c) / (2 * a * b), -1.0, 1.0),
+    ])
+    assert float(np.degrees(np.arccos(cosines)).max()) < 92.5
+
+
+def test_asymmetric_column_cell_is_refused(tmp_path: Path) -> None:
+    pytest.importorskip("gmsh")
+    device = device_json("3d_column_series")
+    shifted = copy.deepcopy(device)
+    shifted["readout_column_x_um"] = 20.0
+    with pytest.raises(ValueError, match="requires readout column at cell center"):
+        gmsh_mesh.generate_mesh(NAME, shifted, tmp_path / "shifted.msh")
+
+    missing_corner = copy.deepcopy(device)
+    missing_corner["ground_columns_um"] = [[0, 0], [50, 50]]
+    with pytest.raises(ValueError, match="four corner ground columns"):
+        gmsh_mesh.generate_mesh(NAME, missing_corner, tmp_path / "missing.msh")
 
 
 def _group_nodes(path: Path, name: str) -> np.ndarray:
