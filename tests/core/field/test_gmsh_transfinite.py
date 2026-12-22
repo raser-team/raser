@@ -384,3 +384,49 @@ def test_export_recombined_3d_rejects_nonconforming_contact_triangle(
             export_recombined_msh22(tmp_path / "bad.msh", dimension=3)
     finally:
         gmsh.finalize()
+
+
+def test_export_recombined_3d_rejects_mixed_hex_and_tet(tmp_path: Path) -> None:
+    gmsh = pytest.importorskip("gmsh")
+    initialize(gmsh)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.add("mixed_3d")
+        vol = gmsh.model.addDiscreteEntity(3)
+        coords = [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            1,
+            1,
+            0,
+            1,
+            1,
+            2,
+            0,
+            0,
+        ]
+        gmsh.model.mesh.addNodes(3, vol, list(range(1, 10)), coords)
+        gmsh.model.mesh.addElementsByType(vol, 5, [1], [1, 2, 3, 4, 5, 6, 7, 8])
+        gmsh.model.mesh.addElementsByType(vol, 4, [2], [2, 9, 3, 6])
+        gmsh.model.addPhysicalGroup(3, [vol], name="bulk")
+        with pytest.raises(ValueError, match="cannot mix hexahedra and tetrahedra"):
+            export_recombined_msh22(tmp_path / "mixed.msh", dimension=3)
+    finally:
+        gmsh.finalize()

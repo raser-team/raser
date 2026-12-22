@@ -502,8 +502,9 @@ def export_recombined_msh22(
 
     Must be called after `gmsh.model.mesh.generate(dimension)` inside an active
     Gmsh session. Rejects unsupported element types (such as un-recombined
-    prisms or pyramids in 3D), non-conforming 3D contact triangles, and
-    optionally 2D triangles exceeding `max_2d_angle_deg`.
+    prisms or pyramids in 3D), mixed 3D hexahedra/tetrahedra, non-conforming
+    3D contact triangles, and optionally 2D triangles exceeding
+    `max_2d_angle_deg`.
     """
     if dimension not in (2, 3):
         raise ValueError(f"dimension must be 2 or 3, got {dimension}")
@@ -549,6 +550,17 @@ def export_recombined_msh22(
         raise ValueError(
             f"active Gmsh model has no physical groups of dimension {dimension} or {dimension - 1}"
         )
+
+    if dimension == 3:
+        has_hexes = any(
+            5 in by_type for pg_dim, _, by_type in raw_groups if pg_dim == 3
+        )
+        has_tets = any(4 in by_type for pg_dim, _, by_type in raw_groups if pg_dim == 3)
+        if has_hexes and has_tets:
+            raise ValueError(
+                "3D export cannot mix hexahedra and tetrahedra because shared "
+                "quad-face diagonals are not guaranteed to conform"
+            )
 
     # Compact to only nodes referenced by physical groups so orphan helper points
     # (such as circle centers in Gmsh geo) are never written to MSH 2.2.
