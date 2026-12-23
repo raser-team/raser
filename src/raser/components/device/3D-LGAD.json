@@ -52,6 +52,7 @@
     "mesh": {
         "gmsh_mesh": {
             "file": "3D-LGAD.msh",
+            "tetrahedral_quadrature": true,
             "region": [
                 {"region": "3D-LGAD", "material": "Silicon", "gmsh_name": "bulk"}
             ],
