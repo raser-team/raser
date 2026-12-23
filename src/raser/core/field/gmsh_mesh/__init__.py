@@ -35,9 +35,12 @@ class MeshGenerator:
     plugin: bool
     generate: Callable[[dict, dict, Path], None]
     source: Path
+    shared_sources: tuple[tuple[str, Path], ...] = ()
 
     @classmethod
     def of(cls, module: ModuleType) -> "MeshGenerator":
+        raw_shared = getattr(module, "shared_sources", ())
+        shared = tuple((str(name), Path(path)) for name, path in raw_shared)
         return cls(
             filename=module.filename,
             geometry_keys=tuple(module.geometry_keys),
@@ -48,6 +51,7 @@ class MeshGenerator:
             plugin=module.plugin,
             generate=module.generate,
             source=Path(module.__file__ or ""),
+            shared_sources=shared,
         )
 
 
@@ -99,6 +103,7 @@ def mesh_fingerprint_inputs(filename, device_dict) -> dict:
         "code_hashes": {
             "generator": _digest(generator.source),
             "validator": _digest(Path(validator.__file__ or "")),
+            **{name: _digest(path) for name, path in generator.shared_sources},
         },
         "dimension": generator.dimension,
         "unit": generator.unit,
@@ -116,6 +121,7 @@ def generate_mesh(filename, device_dict, output_path) -> dict:
     generator = registered_generator(filename)
     geometry = project_geometry(generator, device_dict)
     gmsh_mesh = _gmsh_mesh(device_dict)
+    validator.validate_gmsh_groups(output_path, gmsh_mesh, generator.dimension)
     begun = time.perf_counter()
     generator.generate(geometry, gmsh_mesh, Path(output_path))
     summary = validator.validate_msh(output_path, gmsh_mesh, generator.dimension)
