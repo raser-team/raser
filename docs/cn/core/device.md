@@ -215,6 +215,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `gain_layer_sigma_um` | 无（可选） | $\mu\text{m}$ | 增益层掺杂高斯分布的标准差 |
 | `direct_edep` | 省略时使用常规器件 | 无 | 写为 `true` 时直接记录能量沉积，电极布局须为 `"pad"` |
 | `metal_layers` | 无（可选） | $\mu\text{m}$ | `Detector` 校验并计算每层的局部中心。`device_dict` 保留加载时移除说明后的记录。见 [器件组件](../components/device.md)。 |
+| `cross_section` | 无（可选） | $\mu\text{m}$、$\text{cm}^{-3}$ | 条形器件一个节距的横截面。`device/cross_section.py` 的 `complete` 在 `validate_device_keys` 末尾检查它，并生成 `doping` 与 `mesh.2D_mesh`；`front_layers` 给出各层的高度、横向区间和材料。`Detector` 由它得到 `metal_layers["front"]`，其中图形化的层带 `Strips`（条材料、节距、条数、节距内区间）。见[器件组件](../components/device.md#条形器件的横截面)。 |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"` |
 | `read_ele_num` | `"pad"` 下为 `1`；`"pixel"` 下为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填（`"pad"` 与 `"pixel"` 布局禁止在 JSON 中出现） |
 | `x_ele_num`, `y_ele_num` | `"pad"` 下为 `1, 1`；`"strip"` 下为 `read_ele_num / N, N` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填（`"pad"` 与 `"strip"` 布局禁止在 JSON 中出现） |

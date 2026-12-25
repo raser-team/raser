@@ -22,6 +22,7 @@ from .conductive import undepleted_bulk
 from .conductive import undepleted_intervals
 from .conductive import undepleted_layer_of_mesh
 from .solved import NODE_RECORD, record_of
+from .weighting import LAYER_PERMITTIVITY
 from raser.supports import figures
 from raser.supports.output import create_path
 
@@ -509,6 +510,12 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
         x, y = y, x
 
     elements = np.concatenate(elements)
+    if not is_tcad and LAYER_PERMITTIVITY in devsim.get_edge_model_list(device=device, region=regions[0]):
+        # solved in the layers on the front as well: carriers drift in the
+        # semiconductor alone, and its part is what is read
+        inside = x >= 0
+        elements = (np.cumsum(inside) - 1)[elements[inside[elements].all(axis=1)]]
+        x, y, Potential = x[inside], y[inside], Potential[inside]
     points = np.column_stack([x, y])
     electrode_points = _electrode_points(device, contact_name, 2, is_flip)
     metadata = {}

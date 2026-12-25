@@ -64,6 +64,7 @@ flowchart LR
 | `direct_edep` | 省略（常规器件） | 无 | 只允许写 `true`（写其他值抛 `ValueError`）；为 `true` 时器件直接记录 Geant4 沉积能量（电离对数为 `0`），电极布局须为 `"pad"`，可省略 `bias` 与 `default_dimension`（即使写出也忽略，`voltage`、`dimension` 均为 `None`），并被 `field`、`current`、`readout` 拒绝 |
 | `l_x`, `l_y`, `l_z` | 无（必填） | `um` | 探测器沿 $x$、$y$、$z$ 方向的全尺寸，$z$ 为厚度方向 |
 | `metal_layers` | 无（可选） | `um` | 敏感体两面的矩形金属层。每条记录给出 `name`、`material`、`size: [lx, ly, lz]` 和 `offset: [ox, oy]`，偏移相对于本面的中心。 |
+| `cross_section` | 无（可选） | `um`、`cm^-3` | 条形器件一个节距的横截面：体区、注入区与正面各层，见[条形器件的横截面](#条形器件的横截面) |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"`，由 `LAYOUT_KEYS` 校验专属键 |
 | `read_ele_num` | `"pad"` 为 `1`，`"pixel"` 为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填 |
 | `x_ele_num`, `y_ele_num` | `"pad"` 为 `1, 1`，`"strip"` 为 `read_ele_num, 1` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填 |
@@ -72,6 +73,40 @@ flowchart LR
 | `e_width_x`, `e_width_y` | 无（`collect_by_diffusion` 必填） | `um` | 无场像素纯扩散收集模式下每个像素中心矩形收集区的 $x$、$y$ 尺寸 |
 | `read_out_contact` | 无（必填） | `x_span`、`y_span` 为个 | 读出接触电极字典列表，每项含 `"name"` 及单电极重复排布时的可选邻近扩展单元数 `"x_span"`（默认 `0`）、`"y_span"`（默认 `0`） |
 | `comment` | 无（可选） | 无 | 器件说明文本 |
+
+#### 条形器件的横截面
+
+`cross_section` 用 µm 和 cm⁻³ 写出条形器件垂直于条的一个节距里有什么。横向位置从条的中心量起，周期为 `p_x`。下例的层厚只用来说明写法：
+
+```json
+"p_x": 75.5, "l_z": 305,
+"cross_section": {
+  "bulk": {"type": "p", "concentration_cm3": 3.2e12},
+  "implants": [
+    {"name": "strip",  "type": "n", "concentration_cm3": 1e19, "width_um": 16, "depth_um": 1, "electrode": "top"},
+    {"name": "p_stop", "type": "p", "concentration_cm3": 4e16, "width_um": 6, "centre_um": 37.75, "depth_um": 1},
+    {"name": "back", "side": "back", "type": "p", "concentration_cm3": 1e15, "depth_um": 1, "electrode": "bot"}
+  ],
+  "front_layers": [
+    {"name": "oxide",       "material": "SiO2", "thickness_um": 1},
+    {"name": "metal",       "material": "Al",   "thickness_um": 1, "width_um": 22, "electrode": "top"},
+    {"name": "passivation", "material": "SiO2", "thickness_um": 1}
+  ]
+}
+```
+
+| 键名 | 默认值 | 单位 | 含义 |
+| --- | --- | --- | --- |
+| `bulk` | 无（必填） | 无 | 体区：`type`（`"n"` 或 `"p"`）与 `concentration_cm3`（cm⁻³） |
+| `implants[]` | 无（必填） | 无 | 注入区，剖面为矩形：`name`、`side`（`"front"`，缺省，或 `"back"`）、`type`、`concentration_cm3`、`depth_um`、`width_um`、`centre_um`、`electrode` |
+| `front_layers[]` | `[]` | 无 | 正面各层，从硅面往外排列：`name`、`material`（`"SiO2"`、`"air"` 或 `"Al"`）、`thickness_um`、`width_um`、`centre_um`、`electrode` |
+| `width_um` | 铺满整个面 | `um` | 横向宽度，小于 `p_x` |
+| `centre_um` | `0` | `um` | 区间中点到条中心的距离；越过节距边界的部分从另一侧接上 |
+| `electrode` | 无 | 无 | 所属电极的接触名。金属层必须写 `electrode` 和 `width_um`；与注入区同名时两者是同一个电极 |
+
+一层只覆盖部分宽度时，旁边填的是外侧下一个铺满的层的材料，外侧没有铺满的层时是空气。上例的铝条两侧因此是钝化层的 `SiO2`。
+
+读入器件文件时由它生成 `doping` 与 `mesh.2D_mesh`；文件里另写了这两项且与生成的不同时，抛出 `ValueError`。`cross_section` 用于 `electrodes` 为 `"strip"` 的硅器件；它与 `metal_layers.front` 只能写其一，与 `metal_layers.back` 可以同时写。权重场在各层与外面的空气里也求解（见 [`core/field`](../core/field.md#分区域求解)），Geant4 按同一份剖面建各层和每一根金属条（见 [`core/deposit`](../core/deposit.md)）。
 
 ### 偏压、掺杂、缺陷与倍增
 
@@ -185,7 +220,7 @@ flowchart LR
 
 `GeneralDetectorConstruction`（`detector_construction.py`）读取 `l_x`、`l_y`、`l_z`（单位 `um`）和 `material`（支持 `"Si"`、`"SiC"`、`"Diamond"`），在 Geant4 世界中心构建名为 `"Device"` 的长方体实体，占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [0, l_z]$，原点位于顶面中心（细节见 [`deposit.md`](deposit.md)）。直线最小电离径迹（`mip_deposits`）、激光注入（`LaserInjection`）与电离对转化（`ionized_pairs`）同样读取这四个键，确定器件空间边界、材料平均电离能、Fano 因子与带间吸收系数表。
 
-`metal_layers.front` 从敏感面 `z=0` 向负方向堆叠，`back` 从 `z=l_z` 向正方向堆叠。两面列表均可省略，第一层与敏感体贴合。每层尺寸必须为有限正数，偏移必须有限，矩形投影必须处于器件面内，名称在两面之间也必须唯一。Geant4 用 `槽位:层名` 命名体积，材料取 NIST 或装置中定义的材料。金属参与粒子输运和重叠检查，只有敏感体记录沉积并计算电离产对。器件场仍从 `mesh` 与接触配置求解。加载后的 `metal_layers` 非空时，GDML 装置会拒绝该器件。
+`metal_layers.front` 从敏感面 `z=0` 向负方向堆叠，`back` 从 `z=l_z` 向正方向堆叠。两面列表均可省略，第一层与敏感体贴合。每层尺寸必须为有限正数，偏移必须有限，矩形投影必须处于器件面内，名称在两面之间也必须唯一。Geant4 用 `槽位:层名` 命名体积，材料取 NIST 或装置中定义的材料。金属参与粒子输运和重叠检查，只有敏感体记录沉积并计算电离产对。器件场仍从 `mesh` 与接触配置求解。条形器件写有 `cross_section` 时，正面各层由它给出，铺满 `l_x` × `l_y`。加载后的 `metal_layers` 非空时，GDML 装置会拒绝该器件。
 
 ### `current` 环节（`stages/current`、`core/current`）
 

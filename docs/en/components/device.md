@@ -64,6 +64,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `direct_edep` | Omitted (ordinary device) | None | May only be written as `true` (any other value raises `ValueError`); when `true`, the device records Geant4 deposited energy directly (`0` ionization pairs), requires `electrodes == "pad"`, may omit `bias` and `default_dimension` (ignored even if present, with `voltage = None` and `dimension = None`), and is refused by `field`, `current`, and `readout` |
 | `l_x`, `l_y`, `l_z` | None (required) | `um` | Full detector dimensions along $x$, $y$, and $z$, with $z$ as the thickness direction |
 | `metal_layers` | None (optional) | `um` | Rectangular metal layers on the active faces. Each entry gives `name`, `material`, `size: [lx, ly, lz]` and `offset: [ox, oy]` relative to the face center. |
+| `cross_section` | None (optional) | `um`, `cm^-3` | One pitch of a strip device: bulk, implants and front layers, see [Cross section of a strip device](#cross-section-of-a-strip-device) |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"`, with exclusive keys validated by `LAYOUT_KEYS` |
 | `read_ele_num` | `1` for `"pad"`, `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout |
 | `x_ele_num`, `y_ele_num` | `1, 1` for `"pad"`, `read_ele_num, 1` for `"strip"` | count | Number of readout electrodes along $x$ and $y$; required for `"pixel"` layout |
@@ -72,6 +73,40 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `e_width_x`, `e_width_y` | None (required for `collect_by_diffusion`) | `um` | $x$ and $y$ dimensions of the central rectangular collection region of each pixel in field-free pure-diffusion pixel collection mode |
 | `read_out_contact` | None (required) | count for `x_span`, `y_span` | List of readout contact dictionaries, each containing `"name"` and optional neighboring cell expansion spans `"x_span"` (default `0`) and `"y_span"` (default `0`) for repeated single-electrode layouts |
 | `comment` | None (optional) | None | Descriptive note about the device |
+
+#### Cross section of a strip device
+
+`cross_section` states in µm and cm⁻³ what lies in one pitch of a strip device, cut across the strips. Positions across are measured from the middle of the strip and repeat every `p_x`. The layer thicknesses below only illustrate the format:
+
+```json
+"p_x": 75.5, "l_z": 305,
+"cross_section": {
+  "bulk": {"type": "p", "concentration_cm3": 3.2e12},
+  "implants": [
+    {"name": "strip",  "type": "n", "concentration_cm3": 1e19, "width_um": 16, "depth_um": 1, "electrode": "top"},
+    {"name": "p_stop", "type": "p", "concentration_cm3": 4e16, "width_um": 6, "centre_um": 37.75, "depth_um": 1},
+    {"name": "back", "side": "back", "type": "p", "concentration_cm3": 1e15, "depth_um": 1, "electrode": "bot"}
+  ],
+  "front_layers": [
+    {"name": "oxide",       "material": "SiO2", "thickness_um": 1},
+    {"name": "metal",       "material": "Al",   "thickness_um": 1, "width_um": 22, "electrode": "top"},
+    {"name": "passivation", "material": "SiO2", "thickness_um": 1}
+  ]
+}
+```
+
+| Key | Default | Unit | Meaning |
+| --- | --- | --- | --- |
+| `bulk` | None (required) | None | The bulk: `type` (`"n"` or `"p"`) and `concentration_cm3` (cm⁻³) |
+| `implants[]` | None (required) | None | Implants with a rectangular profile: `name`, `side` (`"front"`, the default, or `"back"`), `type`, `concentration_cm3`, `depth_um`, `width_um`, `centre_um`, `electrode` |
+| `front_layers[]` | `[]` | None | Layers on the front, from the silicon outwards: `name`, `material` (`"SiO2"`, `"air"` or `"Al"`), `thickness_um`, `width_um`, `centre_um`, `electrode` |
+| `width_um` | The whole face | `um` | Width across, below `p_x` |
+| `centre_um` | `0` | `um` | Distance of the middle of the interval from the middle of the strip; what passes the end of the pitch continues at the other side |
+| `electrode` | None | None | Contact name of the electrode it belongs to. A metal layer needs `electrode` and `width_um`; an implant and a metal of the same name are one electrode |
+
+Beside a layer that covers part of the width lies the material of the next layer outwards that covers the whole face, or air when there is none. The aluminium strips above therefore have the `SiO2` of the passivation beside them.
+
+Reading the device file generates `doping` and `mesh.2D_mesh` from it; `ValueError` is raised when the file also gives either and it differs. `cross_section` is for silicon devices whose `electrodes` is `"strip"`; it excludes `metal_layers.front` and may stand beside `metal_layers.back`. The weighting field is also solved in the layers and the air outside them (see [`core/field`](../core/field.md#per-region-solve)), and Geant4 builds the layers and every metal strip from the same section (see [`core/deposit`](../core/deposit.md)).
 
 ### Bias, Doping, Defects, and Multiplication
 
@@ -185,7 +220,7 @@ The two-dimensional field of `Virtual-HEPHY-SiC-AC-LGAD` uses a lateral mesh spa
 
 `GeneralDetectorConstruction` (`detector_construction.py`) reads `l_x`, `l_y`, `l_z` (in `um`) and `material` (supporting `"Si"`, `"SiC"`, `"Diamond"`) to build a box solid named `"Device"` at the center of the Geant4 world spanning $x \in [-l_x/2, l_x/2]$, $y \in [-l_y/2, l_y/2]$, $z \in [0, l_z]$, with the origin at the center of the top face (see [`deposit.md`](deposit.md) for details). Straight-line minimum-ionizing tracks (`mip_deposits`), laser injection (`LaserInjection`), and ionization pair conversion (`ionized_pairs`) likewise read these four keys to determine device spatial bounds, material mean ionization energy, Fano factor, and interband absorption coefficient table.
 
-`metal_layers.front` stacks toward negative local z from `z=0`, and `back` toward positive local z from `z=l_z`. Either list can be omitted. The first layer touches the active volume. Sizes must be positive and finite, offsets finite, footprints within the device face, and names unique across both faces. Geant4 names each volume `slot:layer` and uses a NIST or setup-defined material. Metal takes part in transport and overlap checks. Only the active volume records deposits and produces recorded ionization pairs. The field solver uses the device mesh and contacts. GDML setups reject a nonempty `metal_layers` block after loading.
+`metal_layers.front` stacks toward negative local z from `z=0`, and `back` toward positive local z from `z=l_z`. Either list can be omitted. The first layer touches the active volume. Sizes must be positive and finite, offsets finite, footprints within the device face, and names unique across both faces. Geant4 names each volume `slot:layer` and uses a NIST or setup-defined material. Metal takes part in transport and overlap checks. Only the active volume records deposits and produces recorded ionization pairs. The field solver uses the device mesh and contacts. When a strip device has `cross_section`, its front layers come from there and cover `l_x` × `l_y`. GDML setups reject a nonempty `metal_layers` block after loading.
 
 ### `current` Stage (`stages/current`, `core/current`)
 

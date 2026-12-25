@@ -19,6 +19,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from . import cross_section
 from .geometry import layout_rows
 from .outer_edge import (
     LATERAL_SPACING_KEYS, PORT_KEYS, PORT_NAMES, PROFILE_TERMS, activated_profiles, validate_outer_edge,
@@ -30,7 +31,7 @@ from ..model.band_structure import (
 )
 from ..model.constants import ELEMENTARY_CHARGE_C, VACUUM_PERMITTIVITY_F_PER_M
 from ..model.hemt_material_params import hemt_region_parameters, resolve_hemt_material_values
-from ..model.material import Material, RELATIVE_PERMITTIVITY
+from ..model.material import LAYER_MATERIALS, Material, RELATIVE_PERMITTIVITY
 from raser.supports.paths import component_file_path
 from raser.supports.paths import is_path_input
 from raser.supports.paths import optional_component_path
@@ -239,6 +240,7 @@ _DEVICE_TREE: dict[str, Any] = {
                                        "relative_error", "maximum_iterations")),
     },
     "metal_layers": dict.fromkeys(("front", "back"), [dict.fromkeys(_METAL_LAYER_KEYS)]),
+    "cross_section": cross_section.CROSS_SECTION_KEYS,
     "trapping_model": TRAPPING_MODEL_TREE,
 }
 
@@ -280,15 +282,45 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
         doping.update(_OUTER_EDGE_DOPING)
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
     _validate_defect(device, source)
-    return device
+    return cross_section.complete(device)
+
+
+@dataclass(frozen=True)
+class Strips:
+    """What a layer holds in every pitch: `count` cells of `pitch` um side by
+    side about the middle of the layer, `material` in the `spans` of each."""
+
+    material: str
+    pitch: float
+    count: int
+    spans: tuple[tuple[float, float], ...]
 
 
 @dataclass(frozen=True)
 class MetalLayer:
+    """A layer on a face of the device; `material` is what lies beside its
+    strips when it has `strips`."""
+
     name: str
     material: str
     size: tuple[float, float, float]
     centre: tuple[float, float, float]
+    strips: Strips | None = None
+
+
+def _front_of_strips(my_d) -> tuple[MetalLayer, ...]:
+    """The front layers of `cross_section` over the whole face."""
+    return tuple(
+        MetalLayer(
+            layer.name,
+            LAYER_MATERIALS[layer.fill if layer.width is not None else layer.material].geant4,
+            (my_d.l_x, my_d.l_y, layer.top - layer.bottom),
+            (my_d.l_x / 2, my_d.l_y / 2, -(layer.top + layer.bottom) / 2),
+            None if layer.width is None
+            else Strips(LAYER_MATERIALS[layer.material].geant4, my_d.p_x, my_d.x_ele_num, layer.spans),
+        )
+        for layer in cross_section.front_layers(my_d.device_dict)
+    )
 
 
 def _layer_vector(value, length, label):
@@ -674,6 +706,9 @@ class Detector:
             self.x_ele_num = 1
             self.y_ele_num = 1
             self.read_ele_num = 1
+
+        if front := _front_of_strips(self) if "cross_section" in self.device_dict else ():
+            self.metal_layers = {"back": (), **(self.metal_layers or {}), "front": front}
 
         raw_mobility_model = self.device_dict.get('mobility_model')
         if self.device_dict.get('material') in RELATIVE_PERMITTIVITY:

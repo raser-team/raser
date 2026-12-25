@@ -11,16 +11,21 @@ from pathlib import Path
 
 import devsim
 import numpy as np
+from scipy.sparse import coo_matrix
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
+from ..device.cross_section import front_heights, front_layers
 from ..device.outer_edge import audit_msh
+from ..model.material import LAYER_MATERIALS
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
+from ..model.material import RELATIVE_PERMITTIVITY
 from raser.supports.output import create_path
 from raser.supports.output import output
 from . import mesh_draw
 from . import model_create
 from .interpolation import strip_triangles
+from .weighting import LAYER_PERMITTIVITY
 
 
 # The keys each built-in mesh block of a device json needs.
@@ -356,6 +361,78 @@ def check_weighting_mesh(device, region, det_name, mesh):
                 )
 
 
+def _front_of_cell(depth, across, layers, heights):
+    """What lies on the front of one cell, whose silicon has its nodes at
+    `depth` and `across` [cm]: the places of the nodes above it, the triangles
+    between them, and the edges of each metal by the name of its electrode,
+    nodes numbered on from those of the silicon. A metal is left out of the
+    mesh: its faces are the electrode, on all sides."""
+    surface = np.flatnonzero(depth == 0)
+    surface = surface[np.argsort(across[surface])]
+    columns, rows = across[surface], np.asarray(heights) * 1e-4
+    middle = (columns[1:] + columns[:-1]) / 2 * 1e4
+    owner = np.full((len(rows) - 1, len(middle)), "", dtype=object)
+    for layer in layers:
+        if layer.electrode is not None:
+            within = (layer.bottom < heights[1:]) & (heights[:-1] < layer.top)
+            owner[np.ix_(within, layer.material_at(middle) == layer.material)] = layer.electrode
+    nodes = np.arange(owner.size + len(rows) + len(middle)).reshape(len(rows), len(columns))
+    corners = np.stack([nodes[:-1, :-1], nodes[:-1, 1:], nodes[1:, 1:], nodes[1:, :-1]], axis=-1)
+    triangles = corners[owner == ""][:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
+    metals = {}
+    for electrode in set(owner.ravel()) - {""}:
+        around = corners[owner == electrode][:, [[0, 1], [1, 2], [2, 3], [3, 0]]].reshape(-1, 2)
+        faces, count = np.unique(np.sort(around, axis=1), axis=0, return_counts=True)
+        metals[electrode] = faces[count == 1]
+    # the first row is the surface of the silicon itself; the inside of a
+    # metal has no node
+    kept = np.unique(triangles)
+    kept = kept[kept >= len(columns)]
+    number = np.full(nodes.size, -1)
+    number[: len(columns)] = surface
+    number[kept] = len(depth) + np.arange(len(kept))
+    places = np.column_stack([-rows[kept // len(columns)], columns[kept % len(columns)]])
+    return places, number[triangles], {name: number[faces] for name, faces in metals.items()}
+
+
+def _set_layer_permittivity(device, region, layers, pitch):
+    """Give every edge of `region` the permittivity of the triangles on its
+    two sides, each weighted with the length it adds to the face the edge
+    crosses, as the flux through that face asks for."""
+    places = np.column_stack(
+        [devsim.get_node_model_values(device=device, region=region, name=axis) for axis in "xy"]
+    )
+    triangles = np.array(devsim.get_element_node_list(device=device, region=region))
+    centre = places[triangles].mean(axis=1) * 1e4
+    relative = np.where(centre[:, 0] < 0, 1.0, RELATIVE_PERMITTIVITY["Si"])
+    for layer in layers:
+        within = (-layer.top < centre[:, 0]) & (centre[:, 0] < -layer.bottom)
+        # a metal has no triangle
+        relative[within] = [LAYER_MATERIALS[m].permittivity for m in layer.material_at(centre[within, 1] % pitch)]
+    faces: list[np.ndarray] = []
+    ends: list[np.ndarray] = []
+    for corner in range(3):
+        apex, one, other = (triangles[:, (corner + k) % 3] for k in range(3))
+        a, b = places[one] - places[apex], places[other] - places[apex]
+        faces.append((a * b).sum(axis=1) / np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]))
+        ends.append(np.sort(np.column_stack([one, other]), axis=1))
+    face, edge, shape = np.concatenate(faces), np.concatenate(ends).T, (len(places),) * 2
+    total = coo_matrix((face, edge), shape).tocsr()
+    weighted = coo_matrix((face * np.tile(relative, 3), edge), shape).tocsr()
+    devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
+    low, high = np.sort([
+        np.array(devsim.get_edge_model_values(device=device, region=region, name=f"node_index@n{end}")).astype(int)
+        for end in (0, 1)
+    ], axis=0)
+    crossed, flux = np.asarray(total[low, high]).ravel(), np.asarray(weighted[low, high]).ravel()
+    # the diagonal of a rectangle has no face and carries no flux
+    has_face = crossed > 1e-9 * crossed.max()
+    values = np.ones(len(low))
+    values[has_face] = flux[has_face] / crossed[has_face] / RELATIVE_PERMITTIVITY["Si"]
+    devsim.edge_solution(device=device, region=region, name=LAYER_PERMITTIVITY)
+    devsim.set_edge_values(device=device, region=region, name=LAYER_PERMITTIVITY, values=values.tolist())
+
+
 def _delete_device_and_mesh(name, devices=()):
     """Delete the devsim device and mesh `name`, ignoring each one that was not
     registered; a device of that name in `devices`, there before this build,
@@ -489,7 +566,7 @@ class DevsimMesh:
         """Build the mesh and its doping in devsim; with `write`, draw the
         doping and write the mesh into the output directory."""
         self._check_mesh()
-        if self.cells_either_side:
+        if self.cells_either_side or self._front_layers():
             self.createRowOfCells()
         elif self.dimension == 1:
             self.create1DMesh()
@@ -521,6 +598,15 @@ class DevsimMesh:
             self.drawDoping(path)
 
         devsim.write_devices(file=os.path.join(path, self.det_name+".dat"),type="tecplot")
+
+    def _front_layers(self):
+        """The layers a weighting field is solved in besides the silicon. Asked
+        of the detector itself, not of its `Reading`: a device without them
+        keeps its field nodes."""
+        raw = getattr(self.my_d, "_d", self.my_d)
+        if not self.solve_paras["weightfield"] or "cross_section" not in raw.device_dict:
+            return ()
+        return front_layers(self.device_dict)
 
     def _is_outer_edge(self) -> bool:
         """Outer-edge sections are validated as single-cell 2D Gmsh meshes; check
@@ -794,6 +880,14 @@ class DevsimMesh:
         }
         devsim.delete_device(device=cell)
         devsim.delete_mesh(mesh=cell)
+        silicon = len(depth)
+        layers = self._front_layers()
+        above = np.empty((0, 3), dtype=int)
+        if layers:
+            added, above, metals = _front_of_cell(depth, across, layers, np.array(front_heights(self.device_dict)))
+            depth, across = np.append(depth, added[:, 0]), np.append(across, added[:, 1])
+            for electrode, faces in metals.items():
+                edges[electrode] = np.concatenate([edges[electrode], faces])
 
         # Nodes of two cells at one place are one node of the row.
         copies = 2 * self.cells_either_side + 1
@@ -816,7 +910,12 @@ class DevsimMesh:
         ]
         # Split the joined grid so each weighting pitch uses the same
         # reflected diagonals as the DC cell, including the shared faces.
-        cells = strip_triangles(places[first], copies) if symmetric else node[:, triangles].reshape(-1, 3)
+        if symmetric:
+            in_silicon = np.unique(node[:, :silicon])
+            cells = in_silicon[strip_triangles(places[first][in_silicon], copies)]
+        else:
+            cells = node[:, triangles].reshape(-1, 3)
+        cells = np.concatenate([cells, node[:, above].reshape(-1, 3)])
         elements = []
         for triangle in cells:
             elements += [2, 0, *triangle]
@@ -842,6 +941,8 @@ class DevsimMesh:
             )
         devsim.finalize_mesh(mesh=self.device)
         devsim.create_device(mesh=self.device, device=self.device)
+        if layers:
+            _set_layer_permittivity(self.device, self.region, layers, float(self.pitch))
 
     def setDoping(self):
         """Install dopant models; honor region-specific HEMT doping."""

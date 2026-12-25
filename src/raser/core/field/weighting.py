@@ -15,6 +15,9 @@ from .model_create import CreateEdgeModelDerivatives
 # permittivity of the dielectric: what is left of the weighting potential
 # inside a conductor is of the order of one over this.
 CONDUCTOR_PERMITTIVITY = 1e10
+# The permittivity of each edge of a weighting field solved in the layers on
+# the front as well, in units of that of the semiconductor.
+LAYER_PERMITTIVITY = "LayerPermittivity"
 
 
 def joined_electrodes(conductive, edges, contact_nodes):
@@ -86,11 +89,15 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
             for axis in "xyz"[: points.shape[1]]
         ]
     )
+    # A weighting field solved in the layers on the front as well: nothing
+    # above the semiconductor conducts, its metals being electrodes.
+    layered = LAYER_PERMITTIVITY in devsim.get_edge_model_list(device=device, region=region)
+    above = nodes[:, 0] < 0 if layered else np.zeros(len(nodes), dtype=bool)
     if cell_width is not None:
         start = points[:, 1].min()
         nodes[:, 1] = start + (nodes[:, 1] - start) % cell_width
     distance, nearest = cKDTree(points).query(nodes)
-    missing = distance > 1e-9 * np.ptp(points, axis=0).max()
+    missing = ~above & (distance > 1e-9 * np.ptp(points, axis=0).max())
     if missing.any():
         raise ValueError(
             f"{int(missing.sum())} of the {len(nodes)} nodes of {region} are not in {conductive_file}, "
@@ -101,7 +108,7 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
         device=device,
         region=region,
         name="Conductive",
-        values=[float(value) for value in np.asarray(stored["values"], dtype=float)[nearest]],
+        values=np.where(above, 0.0, np.asarray(stored["values"], dtype=float)[nearest]).tolist(),
     )
     devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
     edges = np.column_stack(
@@ -150,6 +157,8 @@ def take_conductors_into_electrodes(device, region, conductive_file, *, bias, ce
         f"Permittivity * (1 + {CONDUCTOR_PERMITTIVITY} * Conductive@n0 * Conductive@n1)"
         " * ElectricField"
     )
+    if layered:
+        flux = f"{LAYER_PERMITTIVITY} * {flux}"
     for name in ("PotentialEdgeFlux", "contactcharge_edge"):
         CreateEdgeModel(device, region, name, flux)
         CreateEdgeModelDerivatives(device, region, name, flux, "Potential")
