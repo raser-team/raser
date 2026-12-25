@@ -141,6 +141,31 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 
 频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（热噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
+### 等效噪声电荷
+
+等效噪声电荷（ENC）是信号电荷除以信噪比 [10]。信号取器件给出的感应电流，信噪比是未加噪声的输出脉冲峰值与输出噪声均方根之比：
+
+$$\text{ENC} = \frac{|Q|}{e}\,\frac{\sigma_V}{\max_t\left|V(t)-V_{\mathrm{rest}}\right|}, \qquad \sigma_V^2 = \int S_V^2(f)\,\mathrm{d}f, \qquad Q = \int I(t)\,\mathrm{d}t$$
+
+其中：
+
+- $I(t)$：电极的感应电流，$\text{A}$；$Q$ 是它的净电荷，$\text{C}$；
+- $V(t)$：输出电压，$\text{V}$；对线性电路，它是传递函数 $Z(f)$ 与电流频谱 $I(f)$ 之积的反变换；$V_{\mathrm{rest}}$ 是没有电流时的输出；
+- $S_V(f)$：输出噪声幅度谱密度，$\text{V}/\sqrt{\text{Hz}}$；接有线缆时，$V$ 与 $S_V$ 都取线缆之后的；
+- $e$：元电荷，$\text{C}$；ENC 以电子数计。
+
+文件给出两种输入的 ENC：
+
+- **事例的感应电流**：每个事例一个数，取净电荷绝对值最大的电极；
+- **瞬间注入**：每个输出一个数，电荷在一个时间箱内注入同名电极，对应实验中经标定电容注入电荷的测量。
+
+两者之比是电荷收集时间造成的峰值损失。比值接近 1 时，ENC 只由器件电路和放大器链决定；前放不比电荷收集慢得多时（如跨阻放大器），它随事例变化。感应电流不是可观测量，与实验对照的是输出端的峰值、噪声与波形。
+
+使用时注意：
+
+- 噪声只计 $10^3\ \text{Hz}$ 至 $0.5/\Delta t$。没有成形级的前放，更低频的噪声不可忽略，这时得到的 ENC 偏低；
+- 输出与电极不同名的器件（阻性层）没有这个量，文件中不写。
+
 ### 读出线缆
 
 信号从前端放大器经同轴电缆送往示波器，电缆会带来传输延迟、阻抗失配时的信号反射，以及随频率增大的衰减与色散。模拟做法分为两部分：延迟与反射在电路中用无损传输线求解；频率相关的衰减与色散在电路求解完成后，在频域乘以由产品数据表拟合的解析传递因子。延迟因此成为读出波形的一部分，下游 [数字化器](digitizer.md)、触发与重建都不必感知线缆的存在。
@@ -345,6 +370,10 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      其中 `place[name]` 是该通道在完整 `circuit.outputs` 中的固定下标（$0, 1, \dots, N_{\text{out}} - 1$）。
    - 这样任意通道在任意事例中的噪声序列仅由 `(noise_seed, event.event, place[name])` 唯一决定，与当事例保存了哪些其他通道无关，且任意两个不同通道的噪声相互统计独立。
 
+### 等效噪声电荷的求解
+
+`write_waveforms` 在过线缆之后、加噪声之前取事例的峰值，不另外求解电路。瞬间注入由 `_injected` 用同一个求解入口计算：在第二个时间箱注入 `PROBE_CHARGE_C`，第一个时间箱的输出作为 $V_{\mathrm{rest}}$。记录从 `FIRST_WINDOW_S` 加线缆延迟开始，每次加倍，直到峰值的相对变化不超过 `SETTLED`；加长到一千倍仍不满足时抛出 `ValueError`。同一对称组（`circuit.alike`）、线缆等长的输出只解一次。条形行用 `part_of` 给出的局部电路。$\sigma_V$ 由噪声功率谱在整个频段上按梯形积分。
+
 ### 脉冲极性判定与波形文件写出
 
 1. **脉冲边沿极性判定（`pulse_edges`、`collected_charge_sign`、`chain_sign`）**：
@@ -507,6 +536,9 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 | `stored` | `(events,)`, `int64` | 个 | 该事例中保存波形的输出通道数（无信号事例为 `0`） |
 | `index` | `(sum(stored),)`, `int64` | 无 | 每个被保存输出通道在 `electrodes` 属性中的下标（从 `0` 起），按 `stored` 切分到各事例 |
 | `voltage` | `(sum(stored * count),)`, `float64`（gzip） | $\text{V}$ | 各被保存通道在 `count` 个时间箱中心的输出电压，按事例与保存通道顺序首尾拼接 |
+| `enc` | `(events,)`, `float64`（可选） | $e$ | 各事例净电荷最大的电极对本事例感应电流的等效噪声电荷；事例没有电流，或该电极没有保存波形时为 NaN。三个 `enc` 数据集只在加噪声、且各输出与电极同名时写入，由 `read_enc` 读回 |
+| `enc_index` | `(events,)`, `int64`（可选） | 无 | 该电极在 `electrodes` 属性中的下标；没有时为 `-1` |
+| `enc_injection` | `(len(electrodes),)`, `float64`（可选） | $e$ | 各输出对瞬间注入的等效噪声电荷 |
 
 ### 绘图输出
 
@@ -531,3 +563,4 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 - [7] Belden, *Belden 8259 产品数据表*, https://www.belden.com/products/cable/coax-triax-cable/50-ohm-coax-cable/8259
 - [8] ngspice User’s Manual, §3.3.1, “Resistors”, https://ngspice.sourceforge.io/docs/ngspice-manual.pdf
 - [9] ngspice 41, `RESnoise`, https://github.com/ngspice/ngspice/blob/ngspice-41/src/spicelib/devices/res/resnoise.c
+- [10] H. Spieler, *Semiconductor Detector Systems*, Oxford University Press (2005), §3.7.2, §4.2

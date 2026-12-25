@@ -141,6 +141,31 @@ where:
 
 The frequency-domain noise spectrum is solved by `output_noise_spectrum` in `spice.py` and `noise_spectra` in `job.py` over the frequency band from $10^3\ \text{Hz}$ (`LOWEST_NOISE_HZ`) to $0.5 / \Delta t$. Resistors in the device equivalent circuit are at the `temperature` of the device file (K), written into each resistor line when it is made (see the device circuit parameters of the [device field](field.md)). The front-end amplifiers and termination are at the circuit temperature ($27\ ^\circ\text{C}$); band-power integration and random time-domain synthesis are implemented by `band_power` and `noise_from_spectrum` in `spectral_noise.py`. The `noise_seed` argument of `write_waveforms` is required and is passed in by the stage from `readout`'s own seed (thermal noise), which enters the `readout` node's fingerprint; an integer adds noise, whereas `None` writes noiseless waveforms. For thermal noise in conductors and frequency-domain transfer noise analysis, see Refs. [2, 4, 5]; for generating stationary Gaussian noise time series from a single-sided power spectral density via inverse Fourier transform of complex Gaussian spectra, see Ref. [6].
 
+### Equivalent Noise Charge
+
+The equivalent noise charge (ENC) is the signal charge divided by the signal-to-noise ratio [10]. The signal is the induced current the device gives, and the signal-to-noise ratio is that of the peak of the output pulse, before noise is added, to the RMS noise of the output:
+
+$$\text{ENC} = \frac{|Q|}{e}\,\frac{\sigma_V}{\max_t\left|V(t)-V_{\mathrm{rest}}\right|}, \qquad \sigma_V^2 = \int S_V^2(f)\,\mathrm{d}f, \qquad Q = \int I(t)\,\mathrm{d}t$$
+
+where:
+
+- $I(t)$: induced current of the electrode, $\text{A}$; $Q$ is its net charge, $\text{C}$;
+- $V(t)$: output voltage, $\text{V}$; for a linear circuit, the inverse transform of the product of the transfer function $Z(f)$ and the current spectrum $I(f)$; $V_{\mathrm{rest}}$ is the output without current;
+- $S_V(f)$: amplitude spectral density of the output noise, $\text{V}/\sqrt{\text{Hz}}$; with a cable, both $V$ and $S_V$ are taken after it;
+- $e$: elementary charge, $\text{C}$; the ENC is counted in electrons.
+
+The file gives the ENC for two inputs:
+
+- **The induced current of an event**: one number per event, for the electrode with the largest absolute net charge;
+- **An instantaneous injection**: one number per output, for a charge put on the electrode of the same name within one time bin, as in a measurement that injects charge through a calibration capacitor.
+
+The ratio of the two is the loss of peak from the charge collection time. Where it is close to 1, the ENC depends only on the device circuit and the amplifier chain; where the front end is not much slower than the charge collection (a transimpedance amplifier, for example), it varies from event to event. The induced current is not an observable: the peak, the noise and the waveform at the output are what an experiment is compared with.
+
+Note when using it:
+
+- The noise is counted only from $10^3\ \text{Hz}$ to $0.5/\Delta t$. For a preamplifier without a shaping stage, noise at lower frequencies is not negligible, and the ENC obtained is too low;
+- A device whose outputs do not have the names of its electrodes (a resistive layer) has no such quantity, and the file does not contain it.
+
 ### Readout Cables
 
 The signal travels from the front-end amplifier through a coaxial cable to the oscilloscope, where the cable introduces propagation delay, reflections under impedance mismatch, and frequency-dependent attenuation and dispersion. The modeling splits into two parts: delay and reflections are solved in the circuit using a lossless transmission line; frequency-dependent attenuation and dispersion are multiplied in the frequency domain after the circuit solve using an analytical transfer factor fitted from the product datasheet. Delay is therefore part of the readout waveform, and downstream [digitizer](digitizer.md), trigger, and reconstruction stages do not need to know about the cable.
@@ -345,6 +370,10 @@ The short-circuit current netlist `write_short_circuit_netlist` contains only th
      where `place[name]` is the fixed index of that channel in the full `circuit.outputs` ($0, 1, \dots, N_{\text{out}} - 1$).
    - In this way, the noise sequence of any channel in any event is uniquely determined by `(noise_seed, event.event, place[name])`, independent of which other channels are stored for that event, and the noise sequences of any two distinct channels are statistically independent.
 
+### Solving the Equivalent Noise Charge
+
+`write_waveforms` takes the peak of an event after the cable and before noise is added, without solving the circuit again. The instantaneous injection is computed by `_injected` through the same solver entry point: `PROBE_CHARGE_C` is injected in the second time bin, and the output in the first time bin is $V_{\mathrm{rest}}$. The record starts at `FIRST_WINDOW_S` plus the cable delay and doubles until the peak changes by no more than `SETTLED` of itself; if that is not met at a thousand times the first length, `ValueError` is raised. Outputs of one symmetry group (`circuit.alike`) behind cables of equal length are solved once. A row of strips uses the local circuit given by `part_of`. $\sigma_V$ is the trapezoidal integral of the noise power spectrum over the whole band.
+
 ### Pulse Polarity Determination and Waveform File Writing
 
 1. **Pulse-edge polarity determination (`pulse_edges`, `collected_charge_sign`, `chain_sign`)**:
@@ -507,6 +536,9 @@ The output file `readout.h5` is made in four steps: with a noise seed, the noise
 | `stored` | `(events,)`, `int64` | count | Number of output channels whose waveforms are stored for the event (`0` for no-signal events) |
 | `index` | `(sum(stored),)`, `int64` | none | 0-based index of each stored output channel in the `electrodes` attribute, partitioned by `stored` across events |
 | `voltage` | `(sum(stored * count),)`, `float64` (gzip) | $\text{V}$ | Output voltage at the `count` bin centers of each stored channel, concatenated end-to-end by event and stored channel order |
+| `enc` | `(events,)`, `float64` (optional) | $e$ | Equivalent noise charge of the electrode with the largest net charge of each event, for the induced current of that event; NaN when the event has no current or that electrode has no stored waveform. The three `enc` datasets are written only when noise is added and every output has the name of an electrode, and are read back by `read_enc` |
+| `enc_index` | `(events,)`, `int64` (optional) | none | Index of that electrode in the `electrodes` attribute; `-1` when there is none |
+| `enc_injection` | `(len(electrodes),)`, `float64` (optional) | $e$ | Equivalent noise charge of each output for the instantaneous injection |
 
 ### Plot Output
 
@@ -531,3 +563,4 @@ The output file `readout.h5` is made in four steps: with a noise seed, the noise
 - [7] Belden, *Belden 8259 Product Data Sheet*, https://www.belden.com/products/cable/coax-triax-cable/50-ohm-coax-cable/8259
 - [8] ngspice User’s Manual, §3.3.1, “Resistors”, https://ngspice.sourceforge.io/docs/ngspice-manual.pdf
 - [9] ngspice 41, `RESnoise`, https://github.com/ngspice/ngspice/blob/ngspice-41/src/spicelib/devices/res/resnoise.c
+- [10] H. Spieler, *Semiconductor Detector Systems*, Oxford University Press (2005), §3.7.2, §4.2

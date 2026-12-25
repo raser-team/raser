@@ -71,7 +71,8 @@ def test_job_opens_output_once_and_matches_individual_appends(tmp_path, monkeypa
         assert set(got.attrs) == set(expected.attrs)
         for key in expected.attrs:
             np.testing.assert_array_equal(got.attrs[key], expected.attrs[key])
-        assert set(got) == set(expected)
+        # the ENC is written by the job alone
+        assert set(got) == set(expected) | {"enc", "enc_index", "enc_injection"}
         for key in expected:
             assert got[key].dtype == expected[key].dtype
             assert got[key].compression == expected[key].compression

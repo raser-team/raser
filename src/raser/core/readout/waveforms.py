@@ -33,6 +33,13 @@ Datasets of the noise, there when the waveforms have noise:
     noise_frequency  frequencies of the spectra [Hz]
     noise_density    (electrodes, frequencies): amplitude spectral density
                 [V/sqrt(Hz)] of the noise of each electrode, cable included
+Datasets of the equivalent noise charge, there when the waveforms have noise
+and every electrode of the file is one of the currents:
+    enc         per event, that of the electrode with the most charge, for
+                its current [electrons]; NaN when the event has none
+    enc_index   per event, the place of that electrode, from 0; -1 for none
+    enc_injection  per electrode, for a charge put on it within one time bin
+                [electrons]
 """
 
 import json
@@ -321,3 +328,18 @@ def read_noise_spectra(path):
     """(frequencies [Hz], densities [V/sqrt(Hz)] per electrode) of the file."""
     with h5py.File(str(path), "r") as file:
         return file["noise_frequency"][()], file["noise_density"][()]
+
+
+def _write_enc_to_file(file, events, injection):
+    file["enc"] = np.array([value for value, _ in events], dtype=np.float64)
+    file["enc_index"] = np.array([index for _, index in events], dtype=np.int64)
+    file["enc_injection"] = np.asarray(injection, dtype=np.float64)
+
+
+def read_enc(path):
+    """The equivalent noise charge of the file: enc and enc_index per event
+    and enc_injection per electrode; None when it has none."""
+    with h5py.File(str(path), "r") as file:
+        if "enc" not in file:
+            return None
+        return file["enc"][()], file["enc_index"][()], file["enc_injection"][()]
