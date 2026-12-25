@@ -181,6 +181,8 @@ $$\mathbf{r}_{\text{G4}} = \mathbf{C} + M \begin{pmatrix} x - l_x/2 \\ y - l_y/2
 
 令 $t_f$ 和 $t_b$ 为局部前面和后面的金属层总厚度，$t=t_f+t_b$。整个槽位盒的局部 $z$ 范围为 $[-t_f,l_z+t_b]$。敏感体前表面中心 $\mathbf{P}$ 由式 (18) 取局部点 $(l_x/2,l_y/2,0)$ 得到。敏感体和金属层共用式 (18) 的变换，所有金属体积名均须与其他放置体积及世界体积名互异。
 
+器件写有 [`cross_section`](../components/device.md#条形器件的横截面) 时，局部前面的各层由它给出，$t_f$ 是这些层的总厚度。每层是一个铺满 $l_x \times l_y$ 的盒 `<槽位>:<层名>`。图形化的层在盒内居中放置 `<槽位>:<层名>.row`，用 `G4PVReplica` 沿 $x$ 按每排条数 `x_ele_num` 分成宽 $p_x$ 的单元 `.cell`，每个单元里放一根条 `.strip`；条以外填该层旁边的材料。材料对应为 `SiO2` → `G4_SILICON_DIOXIDE`、`air` → `G4_AIR`、`Al` → `G4_Al`。
+
 零倾角时，`"upstream"` 的有源区占 $[z_i+t_f,z_i+t_f+l_z]$，前表面中心在 $z_i+t_f$。`"downstream"` 的有源区占 $[z_i+t_b,z_i+t_b+l_z]$，前表面中心在 $z_i+t_b+l_z$。有倾角时，下一项从旋转后的槽位包围盒末端 $z_i+h$ 起排。`PlacedSlot.front` 始终是敏感体局部 $z=0$ 的中心。
 
 ### 多器件的记录条件

@@ -181,6 +181,8 @@ where:
 
 Let $t_f$ and $t_b$ be the total front and back metal thicknesses, with $t=t_f+t_b$. The full slot box spans $[-t_f,l_z+t_b]$ in local $z$. Apply Eq. (18) to $(l_x/2,l_y/2,0)$ to find the active front-face center $\mathbf{P}$. The active volume and metal layers share this transform. Each metal volume name must be distinct from the world and other placed volume names.
 
+For a device with [`cross_section`](../components/device.md#cross-section-of-a-strip-device), the layers on the front come from it and $t_f$ is their total thickness. Each layer is a box `<slot>:<layer>` over $l_x \times l_y$. A patterned layer holds `<slot>:<layer>.row` in its middle, divided along $x$ by a `G4PVReplica` into cells `.cell` of width $p_x$, one for each of the `x_ele_num` strips of a row, and each cell holds one strip `.strip`; around the strips is the material beside the layer. The materials are `SiO2` → `G4_SILICON_DIOXIDE`, `air` → `G4_AIR`, `Al` → `G4_Al`.
+
 At zero tilt, the `"upstream"` active layer spans $[z_i+t_f,z_i+t_f+l_z]$ and its front is at $z_i+t_f$. The `"downstream"` active layer spans $[z_i+t_b,z_i+t_b+l_z]$ and its front is at $z_i+t_b+l_z$. With tilt, the next item starts after the turned slot bounding box at $z_i+h$. `PlacedSlot.front` always denotes the active face center at local $z=0$.
 
 ### Recording Conditions for Multiple Devices
