@@ -112,6 +112,8 @@ The table below lists all module-level constants, layout constraint tables, and 
 
 For multi-row strips, `layout` describes the central section (`sections.central`), rows (`rows`), inter-row regions (`inter_row_regions`) and pad dimensions. The loader checks nested keys and preserves the outer pad source note `layout.outer_pad_provenance` and the mesh option `mesh.2D_mesh.symmetric_triangles`.
 
+A 3D Gmsh mesh may specify the boolean `mesh.gmsh_mesh.tetrahedral_quadrature` for [volume and fixed charge integration](field.md). It defaults to false.
+
 An outer-edge section device is one whose `outer_edge_section` or `boundary_conditions` is not empty once `comment` is removed. It also carries `outer_edge_section` (section dimensions; `mesh_lateral_spacing_um` accepts only `core_um`/`edge_fine_um`/`guard_ring_um`/`outer_um`), `boundary_conditions` (`cut_edge` and `front_passivation` are checked key by key; `ports` accepts only `bias_ring`/`guard_ring`/`back`/`channel_stop`, and each port only `dc`/`signal`/`provenance`), and its top-level `doping` also accepts `profiles_cm3` (only `front`/`jte`/`guard_ring`/`bulk`/`gain`/`p_stop`/`channel_stop`/`back`) and `provenance`; in other devices and in the regions of `by_region` these two keys are unknown keys. These key names are checked at load time; values and required entries are checked when `Detector` is constructed.
 
 ### `Detector` Construction, Derived Attributes, and Layout Validation

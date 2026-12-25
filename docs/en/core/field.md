@@ -26,6 +26,17 @@ where:
 - $U$: net recombination rate, $\text{cm}^{-3}\,\text{s}^{-1}$; $U_{\text{const}}$ is the negative of the bulk generation rate `G_const` in the device file; $U_r$ is the recombination rate from irradiation defects, see Eq. (12);
 - $G_{\text{ii}}$: impact ionization generation rate, $\text{cm}^{-3}\,\text{s}^{-1}$, see Eq. (7); zero when the avalanche term is not enabled.
 
+A 3D Gmsh mesh may set `mesh.gmsh_mesh.tetrahedral_quadrature: true` to integrate with the geometric volumes and Voronoi faces of its tetrahedra. The option is off by default and has these conditions:
+
+- The mesh is three-dimensional with a single region, and `doping` holds only the coordinate expressions `Donors` and `Acceptors`, without other keys such as `Donors_ir`; anything else raises `ValueError` (`KeyError` when `Donors` or `Acceptors` is missing).
+- The doping is taken at cell centroids. A cell across a doping interface counts as a whole with the concentration at its centroid, without an error, so mesh faces should follow the interfaces; for a graded doping the error depends on the cell size.
+- No edge has a Voronoi face of negative area, with which carrier densities solve to negative values. Every edge is checked when the mesh is loaded: an area below $-10^{-7}$ times the squared length of the edge raises `ValueError`, and what else is below zero is rounding and set to zero. A Delaunay triangulation meets this inside; for cells and faces at the outer boundary the circumcentre must also lie inside the region.
+- The concentrations at the cell centroids are not negative; otherwise `ValueError` is raised. DEVSIM raises an error for an expression that evaluates to infinity or NaN.
+
+Nodal volume and fixed charge: the volume of a tetrahedron is one sixth of the absolute vertex determinant (cm³), and each vertex receives a quarter of it. The sum at a node is DEVSIM's `node_volume_model`; the undepleted bulk and the mean of a cell quantity at a node, such as the Hurkx field, use the same volumes. Both the initial electrostatic and the drift-diffusion Poisson equations multiply the donor and acceptor concentrations at each centroid by the cell volume, give equal parts to the four vertices, and divide by the nodal volume, so that the two sides of a shared interface count with their own volumes. Whatever else depends on the doping keeps the value at the node: contacts, mobility, bandgap narrowing, the SRH lifetime of 4H-SiC, the test for conductive and undepleted regions, and the exported `NetDoping`. The figure `mesh_doping` is coloured by the centroid values (see [Generated Plots](#generated-plots)). The weighting field has no fixed dopant charge.
+
+The flux coefficient of an edge is the area of its Voronoi face in cm²: each tetrahedron's part is added with the sign of the side its circumcentre lies on, so a uniform field has no net flux at interior nodes. DEVSIM's own `EdgeCouple` adds absolute parts, which is too large where a circumcentre lies outside its cell or face. The nodal volumes differ from the Voronoi volumes node by node and have the same sum. The impact ionization rate still uses DEVSIM's own edge volumes `EdgeNodeVolume`.
+
 Currents are written on mesh edges using the Scharfetter-Gummel discretization [1]:
 
 $$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta_n) - n_0 B(\Delta_n)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta_p) - p_0 B(-\Delta_p)\Bigr] \tag{4}$$
@@ -206,7 +217,7 @@ where:
 
 - a bulk node must have non-zero net doping, $n_{\text{maj}} > 0.5|N_{\text{net}}|$ (majority carriers as in Eq. (18)), and $\rho \ge 10\ \Omega\cdot\text{cm}$ (heavily doped layers beneath electrodes are excluded); a bulk node whose conductivity $q(\mu_n n + \mu_p p)$ is not finite and positive, as with zero mobilities, has no resistivity to sum and raises `ValueError`;
 - 1D: the sum runs over mesh intervals $k$ whose two adjacent nodes both belong to the undepleted bulk; $w_k$ is the interval width (cm), and $\bar\rho_k$ is the average resistivity of the two endpoint nodes ($\Omega\cdot\text{cm}$);
-- 2D, 3D: the sum runs over undepleted bulk nodes $i$; $V_i$ is the node volume (DEVSIM's `NodeVolume`, in $\text{cm}^2$ for 2D and $\text{cm}^3$ for 3D), and $\rho_i$ is the node resistivity; $S$ is the mesh span in the electrode plane (lateral width in cm for 2D, lateral area in $\text{cm}^2$ for 3D); $W_{\text{und}}$ is the average thickness of the undepleted layer;
+- 2D, 3D: the sum runs over undepleted bulk nodes $i$; $V_i$ is the node volume (DEVSIM's `node_volume_model`, by default `NodeVolume`, in $\text{cm}^2$ for 2D and $\text{cm}^3$ for 3D), and $\rho_i$ is the node resistivity; $S$ is the mesh span in the electrode plane (lateral width in cm for 2D, lateral area in $\text{cm}^2$ for 3D); $W_{\text{und}}$ is the average thickness of the undepleted layer;
 - $r$: $\Omega\cdot\text{cm}^2$; $c$: $\text{F/cm}^2$; $\varepsilon$: region parameter `Permittivity`, $\text{F/cm}$;
 - $A$: `area_factor` for 1D, and $l_x l_y$ for 2D and 3D, $\text{cm}^2$.
 

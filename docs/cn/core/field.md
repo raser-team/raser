@@ -26,6 +26,17 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r \tag{3}$$
 - $U$：净复合率，$\text{cm}^{-3}\,\text{s}^{-1}$；$U_{\text{const}}$ 为附加复合率，等于器件文件中体产生率 `G_const` 的相反数；$U_r$ 为辐照缺陷的复合率，见式 (12)；
 - $G_{\text{ii}}$：碰撞电离产生率，$\text{cm}^{-3}\,\text{s}^{-1}$，见式 (7)；不启用雪崩项时为零。
 
+三维 Gmsh 网格可以设置 `mesh.gmsh_mesh.tetrahedral_quadrature: true`，改用四面体的几何体积和 Voronoi 面积分。此选项默认关闭，使用条件是：
+
+- 网格是三维的，只有一个区域；`doping` 只有坐标表达式 `Donors` 和 `Acceptors`，不带 `Donors_ir` 等其他键；否则抛出 `ValueError`（`Donors` 或 `Acceptors` 缺失时为 `KeyError`）。
+- 掺杂在单元重心取值。跨越掺杂界面的单元整个按重心处的浓度计入，不报错，所以网格面应与界面重合；渐变掺杂的误差由单元尺寸决定。
+- 每条边的 Voronoi 面面积不为负。面积为负时载流子浓度会解成负值，加载网格时逐边检查，低于 $-10^{-7}$ 乘以边长平方即抛出 `ValueError`，其余负的舍入值置零。Delaunay 剖分在内部满足这一条；靠外边界的单元和面，外接圆心还须落在区域以内。
+- 单元重心处的浓度不为负，否则抛出 `ValueError`；算出无穷大或非数的表达式由 DEVSIM 报错。
+
+节点体积与固定电荷：每个四面体的体积是顶点行列式绝对值的六分之一（cm³），四个顶点各分得四分之一。节点分得的体积之和指定为 DEVSIM 的 `node_volume_model`，未耗尽区的统计、单元量（如 Hurkx 场强）到节点的平均也用这套体积。静电初值和漂移扩散的泊松方程把单元重心处的施主、受主浓度乘以单元体积后平分给四个顶点，再除以节点体积，共享节点两侧的固定电荷因此按各自的体积计入。其余用到掺杂的地方仍取节点坐标处的值：接触、迁移率、禁带变窄、4H-SiC 的 SRH 寿命、导电区与未耗尽区的判定，以及输出的 `NetDoping`。掺杂图 `mesh_doping` 按单元重心值着色（见[画出的图](#画出的图)）。权重场不引入固定掺杂电荷。
+
+边通量系数取该边的 Voronoi 面面积（cm²）：各四面体的部分按外接圆心所在的一侧带正负号相加，均匀电场在内部节点的净通量因此为零。DEVSIM 自带的 `EdgeCouple` 对各部分取绝对值，外接圆心落在单元或面之外时偏大。节点体积与 Voronoi 体积逐点不同、总和相同。碰撞电离的产生率仍用 DEVSIM 自带的边体积 `EdgeNodeVolume`。
+
 电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
 
 $$J_n = \frac{q\,\mu_n V_T}{L}\Bigl[n_1 B(-\Delta_n) - n_0 B(\Delta_n)\Bigr], \qquad J_p = -\frac{q\,\mu_p V_T}{L}\Bigl[p_1 B(\Delta_p) - p_0 B(-\Delta_p)\Bigr] \tag{4}$$
@@ -206,7 +217,7 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 - 体区节点的条件是有净掺杂、$n_{\text{maj}} > 0.5|N_{\text{net}}|$（多子同式 (18)）且 $\rho \ge 10\ \Omega\cdot\text{cm}$（电极下的重掺杂层不算）；体区节点的电导率 $q(\mu_n n + \mu_p p)$ 不是有限正数（如迁移率为零）时没有电阻率可求和，抛出 `ValueError`；
 - 1D：求和遍及相邻两节点都属于未耗尽体区的网格区间 $k$；$w_k$ 为区间宽度（cm），$\bar\rho_k$ 为两端节点电阻率的平均（$\Omega\cdot\text{cm}$）；
-- 2D、3D：求和遍及未耗尽体区节点 $i$；$V_i$ 为节点体积（DEVSIM 的 `NodeVolume`，2D 为 $\text{cm}^2$，3D 为 $\text{cm}^3$），$\rho_i$ 为节点电阻率；$S$ 为网格在电极平面内的跨度（2D 为横向宽度 cm，3D 为横向面积 $\text{cm}^2$）；$W_{\text{und}}$ 为未耗尽层的平均厚度；
+- 2D、3D：求和遍及未耗尽体区节点 $i$；$V_i$ 为节点体积（DEVSIM 的 `node_volume_model` 指定的体积，默认是 `NodeVolume`，2D 为 $\text{cm}^2$，3D 为 $\text{cm}^3$），$\rho_i$ 为节点电阻率；$S$ 为网格在电极平面内的跨度（2D 为横向宽度 cm，3D 为横向面积 $\text{cm}^2$）；$W_{\text{und}}$ 为未耗尽层的平均厚度；
 - $r$：$\Omega\cdot\text{cm}^2$；$c$：$\text{F/cm}^2$；$\varepsilon$：区域参数 `Permittivity`，$\text{F/cm}$；
 - $A$：1D 取 `area_factor`，2D、3D 取 $l_x l_y$，$\text{cm}^2$。
 

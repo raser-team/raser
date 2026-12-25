@@ -112,6 +112,8 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 多排条形器件的 `layout` 包含中央截面（`sections.central`）、各排（`rows`）、排间区域（`inter_row_regions`）和焊盘参数。加载器逐层检查键名，保留外端焊盘资料说明 `layout.outer_pad_provenance` 和二维网格选项 `mesh.2D_mesh.symmetric_triangles`。
 
+三维 Gmsh 网格还可以设置布尔选项 `mesh.gmsh_mesh.tetrahedral_quadrature`，用于[四面体体积与固定电荷积分](field.md)，默认关闭。
+
 外缘截面器件是 `outer_edge_section` 或 `boundary_conditions` 去掉 `comment` 后非空的器件。它另有 `outer_edge_section`（截面尺寸，`mesh_lateral_spacing_um` 只放行 `core_um`/`edge_fine_um`/`guard_ring_um`/`outer_um`）、`boundary_conditions`（`cut_edge`、`front_passivation` 两段逐层检查，`ports` 只放行 `bias_ring`/`guard_ring`/`back`/`channel_stop`，每个端口只放行 `dc`/`signal`/`provenance`），顶层 `doping` 另放行 `profiles_cm3`（只放行 `front`/`jte`/`guard_ring`/`bulk`/`gain`/`p_stop`/`channel_stop`/`back`）与 `provenance` 两个键；其他器件和 `by_region` 的各区域出现这两个键按未知键报错。这些键名在加载时检查，取值与必填项在构造 `Detector` 时校验。
 
 ### `Detector` 构造、派生属性与布局校验
