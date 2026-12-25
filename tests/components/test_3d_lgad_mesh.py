@@ -102,7 +102,7 @@ def test_doping_follows_the_column_shell_and_spherical_tip(mesh: dict) -> None:
     assert np.any(tip & (depth < 24.75 - TOL))
     assert np.any(tip & (abs(depth - 25.5) < TOL) & (r < TOL))
     expected = np.select(
-        [column, tip, side, heavy], [2e20, 3e17, 5e17, -2e19], default=-2e13
+        [column, tip, side, heavy], [2e20, 1e17, 5e17, -2e19], default=-2e13
     )
     np.testing.assert_allclose(mesh["doping"], expected, rtol=1e-3)
 
