@@ -107,11 +107,29 @@ def test_the_flux_of_a_uniform_field_is_that_through_the_layers() -> None:
         _empty_devsim()
 
 
-def _capacitances(gap: str, over: str | None, folder) -> tuple[dict, float]:
-    """What RASER stores of the fully depleted device, and the charge on the
-    strip itself, its metal and its implant together."""
+def _charges(**at_1_v: float) -> dict:
+    """The charge on every contact with those named at 1 V, the others at 0."""
     import devsim
 
+    contacts = devsim.get_contact_list(device=NAME)
+    for contact in contacts:
+        devsim.set_parameter(
+            device=NAME, name=f"{contact}_bias", value=at_1_v.get(contact, 0.0)
+        )
+    devsim.solve(
+        type="dc", absolute_error=1e10, relative_error=1e-9, maximum_iterations=10
+    )
+    return {
+        contact: devsim.get_contact_charge(
+            device=NAME, contact=contact, equation="PotentialEquation"
+        )
+        for contact in contacts
+    }
+
+
+def _capacitances(gap: str, over: str | None, folder) -> tuple[dict, dict]:
+    """What RASER stores of the fully depleted device, and the charges with
+    the implant of the strip alone at 1 V."""
     from raser.core.field import solver_section
 
     device = _device(gap, over)
@@ -130,9 +148,7 @@ def _capacitances(gap: str, over: str | None, folder) -> tuple[dict, float]:
                          "metadata": {"voltage": voltage, "dimension": 2}}, stream)  # fmt: skip
     try:
         solver_section.main(kwargs)
-        own = devsim.get_contact_charge(
-            device=NAME, contact="top", equation="PotentialEquation"
-        )
+        implant = _charges(top=1.0)
     finally:
         solver_section._empty_devsim()
     stored = folder / "weightingfield" / "top"
@@ -141,11 +157,13 @@ def _capacitances(gap: str, over: str | None, folder) -> tuple[dict, float]:
     depth = np.asarray(potential["points"])[:, 0]
     assert depth.min() == 0 and depth.max() == pytest.approx(DEPTH * 1e-4)
     assert potential["metadata"]["triangles"].max() == len(depth) - 1
-    assert np.asarray(potential["metadata"]["electrode_cm"])[:, 0].min() < 0
-    return json.loads((stored / f"Capacitance_{BIAS:g}V.json").read_text()), abs(own)
+    assert np.asarray(potential["metadata"]["electrode_cm"])[:, 0].min() == 0
+    return json.loads((stored / f"Capacitance_{BIAS:g}V.json").read_text()), implant
 
 
-def test_each_dielectric_adds_to_the_coupling_and_no_charge_is_lost(tmp_path) -> None:
+def test_metal_and_implant_share_the_capacitance_and_no_charge_is_lost(
+    tmp_path,
+) -> None:
     results = {
         name: _capacitances(gap, over, tmp_path / name)
         for name, gap, over in (
@@ -154,8 +172,27 @@ def test_each_dielectric_adds_to_the_coupling_and_no_charge_is_lost(tmp_path) ->
             ("both", "SiO2", "SiO2"),
         )
     }
-    for stored, own in results.values():
-        assert stored["total"] == pytest.approx(own, rel=1e-9)
+    for stored, implant in results.values():
+        metal = stored["metal"]
+        # the implant alone at 1 V holds on each metal what that metal held on
+        # it, and the two solves add up to that of both at 1 V
+        assert -implant["top_metal"] == pytest.approx(metal["coupling"], rel=1e-6)
+        for name, farad in metal["to_implants"].items():
+            assert -implant[f"{name}_metal"] == pytest.approx(farad, rel=1e-6)
+            assert -implant[name] - implant[f"{name}_metal"] == pytest.approx(
+                stored["to"][name] - metal["to"][name] - farad, rel=1e-6
+            )
+        assert stored["total"] == pytest.approx(
+            implant["top"] - metal["coupling"]
+            + sum(metal["to"].values()) + sum(metal["to_implants"].values()),
+            rel=1e-6,
+        )  # fmt: skip
+        assert set(metal["to"]) == set(stored["to"])
+        assert "bot" not in metal["to_implants"]
+    # at least the plate over the implant, less than one as wide as the metal
+    # with the field lines at its edges
+    plate = 8.8541878128e-14 * 3.9 * 6 / 1
+    assert plate < results["oxide"][0]["metal"]["coupling"] < plate * (WIDTH + 2) / 6
     nearest = {
         name: stored["to"]["neighbour1"] for name, (stored, _) in results.items()
     }

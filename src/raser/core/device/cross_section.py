@@ -132,6 +132,13 @@ def front_layers(device) -> tuple[FrontLayer, ...]:
     return tuple(layers)
 
 
+def coupled_electrodes(device) -> set[str]:
+    """The electrodes read out from metal that lies on a dielectric: none of
+    their metals touches the silicon."""
+    metals = [(layer.electrode, layer.bottom) for layer in front_layers(device) if layer.electrode is not None]
+    return {electrode for electrode, _ in metals} - {electrode for electrode, bottom in metals if bottom == 0}
+
+
 def _implants(device):
     """(entry, type, low depth, high depth, spans) of every implant [um]."""
     section = device["cross_section"]
@@ -157,7 +164,7 @@ def _doping(device):
     where = f"{device.get('det_name')}: cross_section.bulk"
     if bulk.get("type") not in ("n", "p"):
         raise ValueError(f"{where}: type is n or p")
-    terms = {"n": [], "p": []}
+    terms: dict[str, list[str]] = {"n": [], "p": []}
     terms[bulk["type"]].append(f"{_number(bulk, 'concentration_cm3', where):.10g}")
     pitch = float(device["p_x"])
     for entry, side, low, high, spans in _implants(device):
@@ -180,7 +187,8 @@ def graded(marks, finest, widest):
     marks = sorted(set(marks))
     positions = [marks[0]]
     for low, high in zip(marks, marks[1:]):
-        half, steps = (high - low) / 2, []
+        half = (high - low) / 2
+        steps: list[float] = []
         while sum(steps) < half:
             steps.append(min(finest * STEP_GROWTH ** len(steps), widest))
         offsets = np.cumsum(steps) * half / sum(steps)
@@ -193,12 +201,12 @@ def _across(device):
     """The positions [um] of the mesh lines across one pitch, and whether
     they and what they bound are the same on both sides of the strip."""
     pitch = float(device["p_x"])
-    marks = {0.0, pitch / 2, pitch}
+    edges = {0.0, pitch / 2, pitch}
     for *_, spans in _implants(device):
-        marks |= {edge for span in spans for edge in span}
+        edges |= {edge for span in spans for edge in span}
     for layer in front_layers(device):
-        marks |= {edge for span in layer.spans for edge in span}
-    marks = sorted(marks)
+        edges |= {edge for span in layer.spans for edge in span}
+    marks = sorted(edges)
     marks = [mark for i, mark in enumerate(marks) if i == 0 or mark - marks[i - 1] > 1e-6]
     if not np.allclose(np.add(marks, marks[::-1]), pitch, rtol=0, atol=1e-6):
         return graded(marks, *ACROSS_STEP_UM), False
@@ -251,7 +259,8 @@ def _mesh(device):
                          "xl": at, "xh": at, **window, "bloat": 1e-10})
     if len({contact["name"] for contact in contacts}) != len(contacts):
         raise ValueError(f"{name}: cross_section: two implants name one electrode")
-    if stray := {layer.electrode for layer in front_layers(device)} - {None, *(c["name"] for c in contacts)}:
+    named = {layer.electrode for layer in front_layers(device) if layer.electrode is not None}
+    if stray := named - {contact["name"] for contact in contacts}:
         raise ValueError(f"{name}: cross_section: no implant is of the electrode {', '.join(sorted(stray))} of a front layer")
     return {
         **({"symmetric_triangles": True} if symmetric else {}),
@@ -276,6 +285,12 @@ def complete(device: dict) -> dict:
     if (device.get("metal_layers") or {}).get("front"):
         raise ValueError(f"{where}.front_layers and metal_layers.front both describe the front")
     doping, mesh = _doping(device), _mesh(device)
+    if (coupled := coupled_electrodes(device)) and (
+        coupled != {contact["name"] for contact in device["read_out_contact"]} or device["read_ele_num"] < 2
+    ):
+        raise ValueError(
+            f"{where}: metal on a dielectric reads out the one electrode a row of strips repeats, not {', '.join(sorted(coupled))}"
+        )
     for name, given, made in (("doping", device.get("doping"), doping),
                               ("mesh.2D_mesh", (device.get("mesh") or {}).get("2D_mesh"), mesh)):
         if given and given != made:

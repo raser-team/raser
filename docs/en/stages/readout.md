@@ -121,7 +121,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      1. Select `build = device_grid` (2D resistive mesh) if `my_d.is_pixel` is true, else `build = device_row` (1D resistive row).
      2. The field folder at the bias is taken as in steps 1 and 2 of a regular device below, `row, solved_f, undepleted = field_circuit(...)` (`row` is `None` for a device with a resistive layer); `circuit, values = build(my_d, electrodes, solved_f, sheet_ohm=sheet_ohm, solved_undepleted=undepleted)`: the sheet resistance is selected in order from `sheet_ohm` when not `None` (source `"chosen"`) → `resistive_layer["sheet_resistance"]` (`"device file"`) → estimation from aluminum-implanted layer parameters (`"implanted layer"`); the RC node capacitance is selected in order from `capacitance_pF` (`"device file"`) → the capacitance the field solved at the bias times the part of the device area one RC node takes, $p_x p_y / (l_x l_y)$ ($p_x / l_x$ for a resistive row; `"field"`) → the parallel-plate estimate of the device (`"parallel plate"`); where the device is not fully depleted at the bias, the capacitances and the current sources of the RC nodes go to one common undepleted node, from which the resistance and the capacitance of the undepleted layer of the whole device go to ground (see "Device circuit parameters" in [device field](../core/field.md)).
 
-        When the device file writes a top-level `bias_resistance_ohm` or `coupling_capacitance_pF` (not `null`) besides `resistive_layer`, `build` raises (`<keys>` are the keys written, separated by commas)
+        When the device file writes a top-level `bias_resistance_ohm`, `coupling_capacitance_pF` or `metal_resistance_ohm_per_cm` (not `null`) besides `resistive_layer`, `build` raises (`<keys>` are the keys written, separated by commas)
 
         ```text
         ValueError: <det_name> writes <keys> with resistive_layer; the coupling of a resistive layer is resistive_layer.coupling and its contacts to ground are resistive_layer.grounded
@@ -162,7 +162,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           A bias that is recorded but whose file is missing raises `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`, with the same remedies. While the original node has the potential recorded at that bias, running the original command does not make the undepleted bulk again; if every requested subtask is done, it prints `already solved` (a TCAD node takes its original import arguments). Keep the old node folder by moving it out of `field/nodes/` (renamed in place, it can still be matched as the old node) before solving again or importing the original TDR file again.
 
      4. **Assemble circuit (`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`)**:
-        - Reads `bias_resistance_ohm` ($\Omega$) and `coupling_capacitance_pF * 1e-12` ($\text{F}$) from the device file. If coupling capacitance is given without bias resistance, raises:
+        - Reads `bias_resistance_ohm` ($\Omega$) and `coupling_capacitance_pF * 1e-12` ($\text{F}$) from the device file. Without that coupling key, a `cross_section` whose metal lies on a dielectric takes the coupling capacitance of the field. A coupling capacitance without bias resistance raises:
 
           ```text
           ValueError: A coupling capacitance needs a bias resistance: without it the electrode has no DC potential
@@ -294,8 +294,9 @@ Only the keys listed below are configurable in this stage; the relative swing th
 | Device file keys `read_out_contact`, `read_ele_num`, `electrodes`, `l_y`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num` | See the `components/device` page | $\mu\text{m}$ / count | Define readout electrode names, layout (`"pad"`, `"strip"`, `"pixel"`), strip length, and RC node dimensions |
 | Device file key `temperature` | See the device file | $\text{K}$ | Operating temperature of the device resistors in noise analysis; written into each resistor line when the device circuit is made, so a run without noise needs the key too |
 | Device file key `capacitance_pF` | None (optional) | $\text{pF}$ | Directly specified single-electrode depleted junction capacitance (or resistive-layer RC node capacitance), taking precedence over field capacitance and parallel-plate estimates |
-| Device file key `bias_resistance_ohm` | Omitted (optional) | $\Omega$ | Per-electrode bias resistance of a standard device; required whenever `coupling_capacitance_pF` is provided |
-| Device file key `coupling_capacitance_pF` | Omitted (optional) | $\text{pF}$ | Per-electrode AC coupling capacitance of a standard device |
+| Device file key `bias_resistance_ohm` | Omitted (optional) | $\Omega$ | Per-electrode bias resistance of a standard device; required whenever the electrode is read out through a coupling capacitance |
+| Device file key `coupling_capacitance_pF` | Omitted (optional) | $\text{pF}$ | Per-electrode AC coupling capacitance of a standard device; takes the place of that of the field |
+| Device file key `metal_resistance_ohm_per_cm` | Omitted (optional) | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device |
 | Device file keys `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | Omitted (optional) | $\Omega$, $\text{pF}$ | Parallel resistance and capacitance of the undepleted layer in a standard device; must be given as a pair, otherwise read from the field |
 | Device file key `resistive_layer` | None (optional) | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Resistive-layer configuration block containing sheet resistance `sheet_resistance` (or Al-implantation parameters `implanted`, `thickness`, `anneal`), readout `strips` or `pads`, grounded contacts `grounded`, and optional dielectric `coupling` (`thickness`, `permittivity`) |
 

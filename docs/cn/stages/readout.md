@@ -121,7 +121,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
      1. `my_d.is_pixel` 为真时取 `build = device_grid`（二维阻性网格），否则取 `build = device_row`（一维阻性行）。
      2. 照下面常规器件第 1、2 步取该偏压的场文件夹，`row, solved_f, undepleted = field_circuit(...)`（阻性层器件的 `row` 为 `None`）；`circuit, values = build(my_d, electrodes, solved_f, sheet_ohm=sheet_ohm, solved_undepleted=undepleted)`：方阻依次按 `sheet_ohm` 非 `None`（来源记 `"chosen"`）→ `resistive_layer["sheet_resistance"]`（`"device file"`）→ 铝注入层参数推算（`"implanted layer"`）选取；RC 格点电容依次按 `capacitance_pF`（`"device file"`）→ 场在该偏压解出的电容乘一个 RC 格点占器件面积的比例 $p_x p_y / (l_x l_y)$（一维阻性行为 $p_x / l_x$；`"field"`）→ 器件平板电容估算（`"parallel plate"`）选取；器件在该偏压没有全耗尽时，各 RC 格点的电容和电流源接到共用的未耗尽节点，整块器件的未耗尽层电阻和电容从这个节点接地（见[器件场](../core/field.md)的“器件电路参数”）。
 
-        器件文件在 `resistive_layer` 之外还写了顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF`（值不为 `null`）时，`build` 抛出（`<keys>` 是写了的键，逗号隔开）
+        器件文件在 `resistive_layer` 之外还写了顶层 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `metal_resistance_ohm_per_cm`（值不为 `null`）时，`build` 抛出（`<keys>` 是写了的键，逗号隔开）
 
         ```text
         ValueError: <det_name> writes <keys> with resistive_layer; the coupling of a resistive layer is resistive_layer.coupling and its contacts to ground are resistive_layer.grounded
@@ -162,7 +162,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           已登记但文件缺失时抛出 `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`，补救相同。原节点已登记该偏压的电势时，执行原命令不会重新生成未耗尽层；若全部请求的子任务都已完成，程序会提示 `already solved`（TCAD 节点须沿用原导入参数）。需先把旧节点目录移到 `field/nodes/` 之外保留（仅在原处改名仍可能匹配旧节点），再重新求解或从原 TDR 导入。
 
      4. **组装电路（`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`）**：
-        - 读器件文件的 `bias_resistance_ohm`（$\Omega$）与 `coupling_capacitance_pF * 1e-12`（$\text{F}$）。给了耦合电容没给偏置电阻时抛出
+        - 读器件文件的 `bias_resistance_ohm`（$\Omega$）与 `coupling_capacitance_pF * 1e-12`（$\text{F}$）；没有写耦合电容而 `cross_section` 的金属压在介质上时，取场给出的耦合电容。有耦合电容没给偏置电阻时抛出
 
           ```text
           ValueError: A coupling capacitance needs a bias resistance: without it the electrode has no DC potential
@@ -294,8 +294,9 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 器件文件键 `read_out_contact`、`read_ele_num`、`electrodes`、`l_y`、`p_x`、`p_y`、`x_ele_num`、`y_ele_num` | 见 `components/device` 页 | $\mu\text{m}$ / 个 | 决定读出电极名称、布局（`"pad"`、`"strip"`、`"pixel"`）、条长与 RC 格点尺寸 |
 | 器件文件键 `temperature` | 见器件文件 | $\text{K}$ | 噪声分析中器件电阻的工作温度；组装器件电路时就写进各电阻行，不加噪声的运行也要有这个键 |
 | 器件文件键 `capacitance_pF` | 无（可选） | $\text{pF}$ | 直接给出的单电极耗尽层结电容（或阻性层 RC 格点电容），优先于场电容与平板估算 |
-| 器件文件键 `bias_resistance_ohm` | 不写（可选） | $\Omega$ | 常规器件单电极偏置电阻；给了 `coupling_capacitance_pF` 时必须给 |
-| 器件文件键 `coupling_capacitance_pF` | 不写（可选） | $\text{pF}$ | 常规器件单电极交流耦合电容 |
+| 器件文件键 `bias_resistance_ohm` | 不写（可选） | $\Omega$ | 常规器件单电极偏置电阻；读出极经耦合电容接出时必须给 |
+| 器件文件键 `coupling_capacitance_pF` | 不写（可选） | $\text{pF}$ | 常规器件单电极交流耦合电容，优先于场给出的值 |
+| 器件文件键 `metal_resistance_ohm_per_cm` | 不写（可选） | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻 |
 | 器件文件键 `undepleted_resistance_ohm`、`undepleted_capacitance_pF` | 不写（可选） | $\Omega$, $\text{pF}$ | 常规器件未耗尽层并联电阻与电容，必须成对给出；不给时从场里读 |
 | 器件文件键 `resistive_layer` | 无（可选） | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 阻性层配置块，含方阻 `sheet_resistance`（或铝注入参数 `implanted`、`thickness`、`anneal`）、读出条 `strips` 或焊盘 `pads`、接地接触 `grounded` 及可选介质层 `coupling`（`thickness`、`permittivity`） |
 

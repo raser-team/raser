@@ -96,6 +96,26 @@ def test_a_layer_beside_a_strip_is_of_the_next_one_that_covers_the_face() -> Non
     assert cross_section.front_layers(bare)[1].fill == "air"
 
 
+def test_metal_on_a_dielectric_reads_out_its_implant_and_metal_on_silicon_joins_it() -> (
+    None
+):
+    raw = device()
+    assert cross_section.coupled_electrodes(raw) == {"top"}
+    oxide = raw["cross_section"]["front_layers"].pop(0)
+    assert cross_section.coupled_electrodes(raw) == set()
+    # a second metal over the first is joined with it
+    second = {**raw["cross_section"]["front_layers"][0], "name": "second"}
+    raw["cross_section"]["front_layers"] += [oxide, second]
+    assert cross_section.coupled_electrodes(raw) == set()
+
+
+def test_metal_on_a_dielectric_is_that_of_a_row() -> None:
+    raw = device()
+    raw["read_ele_num"] = 1
+    with pytest.raises(ValueError, match="a row of strips repeats, not top"):
+        validate_device_keys(raw, "a")
+
+
 def test_a_recorded_device_is_read_again_as_it_is() -> None:
     once = validate_device_keys(device(), "a")
     assert validate_device_keys(copy.deepcopy(once), "a") == once

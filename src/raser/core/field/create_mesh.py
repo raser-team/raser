@@ -15,7 +15,7 @@ from scipy.sparse import coo_matrix
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
-from ..device.cross_section import front_heights, front_layers
+from ..device.cross_section import coupled_electrodes, front_heights, front_layers
 from ..device.outer_edge import audit_msh
 from ..model.material import LAYER_MATERIALS
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
@@ -25,7 +25,7 @@ from raser.supports.output import output
 from . import mesh_draw
 from . import model_create
 from .interpolation import strip_triangles
-from .weighting import LAYER_PERMITTIVITY
+from .weighting import LAYER_PERMITTIVITY, METAL
 
 
 # The keys each built-in mesh block of a device json needs.
@@ -364,7 +364,7 @@ def check_weighting_mesh(device, region, det_name, mesh):
 def _front_of_cell(depth, across, layers, heights):
     """What lies on the front of one cell, whose silicon has its nodes at
     `depth` and `across` [cm]: the places of the nodes above it, the triangles
-    between them, and the edges of each metal by the name of its electrode,
+    between them, and the edges of the metal of each electrode by its name,
     nodes numbered on from those of the silicon. A metal is left out of the
     mesh: its faces are the electrode, on all sides."""
     surface = np.flatnonzero(depth == 0)
@@ -886,8 +886,12 @@ class DevsimMesh:
         if layers:
             added, above, metals = _front_of_cell(depth, across, layers, np.array(front_heights(self.device_dict)))
             depth, across = np.append(depth, added[:, 0]), np.append(across, added[:, 1])
+            coupled = coupled_electrodes(self.device_dict)
             for electrode, faces in metals.items():
-                edges[electrode] = np.concatenate([edges[electrode], faces])
+                if electrode in coupled:
+                    edges[electrode + METAL] = faces
+                else:
+                    edges[electrode] = np.concatenate([edges[electrode], faces])
 
         # Nodes of two cells at one place are one node of the row.
         copies = 2 * self.cells_either_side + 1
@@ -905,8 +909,14 @@ class DevsimMesh:
                 "the cells of {} do not fit side by side: its two faces, one pitch apart, "
                 "must hold the same nodes".format(self.det_name)
             )
+        # an electrode of the middle cell keeps its name, that of a neighbour
+        # is called by its distance; its metal goes with it
+        of_neighbour = {name: "neighbour{}" for name in read_out}
+        of_neighbour.update({name + METAL: "neighbour{}" + METAL for name in read_out if name + METAL in edges})
         names = [self.region] + list(edges) + [
-            "neighbour{}".format(apart) for apart in range(1, self.cells_either_side + 1)
+            name.format(apart)
+            for name in dict.fromkeys(of_neighbour.values())
+            for apart in range(1, self.cells_either_side + 1)
         ]
         # Split the joined grid so each weighting pitch uses the same
         # reflected diagonals as the DC cell, including the shared faces.
@@ -921,8 +931,9 @@ class DevsimMesh:
             elements += [2, 0, *triangle]
         for number in range(copies):
             for contact, of_contact in edges.items():
-                apart = abs(number - self.cells_either_side) if contact in read_out else 0
-                name = names.index("neighbour{}".format(apart) if apart else contact)
+                apart = abs(number - self.cells_either_side)
+                beside = of_neighbour.get(contact, contact).format(apart)
+                name = names.index(beside if apart else contact)
                 for edge in node[number][of_contact]:
                     elements += [1, name, *edge]
         # rounding tells the nodes apart; a node stays where it is, so the faces

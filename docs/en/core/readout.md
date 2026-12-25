@@ -431,7 +431,7 @@ Overriding amplifier-stage element values: the description of each amplifier sta
 | `bias.voltage` | none (required) | $\text{V}$ | Bias voltage; together with `bias.electrode`, determines whether a readout electrode collects electrons (`-1`) or holes (`+1`) |
 | `read_out_contact` | none (required) | none | List of readout electrode dictionaries, each containing `"name"`; expanded to all output channels if length `1`, otherwise must have length `len(circuit.outputs)` |
 | `temperature` | None (required in the simulation chain) | $\text{K}$ | Device operating temperature, used for device resistors in the noise netlist |
-| `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | see [field.md](field.md) | $\text{pF}$, $\Omega$ | Read by `circuit_parameters.py` in [field.md](field.md) to build the `DeviceCircuit` and `circuit_values` passed into this package (written to the `device_circuit` attribute of `readout.h5`) |
+| `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `metal_resistance_ohm_per_cm`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | see [field.md](field.md) | $\text{pF}$, $\Omega$ | Read by `circuit_parameters.py` in [field.md](field.md) to build the `DeviceCircuit` and `circuit_values` passed into this package (written to the `device_circuit` attribute of `readout.h5`) |
 
 ### Keys in Component Files
 

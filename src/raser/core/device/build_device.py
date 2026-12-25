@@ -107,6 +107,7 @@ _DEVICE_FIELDS = frozenset(
         "hole_lifetime",
         "bias_resistance_ohm",
         "coupling_capacitance_pF",
+        "metal_resistance_ohm_per_cm",
         "undepleted_resistance_ohm",
         "undepleted_capacitance_pF",
     }

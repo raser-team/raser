@@ -18,6 +18,9 @@ CONDUCTOR_PERMITTIVITY = 1e10
 # The permittivity of each edge of a weighting field solved in the layers on
 # the front as well, in units of that of the semiconductor.
 LAYER_PERMITTIVITY = "LayerPermittivity"
+# What the contact of a metal that a dielectric keeps off its implant is
+# called after the electrode, "top_metal" and "neighbour1_metal".
+METAL = "_metal"
 
 
 def joined_electrodes(conductive, edges, contact_nodes):

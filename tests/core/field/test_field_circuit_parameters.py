@@ -6,6 +6,7 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
+from raser.core.field.circuit_parameters import between_ports
 from raser.core.field.circuit_parameters import device_circuit
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import junction_capacitance
@@ -101,6 +102,8 @@ def test_sensor_of_a_device_has_its_junction_capacitance_on_every_electrode():
         "between_electrodes": None,
         "bias_resistance": None,
         "coupling_capacitance": None,
+        "metal_resistance": None,
+        "between_ports": None,
         "undepleted_layer": None,
     }
     expected = 1e-6 * 50.0 * (1 - np.exp(-np.clip(times, 0, None) / 1e-9))
@@ -138,7 +141,10 @@ def test_charge_through_the_coupling_capacitance_is_what_the_bias_resistance_lea
     )
 
     assert values["bias_resistance"] == {"ohm": 200.0}
-    assert values["coupling_capacitance"] == {"farad": pytest.approx(30e-12, abs=0)}
+    assert values["coupling_capacitance"] == {
+        "farad": pytest.approx(30e-12, abs=0),
+        "from": "device file",
+    }
     assert voltage[0].sum() * dt_s == pytest.approx(
         50.0 * 30e-12 * 1e-6 * 200.0, rel=2e-3, abs=0
     )
@@ -399,6 +405,108 @@ def test_strips_of_a_row_have_the_bias_resistance_and_coupling_of_the_device():
     assert "Ctop2_coupling top2_pad top2_port 1e-11" in circuit.lines
     assert "Ctop1_top2 top1_pad top2_pad" in " ".join(circuit.lines)
     assert circuit.outputs == {"top1": "top1_port", "top2": "top2_port"}
+
+
+# ROW read out from metals, per cm: 10 pF from a metal to its own implant; of
+# the 0.5 pF to the two nearest strips 0.05 pF from metal to metal and 0.075 pF
+# from the metal to their implants
+METAL_ROW = {
+    **ROW,
+    "metal": {
+        "coupling": 10e-12,
+        "to": {"neighbour1": 0.05e-12, "neighbour2": 0.01e-12, "bot": 0.02e-12},
+        "to_implants": {"neighbour1": 0.075e-12, "neighbour2": 0.01e-12},
+    },
+}
+
+
+def test_metals_of_a_row_are_nodes_of_their_own_and_keep_its_capacitance_in_all():
+    electrodes = [f"top{number}" for number in range(10)]
+    device = _strips(bias_resistance_ohm=1.5e6)
+    length_cm = float(device.l_y) * 1e-4
+    circuit, values = device_circuit(device, electrodes, row=METAL_ROW)
+    one, _ = device_circuit(_strips(), electrodes, row=ROW)
+
+    assert circuit.outputs["top5"] == "top5_port"
+    assert circuit.sources["top5"] == ("0", "top5_pad")
+    assert values["coupling_capacitance"] == {
+        "farad": pytest.approx(10e-12 * length_cm, rel=1e-9),
+        "from": "field",
+    }
+    assert _capacitance_f(circuit, "top5_port", "top6_port") == pytest.approx(
+        0.025e-12 * length_cm, rel=1e-8, abs=0
+    )
+    assert _capacitance_f(circuit, "top5_port", "top6_pad") == pytest.approx(
+        0.0375e-12 * length_cm, rel=1e-8, abs=0
+    )
+    # with a metal and its implant at one voltage the strips are those of ROW
+    for strip, other in (
+        ("top0", "top1"), ("top5", "top6"), ("top5", "top7"), ("top0", "0"), ("top5", "0"),
+    ):  # fmt: skip
+        there = ["0"] if other == "0" else [f"{other}_pad", f"{other}_port"]
+        joined = sum(
+            _capacitance_f(circuit, f"{strip}_{end}", node)
+            for end in ("pad", "port")
+            for node in there
+        )
+        assert joined == pytest.approx(
+            _capacitance_f(one, f"{strip}_pad", there[0]), rel=1e-8, abs=0
+        )
+
+
+def test_metal_of_a_part_of_a_row_has_the_strips_left_out_on_ground():
+    electrodes = [f"top{number}" for number in range(10)]
+    device = _strips(bias_resistance_ohm=1.5e6)
+    part = part_of_row(
+        device, electrodes, ["top5"], 1, row=METAL_ROW, solved_undepleted=(2e3, 60e-12)
+    )
+    whole, _ = device_circuit(
+        device, electrodes, row=METAL_ROW, solved_undepleted=(2e3, 60e-12)
+    )
+
+    for strip in ("top4", "top5", "top6"):
+        for node in (f"{strip}_pad", f"{strip}_port"):
+            assert _capacitance_f(part, node) == pytest.approx(
+                _capacitance_f(whole, node), rel=1e-8, abs=0
+            )
+    assert _capacitance_f(part, "undepleted") == pytest.approx(
+        _capacitance_f(whole, "undepleted"), rel=1e-8, abs=0
+    )
+
+
+def test_between_read_outs_is_the_joined_capacitance_without_bias_and_drops_with_it():
+    # an ideal coupling and no bias resistance leave strips of one node: the
+    # two next strips, and what goes to them through the floating ones
+    near, far, back = 3e-12, 1e-12, 2e-12
+    joined = between_ports([near, far], back, None, None, [], [], 0.0)
+    split = between_ports(
+        [near / 2, far / 2], back, None, 1e-6, [near / 6, far / 6], [near / 6, far / 6],
+        back / 4 + 2 * (near + far) / 3,
+    )  # fmt: skip
+    assert joined > 2 * near
+    assert split == pytest.approx(joined, rel=1e-4)
+    # grounded implants keep the charge that would go on to the next metal
+    grounded = between_ports(
+        [near / 2, far / 2], back, 1.0, 1e-9, [near / 6, far / 6], [near / 6, far / 6],
+        back / 4 + 2 * (near + far) / 3,
+    )  # fmt: skip
+    assert grounded == pytest.approx(2 * near / 6, rel=1e-3)
+
+
+def test_metal_of_a_strip_puts_a_third_of_its_resistance_before_the_read_out():
+    device = _strips(metal_resistance_ohm_per_cm=15.0)
+    circuit, values = device_circuit(device, ["top1", "top2"], row=ROW)
+
+    third = 15.0 * float(device.l_y) * 1e-4 / 3
+    assert values["metal_resistance"] == {"ohm": pytest.approx(third)}
+    assert circuit.outputs == {"top1": "top1_end", "top2": "top2_end"}
+    (line,) = [line for line in circuit.lines if line.startswith("Rtop1_metal ")]
+    _, first, second, ohm, at = line.split()
+    assert (first, second) == ("top1_pad", "top1_end")
+    assert float(ohm) == pytest.approx(third)
+    assert at.startswith("dtemp=")
+    with pytest.raises(ValueError, match="no strips for metal_resistance"):
+        device_circuit(_device(metal_resistance_ohm_per_cm=15.0), ["pad"])
 
 
 def test_field_gives_a_planar_device_its_undepleted_bulk_for_its_area(tmp_path):

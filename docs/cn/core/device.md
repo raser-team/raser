@@ -215,7 +215,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `gain_layer_sigma_um` | 无（可选） | $\mu\text{m}$ | 增益层掺杂高斯分布的标准差 |
 | `direct_edep` | 省略时使用常规器件 | 无 | 写为 `true` 时直接记录能量沉积，电极布局须为 `"pad"` |
 | `metal_layers` | 无（可选） | $\mu\text{m}$ | `Detector` 校验并计算每层的局部中心。`device_dict` 保留加载时移除说明后的记录。见 [器件组件](../components/device.md)。 |
-| `cross_section` | 无（可选） | $\mu\text{m}$、$\text{cm}^{-3}$ | 条形器件一个节距的横截面。`device/cross_section.py` 的 `complete` 在 `validate_device_keys` 末尾检查它，并生成 `doping` 与 `mesh.2D_mesh`；`front_layers` 给出各层的高度、横向区间和材料。`Detector` 由它得到 `metal_layers["front"]`，其中图形化的层带 `Strips`（条材料、节距、条数、节距内区间）。见[器件组件](../components/device.md#条形器件的横截面)。 |
+| `cross_section` | 无（可选） | $\mu\text{m}$、$\text{cm}^{-3}$ | 条形器件一个节距的横截面。`device/cross_section.py` 的 `complete` 在 `validate_device_keys` 末尾检查它，并生成 `doping` 与 `mesh.2D_mesh`；`front_layers` 给出各层的高度、横向区间和材料，`coupled_electrodes` 给出金属都压在介质上的电极。`Detector` 由它得到 `metal_layers["front"]`，其中图形化的层带 `Strips`（条材料、节距、条数、节距内区间）。见[器件组件](../components/device.md#条形器件的横截面)。 |
 | `electrodes` | `"pad"` | 无 | 读出电极排布方式，取 `"pad"`、`"strip"` 或 `"pixel"` |
 | `read_ele_num` | `"pad"` 下为 `1`；`"pixel"` 下为 `x_ele_num * y_ele_num` | 个 | 读出电极总数，`"strip"` 布局必填（`"pad"` 与 `"pixel"` 布局禁止在 JSON 中出现） |
 | `x_ele_num`, `y_ele_num` | `"pad"` 下为 `1, 1`；`"strip"` 下为 `read_ele_num / N, N` | 个 | $x$、$y$ 方向的读出电极数，`"pixel"` 布局必填（`"pad"` 与 `"strip"` 布局禁止在 JSON 中出现） |
@@ -248,6 +248,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | `Detector.capacitance` 按平行板公式估算结电容时使用的耗尽层深度（必须 $> 0$） |
 | `bias_resistance_ohm` | 无（下游缺省取 `None`） | $\Omega$ | 单个读出电极的偏置电阻（给出时原样映射为同名属性，由 [field.md](field.md) 读取）；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `coupling_capacitance_pF` | 无（下游缺省取 `None`） | $\text{pF}$ | 单个读出电极的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`（原样映射为同名属性）；不为 `null` 时不能与 `resistive_layer` 同写 |
+| `metal_resistance_ohm_per_cm` | 无（下游缺省取 `None`） | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻（由 [field.md](field.md) 读取）；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | 无（下游缺省取 `None`） | $\Omega$, $\text{pF}$ | 未耗尽体区的等效电阻与电容；通常由 [field.md](field.md) 按运行时偏压从场算出，器件文件给出时优先采用给定值，两个键须同时给出或同时省略 |
 | `resistive_layer` | 无（可选） | 无 | 阻性层定义对象，含方阻 `"sheet_resistance"`（$\Omega$）或注入参数、单元跨度（`"strips"` 或 `"pads"`）及可选 `"grounded"`、`"coupling"`（原样映射为同名属性） |
 

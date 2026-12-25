@@ -301,7 +301,7 @@ def test_hephy_row_schematic_preserves_symmetry_and_all_components(
     )
     text = "\n".join(
         [
-            ".subckt network pad1_pad pad2_pad",
+            ".subckt network pad1_port pad2_port",
             *map(draw_network._hint, circuit.lines),
             ".ends",
         ]
@@ -325,8 +325,8 @@ def test_hephy_row_schematic_preserves_symmetry_and_all_components(
             a, b = centers[f"{prefix}{left}"], centers[f"{prefix}{right}"]
             assert a[0] + b[0] == pytest.approx(2 * axis)
             assert a[1] == pytest.approx(b[1])
-    assert nodes["pad1_pad"][0] + nodes["pad3_pad"][0] == pytest.approx(2 * axis)
-    assert nodes["pad2_pad"][0] == pytest.approx(axis)
+    assert nodes["pad1_port"][0] + nodes["pad3_port"][0] == pytest.approx(2 * axis)
+    assert nodes["pad2_port"][0] == pytest.approx(axis)
 
     captured = []
     original_close = drawing.plt.close

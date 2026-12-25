@@ -19,7 +19,7 @@ $$I_k(t_{-1}) = 0, \qquad I_k(t_m) = \bar{I}_{k,m} \tag{2}$$
 - $t_{-1}$：前置静默箱中心相对于仿真起点（$t = 0$）的时刻，$\text{s}$；`ngspice` 将 PWL 源在最小时间点上的初值视为 $t \le 0$ 一直流过的稳态直流电流，故在 $t_{-1}$ 处固定置零；
 - $t_m$：感应电流第 $m$ 个时间箱中心相对于仿真起点的时刻，$\text{s}$；
 - $\bar{I}_{k,m}$：第 $k$ 个电极在第 $m$ 个时间箱内的平均感应电流（代码变量 `currents[k - 1, m]`），$\text{A}$；
-- $I_k(t)$：注入第 $k$ 个电极电流源节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 的分段线性电流，$\text{A}$；正值表示电流在电流源内部从 $n_{\text{from},k}$ 流向 $n_{\text{to},k}$（平面器件中即从耗尽层背面节点流向读出电极焊盘节点）。
+- $I_k(t)$：注入第 $k$ 个电极电流源节点对 $(n_{\text{from},k}, n_{\text{to},k})$ 的分段线性电流，$\text{A}$；正值表示电流在电流源内部从 $n_{\text{from},k}$ 流向 $n_{\text{to},k}$（平面器件中即从耗尽层背面节点流向接收极 `<e>_pad`；读出极隔着介质时电流也只注入接收极）。
 
 时间箱中心与 PWL 电流源网表行由 `spice.py` 中的 `_bin_centres` 与 `_current_sources` 生成。器件等效电路 `DeviceCircuit` 及其电流源节点映射 `circuit.sources` 由 [器件场](field.md) 的 `planar_circuit`、`device_circuit`、`device_row` 与 `device_grid` 构建，涵盖耗尽层结电容、未耗尽层并联 RC、邻近条间互容、偏置电阻、交流耦合电容及阻性电荷共享层网络。半导体探测器等效电路与感应电流注入模型见文献 [1]，SPICE 独立分段线性源定义见文献 [2]。
 
@@ -431,7 +431,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `bias.voltage` | 无（必选） | $\text{V}$ | 偏置电压，与 `bias.electrode` 共同决定读出电极收集电子（`-1`）或空穴（`+1`） |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；长度为 `1` 时扩展到全部输出通道，否则长度须等于 `len(circuit.outputs)` |
 | `temperature` | 无（仿真链必选） | $\text{K}$ | 器件工作温度，用于噪声网表中的器件电阻 |
-| `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | 见 [field.md](field.md) | $\text{pF}$, $\Omega$ | 由 [field.md](field.md) 的 `circuit_parameters.py` 读取以构建传入本包的 `DeviceCircuit` 与 `circuit_values`（写入 `readout.h5` 的 `device_circuit` 属性） |
+| `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `metal_resistance_ohm_per_cm`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | 见 [field.md](field.md) | $\text{pF}$, $\Omega$ | 由 [field.md](field.md) 的 `circuit_parameters.py` 读取以构建传入本包的 `DeviceCircuit` 与 `circuit_values`（写入 `readout.h5` 的 `device_circuit` 属性） |
 
 ### 组件文件的键
 

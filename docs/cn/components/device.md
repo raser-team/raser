@@ -102,9 +102,11 @@ flowchart LR
 | `front_layers[]` | `[]` | 无 | 正面各层，从硅面往外排列：`name`、`material`（`"SiO2"`、`"air"` 或 `"Al"`）、`thickness_um`、`width_um`、`centre_um`、`electrode` |
 | `width_um` | 铺满整个面 | `um` | 横向宽度，小于 `p_x` |
 | `centre_um` | `0` | `um` | 区间中点到条中心的距离；越过节距边界的部分从另一侧接上 |
-| `electrode` | 无 | 无 | 所属电极的接触名。金属层必须写 `electrode` 和 `width_um`；与注入区同名时两者是同一个电极 |
+| `electrode` | 无 | 无 | 所属电极的接触名，与它对应的注入区同名。金属层必须写 `electrode` 和 `width_um` |
 
 一层只覆盖部分宽度时，旁边填的是外侧下一个铺满的层的材料，外侧没有铺满的层时是空气。上例的铝条两侧因此是钝化层的 `SiO2`。
+
+金属是否单独成为读出极由剖面决定。金属贴着硅时，它与注入条是同一个导体，从注入条直流读出。一个电极的金属都压在介质上时（如上例），注入条是接收极，金属是读出极，两者之间的耦合电容由场求解给出；这样的器件要写 `bias_resistance_ohm`，并且是由一个读出电极重复排成的一行。电路见 [`core/field`](../core/field.md#器件电路参数)。
 
 读入器件文件时由它生成 `doping` 与 `mesh.2D_mesh`；文件里另写了这两项且与生成的不同时，抛出 `ValueError`。`cross_section` 用于 `electrodes` 为 `"strip"` 的硅器件；它与 `metal_layers.front` 只能写其一，与 `metal_layers.back` 可以同时写。权重场在各层与外面的空气里也求解（见 [`core/field`](../core/field.md#分区域求解)），Geant4 按同一份剖面建各层和每一根金属条（见 [`core/deposit`](../core/deposit.md)）。
 
@@ -156,7 +158,8 @@ flowchart LR
 | `capacitance_pF` | 无（可选） | `pF` | 单个读出电极的结电容；未给定时依次取场求解结果或平行板公式估算值 |
 | `depletion_depth` | 取 `l_z` | `um` | 平行板结电容估算使用的耗尽层深度（须大于 `0`） |
 | `bias_resistance_ohm` | `None` | `Ohm` | 单个读出电极到信号地的偏置电阻；不为 `null` 时不能与 `resistive_layer` 同写 |
-| `coupling_capacitance_pF` | `None` | `pF` | 单个读出电极到放大器输入端的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`；不为 `null` 时不能与 `resistive_layer` 同写 |
+| `coupling_capacitance_pF` | `None` | `pF` | 单个读出电极到放大器输入端的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`；金属压在介质上的 `cross_section` 已给出耦合电容，写了这个键时取这个键；不为 `null` 时不能与 `resistive_layer` 同写 |
+| `metal_resistance_ohm_per_cm` | `None` | `Ohm/cm` | 条形器件金属条单位长度的电阻；不写时不计这份电阻。不为 `null` 时不能与 `resistive_layer` 同写 |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | `Ohm`, `pF` | 偏压未耗尽体区的等效并联电阻与电容；未给定时由一维 `field` 按运行时偏压从场解算出，两个键须同时给出或同时省略 |
 | `resistive_layer` | 无（可选） | `sheet_resistance` 为 `Ohm`，`implanted` 为 `cm^-2`，`thickness` 为 `um`，`anneal` 为 `°C` | 阻性电荷共享层定义对象，含方阻 `"sheet_resistance"`（或铝注入参数 `"implanted"`、`"thickness"`、`"anneal"`）、RC 格点跨度（`"strips"` 或 `"pads"`）、层所在的网格接触名 `"contact"` 及可选接地接触 `"grounded"`、介电耦合层 `"coupling"`（含 `"thickness"` [`um`] 与无量纲 `"permittivity"`） |
 
@@ -240,7 +243,7 @@ flowchart LR
      - $\varepsilon_r$：`Material(material).permittivity` 给出的材料相对介电常数（无量纲）；
      - $A$：单电极读出面积，`um^2`，`"strip"` 或 `"pixel"` 布局取 $p_x p_y$，`"pad"` 布局取 $l_x l_y$；
      - $d$：耗尽层深度 `depletion_depth`（缺省取 `l_z`），`um`。
-2. **未耗尽层与附加器件电路（`circuit_parameters.py`、`device_circuit.py`、`pulse_edge.py`）**：未耗尽层并联电阻与电容优先取器件文件成对给出的 `undepleted_resistance_ohm`（`Ohm`）和 `undepleted_capacitance_pF`（`pF`）；未给定时取 `field` 解出的 `<V>V.undepleted.json`（比电阻除以器件面积、比电容乘以器件面积，一维取 `area_factor`，二维、三维取 `l_x`×`l_y`；参见 W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056），全耗尽时无此层。若器件文件还配置了 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `resistive_layer`（由 `device_row` 或 `device_grid` 构建阻性网格电路，铝注入碳化硅方阻模型来自 M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`），一并接在放大器链前面（网表结构见 [`readout.md`](readout.md#读进程序以后怎么用)）。有 `resistive_layer` 时，条或 pad 经 `resistive_layer.coupling` 耦合到层上（不写则直接接在层上），层经 `resistive_layer.grounded`（可选）接地；再写不为 `null` 的顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF` 会报错。`pulse_edges` 根据 `bias.electrode`、`bias.voltage` 与 `read_out_contact` 判定读出电极收集电子还是空穴，确定输出脉冲边沿是 `"rising"` 还是 `"falling"`。
+2. **未耗尽层与附加器件电路（`circuit_parameters.py`、`device_circuit.py`、`pulse_edge.py`）**：未耗尽层并联电阻与电容优先取器件文件成对给出的 `undepleted_resistance_ohm`（`Ohm`）和 `undepleted_capacitance_pF`（`pF`）；未给定时取 `field` 解出的 `<V>V.undepleted.json`（比电阻除以器件面积、比电容乘以器件面积，一维取 `area_factor`，二维、三维取 `l_x`×`l_y`；参见 W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056），全耗尽时无此层。若器件文件还配置了 `bias_resistance_ohm`、`coupling_capacitance_pF`、`metal_resistance_ohm_per_cm` 或 `resistive_layer`（由 `device_row` 或 `device_grid` 构建阻性网格电路，铝注入碳化硅方阻模型来自 M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`），一并接在放大器链前面（网表结构见 [`readout.md`](readout.md#读进程序以后怎么用)）。有 `resistive_layer` 时，条或 pad 经 `resistive_layer.coupling` 耦合到层上（不写则直接接在层上），层经 `resistive_layer.grounded`（可选）接地；再写不为 `null` 的顶层 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `metal_resistance_ohm_per_cm` 会报错。`pulse_edges` 根据 `bias.electrode`、`bias.voltage` 与 `read_out_contact` 判定读出电极收集电子还是空穴，确定输出脉冲边沿是 `"rising"` 还是 `"falling"`。
 
 `bias.electrode` 和 `read_out_contact` 里的 `name` 须与 `field` 网格中的接触名一致；有 `resistive_layer` 的器件例外：权重势解在 `resistive_layer.contact` 上，`read_out_contact` 的 `name` 只给 RC 格点命名，不必是网格接触，只写一项时它是前缀，`node` 给出 `node1` … `node<read_ele_num>`。
 

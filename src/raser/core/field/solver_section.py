@@ -39,6 +39,7 @@ from .assets import bias_file_name
 from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .assets import written_whole
+from .weighting import METAL
 from .weighting import take_conductors_into_electrodes
 from raser.supports.output import create_path
 from .devsim_draw import draw_cv
@@ -151,6 +152,34 @@ def capacitances(device, electrode):
         name: abs(devsim.get_contact_charge(device=device, contact=name, equation="PotentialEquation"))
         for name in devsim.get_contact_list(device=device)
         if name != electrode
+    }
+
+
+def joined_metals(charges):
+    """`charges` by contact name, those of a metal and its implant added up."""
+    joined: dict[str, float] = {}
+    for name, charge in charges.items():
+        electrode = name.removesuffix(METAL)
+        joined[electrode] = joined.get(electrode, 0.0) + charge
+    return joined
+
+
+def metal_capacitances(loop, device, region, electrode, area_factor):
+    """The capacitances of the metal of `electrode`, from a solve with it
+    alone at 1 V: "coupling", to its own implant; "to", to the other metals
+    and to the electrodes without one; "to_implants", to the implants of the
+    neighbours. In CAPACITANCE_UNIT of the mesh."""
+    devsim.set_parameter(device=device, name=physics_drift_diffusion.GetContactBiasName(electrode), value=0.0)
+    # the equation is linear: its whole step is the solution
+    poisson = devsim.get_equation_command(device=device, region=region, name="PotentialEquation")
+    devsim.equation(**{**poisson, "variable_update": "default"})
+    loop.loop_solver(electrode + METAL, 1, area_factor, on_curve=False)
+    to_others = capacitances(device, electrode + METAL)
+    metals = {name.removesuffix(METAL) for name in to_others if name.endswith(METAL)}
+    return {
+        "coupling": to_others.pop(electrode),
+        "to": {name.removesuffix(METAL): farad for name, farad in to_others.items() if name not in metals},
+        "to_implants": {name: to_others[name] for name in to_others if name in metals},
     }
 
 
@@ -482,6 +511,11 @@ def main(kwargs):
                 device, region, conductive_file, bias=v_goal,
                 cell_width=float(MyDetector.p_x) * 1e-4 if cells_either_side else None,
             )
+            metal = contact + METAL if contact + METAL in devsim.get_contact_list(device=device) else None
+            if metal:
+                devsim.set_parameter(
+                    device=device, name=physics_drift_diffusion.GetContactBiasName(metal), value=v_trial
+                )
             terminal_charges = None
             aliases = paras.get("contact_aliases", {})
             floating = paras.get("floating_contacts", {})
@@ -496,6 +530,9 @@ def main(kwargs):
             if cells_either_side:
                 left = left_at_the_ends(device, region, float(MyDetector.p_x) * 1e-4)
                 to_others = capacitances(device, contact)
+                if metal:
+                    del to_others[metal]
+                    to_others = joined_metals(to_others)
                 # The neighbours at the ends of the row hold what would have
                 # gone further: one that is still coupled is not the last.
                 coupled = neighbours_coupled(to_others, crosstalk_tolerance)
@@ -536,6 +573,8 @@ def main(kwargs):
             if terminal_charges is not None:
                 stored["total"] = abs(terminal_charges[contact])
                 stored["floating"] = floating_report
+            if metal:
+                stored["metal"] = metal_capacitances(loop, device, region, contact, paras["area_factor"])
             with written_whole(capacitance_file) as stream:
                 json.dump(stored, stream, indent=1)
             
