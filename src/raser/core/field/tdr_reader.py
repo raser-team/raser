@@ -410,10 +410,29 @@ def read_geometry(
     }
 
 
+def _distinguish_field_components(datasets: list[dict[str, Any]]) -> None:
+    """Keep the vector's component names when Sentaurus also exports its modulus."""
+    groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for item in datasets:
+        groups.setdefault((item["region"], item["name"]), []).append(item)
+    for (region, name), group in groups.items():
+        if len(group) == 1:
+            continue
+        if name == "ElectricField" and len(group) == 2:
+            scalar, vector = sorted(group, key=lambda item: item["nrows"])
+            if scalar["nrows"] == 1 and vector["nrows"] in (2, 3):
+                components = [f"ElectricField_{i}" for i in range(vector["nrows"])]
+                for output in ["ElectricFieldMagnitude", *components]:
+                    if (region, output) in groups:
+                        raise ValueError(f"{output} already exists in region {region}")
+                scalar["name"] = "ElectricFieldMagnitude"
+                continue
+        raise ValueError(f"dataset {name} in region {region} is repeated")
+
+
 def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, Any]]:
     """Materialize scalar and vector node datasets for bulk regions."""
     datasets = []
-    seen: set[tuple[int, str]] = set()
     for dataset_name, source in geometry["state_0"].items():
         if not dataset_name.startswith("dataset"):
             continue
@@ -429,12 +448,6 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
         row_count = _parse_number_of_rows(source.attrs.get("number of rows", 1))
 
         name = _decode_str(source.attrs["name"])
-        if (region_index, name) in seen:
-            raise ValueError(
-                f"{dataset_name} repeats dataset {name} in region "
-                f"{data['regions'][region_index]['name']}"
-            )
-        seen.add((region_index, name))
         node_count = len(data["regions"][region_index]["elements"]["coordinates"])
         if node_count != len(values) // row_count:
             raise RuntimeError(
@@ -454,6 +467,7 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
                 ),
             }
         )
+    _distinguish_field_components(datasets)
     return datasets
 
 
@@ -468,10 +482,9 @@ def read_dataset_metadata(
     `names` lists the datasets whose other shapes are refused: one of them
     that is not scalar nodal data, such as an edge or cell quantity, raises a
     ValueError instead of looking absent. `regions`, when given, limits the
-    reading to those bulk regions. A repeated name in one region is refused,
-    so that a later unit cannot hide the unit of an earlier dataset.
+    reading to those bulk regions. Only a paired field magnitude and vector may share a name.
     """
-    metadata: dict[tuple[str, str], dict[str, Any]] = {}
+    datasets = []
     wanted = set(names)
     wanted_regions = None if regions is None else set(regions)
     with h5py.File(filename, "r") as source:
@@ -502,19 +515,23 @@ def read_dataset_metadata(
                 )
             if location_type != 0 or structure_type not in (0, 1):
                 continue
-            if (region_name, name) in metadata:
-                raise ValueError(
-                    f"dataset {name} in region {region_name} of {filename} is repeated: "
-                    "each dataset name occurs once in a region"
-                )
-            metadata[(region_name, name)] = {
+            datasets.append({
+                "region": region_index,
+                "name": name,
                 "unit": _decode_unit(dataset.attrs.get("unit:name")),
                 "conversion_factor": _parse_conversion_factor(
                     dataset.attrs.get("conversion factor")
                 ),
                 "nrows": _parse_number_of_rows(dataset.attrs.get("number of rows", 1)),
                 "dataset": dataset_name,
-            }
+            })
+    _distinguish_field_components(datasets)
+    metadata = {}
+    for item in datasets:
+        key = (region_names[item.pop("region")], item.pop("name"))
+        if key in metadata:
+            raise ValueError(f"dataset {key[1]} in region {key[0]} is repeated")
+        metadata[key] = item
     return metadata
 
 

@@ -169,3 +169,38 @@ def test_tdr_import_creates_devsim_device_and_writes_conversion(
         "CustomField",
     }
     assert calls[-1] == ("write_devices", {"file": str(output)})
+
+
+@pytest.mark.parametrize("vector_first", [True, False])
+def test_field_magnitude_and_components_survive_in_either_order(tmp_path, vector_first):
+    path = tmp_path / "sensor.tdr"
+    _write_tdr(path)
+    vector = np.array([[3.0, 4.0], [-5.0, 12.0], [0.0, 0.0]])
+    magnitude = np.linalg.norm(vector, axis=1, keepdims=True)
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        pair = (vector, magnitude) if vector_first else (magnitude, vector)
+        for i, values in enumerate(pair, 3):
+            ds = state.create_group(f"dataset_{i}")
+            ds.attrs["name"] = np.bytes_("ElectricField")
+            ds.attrs["region"] = ds.attrs["location type"] = 0
+            ds.attrs["structure type"] = values.shape[1] - 1
+            ds.attrs["number of rows"] = values.shape[1]
+            ds.attrs["unit:name"] = np.bytes_("V*cm^-1")
+            ds.create_dataset("values", data=values.ravel())
+    data = {d["name"]: d for d in read_tdr(path)["datasets"]}
+    meta = read_dataset_metadata(path)
+    for name, expected in [
+        ("ElectricField", vector),
+        ("ElectricFieldMagnitude", magnitude),
+    ]:
+        np.testing.assert_array_equal(data[name]["values"].T, expected)
+        assert meta["bulk", name]["dataset"] == data[name]["dataset"]
+        assert meta["bulk", name]["nrows"] == expected.shape[1]
+    for conflict in ("ElectricFieldMagnitude", "ElectricField_0", "ElectricField"):
+        with h5py.File(path, "a") as f:
+            state = f["collection/geometry_0/state_0"]
+            state["dataset_2"].attrs["name"] = np.bytes_(conflict)
+        for read in (read_tdr, read_dataset_metadata):
+            with pytest.raises(ValueError, match=conflict):
+                read(path)
