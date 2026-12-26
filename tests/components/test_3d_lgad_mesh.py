@@ -367,19 +367,20 @@ def test_3d_lgad_generator_rejects_invalid_geometry(tmp_path: Path) -> None:
         generate_mesh("3D-LGAD.msh", bad_depth, tmp_path / "bad_depth.msh")
 
 
-def _check_shared_faces(x, y, z, cells) -> None:
+def _check_shared_faces(points: np.ndarray, cells: np.ndarray) -> None:
     """Every face inside the pixel belongs to two cells, every one on it to one."""
     faces = cells[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3)
     faces, count = np.unique(np.sort(faces, axis=1), axis=0, return_counts=True)
     outside = np.zeros(len(faces), dtype=bool)
-    for corner in (x[faces], y[faces], z[faces]):
+    for axis in points.T:
+        corner = axis[faces]
         for side in (corner.min(), corner.max()):
             outside |= np.all(np.abs(corner - side) < 1e-12, axis=1)
     np.testing.assert_array_equal(count, np.where(outside, 1, 2))
 
 
 def test_cells_share_whole_faces(mesh: dict) -> None:
-    _check_shared_faces(*mesh["points"].T, mesh["cells"])
+    _check_shared_faces(mesh["points"], mesh["cells"])
 
 
 def test_file_does_not_depend_on_the_order_of_the_cells(
@@ -463,7 +464,9 @@ def test_other_sizes_give_a_mesh_the_solver_takes(tmp_path: Path, size: dict) ->
         pixel = device["l_x"] * device["l_y"] * device["trench_depth_um"]
         assert sum(volume) * 1e12 == pytest.approx(pixel, rel=1e-9)
         _check_shared_faces(
-            *(np.asarray(devsim.get_node_model_values(**keys, name=a)) for a in "xyz"),
+            np.column_stack(
+                [devsim.get_node_model_values(**keys, name=axis) for axis in "xyz"]
+            ),
             np.asarray(devsim.get_element_node_list(**keys)),
         )
     finally:
@@ -540,7 +543,8 @@ def test_negative_voronoi_faces_are_refused(beside: float) -> None:
     from raser.core.field.create_mesh import _tetrahedral_quadrature
 
     name = "flat"
-    corners = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.3, 0.3, 0.6], [0.3, 0.3, -0.6]]
+    corners: list[list[float]] = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    corners += [[0.3, 0.3, 0.6], [0.3, 0.3, -0.6]]
     elements = [3, 0, 0, 1, 2, 3, 3, 0, 0, 2, 1, 4]
     if beside:
         regular = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
