@@ -432,10 +432,7 @@ This device enables [tetrahedral quadrature](../core/field.md) (`mesh.gmsh_mesh.
 
 No command gives the peak field and the ionization integral; they come from `Potential_<V>V.pkl` of the field node, by taking the constant field of each tetrahedron and averaging it onto the nodes by volume. The ionization integral uses the `vanOverstraeten` coefficients at 300 K along the lines of this field and is accumulated from the end where the electrons leave (the column). Interpolation onto a uniform grid lowers the peak around the column and does not replace the nodal values.
 
-Two points matter when the output of `raser` is used to judge the breakdown:
-
-- The [breakdown check](../core/current.md) of `raser current` and later stages integrates along the depth only and gives less; it raises `ValueError` only about 1 V above the breakdown voltage given here.
-- The DC IV curve does not show the breakdown: the solver computes the impact ionization rate edge by edge, each edge counting only the current along itself, and in a 3D mesh the total rate is about a third of what it should be. The DC currents are therefore too low, the more so the nearer to breakdown.
+The [breakdown check](../core/current.md) of `raser current` and later stages integrates along the depth only and gives less; it raises `ValueError` only about 1 V above the breakdown voltage given here.
 
 Comparison with the paper: `arXiv:2412.13016`, Sec. IV, gives for this layout (A21-21) full depletion at about 10 V, and the capacitance of this device also levels off after about 10 V. In the paper the collected charge rises by impact ionization at 40–50 V and waveforms were measured up to 55 V; the breakdown voltage computed for this device lies above that. At 50 V the paper has a largest field of about $3.5 \times 10^5\ \text{V/cm}$ at the bottom of the column, and this device a peak field of about $4.3 \times 10^5\ \text{V/cm}$, more than a fifth higher; the paper does not give the doping profile and diffusion depth of its simulation, and the cause of the difference has not been found.
 

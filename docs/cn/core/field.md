@@ -35,7 +35,7 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r \tag{3}$$
 
 节点体积与固定电荷：每个四面体的体积是顶点行列式绝对值的六分之一（cm³），四个顶点各分得四分之一。节点分得的体积之和指定为 DEVSIM 的 `node_volume_model`，未耗尽区的统计、单元量（如 Hurkx 场强）到节点的平均也用这套体积。静电初值和漂移扩散的泊松方程把单元重心处的施主、受主浓度乘以单元体积后平分给四个顶点，再除以节点体积，共享节点两侧的固定电荷因此按各自的体积计入。其余用到掺杂的地方仍取节点坐标处的值：接触、迁移率、禁带变窄、4H-SiC 的 SRH 寿命、导电区与未耗尽区的判定，以及输出的 `NetDoping`。掺杂图 `mesh_doping` 按单元重心值着色（见[画出的图](#画出的图)）。权重场不引入固定掺杂电荷。
 
-边通量系数取该边的 Voronoi 面面积（cm²）：各四面体的部分按外接圆心所在的一侧带正负号相加，均匀电场在内部节点的净通量因此为零。DEVSIM 自带的 `EdgeCouple` 对各部分取绝对值，外接圆心落在单元或面之外时偏大。节点体积与 Voronoi 体积逐点不同、总和相同。碰撞电离的产生率仍用 DEVSIM 自带的边体积 `EdgeNodeVolume`。
+边通量系数取该边的 Voronoi 面面积（cm²）：各四面体的部分按外接圆心所在的一侧带正负号相加，均匀电场在内部节点的净通量因此为零。DEVSIM 自带的 `EdgeCouple` 对各部分取绝对值，外接圆心落在单元或面之外时偏大。节点体积与 Voronoi 体积逐点不同、总和相同。碰撞电离在边和单元上的积分也用四面体体积（见式 (7a)）。
 
 电流按 Scharfetter-Gummel 离散化写在网格边上 [1]：
 
@@ -68,7 +68,23 @@ $$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 
 其中 $\alpha_n$、$\alpha_p$ 为电子、空穴碰撞电离系数（$\text{cm}^{-1}$），$E$ 为网格边上的场强（$\text{V/cm}$）。系数公式取自 [model.md](model.md)：判断阈值时用 $|E|$，其余处用 $|E| + 1\ \text{V/cm}$，使 $b/E$ 有限（`EDGE_FIELD`、`EDGE_FIELD_IN_THRESHOLDS`）。
 
-仅当 `has_avalanche` 为真（器件文件 `enable_gain` 为真）时，`physics_avalanche.CreateImpactGeneration` 把器件 `Material` 的 `impact_ionization` 写成边模型 `Ion_coeff_n`、`Ion_coeff_p`，与 [current.md](current.md) 的倍增是同一个式子；模型由器件文件的 `avalanche_model` 选，不写时取材料缺省模型：
+式 (7) 用于一维网格。二维和三维网格上，$E$ 取三角形或四面体内的场强（单元模型 `CellField`），$|J|$ 换成电流沿电场的分量：
+
+$$G_{\text{ii}} = \frac{\alpha_n(|\mathbf{E}|)\,\mathbf{J}_n\cdot\mathbf{E} + \alpha_p(|\mathbf{E}|)\,\mathbf{J}_p\cdot\mathbf{E}}{q\,|\mathbf{E}|} \tag{7a}$$
+
+一条边只带有电流和电场的一个分量。$\mathbf{J}\cdot\mathbf{E}$ 的体积分是各边 $J_eE_e$ 乘该边的 Voronoi 面面积和边长之和，乘积保留正负号，面积与连续性方程所用的相同。文献 [29] 附录 C 以此离散焦耳热和 Thomson–Peltier 热中电流与准费米势、温度或塞贝克系数梯度的点积。RASER 把它推广到碰撞电离：梯度换成静电势的，系数 $\alpha(|\mathbf{E}|)/|\mathbf{E}|$ 按单元取值。文献 [30] 先在三角形内求出电流密度矢量，再算产生率；式 (7a) 直接用连续性方程的边电流，不另求矢量。电流垂直于电场时产生率为零。一种载流子的电流在单元内逆着电场时，它在该单元的电离系数取零；方向由准费米势的梯度判断。
+
+弯曲的结在粗网格上击穿电压偏低，引用前须加密网格，直到它不再变化。下表是一个同轴结（内外半径 0.5 和 3 µm），按半径的一维解为 49.6 V：
+
+| 网格 | 每圈 24 段 | 48 段 | 96 段 |
+| --- | --- | --- | --- |
+| 二维，边沿半径 | 47.4 V | 48.9 V | 49.3 V |
+| 二维，射线扭转 0.6 圈，多钝角三角形 | 31.2 V | 43.3 V | – |
+| 三维，设 `tetrahedral_quadrature`，边沿半径 | 49.2 V | 49.4 V | – |
+
+二维网格和未设 `tetrahedral_quadrature` 的三维网格，边通量用 DEVSIM 的 `EdgeCouple`，它对钝角单元的面取绝对值，电场和产生率都因此有误差，所以这类网格应避免钝角。
+
+仅当 `has_avalanche` 为真（器件文件 `enable_gain` 为真）时，`physics_avalanche.CreateImpactGeneration` 把器件 `Material` 的 `impact_ionization` 写成边模型（二维和三维为单元模型）`Ion_coeff_n`、`Ion_coeff_p`，与 [current.md](current.md) 的倍增是同一个式子；模型由器件文件的 `avalanche_model` 选，不写时取材料缺省模型：
 
 - `Silicon`：`"vanOverstraeten"`（缺省），van Overstraeten–de Man 系数 [4]；`"Okuto"`，Okuto–Crowell 系数（[model.md](model.md) 式 (13)）；
 - `SiliconCarbide`：`"Hatakeyama"`（缺省），Hatakeyama 系数 [5]；`"Thornber"`，Thornber 系数 [13, 14]（[model.md](model.md) 式 (17)）；
@@ -82,7 +98,7 @@ $$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_
 
 $$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{10}$$
 
-其中 $W$ 为网格深度（$\text{cm}$），$I_{\text{bd}}$ 为击穿积分（无量纲），$G(z)$ 为深度 $z$ 处产生的一对载流子额外增加的对数。这里的系数由器件 `Material` 的 `cal_coefficient` 给出，与式 (7) 的边模型是同一个式子（见 [model.md](model.md)）。
+其中 $W$ 为网格深度（$\text{cm}$），$I_{\text{bd}}$ 为击穿积分（无量纲），$G(z)$ 为深度 $z$ 处产生的一对载流子额外增加的对数。这里的系数由器件 `Material` 的 `cal_coefficient` 给出，与式 (7)、(7a) 的模型是同一个式子（见 [model.md](model.md)）。
 
 ### 缺陷与俘获率
 
@@ -699,3 +715,5 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 - [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] O. C. Zienkiewicz, J. Z. Zhu, “A simple error estimator and adaptive procedure for practical engineering analysis”, Int. J. Numer. Methods Eng. 24 (1987) 337, doi:10.1002/nme.1620240206
+- [29] M. Kantner, “Generalized Scharfetter–Gummel schemes for electro-thermal transport in degenerate semiconductors using the Kelvin formula for the Seebeck coefficient”, J. Comput. Phys. 402 (2020) 109091, doi:10.1016/j.jcp.2019.109091, arXiv:1911.00377, 附录 C
+- [30] S. E. Laux, B. M. Grossman, “A general control-volume formulation for modeling impact ionization in semiconductor transport”, IEEE Trans. Electron Devices 32 (1985) 2076, doi:10.1109/T-ED.1985.22241

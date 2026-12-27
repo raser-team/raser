@@ -35,7 +35,7 @@ A 3D Gmsh mesh may set `mesh.gmsh_mesh.tetrahedral_quadrature: true` to integrat
 
 Nodal volume and fixed charge: the volume of a tetrahedron is one sixth of the absolute vertex determinant (cm³), and each vertex receives a quarter of it. The sum at a node is DEVSIM's `node_volume_model`; the undepleted bulk and the mean of a cell quantity at a node, such as the Hurkx field, use the same volumes. Both the initial electrostatic and the drift-diffusion Poisson equations multiply the donor and acceptor concentrations at each centroid by the cell volume, give equal parts to the four vertices, and divide by the nodal volume, so that the two sides of a shared interface count with their own volumes. Whatever else depends on the doping keeps the value at the node: contacts, mobility, bandgap narrowing, the SRH lifetime of 4H-SiC, the test for conductive and undepleted regions, and the exported `NetDoping`. The figure `mesh_doping` is coloured by the centroid values (see [Generated Plots](#generated-plots)). The weighting field has no fixed dopant charge.
 
-The flux coefficient of an edge is the area of its Voronoi face in cm²: each tetrahedron's part is added with the sign of the side its circumcentre lies on, so a uniform field has no net flux at interior nodes. DEVSIM's own `EdgeCouple` adds absolute parts, which is too large where a circumcentre lies outside its cell or face. The nodal volumes differ from the Voronoi volumes node by node and have the same sum. The impact ionization rate still uses DEVSIM's own edge volumes `EdgeNodeVolume`.
+The flux coefficient of an edge is the area of its Voronoi face in cm²: each tetrahedron's part is added with the sign of the side its circumcentre lies on, so a uniform field has no net flux at interior nodes. DEVSIM's own `EdgeCouple` adds absolute parts, which is too large where a circumcentre lies outside its cell or face. The nodal volumes differ from the Voronoi volumes node by node and have the same sum. The integrals of the impact ionization over edges and cells use the tetrahedron volumes too (see Eq. (7a)).
 
 Currents are written on mesh edges using the Scharfetter-Gummel discretization [1]:
 
@@ -68,7 +68,23 @@ $$G_{\text{ii}} = \frac{\alpha_n(E)\,|J_n| + \alpha_p(E)\,|J_p|}{q} \tag{7}$$
 
 where $\alpha_n$, $\alpha_p$ are the electron and hole impact ionization coefficients ($\text{cm}^{-1}$), and $E$ is the electric field magnitude on the mesh edge ($\text{V/cm}$). The coefficient formulas are taken from [model.md](model.md): $|E|$ is used in threshold checks, while $|E| + 1\ \text{V/cm}$ is used elsewhere so that $b/E$ stays finite (`EDGE_FIELD`, `EDGE_FIELD_IN_THRESHOLDS`).
 
-Only when `has_avalanche` is true (`enable_gain` true in the device file) does `physics_avalanche.CreateImpactGeneration` write the `impact_ionization` of the device's `Material` as the edge models `Ion_coeff_n`, `Ion_coeff_p`, the same formula as the multiplication of [current.md](current.md); the model is chosen by the device file's `avalanche_model`, the material's default when absent:
+Eq. (7) is used on one-dimensional meshes. On two- and three-dimensional meshes $E$ is the field in the triangle or tetrahedron (element model `CellField`), and the component of the current along the field takes the place of $|J|$:
+
+$$G_{\text{ii}} = \frac{\alpha_n(|\mathbf{E}|)\,\mathbf{J}_n\cdot\mathbf{E} + \alpha_p(|\mathbf{E}|)\,\mathbf{J}_p\cdot\mathbf{E}}{q\,|\mathbf{E}|} \tag{7a}$$
+
+An edge has only one component of the current and of the field. The volume integral of $\mathbf{J}\cdot\mathbf{E}$ is the sum over the edges of $J_eE_e$ times the area of the edge's Voronoi face times its length; the products keep their signs, and the areas are those of the continuity equations. Appendix C of [29] discretizes in this way the products of the current with the gradient of the quasi-Fermi potential, the temperature or the Seebeck coefficient in the Joule and Thomson–Peltier heat. RASER extends it to impact ionization: the gradient is that of the electrostatic potential, and the factor $\alpha(|\mathbf{E}|)/|\mathbf{E}|$ is taken in each cell. Reference [30] first finds the current-density vector in the triangle and computes the generation from it; Eq. (7a) uses the edge currents of the continuity equations and finds no vector. A current across the field generates nothing. Where the current of a carrier runs against the field in a cell, its ionization coefficient there is zero; the gradient of the quasi-Fermi potential gives the direction.
+
+On a coarse mesh of a curved junction the breakdown voltage comes out too low. Refine the mesh until it no longer changes before quoting it. The table is for a coaxial junction (radii 0.5 and 3 µm) that breaks down at 49.6 V in the one-dimensional solution along the radius:
+
+| Mesh | 24 segments per turn | 48 | 96 |
+| --- | --- | --- | --- |
+| 2D, edges along the radius | 47.4 V | 48.9 V | 49.3 V |
+| 2D, rays twisted by 0.6 turns, many obtuse triangles | 31.2 V | 43.3 V | – |
+| 3D with `tetrahedral_quadrature`, edges along the radius | 49.2 V | 49.4 V | – |
+
+Two-dimensional meshes, and three-dimensional ones without `tetrahedral_quadrature`, take the edge fluxes from DEVSIM's `EdgeCouple`. It takes the faces of obtuse cells by absolute value, which puts an error into the field and the generation, so such meshes should avoid obtuse angles.
+
+Only when `has_avalanche` is true (`enable_gain` true in the device file) does `physics_avalanche.CreateImpactGeneration` write the `impact_ionization` of the device's `Material` as the edge models (element models in two and three dimensions) `Ion_coeff_n`, `Ion_coeff_p`, the same formula as the multiplication of [current.md](current.md); the model is chosen by the device file's `avalanche_model`, the material's default when absent:
 
 - `Silicon`: `"vanOverstraeten"` (default), van Overstraeten–de Man coefficients [4]; `"Okuto"`, Okuto–Crowell coefficients (Eq. (13) of [model.md](model.md));
 - `SiliconCarbide`: `"Hatakeyama"` (default), Hatakeyama coefficients [5]; `"Thornber"`, Thornber coefficients [13, 14] (Eq. (17) of [model.md](model.md));
@@ -82,7 +98,7 @@ $$K(z) = \exp\!\int_b^z (\alpha_n - \alpha_p)\,dz', \qquad I_{\text{bd}} = \int_
 
 $$G(z) = \frac{K(z)}{1 - I_{\text{bd}}} - 1 \tag{10}$$
 
-where $W$ is the mesh depth ($\text{cm}$), $I_{\text{bd}}$ is the breakdown integral (dimensionless), and $G(z)$ is the number of additional pairs generated per electron-hole pair created at depth $z$. Here the coefficients are supplied by `cal_coefficient` of the device's `Material`, the same formula as the edge models of Eq. (7) (see [model.md](model.md)).
+where $W$ is the mesh depth ($\text{cm}$), $I_{\text{bd}}$ is the breakdown integral (dimensionless), and $G(z)$ is the number of additional pairs generated per electron-hole pair created at depth $z$. Here the coefficients are supplied by `cal_coefficient` of the device's `Material`, the same formula as the models of Eqs. (7) and (7a) (see [model.md](model.md)).
 
 ### Defects and Trapping Rates
 
@@ -699,3 +715,5 @@ The slices and profiles of 2D and 3D plots follow `mesh_axes`, and the axis titl
 - [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] O. C. Zienkiewicz, J. Z. Zhu, “A simple error estimator and adaptive procedure for practical engineering analysis”, Int. J. Numer. Methods Eng. 24 (1987) 337, doi:10.1002/nme.1620240206
+- [29] M. Kantner, “Generalized Scharfetter–Gummel schemes for electro-thermal transport in degenerate semiconductors using the Kelvin formula for the Seebeck coefficient”, J. Comput. Phys. 402 (2020) 109091, doi:10.1016/j.jcp.2019.109091, arXiv:1911.00377, Appendix C
+- [30] S. E. Laux, B. M. Grossman, “A general control-volume formulation for modeling impact ionization in semiconductor transport”, IEEE Trans. Electron Devices 32 (1985) 2076, doi:10.1109/T-ED.1985.22241
