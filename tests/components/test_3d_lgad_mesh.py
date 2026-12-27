@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from raser.core.model.constants import ELEMENTARY_CHARGE_C
 
 pytestmark = pytest.mark.devsim
 NAME = "3D-LGAD"
+lgad_3d = importlib.import_module(f"raser.components.device.{NAME}")
 TOL = 1e-8  # um
 
 
@@ -388,8 +390,6 @@ def test_file_does_not_depend_on_the_order_of_the_cells(
 ) -> None:
     import gmsh
 
-    from raser.core.field.gmsh_mesh import lgad_3d
-
     device, made = device_json(NAME), gmsh.algorithm.tetrahedralize
     lgad_3d.build_3d_lgad_mesh(device, device["mesh"]["gmsh_mesh"], tmp_path / "a")
 
@@ -405,8 +405,6 @@ def test_file_does_not_depend_on_the_order_of_the_cells(
 def test_generator_refuses_cells_that_do_not_share_faces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from raser.core.field.gmsh_mesh import lgad_3d
-
     whole, device = lgad_3d._delaunay, device_json(NAME)
 
     def torn(points: np.ndarray) -> np.ndarray:
@@ -487,8 +485,6 @@ def test_other_sizes_give_a_mesh_the_solver_takes(tmp_path: Path, size: dict) ->
 def test_generator_refuses_cells_across_a_doping_step(
     tmp_path: Path, surface: str, segments: dict
 ) -> None:
-    from raser.core.field.gmsh_mesh import lgad_3d
-
     device = device_json(NAME)
     with pytest.raises(ValueError, match=f"across the {surface} surface"):
         lgad_3d.build_3d_lgad_mesh(
@@ -502,8 +498,6 @@ def test_generator_refuses_cells_across_a_doping_step(
 def test_generator_refuses_cells_across_the_upper_half_of_the_tip_sphere(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from raser.core.field.gmsh_mesh import lgad_3d
-
     delaunay = lgad_3d._delaunay
 
     def other_diagonals(points: np.ndarray) -> np.ndarray:
