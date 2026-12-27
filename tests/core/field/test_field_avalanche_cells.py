@@ -41,6 +41,10 @@ def _set(name, values):
     )
 
 
+def _on_cells(name):
+    return np.array(devsim.get_element_model_values(**MESH, name=name))
+
+
 def _system():
     return devsim.get_matrix_and_rhs(format="csc")["static"]
 
@@ -253,20 +257,45 @@ def test_a_coaxial_junction_breaks_down_at_the_bias_of_its_radius() -> None:
 SIDE, PARTS, FIELD, DENSITY = 1e-7, 4, 3e5, 1e10  # cm, bricks along a side, V/cm, cm^-3
 
 
-def _bricks_of_silicon(dimension, side):
+def _bricks_cut_anew(shape):
+    """As `_bricks` in three dimensions, with the other diagonal in the faces of constant z.
+    Some angles between two faces of a tetrahedron are then obtuse."""
+    corners = np.array(list(np.ndindex((2, 2, 2))))
+    cells = [
+        [0, 4, 2, 7],
+        [4, 2, 6, 7],
+        [1, 3, 5, 0],
+        [3, 5, 7, 0],
+        [0, 4, 5, 7],
+        [0, 2, 3, 7],
+    ]
+    return np.array(
+        [
+            [np.ravel_multi_index(node, shape) for node in corners[cell] + brick]
+            for brick in np.ndindex(tuple(n - 1 for n in shape))
+            for cell in cells
+        ]
+    )
+
+
+def _bricks_of_silicon(dimension, side, cut=_bricks):
     """The nodes of a square or cube of bricks cut along their diagonals, with the equations of lightly doped silicon."""
     shape = (PARTS + 1,) * dimension
     position = np.zeros((math.prod(shape), 3))
     position[:, :dimension] = np.array(list(np.ndindex(shape))) * side / PARTS
-    _load(position, _bricks(shape))
+    _load(position, cut(shape))
     _materials(1e14, 0.0)
     _equations()
     return np.column_stack([_nodes(axis) for axis in "xyz"])[:, :dimension]
 
 
-@pytest.fixture(params=[2, 3], ids=["triangles", "tetrahedra"])
+@pytest.fixture(
+    params=[(2, _bricks), (3, _bricks), (3, _bricks_cut_anew)],
+    ids=["triangles", "tetrahedra", "obtuse-tetrahedra"],
+)
 def points(request):
-    return _bricks_of_silicon(request.param, SIDE)
+    dimension, cut = request.param
+    return _bricks_of_silicon(dimension, SIDE, cut)
 
 
 def _constant_mobility():
@@ -316,13 +345,17 @@ def test_a_uniform_current_along_the_field_generates_alpha_times_itself(
     assert _generated() == pytest.approx(exact, rel=1e-3, abs=0)
 
 
-@pytest.mark.parametrize("fall", [(1, -1, 0), (-1, -1, 0)], ids=["across", "against"])
-def test_a_current_across_or_against_the_field_generates_nothing(points, fall) -> None:
-    # the field along one diagonal of the bricks; the quasi-Fermi potential falls along `fall`
+@pytest.mark.parametrize("angle", [20, 60, 90, 120, 180])
+def test_a_current_at_an_angle_generates_on_the_edges_it_follows_with_the_field(
+    points, angle
+) -> None:
+    # The field is along one diagonal of the bricks; the quasi-Fermi potential falls at `angle` to it.
+    # Only the edges along the axes have a face. Those the current follows against the field count as zero.
     mobility, alpha = _constant_mobility()
     dimension = points.shape[1]
+    turn = math.pi / 4 + math.radians(angle)
     field = FIELD * np.array([1, 1, 0])[:dimension] / 2**0.5
-    slope = FIELD / 3 * np.array(fall)[:dimension] / 2**0.5
+    slope = FIELD / 3 * np.array([math.cos(turn), math.sin(turn), 0])[:dimension]
     growth = (slope - field) / devsim.get_parameter(**MESH, name="Volt_thermal")
     _set("Potential", -points @ field)
     _set("Electrons", DENSITY * np.exp(points @ growth))
@@ -330,14 +363,55 @@ def test_a_current_across_or_against_the_field_generates_nothing(points, fall) -
     carriers = DENSITY * math.prod(
         np.expm1(g * SIDE) / g if g else SIDE for g in growth
     )
-    along = alpha * ELEMENTARY_CHARGE_C * mobility * carriers * np.linalg.norm(slope)
-    assert abs(_generated()) < 0.01 * along
+    whole = alpha * ELEMENTARY_CHARGE_C * mobility * carriers * np.linalg.norm(slope)
+    along_axes = np.maximum(slope * field, 0) / np.linalg.norm(slope) / FIELD
+    assert _generated() / whole == pytest.approx(along_axes.sum(), abs=5e-3)
 
 
+@pytest.mark.parametrize("carrier", ["Electrons", "Holes"])
 @pytest.mark.parametrize("dimension", [2, 3], ids=["triangles", "tetrahedra"])
-def test_the_jacobian_of_the_avalanche_term_is_its_slope(dimension) -> None:
-    # bricks of 0.1 um: in smaller ones the currents hide the avalanche term
-    side = PARTS * 0.1 * UM
+def test_the_generation_of_a_cell_is_never_negative_and_never_jumps(
+    dimension, carrier
+) -> None:
+    # The density changes by orders of magnitude between two nodes. The currents of the edges are then
+    # far from one conductivity times the slope of the quasi-Fermi potential: the sum of
+    # their products with the field is negative at slopes along the field, too.
+    step = 1e-6
+    points = _bricks_of_silicon(dimension, PARTS * step)
+    field = np.array([2.4e5, 1.8e5, 0.0])[:dimension]
+    _set("Potential", -points @ field)
+    _set({"Electrons": "Holes", "Holes": "Electrons"}[carrier], 1e2)
+    sign = {"Electrons": 1, "Holes": -1}[carrier]
+    volumes = sum(
+        _on_cells(devsim.get_parameter(**MESH, name=f"element_node{end}_volume_model"))
+        for end in (0, 1)
+    )
+
+    def generated(turn):
+        """The generation in every cell [C/s], the quasi-Fermi potential falling by (1, turn) thermal voltages over `step`."""
+        slope = np.array([1, turn, 0])[:dimension] / step
+        slope -= field / devsim.get_parameter(**MESH, name="Volt_thermal")
+        _set(carrier, 1e18 * np.exp(sign * (points @ slope)))
+        edges = _on_cells("ImpactGen_n") * volumes
+        return edges.reshape(-1, math.comb(dimension + 1, 2)).sum(axis=1)
+
+    turns = np.array([generated(turn) for turn in np.linspace(-6, 3, 37)])
+    _set(carrier, 1e-30)
+    other = (_on_cells("ImpactGen_n") * volumes).reshape(turns.shape[1], -1).sum(axis=1)
+    most = (turns - other).max(axis=0)
+    assert (most > 0).all()
+    assert (turns >= 0).all()
+    # at -4/3 the slope of the quasi-Fermi potential is across the field
+    for near in (1e-3, 1e-5, 1e-7):
+        jump = generated(-4 / 3 + near) - generated(-4 / 3 - near)
+        assert (np.abs(jump) < 20 * near * most).all()
+
+
+@pytest.mark.parametrize("fall", [None, (-0.2, 1.0, 0.4)], ids=["along", "at-an-angle"])
+@pytest.mark.parametrize("dimension", [2, 3], ids=["triangles", "tetrahedra"])
+def test_the_jacobian_of_the_avalanche_term_is_its_slope(dimension, fall) -> None:
+    # small-signal capacitances are solved with this matrix, too
+    side = PARTS * (0.1 if fall is None else 0.002) * UM
     points = _bricks_of_silicon(dimension, side)
     dice = np.random.default_rng(3)
     state = {
@@ -346,8 +420,13 @@ def test_the_jacobian_of_the_avalanche_term_is_its_slope(dimension) -> None:
         "Electrons": 1e14 * (1 + dice.random(len(points))),
         "Holes": 3e13 * (1 + dice.random(len(points))),
     }
-    steps = {"Potential": 1e-4, "Electrons": 1e10, "Holes": 1e10}
+    if fall is not None:  # the quasi-Fermi potentials fall along `fall`, at about 65 degrees to the field
+        for carrier, sign in (("Electrons", 1), ("Holes", -1)):
+            slope = state["Potential"] + FIELD * points @ fall[:dimension]
+            slope /= devsim.get_parameter(**MESH, name="Volt_thermal")
+            state[carrier] *= np.exp(sign * (slope - slope[len(points) // 2]))
     node = len(points) // 2
+    steps = {"Potential": 1e-4} | {name: 1e-4 * state[name][node] for name in ("Electrons", "Holes")}
 
     def columns():
         """The slopes of the continuity equations in each variable at `node`: of the matrix, and measured."""

@@ -10,7 +10,7 @@ Description:  physics_avalanche.py
 
 from devsim import element_from_edge_model, element_model, get_dimension, get_parameter
 
-from .model_create import CreateEdgeModel, CreateEdgeModelDerivatives, InEdgeModelList
+from .model_create import CreateEdgeModel, CreateEdgeModelDerivatives
 
 # The field on an edge as the models of core/model take it: in the
 # thresholds as it is, elsewhere kept 1 V/cm above zero so that b/E stays
@@ -27,13 +27,13 @@ def _create_cell_impact_generation(device, region, impact_ionization, dimension)
     """alpha(|E|) J.E / |E| on the edges of every triangle or tetrahedron, |E| the potential gradient in it.
 
     An edge has one component of J and one of E. Their products, each over the
-    edge's face times its length, add up to the integral of J.E; they keep
-    their signs, so that a current across the field generates nothing. A
-    carrier that flows against the field in a cell generates nothing there:
-    as a sink of pairs it would give a solution, with reversed currents, above
-    the breakdown voltage. `equation` multiplies a cell model by the volumes of
-    the edge's two nodes in the cell. CellVolumeFactor makes these add up, over
-    the cells of an edge, to its length times the face with which the currents are solved.
+    edge's face times its length, add up to the integral of J.E. Only the
+    positive ones are counted, so that a current opposite to the field generates
+    nothing. In triangles without obtuse angles the sum is exact for a current
+    along the field and between J.E and |J||E| at an angle; a tetrahedron alone
+    can be off either way. As a sink of pairs, a carrier that flows against the
+    field would give a solution, with reversed currents, above the breakdown
+    voltage.
     """
     mesh = {"device": device, "region": region}
 
@@ -49,28 +49,23 @@ def _create_cell_impact_generation(device, region, impact_ionization, dimension)
     # 1 V/cm in quadrature keeps the slope finite at zero field
     squares = "+".join(f"ElectricField_{axis}^2" for axis in "xyz"[:dimension])
     create("CellField", f"pow({squares}+1, 0.5)", "Potential")
+    # `equation` multiplies a cell model by the volumes of the edge's two nodes in the cell. CellVolumeFactor
+    # makes these add up, over the cells of an edge, to its length times the face with which the currents are solved.
     couple, *volumes = (get_parameter(**mesh, name=name) for name in
                         ("edge_couple_model", "edge_node0_volume_model", "edge_node1_volume_model"))
     # 1e-40, less than any volume, is for the edges that have none
     CreateEdgeModel(device, region, "CellVolumeFactor", f"{couple}*EdgeLength/({'+'.join(volumes)}+1e-40)")
     coefficients = ImpactCoefficients(impact_ionization, "CellField+1", {"E": "CellField"})
-    for carrier, suffix, sign, coefficient in zip(("Electron", "Hole"), "np", "-+", coefficients):
-        # The current flows along the fall of the quasi-Fermi potential [thermal voltages],
-        # which has one direction in the cell.
-        vdiff = f"vdiff_{suffix}" if InEdgeModelList(device, region, f"vdiff_{suffix}") else "vdiff"
-        CreateEdgeModel(device, region, f"{carrier}Drive",
-                        f"({vdiff}{sign}(log({carrier}s@n0+1e-300)-log({carrier}s@n1+1e-300)))*EdgeInverseLength")
-        element_from_edge_model(**mesh, edge_model=f"{carrier}Drive")
-        along = "+".join(f"{carrier}Drive_{axis}*ElectricField_{axis}" for axis in "xyz"[:dimension])
-        create(f"Ion_coeff_{suffix}", f"ifelse({along} > 0, {coefficient}, 0)", "Potential")
+    for carrier, suffix, coefficient in zip(("Electron", "Hole"), "np", coefficients):
+        create(f"Ion_coeff_{suffix}", coefficient, "Potential")
         # The slope of the current in the density of the other carrier is zero and is left out:
         # DEVSIM 2.10 and 2.13 give a constant edge model the wrong length on tetrahedra.
         power = f"{carrier}Current*ElectricField*CellVolumeFactor"
         CreateEdgeModel(device, region, f"{carrier}Power", power)
         for variable in ("Potential", f"{carrier}s"):
             CreateEdgeModelDerivatives(device, region, f"{carrier}Power", power, variable)
-    rate = "(Ion_coeff_n*ElectronPower+Ion_coeff_p*HolePower)/CellField"
-    create("ImpactGen_n", rate, "Potential", "Electrons", "Holes")
+    rate = "+".join(f"Ion_coeff_{s}*ifelse({c}Power > 0, {c}Power, 0)" for c, s in (("Electron", "n"), ("Hole", "p")))
+    create("ImpactGen_n", f"({rate})/CellField", "Potential", "Electrons", "Holes")
     create("ImpactGen_p", "-ImpactGen_n", "Potential", "Electrons", "Holes")
 
 
