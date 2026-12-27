@@ -7,9 +7,11 @@ from unittest.mock import Mock
 import devsim
 import numpy as np
 import pytest
+from scipy.spatial import Delaunay
 
 from raser.core.field import physics_irradiation as irr
 from raser.core.field import loop_section, saved_point, solver_section
+from raser.core.field.create_mesh import _tetrahedral_quadrature
 from raser.core.field.model_create import CreateEdgeModelDerivatives, CreateSolution
 from raser.core.model.band_structure import BAND_STRUCTURE, silicon_thermal_velocities
 from raser.core.model.constants import (
@@ -575,6 +577,64 @@ def test_hurkx_projects_uniform_fields_and_potential_derivatives(
     np.testing.assert_allclose(
         (at_shift(1e-3) - at_shift(-1e-3)) / 2e-3, derivative, rtol=1e-8
     )
+
+
+@pytest.mark.devsim
+def test_hurkx_averages_tetrahedra_by_their_own_volumes(
+    no_devices, tmp_path: Path
+) -> None:
+    # A cube of 4 x 4 x 4 nodes whose inner nodes are moved: some circumcentres
+    # lie outside their cell, where the volumes of DEVSIM do not add up.
+    side = np.arange(4.0)
+    points = np.stack(np.meshgrid(side, side, side, indexing="ij"), -1).reshape(-1, 3)
+    inner = np.all((points > 0) & (points < 3), axis=1)
+    points[inner] += np.random.default_rng(1).uniform(-0.2, 0.2, (inner.sum(), 3))
+    cells = Delaunay(points @ (np.eye(3) + 1e-5 * np.tri(3, k=-1))).simplices
+    corners = points[cells]
+    volume = abs(np.linalg.det(corners[:, 1:] - corners[:, :1])) / 6
+    cells, volume = cells[volume > 1e-6], volume[volume > 1e-6]
+    mesh = {"device": "m", "region": "bulk"}
+    devsim.create_gmsh_mesh(
+        mesh="m",
+        coordinates=(points * 1e-4).ravel().tolist(),
+        elements=[i for cell in cells.tolist() for i in (3, 0, *cell)],
+        physical_names=["bulk"],
+    )
+    devsim.add_gmsh_region(
+        mesh="m", gmsh_name="bulk", region="bulk", material="Silicon"
+    )
+    devsim.finalize_mesh(mesh="m")
+    devsim.create_device(mesh="m", device="m")
+    _tetrahedral_quadrature(**mesh, doping=None)
+    CreateSolution("m", "bulk", "Potential")
+    potential = np.random.default_rng(2).uniform(0, 10, len(points))
+    devsim.set_node_values(**mesh, name="Potential", values=potential.tolist())
+    expression = "(Potential@n0 - Potential@n1) * EdgeInverseLength"
+    devsim.edge_model(**mesh, name="ElectricField", equation=expression)
+    CreateEdgeModelDerivatives("m", "bulk", "ElectricField", expression, "Potential")
+    k_t = BOLTZMANN_J_PER_K * 254
+    irr.create_hurkx_field(**mesh, k_t=k_t)
+
+    corners, rise = points[cells] * 1e-4, potential[cells]
+    field = np.linalg.solve(
+        corners[:, 1:] - corners[:, :1], (rise[:, 1:] - rise[:, :1])[..., None]
+    )
+    squared = (field[..., 0] ** 2).sum(1) / irr.hurkx_field_scale(k_t, 0.25) ** 2
+    nodes = cells.ravel()
+    expected = np.bincount(nodes, np.repeat(volume * squared, 4)) / np.bincount(
+        nodes, np.repeat(volume, 4)
+    )
+
+    def projected():
+        irr.project_hurkx_field(**mesh)
+        return devsim.get_node_model_values(**mesh, name=irr.HURKX_FIELD_SQUARED)
+
+    np.testing.assert_allclose(projected(), expected, rtol=1e-9)
+    saved_point.save_point("m", tmp_path / "0.0V.devsim")
+    devsim.delete_device(device="m")
+    devsim.delete_mesh(mesh="m")
+    saved_point.load_point("m", tmp_path / "0.0V.devsim")
+    np.testing.assert_allclose(projected(), expected, rtol=1e-9)
 
 
 @pytest.mark.devsim

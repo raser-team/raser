@@ -16,6 +16,7 @@ from pathlib import Path
 from types import ModuleType
 
 from . import column_series_3d
+from . import lgad_3d
 from . import validator
 
 
@@ -57,6 +58,7 @@ class MeshGenerator:
 
 GENERATORS: dict[str, MeshGenerator] = {
     column_series_3d.filename: MeshGenerator.of(column_series_3d),
+    lgad_3d.filename: MeshGenerator.of(lgad_3d),
 }
 
 

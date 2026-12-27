@@ -112,6 +112,8 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 多排条形器件的 `layout` 包含中央截面（`sections.central`）、各排（`rows`）、排间区域（`inter_row_regions`）和焊盘参数。加载器逐层检查键名，保留外端焊盘资料说明 `layout.outer_pad_provenance` 和二维网格选项 `mesh.2D_mesh.symmetric_triangles`。
 
+三维 Gmsh 网格还可以设置布尔选项 `mesh.gmsh_mesh.tetrahedral_quadrature`，用于[四面体体积与固定电荷积分](field.md)，默认关闭。
+
 外缘截面器件是 `outer_edge_section` 或 `boundary_conditions` 去掉 `comment` 后非空的器件。它另有 `outer_edge_section`（截面尺寸，`mesh_lateral_spacing_um` 只放行 `core_um`/`edge_fine_um`/`guard_ring_um`/`outer_um`）、`boundary_conditions`（`cut_edge`、`front_passivation` 两段逐层检查，`ports` 只放行 `bias_ring`/`guard_ring`/`back`/`channel_stop`，每个端口只放行 `dc`/`signal`/`provenance`），顶层 `doping` 另放行 `profiles_cm3`（只放行 `front`/`jte`/`guard_ring`/`bulk`/`gain`/`p_stop`/`channel_stop`/`back`）与 `provenance` 两个键；其他器件和 `by_region` 的各区域出现这两个键按未知键报错。这些键名在加载时检查，取值与必填项在构造 `Detector` 时校验。
 
 ### `Detector` 构造、派生属性与布局校验
@@ -277,6 +279,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
   - 一维图沿深度显示施主和受主的原始浓度。取两条曲线中不低于 $10^{10}\,\mathrm{cm}^{-3}$ 的最小值 $m$ 和最大值 $M$。没有达到阈值的样本时使用全部正值。对数纵轴范围为 $[10^{\lfloor\log_{10}m\rfloor-1},10^{\lceil\log_{10}M\rceil+0.5}]$，单一正值时上限取 $10M$。零值保持原样，阶跃延伸至图框底边，零区不显示水平线。两条曲线全零时改用线性轴。
   - 二维和三维图显示一个节距内的净掺杂 $N_D-N_A$（$\mathrm{cm}^{-3}$），正值为 n 型，负值为 p 型。横轴是 $x$，深度从零向下增加。三维图取另一横向节距的中点。横向二维器件（`mesh.plugin` 为真）显示 $x$–$y$ 平面，$y$ 从零向上增加。色标使用对称的 `AsinhNorm`，对净掺杂绝对值按上述规则选取 $m,M$，线性宽度为 $10^{\lfloor\log_{10}m\rfloor-1}$，两端为 $\pm 10^{\lceil\log_{10}M\rceil}$。刻度从线性宽度的十倍起，按十的整数次幂对称标出实际浓度和零点。全零时线性宽度和色标半幅均为 1，只标零。
   - 对含深度的截面，`front_implant_limit` 以厚度 35% 至 65% 之间的净掺杂中位数为体区参考值。程序检查前半片内偏离参考值超过其绝对值 10% 的样本。如果存在这类样本，且它们都位于厚度的前 15% 以内，最后一个样本之后首次恢复到体区范围的采样点也不超过厚度的 15%，图中就会并排显示全厚截面和 `Front implants`。放大图从正面重新采样到该恢复点深度的 1.5 倍，两幅图共用同一条色标。背面注入不影响判定。均匀掺杂和横向截面只显示一幅图。
+  - 三维器件给出 `trench_depth_um` 时，公式掺杂图显示到沟槽底部，并把该深度计入绘图指纹。
 
 ## 参考文献
 
