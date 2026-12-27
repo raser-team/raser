@@ -59,10 +59,13 @@ def test_a_mesh_is_named_by_the_keys_its_generator_reads_and_no_other(
 
 def test_no_mesh_of_a_registered_name_is_in_the_library_or_its_package() -> None:
     components = device_file("3d_column_series").parents[1]
+    scripts = (path.with_suffix(".msh").name for path in components.glob("device/*.py"))
+    names = [name for name in scripts if gmsh_mesh.is_registered(name)]
+    assert sorted(names) == ["3D-LGAD.msh", "3d_column_series.msh"]
     assert (
         sorted(
             str(path)
-            for name in gmsh_mesh.GENERATORS
+            for name in names
             for root in (components, components.parent / "templates")
             for path in root.rglob(name)
         )
@@ -74,6 +77,24 @@ def test_no_mesh_of_a_registered_name_is_in_the_library_or_its_package() -> None
     ]["package-data"]
     assert package["raser"] == ["components/**/*", "templates/**/*"]
     assert "*.msh" in (REPOSITORY / ".gitignore").read_text().split()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CNM-Run9088-S1M-2.msh",  # beside the devices, but run by hand
+        "SCIPP-DJ-LGAD-3x3-pixel.msh",  # a device without a script
+        "3d-lgad.msh",  # not the letters of 3D-LGAD.py
+        "3D-LGAD",
+        "device/3D-LGAD.msh",
+        ".msh",
+        "",
+    ],
+)
+def test_only_a_generator_beside_the_device_files_registers_its_name(name) -> None:
+    assert not gmsh_mesh.is_registered(name)
+    with pytest.raises(KeyError, match="no Gmsh mesh generator"):
+        gmsh_mesh.registered_generator(name)
 
 
 _MSH = """$MeshFormat

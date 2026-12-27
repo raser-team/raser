@@ -302,7 +302,7 @@ IMB-CNM Barcelona 的 RD50 Common Project Run 9088 样片 `S1M-2`（`W5 LGA33`�
 
 `X1` 的二维截面包含全部 40 条，n⁺ 注入宽 $18\ \mu\text{m}$，相邻条之间的 p-stop 宽 $2\ \mu\text{m}$。只为中间 32 条（`C05`–`C36`）计算读出权重场，两侧各 4 条自由条（`T01`–`T08`）在场求解中取参考电位（对最外读出条 `C05`/`C36` 存在额外屏蔽边界）。每个读出通道使用 $50.05\ \text{pF}$ 交流耦合电容和 $1.82\ \text{M}\Omega$ 偏置电阻。p 型体区按假设电阻率 $2\ \text{k}\Omega\,\text{cm}$ 估算为 $6.7\times10^{12}\ \text{cm}^{-3}$，n⁺、背部 p⁺（$10^{19}\ \text{cm}^{-3}$）及 p-stop（$4\times10^{16}\ \text{cm}^{-3}$）均采用 $1\ \mu\text{m}$ 理想化均匀盒形分布，未建表面氧化层与界面电荷（权重场中 p-stop 按浮空导体处理，条间电容视为下限）。截面沿条长外推，侧边和表面间隙视为绝缘边界。全宽 40 条网格共 20,735 节点 / 39,984 三角形，可使用 `raser field X1 -bias -200 -iv` 完成 $0 \to -200\ \text{V}$ 扫压。
 
-`3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱外 `column_diffusion_um = 0.5` µm（即柱心 $3.5\ \mu\text{m}$ 以内；掺杂阶跃表达式按半径增加 $0.0001\ \mu\text{m}$ 即 $r^2 = 1.22507\times 10^{-7}\ \text{cm}^2$ 以避免贴体圆环上的浮点舍入误差）掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。`components/device/` 只保留静态定义 `3d_column_series.json`；`3d_column_series.msh` 在求解或绘图前按上述几何键（均以 `µm` 计）自动生成为贴合圆电极与扩散壳边界的二维结构化 O-grid `transfinite` 网格（节点与三角形均满足 8 折镜像对称），生成键清单与缓存路径见 [`core/field`](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh) 与 [`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。修改柱径或 `column_diffusion_um` 时须同步更新 `doping` 表达式里的坐标与半径（单位 `cm`），生成器不解析 `doping`。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
+`3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱外 `column_diffusion_um = 0.5` µm（即柱心 $3.5\ \mu\text{m}$ 以内；掺杂阶跃表达式按半径增加 $0.0001\ \mu\text{m}$ 即 $r^2 = 1.22507\times 10^{-7}\ \text{cm}^2$ 以避免贴体圆环上的浮点舍入误差）掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。网格 `3d_column_series.msh` 不随库提供，在求解或绘图前由器件文件旁的 `3d_column_series.py` 按几何键 `column_cell_x_um`、`column_cell_y_um`、`column_radius_um`、`column_diffusion_um`、`readout_column_x_um`、`readout_column_y_um` 和 `ground_columns_um`（四个 `[x, y]` 坐标，均以 `µm` 计）自动生成为贴合圆电极与扩散壳边界的二维结构化 O-grid `transfinite` 网格（节点与三角形均满足 8 折镜像对称）。生成器要求正方形单胞、读出柱在中心、四个接地柱在四角，`column_diffusion_um` 为 `0` 或不小于 $10^{-3}\ \mu\text{m}$，柱半径与它之和小于 $(W/2)/\sqrt{2}$ 的一半（$W$ 为单胞边长），三角形最大内角不超过 $95^\circ$，否则抛出 `ValueError`。查找生成器的规则与缓存路径见 [`core/field`](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh) 与 [`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。修改柱径或 `column_diffusion_um` 时须同步更新 `doping` 表达式里的坐标与半径（单位 `cm`），生成器不解析 `doping`。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
 
 加载器允许为 `SCIPP-DJ-LGAD-3x3-pixel` 指定六个可选的[几何参数](../core/device.md)。该器件未在 `core/field/gmsh_mesh` 注册，仍只使用外部网格文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`。
 
@@ -338,18 +338,19 @@ Unno 2021 图 4 的 70 µm 间隙和 410 µm 焊盘偏移属于 ATLAS17LS。Unno
 
 ### `3D-LGAD` 的贴体网格
 
-`raser field 3D-LGAD -bias 57 -iv` 自动生成、校验并缓存网格，不必先准备。生成器 `lgad_3d.py` 注册在 [`core/field/gmsh_mesh`](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh)，网格不随库提供。只想查看网格而不求解时，运行器件文件旁的 `3D-LGAD.py`：它用同一生成器另写一份 `3D-LGAD.msh`，默认写在自己所在的目录，`--output <路径>` 可另选文件。`raser field` 不读库内目录里的这一份；放进项目 `components/device/` 的同名网格则直接使用（[来源解析顺序](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)）。
+`raser field 3D-LGAD -bias 57 -iv` 自动生成、校验并缓存网格，不必先准备。生成器是器件文件旁的 `3D-LGAD.py`（[查找规则](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh)），网格不随库提供。只想查看网格而不求解时，直接运行这个文件：它另写一份 `3D-LGAD.msh`，默认写在自己所在的目录，`--output <路径>` 可另选文件。`raser field` 不读库内目录里的这一份；放进项目 `components/device/` 的同名网格则直接使用（[来源解析顺序](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)）。
 
 生成器只支持方形像素，从 JSON 顶层读取 `l_x`、`l_y`、`l_z`、`column_width_um`（柱直径）、`column_depth_um`、`column_diffusion_um`（壳厚）、`trench_width_um` 和 `trench_depth_um`。几何尺寸放不下，有四面体跨过柱、柱端球或壳的表面，或相邻四面体没有共用整个面时，抛出 `ValueError`。默认分段在柱直径 0.1–0.6 µm、壳厚 0.15–0.5 µm（其余尺寸取本器件的值）时能通过这些检查，精度只对本器件的尺寸做过加密对照；单独把壳厚改为 0.1 µm，或把柱直径改为 0.7 µm，就通不过跨面检查。修改尺寸时须同步修改 `doping` 里的坐标、半径和深度，生成器不检查表达式。
 
 更粗的柱要在 Python 里调小径向公比，再把写出的网格连同改好的器件文件放进项目 `components/device/`。例如直径 1.0 µm：
 
 ```python
+from importlib import import_module
 from pathlib import Path
 
 from raser.core.device.build_device import device_json
-from raser.core.field.gmsh_mesh import lgad_3d
 
+lgad_3d = import_module("raser.components.device.3D-LGAD")
 device = device_json("3D-LGAD")
 device["column_width_um"] = 1.0
 lgad_3d.build_3d_lgad_mesh(

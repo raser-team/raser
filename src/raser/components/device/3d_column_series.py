@@ -17,7 +17,6 @@ from raser.core.field.gmsh_mesh.validator import initialize
 if TYPE_CHECKING:
     import numpy as np
 
-filename = "3d_column_series.msh"
 spec_version = 2
 dimension = 2
 unit = "cm"
