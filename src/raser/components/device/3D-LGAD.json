@@ -21,8 +21,24 @@
     "trench_depth_um": 35,
 
     "doping": {
-        "Acceptors": "2e13 + 2e19*step(step(x-30e-4) + step(0.25e-4-y) + step(y-34.75e-4) + step(0.25e-4-z) + step(z-34.75e-4) - 0.5)",
-        "Donors": "2e20*step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*(1e17*step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*5e17*step(24.75e-4-x)*step(0.7501e-4*0.7501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))"
+        "define": {
+            "margin_um": 1e-4,
+
+            "depth_um": "1e4*x",
+            "from_axis_um": "((1e4*y - l_x/2)^2 + (1e4*z - l_y/2)^2)^0.5",
+            "from_edge_um": "min(min(1e4*y, l_x - 1e4*y), min(1e4*z, l_y - 1e4*z))",
+
+            "shell_radius_um": "column_width_um/2 + column_diffusion_um + margin_um",
+            "tip_centre_um": "column_depth_um - column_width_um/2",
+
+            "in_column": "depth_um <= column_depth_um + margin_um && from_axis_um <= column_width_um/2 + margin_um",
+            "in_tip": "(depth_um - tip_centre_um)^2 + from_axis_um^2 <= shell_radius_um^2",
+            "in_shell": "depth_um <= tip_centre_um + margin_um && from_axis_um <= shell_radius_um",
+            "in_trench": "from_edge_um <= trench_width_um/2 + margin_um",
+            "in_substrate": "depth_um >= l_z - margin_um"
+        },
+        "Donors": "ifelse(in_column, 2e20, ifelse(in_tip, 1e17, ifelse(in_shell, 5e17, 0)))",
+        "Acceptors": "2e13 + ifelse(in_trench || in_substrate, 2e19, 0)"
     },
 
     "bias": {

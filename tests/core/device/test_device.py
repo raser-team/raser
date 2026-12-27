@@ -635,6 +635,34 @@ def test_doping_by_region_takes_no_names() -> None:
         validate_device_keys(content, "hemt.json")
 
 
+@pytest.mark.parametrize(
+    "name, term, key, value, point_um, before, after",
+    [
+        # (depth, x, y) in 3D-LGAD, whose column is at (17.5, 17.5)
+        ("3D-LGAD", "Donors", "column_depth_um", 20, (22, 17.5, 17.5), 2e20, 0),
+        ("3D-LGAD", "Donors", "column_width_um", 0.6, (10, 17.78, 17.5), 5e17, 2e20),
+        ("3D-LGAD", "Donors", "column_diffusion_um", 0.2, (10, 18.1, 17.5), 5e17, 0),
+        ("3D-LGAD", "Acceptors", "trench_width_um", 1.0, (10, 34.6, 17.5), 2e13, 2e13 + 2e19),
+        ("3D-LGAD", "Acceptors", "l_z", 29, (29.5, 10, 10), 2e13, 2e13 + 2e19),
+        # (x, y) in the cross-section of the columns, read out at (25, 25)
+        ("3d_column_series", "Acceptors", "column_radius_um", 5, (29.5, 25, 0), 0, 1e19),
+        ("3d_column_series", "Donors", "column_radius_um", 5, (50, 45.5, 0), 1e13, 1e13 + 1e19),
+        ("3d_column_series", "Donors", "column_diffusion_um", 0.1, (3.4, 0, 0), 1e13 + 1e19, 1e13),
+    ],
+)
+def test_the_doping_follows_a_dimension_that_a_run_sets(
+    name: str, term: str, key: str, value: float, point_um: tuple, before: float, after: float
+) -> None:
+    point = [coordinate * 1e-4 for coordinate in point_um]
+    content = device_json(name)
+    assert float(doping_at(Detector(name, content).doping[term], *point)) == before
+
+    # A run writes the value over what device_json returned, as for a scan.
+    content[key] = value
+    assert float(doping_at(Detector(name, content).doping[term], *point)) == after
+    assert "define" in content["doping"]
+
+
 def test_field_solver_rejects_misspelled_nested_key_and_allows_comment(tmp_path: Path) -> None:
     base = json.loads(device_file("Su2020-Diamond").read_text(encoding="utf-8"))
 

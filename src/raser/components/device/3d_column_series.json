@@ -24,8 +24,15 @@
     "y_ele_num" : 1,
 
     "doping": {
-        "Acceptors" : "1e19*step(1.22507e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
-        "Donors" : "1e13+1e19*(step(1.22507e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
+        "define": {
+            "margin_um": 1e-4,
+
+            "from_readout_um": "((1e4*x - readout_column_x_um)^2 + (1e4*y - readout_column_y_um)^2)^0.5",
+            "from_corner_um": "(min(1e4*x, column_cell_x_um - 1e4*x)^2 + min(1e4*y, column_cell_y_um - 1e4*y)^2)^0.5",
+            "doped_radius_um": "column_radius_um + column_diffusion_um + margin_um"
+        },
+        "Acceptors": "ifelse(from_readout_um <= doped_radius_um, 1e19, 0)",
+        "Donors": "1e13 + ifelse(from_corner_um <= doped_radius_um, 1e19, 0)"
     },
 
     "bias" : {
