@@ -64,6 +64,11 @@ hbf = "raser_app.hbf:Hbf"
 hemt = "raser_app.hemt:Hemt"
 pimg = "raser_app.pimg:Pimg"
 
+[tool.uv]
+# The versions come from env/uv.txt. Managed by uv, a bare `uv run` in the
+# repository would write uv.lock and put other versions into .venv.
+managed = false
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 include-package-data = true
