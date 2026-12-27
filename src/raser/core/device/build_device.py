@@ -697,6 +697,8 @@ class Detector:
                 raise ValueError("gain is enabled but {} has no avalanche model".format(self.material))
         else:
             self.avalanche_model = self.device_dict.get('avalanche_model')
+        # What a field solve sums the avalanche generation over, equation (7a) of docs/en/core/field.md.
+        self.impact_generation = "edge" if self.dimension == 1 else "cell"
 
         has_bgn_key = "bandgap_narrowing" in self.device_dict
         raw_bgn = self.device_dict.get("bandgap_narrowing")

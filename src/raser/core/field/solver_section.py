@@ -52,7 +52,11 @@ ASSEMBLY_TASK_SIZE = saved_point.ASSEMBLY_TASK_SIZE
 
 
 def _resolve_impact_model(detector):
-    return detector.avalanche_model if detector.has_avalanche else None
+    if not detector.has_avalanche:
+        return None
+    if detector.dimension != 1:
+        detector.impact_generation  # noted: a field solved edge by edge is not this one
+    return detector.avalanche_model
 
 
 def _voltage_milestones(v_goal, milestone_step):

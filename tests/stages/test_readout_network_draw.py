@@ -514,6 +514,7 @@ def _solved_strip_field(project, device):
         "attributes": {
             "mobility_model": my_d.mobility_model,
             "bandgap_narrowing": my_d.bandgap_narrowing,
+            "impact_generation": my_d.impact_generation,
         },
         "keys": {"field": ["absent"]},
         "files": {},

@@ -431,7 +431,7 @@ def test_avalanche_scan_uses_dc_continuation_after_a_failed_step(
 
 def test_field_solver_uses_enabled_avalanche_and_includes_final_bias() -> None:
     disabled = SimpleNamespace(has_avalanche=False, avalanche_model="vanOverstraeten")
-    enabled = SimpleNamespace(has_avalanche=True, avalanche_model="vanOverstraeten")
+    enabled = SimpleNamespace(has_avalanche=True, avalanche_model="vanOverstraeten", dimension=1)
 
     assert _resolve_impact_model(disabled) is None
     assert _resolve_impact_model(enabled) == "vanOverstraeten"

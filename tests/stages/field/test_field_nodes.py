@@ -12,6 +12,7 @@ import pytest
 from raser.cli.raser import build_parser
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
+from raser.core.field import solver_section
 from raser.core.field.reading import Reading
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -332,6 +333,34 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     reading.mobility_model, reading.bandgap_narrowing
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
+
+
+# Deliberate change: find or outdated without the impact_generation rule, or
+# the rule applied to a device without gain or in one dimension.
+@pytest.mark.parametrize(
+    ("name", "gain", "refused"),
+    [("SCIPP-DJ-LGAD-3-strip", True, True), ("SCIPP-DJ-LGAD-3-strip", False, False), ("HPK-Si-LGAD", True, False)],
+)
+def test_a_field_whose_avalanche_was_summed_over_edges_is_solved_again(
+    project: Path, name: str, gain: bool, refused: bool
+) -> None:
+    device = {**device_json(name), "enable_gain": gain}
+    before = _read(device)
+    options: dict[str, Any] = {"options": {"mode": "full", "irradiation_flux": None}, "files": {"device": device}}
+    old = _node(project, device, read=before)
+    assert field.find(_settings(device), device) == (None if refused else old)
+    assert (field.outdated({**options, "read": before}, options) is not None) == refused
+
+    reading = Reading(Detector(name, device))
+    solver_section._resolve_impact_model(reading)
+    assert ("impact_generation" in reading.read["attributes"]) == refused
+    if refused:
+        before["attributes"] |= reading.read["attributes"]
+        assert field.find(_settings(device), device) is None  # the old node on disk is as it was
+        new = _node(project, device, read=before)
+        assert new != old
+        assert field.find(_settings(device), device) == new
+        assert field.outdated({**options, "read": before}, options) is None
 
 
 # Deliberate change: find without the `"bandgap_narrowing" not in read["attributes"]`
