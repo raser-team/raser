@@ -26,6 +26,10 @@ def _decode_unit(value: Any) -> str | None:
     return _decode_str(value)
 
 
+# The vectors Sentaurus may write a second time as their modulus, under the same name.
+VECTORS = ("ElectricField", "eCurrentDensity", "hCurrentDensity", "TotalCurrentDensity")
+
+
 def _parse_conversion_factor(value: Any) -> float:
     if value is None:
         return 1.0
@@ -421,7 +425,7 @@ def read_geometry(
 def _distinguish_moduli(
     datasets: list[dict[str, Any]], region_names: dict[int, str], filename: str | Path
 ) -> None:
-    """Name the modulus Sentaurus may write beside a vector <name>Magnitude; the vector keeps the name."""
+    """Name the modulus written beside one of VECTORS <name>Magnitude; the vector keeps the name."""
     groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for item in datasets:
         groups.setdefault((item["region"], item["name"]), []).append(item)
@@ -429,7 +433,7 @@ def _distinguish_moduli(
         if len(group) == 1:
             continue
         where = f"in region {region_names[region]} of {filename}"
-        if len(group) == 2:
+        if name in VECTORS and len(group) == 2:
             scalar, vector = sorted(group, key=lambda item: item["nrows"])
             if scalar["nrows"] == 1 and vector["nrows"] in (2, 3):
                 components = [f"{name}_{i}" for i in range(vector["nrows"])]
@@ -495,7 +499,7 @@ def read_dataset_metadata(
     `names` lists the datasets whose other shapes are refused: one of them
     that is not scalar nodal data, such as an edge or cell quantity, raises a
     ValueError instead of looking absent. `regions`, when given, limits the
-    reading to those bulk regions. Only a vector and its modulus may share a name.
+    reading to those bulk regions. Only one of VECTORS and its modulus may share a name.
     """
     datasets = []
     wanted = set(names)

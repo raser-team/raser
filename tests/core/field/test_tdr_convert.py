@@ -172,7 +172,8 @@ def test_tdr_import_creates_devsim_device_and_writes_conversion(
 
 
 # Deliberate change: the pair taken for the electric field alone, as Sentaurus
-# writes the current densities twice too.
+# writes the current densities twice too; or for any name, so that a density
+# stored twice is renamed and its region no longer looks like one with carriers.
 @pytest.mark.parametrize("quantity", ["ElectricField", "eCurrentDensity"])
 @pytest.mark.parametrize("vector_first", [True, False])
 def test_a_vector_and_its_modulus_survive_in_either_order(tmp_path, vector_first, quantity):
@@ -200,6 +201,17 @@ def test_a_vector_and_its_modulus_survive_in_either_order(tmp_path, vector_first
         np.testing.assert_array_equal(data[name]["values"].T, expected)
         assert meta["bulk", name]["dataset"] == data[name]["dataset"]
         assert meta["bulk", name]["nrows"] == expected.shape[1]
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        for i in (3, 4):
+            state[f"dataset_{i}"].attrs["name"] = np.bytes_("eDensity")
+    for read in (read_tdr, read_dataset_metadata):
+        with pytest.raises(ValueError, match="dataset eDensity .* is repeated"):
+            read(path)
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        for i in (3, 4):
+            state[f"dataset_{i}"].attrs["name"] = np.bytes_(quantity)
     for conflict in (f"{quantity}Magnitude", f"{quantity}_0", quantity):
         with h5py.File(path, "a") as f:
             state = f["collection/geometry_0/state_0"]
