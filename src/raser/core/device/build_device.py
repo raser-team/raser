@@ -19,6 +19,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from .doping import EXPRESSIONS, write_out_doping
 from .geometry import layout_rows
 from .outer_edge import (
     LATERAL_SPACING_KEYS, PORT_KEYS, PORT_NAMES, PROFILE_TERMS, activated_profiles, validate_outer_edge,
@@ -146,7 +147,7 @@ TRAPPING_MODEL_TREE: dict[str, Any] = {
 
 # A dictionary describes an object's keys, a list describes its entries.
 # None leaves the value to its consumer (including maps keyed by electrode name).
-_DOPING = dict.fromkeys(("Donors", "Acceptors", "Donors_ir", "Acceptors_ir"))
+_DOPING = dict.fromkeys(EXPRESSIONS)
 # Only the top-level doping of an outer-edge device carries its activated profiles.
 OUTER_EDGE_SECTIONS = ("outer_edge_section", "boundary_conditions")
 _OUTER_EDGE_DOPING = {
@@ -279,6 +280,9 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     if any(key in device_dict and read(device_dict[key], _DEVICE_TREE[key], key) != {}
            for key in OUTER_EDGE_SECTIONS):
         doping.update(_OUTER_EDGE_DOPING)
+    # Names are for one pair of expressions, not for doping by region or by profile.
+    if doping == _DOPING:
+        doping["define"] = None
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
     _validate_defect(device, source)
     return device
@@ -565,6 +569,8 @@ class Detector:
             validate_outer_edge(self.device_dict)
             doping = self.device_dict["doping"]
             doping.update(activated_profiles(doping))
+        # Here and not where the file is read: a run may have set a number since.
+        write_out_doping(self.device_dict, path)
 
         # Every key of the json is an attribute of the same name.
         self.__dict__.update(self.device_dict)

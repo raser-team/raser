@@ -79,7 +79,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `bias` | 无（常规器件必填） | `voltage` 为 `V` | 偏置对象，含施加偏压的电极名 `"electrode"` 和偏置电压 `"voltage"`；`direct_edep: true` 时可省略（写出时忽略） |
 | `temperature` | 无（必填） | `K` | 探测器工作温度 $T$ |
-| `doping` | 无（场求解与纯扩散收集必填） | `cm^-3` | 掺杂对象，场求解读取沿深度（网格坐标单位 `cm`）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照附加项 `"Acceptors_ir"`、`"Donors_ir"`；纯扩散收集读取数值型 `"Donors"`、`"Acceptors"` |
+| `doping` | 无（场求解与纯扩散收集必填） | `cm^-3` | 掺杂对象，场求解读取以网格坐标（`cm`）为变量的 `"Acceptors"`、`"Donors"` 公式及可选辐照附加项 `"Acceptors_ir"`、`"Donors_ir"`，可用 `"define"` 给公式里的量取名（见[掺杂公式](#掺杂公式)）；纯扩散收集读取数值型 `"Donors"`、`"Acceptors"` |
 | `defect` | 省略时无缺陷，注量为 `0` | `irradiation_flux` 为 `neq/cm^2` | `irradiation_model` 选择内置表 `Perugia`、`Schwandt`、`CommonDefect` 或自定义模式 `custom` |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；`"Schwandt"` 下显式写非 `"Slotboom"`（含显式 `null`）、非 `"Si"` 写 `"Slotboom"` 或 $T < 250\ \text{K}$ 时抛出 `ValueError` |
 | `enable_trapping` | 缺省时按 `irradiation_model` 是否非 `None` | 无 | 为真时载流子按场里的俘获率被俘获，写了就与 `irradiation_model` 无关 |
@@ -94,6 +94,60 @@ flowchart LR
 | `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿子段等分生成的子团簇数（至少为 `1`） |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}` 覆盖一个已有的区域参数。对于 4H-SiC，还可以使用 `taun` 或 `taup` 将对应载流子的局部寿命替换为固定秒数 |
+
+### 掺杂公式
+
+`Donors`、`Acceptors`、`Donors_ir`、`Acceptors_ir` 各是一个公式，由网格坐标算出浓度（`cm^-3`）。公式长时，在 `doping.define` 里给其中的距离、半径和区域各取一个名字，公式里只写名字。下面摘自 `3d_column_series`，只列出受主一项用到的键：离读出柱中心 `doped_radius_um` 以内掺受主，其余地方为 0。
+
+```json
+"column_radius_um": 3,
+"column_diffusion_um": 0.5,
+"readout_column_x_um": 25,
+"readout_column_y_um": 25,
+
+"doping": {
+    "define": {
+        "tolerance_um": 1e-4,
+        "x_um": "1e4*x",
+        "y_um": "1e4*y",
+        "from_readout_um": "((x_um - readout_column_x_um)^2 + (y_um - readout_column_y_um)^2)^0.5",
+        "doped_radius_um": "column_radius_um + column_diffusion_um"
+    },
+    "Acceptors": "ifelse(from_readout_um <= doped_radius_um + tolerance_um, 1e19, 0)"
+}
+```
+
+`tolerance_um` 让恰好落在边界上的节点不因浮点舍入被算到界外；这样写的器件，边界都外扩 0.0001 µm。
+
+**能写什么。** 四个公式和 `define` 的值里都可以写：
+
+- 坐标 `x`、`y`、`z`，单位 `cm`。它们与 `l_x`、`l_y`、`l_z` 不是同字母对应，写错不会报错：
+
+  | 坐标 | 一般器件 | `mesh.plugin` 为真的二维横截面（如上例） |
+  | --- | --- | --- |
+  | `x` | 深度，对应 `l_z` | 横向，对应 `l_x` |
+  | `y` | 横向，对应 `l_x` | 横向，对应 `l_y` |
+  | `z` | 横向，对应 `l_y`（仅三维） | 不用 |
+
+- `define` 里的名字，书写顺序不限。名字由字母、数字和下划线组成，首字符不能是数字，也不能与 `x`、`y`、`z` 或器件文件的顶层键相同。名字的值是公式或数。
+- 器件文件顶层值为数的键，按文件里的单位取值。`l_x`、`l_y`、`l_z` 和以 `_um` 结尾的键都是 `µm`，所以坐标要写成 `1e4*x` 再与它们比较。
+- 运算 `+ - * / ^`，比较 `< <= > >= ==`，逻辑 `&&`、`||`、`!`，函数 `ifelse(条件, 真, 假)`、`step(a)`（`a >= 0` 时为 1，否则为 0）、`min(a, b)`、`max(a, b)`、`pow(a, b)`、`exp`、`log`（自然对数）、`abs`、`erf`、`erfc`。
+
+DEVSIM 的两处写法要留意：没有 `sqrt`，开方写 `^0.5`；开头的负号先于乘方，`exp(-a^2)` 会算成 `exp((-a)^2)`，要写 `exp(-(a^2))`。两项相减的 `b - a^2` 不受影响。
+
+**扫描尺寸。** 公式引用了的键，扫描时掺杂跟着变。例如在 `config.json` 里写
+
+```json
+"field": {"device": {"column_radius_um": [3, 4]}}
+```
+
+两个点各按自己的柱半径生成网格和掺杂。`define` 里的数也能这样扫，写在 `field.device.doping.define` 下。项目 `components/device/` 里自备的网格不会重新生成，改尺寸后须重写它，否则网格与掺杂对不上。
+
+**报错。**
+
+- 名字不合上面的规则、几个名字循环引用，或值既不是公式也不是数：读入器件时抛出 `ValueError`。
+- 拼错的名字读入时查不出，到求解或画图时才报错，并写出这个名字。求解前可以先用 `raser device --draw <器件>` 画出掺杂看一眼。
+- [HEMT](../apps/hemt.md#场求解里的-hemt-分支) 的 `by_region` 掺杂和[外缘截面](#cnm-run-9088-s1m-2-外缘截面)的 `profiles_cm3` 不能用 `define`，写了按未知键报错。
 
 ### 自定义缺陷能级
 
@@ -302,7 +356,7 @@ IMB-CNM Barcelona 的 RD50 Common Project Run 9088 样片 `S1M-2`（`W5 LGA33`�
 
 `X1` 的二维截面包含全部 40 条，n⁺ 注入宽 $18\ \mu\text{m}$，相邻条之间的 p-stop 宽 $2\ \mu\text{m}$。只为中间 32 条（`C05`–`C36`）计算读出权重场，两侧各 4 条自由条（`T01`–`T08`）在场求解中取参考电位（对最外读出条 `C05`/`C36` 存在额外屏蔽边界）。每个读出通道使用 $50.05\ \text{pF}$ 交流耦合电容和 $1.82\ \text{M}\Omega$ 偏置电阻。p 型体区按假设电阻率 $2\ \text{k}\Omega\,\text{cm}$ 估算为 $6.7\times10^{12}\ \text{cm}^{-3}$，n⁺、背部 p⁺（$10^{19}\ \text{cm}^{-3}$）及 p-stop（$4\times10^{16}\ \text{cm}^{-3}$）均采用 $1\ \mu\text{m}$ 理想化均匀盒形分布，未建表面氧化层与界面电荷（权重场中 p-stop 按浮空导体处理，条间电容视为下限）。截面沿条长外推，侧边和表面间隙视为绝缘边界。全宽 40 条网格共 20,735 节点 / 39,984 三角形，可使用 `raser field X1 -bias -200 -iv` 完成 $0 \to -200\ \text{V}$ 扫压。
 
-`3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱外 `column_diffusion_um = 0.5` µm（即柱心 $3.5\ \mu\text{m}$ 以内；掺杂阶跃表达式按半径增加 $0.0001\ \mu\text{m}$ 即 $r^2 = 1.22507\times 10^{-7}\ \text{cm}^2$ 以避免贴体圆环上的浮点舍入误差）掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。网格 `3d_column_series.msh` 不随库提供，在求解或绘图前由器件文件旁的 `3d_column_series.py` 按几何键 `column_cell_x_um`、`column_cell_y_um`、`column_radius_um`、`column_diffusion_um`、`readout_column_x_um`、`readout_column_y_um` 和 `ground_columns_um`（四个 `[x, y]` 坐标，均以 `µm` 计）自动生成为贴合圆电极与扩散壳边界的二维结构化 O-grid `transfinite` 网格（节点与三角形均满足 8 折镜像对称）。生成器要求正方形单胞、读出柱在中心、四个接地柱在四角，`column_diffusion_um` 为 `0` 或不小于 $10^{-3}\ \mu\text{m}$，柱半径与它之和小于 $(W/2)/\sqrt{2}$ 的一半（$W$ 为单胞边长），三角形最大内角不超过 $95^\circ$，否则抛出 `ValueError`。查找生成器的规则与缓存路径见 [`core/field`](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh) 与 [`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。修改柱径或 `column_diffusion_um` 时须同步更新 `doping` 表达式里的坐标与半径（单位 `cm`），生成器不解析 `doping`。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
+`3d_column_series` 是 n 型体（施主 $10^{13}\ \text{cm}^{-3}$）里一个 $50 \times 50\ \mu\text{m}$ 柱单元的二维横截面：中心是 $p^+$ 读出柱 `readout`，四角是 $n^+$ 接地柱 `ground`，柱半径 $3\ \mu\text{m}$（网格里挖去的圆，即电极），柱外 `column_diffusion_um = 0.5` µm（即柱心 $3.5\ \mu\text{m}$ 以内）掺杂 $10^{19}\ \text{cm}^{-3}$（读出柱为受主，接地柱为施主），偏压 $-50\ \text{V}$ 加在读出柱上。场只在横截面内、沿深度为零，漂移时限由器件文件的 `max_drift_time_ns`（$20\ \text{ns}$）给出。网格 `3d_column_series.msh` 不随库提供，在求解或绘图前由器件文件旁的 `3d_column_series.py` 按几何键 `column_cell_x_um`、`column_cell_y_um`、`column_radius_um`、`column_diffusion_um`、`readout_column_x_um`、`readout_column_y_um` 和 `ground_columns_um`（四个 `[x, y]` 坐标，均以 `µm` 计）自动生成为贴合圆电极与扩散壳边界的二维结构化 O-grid `transfinite` 网格（节点与三角形均满足 8 折镜像对称）。生成器要求正方形单胞、读出柱在中心、四个接地柱在四角，`column_diffusion_um` 为 `0` 或不小于 $10^{-3}\ \mu\text{m}$，柱半径与它之和小于 $(W/2)/\sqrt{2}$ 的一半（$W$ 为单胞边长），三角形最大内角不超过 $95^\circ$，否则抛出 `ValueError`。查找生成器的规则与缓存路径见 [`core/field`](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh) 与 [`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。横截面假定柱贯穿全厚，柱端与正背面的效应不在内。
 
 加载器允许为 `SCIPP-DJ-LGAD-3x3-pixel` 指定六个可选的[几何参数](../core/device.md)。该器件未在 `core/field/gmsh_mesh` 注册，仍只使用外部网格文件 `SCIPP-DJ-LGAD-3x3-pixel.msh`。
 
@@ -340,7 +394,7 @@ Unno 2021 图 4 的 70 µm 间隙和 410 µm 焊盘偏移属于 ATLAS17LS。Unno
 
 `raser field 3D-LGAD -bias 57 -iv` 自动生成、校验并缓存网格，不必先准备。生成器是器件文件旁的 `3D-LGAD.py`（[查找规则](../core/field.md#参数化-gmsh-网格生成与校验gmsh_mesh)），网格不随库提供。只想查看网格而不求解时，直接运行这个文件：它另写一份 `3D-LGAD.msh`，默认写在自己所在的目录，`--output <路径>` 可另选文件。`raser field` 不读库内目录里的这一份；放进项目 `components/device/` 的同名网格则直接使用（[来源解析顺序](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)）。
 
-生成器只支持方形像素，从 JSON 顶层读取 `l_x`、`l_y`、`l_z`、`column_width_um`（柱直径）、`column_depth_um`、`column_diffusion_um`（壳厚）、`trench_width_um` 和 `trench_depth_um`。几何尺寸放不下，有四面体跨过柱、柱端球或壳的表面，或相邻四面体没有共用整个面时，抛出 `ValueError`。默认分段在柱直径 0.1–0.6 µm、壳厚 0.15–0.5 µm（其余尺寸取本器件的值）时能通过这些检查，精度只对本器件的尺寸做过加密对照；单独把壳厚改为 0.1 µm，或把柱直径改为 0.7 µm，就通不过跨面检查。修改尺寸时须同步修改 `doping` 里的坐标、半径和深度，生成器不检查表达式。
+生成器只支持方形像素，从 JSON 顶层读取 `l_x`、`l_y`、`l_z`、`column_width_um`（柱直径）、`column_depth_um`、`column_diffusion_um`（壳厚）、`trench_width_um` 和 `trench_depth_um`。几何尺寸放不下，有四面体跨过柱、柱端球或壳的表面，或相邻四面体没有共用整个面时，抛出 `ValueError`。默认分段在柱直径 0.1–0.6 µm、壳厚 0.15–0.5 µm（其余尺寸取本器件的值）时能通过这些检查，精度只对本器件的尺寸做过加密对照；单独把壳厚改为 0.1 µm，或把柱直径改为 0.7 µm，就通不过跨面检查。`doping` 的[公式](#掺杂公式)引用这些尺寸，改尺寸后掺杂随网格一起变。
 
 更粗的柱要在 Python 里调小径向公比，再把写出的网格连同改好的器件文件放进项目 `components/device/`。例如直径 1.0 µm：
 
@@ -358,7 +412,7 @@ lgad_3d.build_3d_lgad_mesh(
 )
 ```
 
-示例只写网格；器件文件里的 `column_width_um` 和 `doping` 仍要按新尺寸改好。壳厚为 0.5 µm 时，直径 0.8 和 1.0 µm 取 `prog_trans=1.2`，2.0 µm 再加 `prog_shell=1.0`，网格能通过检查，但没有做过加密对照；壳更薄时这些取值不一定够用。
+示例只写网格；器件文件里的 `column_width_um` 也要改成新尺寸。壳厚为 0.5 µm 时，直径 0.8 和 1.0 µm 取 `prog_trans=1.2`，2.0 µm 再加 `prog_shell=1.0`，网格能通过检查，但没有做过加密对照；壳更薄时这些取值不一定够用。
 
 网格把像素分成两部分。以柱为轴、边长 $4\ \mu\text{m}$ 的方形区从内到外是柱、扩散壳和由圆过渡到方的外延层，柱端附近壳接成同心的半球；方形区以外由切成四面体的长方体填满外延层、像素内的半个沟槽和衬底。这样安排有三个理由：
 
@@ -366,7 +420,7 @@ lgad_3d.build_3d_lgad_mesh(
 - **峰场在壳的外表面，** 所以径向步长从两侧向它收缩，紧贴该面的首层厚几十纳米。
 - **载流子浓度不能解成负值，** 这要求每条边的[带符号 Voronoi 面面积](../core/field.md)都不为负。网格因此用 Delaunay 剖分，柱身段的网格线沿径向；只剖分像素的八分之一，再镜像到其余七份，网格与像素有同样的对称性。
 
-全网格约 2.6 万个节点。柱端附近有少量近扁的四面体，单元内的常数场在那里没有意义，峰场取恢复后的节点场。Gmsh 2.2 的坐标依次为深度、像素 x、像素 y（cm）。外延层和衬底连同电极都属于 `bulk`，掺杂区共用硅节点。掺杂在重叠处以柱优先，其次是柱端球，再次是壳；施主表达式把柱与壳的半径各加 0.0001 µm，避免舍入误差。
+全网格约 2.6 万个节点。柱端附近有少量近扁的四面体，单元内的常数场在那里没有意义，峰场取恢复后的节点场。Gmsh 2.2 的坐标依次为深度、像素 x、像素 y（cm）。外延层和衬底连同电极都属于 `bulk`，掺杂区共用硅节点。掺杂在重叠处以柱优先，其次是柱端球，再次是壳。
 
 `center` 只含正面中心柱内的三角形，`trench` 包括正面的方形槽环和深 $35\ \mu\text{m}$ 的整个背面。深槽接地，`center` 按 [场求解](../core/field.md) 的默认步进从 0 升至 +57 V。
 

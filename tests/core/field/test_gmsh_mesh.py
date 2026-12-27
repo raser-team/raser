@@ -15,8 +15,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
+from raser.core.device.draw import doping_at
 from raser.core.field import gmsh_mesh
 from raser.core.field.gmsh_mesh.validator import validate_msh
 from raser.lifecycle import nodes
@@ -349,14 +351,9 @@ def test_the_column_cell_is_symmetric_and_conforms_to_the_doping_shells(
     # Every node on the r = 3.5 um shell circles evaluates cleanly on the doped side
     # of 3d_column_series.json's doping expressions (no IEEE-754 half-doped rings).
     x_cm, y_cm = points[:, 0] * 1e-4, points[:, 1] * 1e-4
-    env = {
-        "x": x_cm,
-        "y": y_cm,
-        "pow": np.power,
-        "step": lambda v: (v > 0).astype(float),
-    }
-    acc = eval(device["doping"]["Acceptors"], {"__builtins__": {}}, env)
-    don = eval(device["doping"]["Donors"], {"__builtins__": {}}, env)
+    doping = Detector("3d_column_series", device).doping
+    acc = doping_at(doping["Acceptors"], x_cm, y_cm)
+    don = doping_at(doping["Donors"], x_cm, y_cm)
     r_center = np.hypot(points[:, 0] - 25.0, points[:, 1] - 25.0)
     on_readout_shell = np.abs(r_center - shell_r) < 1e-4
     assert int(on_readout_shell.sum()) == 80

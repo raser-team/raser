@@ -79,7 +79,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | --- | --- | --- | --- |
 | `bias` | None (required for ordinary devices) | `V` for `voltage` | Bias object containing the biased contact name `"electrode"` and bias voltage `"voltage"`; may be omitted when `direct_edep: true` (ignored if present) |
 | `temperature` | None (required) | `K` | Detector operating temperature $T$ |
-| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads depth-dependent expressions (mesh coordinates in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`; pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
+| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads the expressions of the mesh coordinates (in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`, with names for the quantities in them in `"define"` (see [Doping expressions](#doping-expressions)); pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
 | `defect` | No defects and zero fluence if omitted | `neq/cm^2` for `irradiation_flux` | `irradiation_model` selects `Perugia`, `Schwandt`, `CommonDefect` or the `custom` mode |
 | `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); explicitly setting another value (including explicit `null`) with `"Schwandt"`, using `"Slotboom"` on non-`"Si"`, or $T < 250\ \text{K}$ raises `ValueError` |
 | `enable_trapping` | When omitted, whether `irradiation_model` is non-`None` | None | When true, carriers are trapped at the field's trapping rate; once written, independent of `irradiation_model` |
@@ -94,6 +94,60 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the sub-segment per emission in multidimensional-field `"local_path"` multiplication mode (at least `1`) |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Positive values give uniform bulk carrier generation with the sign of TCAD `ConstantCarrierGeneration`. Internally, `U_const = -G_const`. A number or a DEVSIM node expression string applies to all semiconductor regions. A dictionary sets rates by material, e.g. `{"GaN": 1e12, "AlGaN": 0}`. An omitted key or material gives `0`. Use `Si`, `SiC`, `Diamond`, `GaN` or `AlGaN` as material keys. Loading rejects the old key `U_const`. Negate the value or the entire expression when migrating. |
 | `parameter` | None (optional) | parameter-dependent | `{"name": <str>, "value": <float>}` overrides one existing region parameter. For 4H-SiC, `taun` or `taup` also replaces that carrier’s local lifetime with a constant in seconds |
+
+### Doping expressions
+
+`Donors`, `Acceptors`, `Donors_ir`, and `Acceptors_ir` are each an expression that gives a concentration (`cm^-3`) from the mesh coordinates. When an expression is long, define a name in `doping.define` for each distance, radius, and region in it, and write only the names in the expression. This excerpt from `3d_column_series` shows only the keys that the acceptors use: there are acceptors within `doped_radius_um` of the centre of the read-out column and none elsewhere.
+
+```json
+"column_radius_um": 3,
+"column_diffusion_um": 0.5,
+"readout_column_x_um": 25,
+"readout_column_y_um": 25,
+
+"doping": {
+    "define": {
+        "tolerance_um": 1e-4,
+        "x_um": "1e4*x",
+        "y_um": "1e4*y",
+        "from_readout_um": "((x_um - readout_column_x_um)^2 + (y_um - readout_column_y_um)^2)^0.5",
+        "doped_radius_um": "column_radius_um + column_diffusion_um"
+    },
+    "Acceptors": "ifelse(from_readout_um <= doped_radius_um + tolerance_um, 1e19, 0)"
+}
+```
+
+`tolerance_um` keeps a node that lies exactly on a boundary from falling outside by rounding; in a device written this way every boundary is moved outwards by 0.0001 µm.
+
+**What may be written.** The four expressions and the values of `define` may hold:
+
+- The coordinates `x`, `y`, `z`, in `cm`. They do not pair with `l_x`, `l_y`, `l_z` by letter, and a wrong pairing raises no error:
+
+  | Coordinate | Most devices | Two-dimensional cross-section with `mesh.plugin` true (as above) |
+  | --- | --- | --- |
+  | `x` | depth, as `l_z` | lateral, as `l_x` |
+  | `y` | lateral, as `l_x` | lateral, as `l_y` |
+  | `z` | lateral, as `l_y` (3D only) | not used |
+
+- The names defined in `define`, written in any order. A name consists of letters, digits, and underscores, does not start with a digit, and differs from `x`, `y`, `z`, and every top-level key of the device file. Its value is an expression or a number.
+- The top-level keys of the device file whose value is a number, in the unit of the file. `l_x`, `l_y`, `l_z`, and the keys ending in `_um` are in `µm`, so a coordinate is written `1e4*x` to be compared with them.
+- The operators `+ - * / ^`, the comparisons `< <= > >= ==`, the logical `&&`, `||`, `!`, and the functions `ifelse(condition, then, else)`, `step(a)` (1 for `a >= 0`, otherwise 0), `min(a, b)`, `max(a, b)`, `pow(a, b)`, `exp`, `log` (natural), `abs`, `erf`, `erfc`.
+
+Two things differ from common usage in DEVSIM. It has no `sqrt`: write `^0.5`. A leading minus sign is applied before the power, so `exp(-a^2)` is computed as `exp((-a)^2)`: write `exp(-(a^2))`. The difference `b - a^2` is not affected.
+
+**Scanning a dimension.** The doping follows the scan of a key that its expressions refer to. With this in `config.json`
+
+```json
+"field": {"device": {"column_radius_um": [3, 4]}}
+```
+
+each of the two points gets the mesh and the doping of its own column radius. A number in `define` is scanned in the same way, under `field.device.doping.define`. A mesh of your own in the project's `components/device/` is not made again: rewrite it after changing a dimension, or the mesh and the doping no longer match.
+
+**Errors.**
+
+- A name that breaks the rules above, names that refer to each other in a circle, and a value that is neither an expression nor a number raise `ValueError` when the device is loaded.
+- A misspelt name is not found on loading: the solve or the drawing stops there, and the error message gives the name. `raser device --draw <device>` shows the doping before a solve.
+- The `by_region` doping of a [HEMT](../apps/hemt.md#the-hemt-branch-of-the-field-solve) and the `profiles_cm3` of an [outer-edge section](#cnm-run-9088-s1m-2-outer-edge-section) take no `define`: it is refused as an unknown key.
 
 ### Custom defect levels
 
@@ -302,7 +356,7 @@ The `Virtual-` prefix in the filename and `det_name` identifies a simulated vari
 
 The `X1` 2D cross-section contains all 40 strips, with $18\ \mu\text{m}$ n⁺ implants and $2\ \mu\text{m}$ p-stops between adjacent strips. Weighting fields are solved for the central 32 readout channels (`C05`–`C36`). The field model holds the four free strips on each side (`T01`–`T08`) at the reference potential (which adds extra shielding on the outermost readout strips `C05`/`C36`). Each readout channel uses a $50.05\ \text{pF}$ AC coupling capacitor and a $1.82\ \text{M}\Omega$ bias resistor. The p-type bulk concentration is estimated as $6.7\times10^{12}\ \text{cm}^{-3}$ from an assumed $2\ \text{k}\Omega\,\text{cm}$ resistivity; the n⁺ and backside p⁺ ($10^{19}\ \text{cm}^{-3}$) and p-stop ($4\times10^{16}\ \text{cm}^{-3}$) regions use idealized $1\ \mu\text{m}$ uniform box profiles without surface oxide or interface charge (p-stops act as floating conductors in the weighting field, so inter-strip capacitance is a geometric lower bound). The cross-section is extruded along the strips, with insulating boundaries at the sides and in the surface gaps. The full-width 40-strip mesh has 20,735 nodes and 39,984 triangles, and completes the $0$ to $-200\ \text{V}$ sweep with `raser field X1 -bias -200 -iv`.
 
-`3d_column_series` is the two-dimensional cross-section of one $50 \times 50\ \mu\text{m}$ column cell in an n-type bulk (donors $10^{13}\ \text{cm}^{-3}$): the $p^+$ read-out column `readout` is at the centre and the $n^+$ ground columns `ground` are at the four corners, the columns have a radius of $3\ \mu\text{m}$ (the circles cut out of the mesh, which are the electrodes), everything within `column_diffusion_um = 0.5` µm outside each column (within $3.5\ \mu\text{m}$ of a column centre; the doping step expressions add a $0.0001\ \mu\text{m}$ radius margin, $r^2 = 1.22507\times 10^{-7}\ \text{cm}^2$, so boundary nodes on the conformal circle stay on the doped side without floating-point jitter) is doped to $10^{19}\ \text{cm}^{-3}$ (acceptors at the read-out column, donors at the ground columns), and the bias of $-50\ \text{V}$ is on the read-out column. The field lies in the cross-section and is zero along the depth, so the drift time limit is given by `max_drift_time_ns` ($20\ \text{ns}$) in the device file. The library does not ship the mesh `3d_column_series.msh`; before field solving or drawing, `3d_column_series.py` beside the device file generates it from the geometry keys `column_cell_x_um`, `column_cell_y_um`, `column_radius_um`, `column_diffusion_um`, `readout_column_x_um`, `readout_column_y_um`, and `ground_columns_um` (four `[x, y]` pairs, all in `µm`) as a structured 2D O-grid `transfinite` mesh conforming to both the circular electrodes and the diffusion shells (with 8-fold mirror symmetry of both nodes and triangles). The generator raises `ValueError` unless the cell is square with the read-out column at its centre and the four ground columns on its corners, `column_diffusion_um` is `0` or at least $10^{-3}\ \mu\text{m}$, its sum with the column radius is below half of $(W/2)/\sqrt{2}$ ($W$ is the side of the cell), and no triangle angle exceeds $95^\circ$. See [`core/field`](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh) and [`stages/field`](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh) for how the generator is found and the mesh is cached. When changing column radii or `column_diffusion_um`, update the coordinates and radii (in `cm`) in `doping` manually, as the mesh generator does not read `doping`. The cross-section assumes that the columns run through the whole thickness; the ends of the columns and the effects of the front and back faces are left out.
+`3d_column_series` is the two-dimensional cross-section of one $50 \times 50\ \mu\text{m}$ column cell in an n-type bulk (donors $10^{13}\ \text{cm}^{-3}$): the $p^+$ read-out column `readout` is at the centre and the $n^+$ ground columns `ground` are at the four corners, the columns have a radius of $3\ \mu\text{m}$ (the circles cut out of the mesh, which are the electrodes), everything within `column_diffusion_um = 0.5` µm outside each column (within $3.5\ \mu\text{m}$ of a column centre) is doped to $10^{19}\ \text{cm}^{-3}$ (acceptors at the read-out column, donors at the ground columns), and the bias of $-50\ \text{V}$ is on the read-out column. The field lies in the cross-section and is zero along the depth, so the drift time limit is given by `max_drift_time_ns` ($20\ \text{ns}$) in the device file. The library does not ship the mesh `3d_column_series.msh`; before field solving or drawing, `3d_column_series.py` beside the device file generates it from the geometry keys `column_cell_x_um`, `column_cell_y_um`, `column_radius_um`, `column_diffusion_um`, `readout_column_x_um`, `readout_column_y_um`, and `ground_columns_um` (four `[x, y]` pairs, all in `µm`) as a structured 2D O-grid `transfinite` mesh conforming to both the circular electrodes and the diffusion shells (with 8-fold mirror symmetry of both nodes and triangles). The generator raises `ValueError` unless the cell is square with the read-out column at its centre and the four ground columns on its corners, `column_diffusion_um` is `0` or at least $10^{-3}\ \mu\text{m}$, its sum with the column radius is below half of $(W/2)/\sqrt{2}$ ($W$ is the side of the cell), and no triangle angle exceeds $95^\circ$. See [`core/field`](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh) and [`stages/field`](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh) for how the generator is found and the mesh is cached. The cross-section assumes that the columns run through the whole thickness; the ends of the columns and the effects of the front and back faces are left out.
 
 The loader accepts six optional [geometry parameters](../core/device.md) for `SCIPP-DJ-LGAD-3x3-pixel`. That device is not registered in `core/field/gmsh_mesh` and still uses an external `SCIPP-DJ-LGAD-3x3-pixel.msh` mesh only.
 
@@ -340,7 +394,7 @@ The 70 µm gap and 410 µm pad offset in Unno 2021 Fig. 4 apply to ATLAS17LS. Un
 
 `raser field 3D-LGAD -bias 57 -iv` generates, validates, and caches the mesh; nothing has to be prepared. The generator is `3D-LGAD.py` beside the device file ([how it is found](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh)), and the library does not ship the mesh. To look at the mesh without a solve, run this file: it writes another `3D-LGAD.msh`, into its own folder unless given `--output <path>`. `raser field` does not read that copy in the library folder, but it uses a mesh of this name in the project's `components/device/` as it is ([order of the sources](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh)).
 
-The generator supports only square pixels and reads the top-level keys `l_x`, `l_y`, `l_z`, `column_width_um` (diameter), `column_depth_um`, `column_diffusion_um` (shell thickness), `trench_width_um`, and `trench_depth_um`. Dimensions that do not fit, tetrahedra across the surface of the column, the tip sphere, or the shell, and neighbouring tetrahedra that do not share a whole face raise `ValueError`. The default segments pass these checks for columns 0.1–0.6 µm in diameter with shells 0.15–0.5 µm thick, the other dimensions being those of this device; the accuracy has been compared with a refined mesh only for the dimensions of this device; changing only the shell to 0.1 µm, or only the diameter to 0.7 µm, already fails the surface check. When changing dimensions, update the coordinates, radii, and depths in `doping` as well; the generator does not check the expressions.
+The generator supports only square pixels and reads the top-level keys `l_x`, `l_y`, `l_z`, `column_width_um` (diameter), `column_depth_um`, `column_diffusion_um` (shell thickness), `trench_width_um`, and `trench_depth_um`. Dimensions that do not fit, tetrahedra across the surface of the column, the tip sphere, or the shell, and neighbouring tetrahedra that do not share a whole face raise `ValueError`. The default segments pass these checks for columns 0.1–0.6 µm in diameter with shells 0.15–0.5 µm thick, the other dimensions being those of this device; the accuracy has been compared with a refined mesh only for the dimensions of this device; changing only the shell to 0.1 µm, or only the diameter to 0.7 µm, already fails the surface check. The [expressions](#doping-expressions) of `doping` refer to these dimensions, so the doping changes with the mesh.
 
 A wider column needs smaller radial ratios, given in Python; put the mesh it writes in the project's `components/device/` together with the changed device file. For a diameter of 1.0 µm:
 
@@ -358,7 +412,7 @@ lgad_3d.build_3d_lgad_mesh(
 )
 ```
 
-The example writes only the mesh; `column_width_um` and `doping` in the device file still have to be changed to the new dimensions. With a shell of 0.5 µm, `prog_trans=1.2` for diameters of 0.8 and 1.0 µm, and `prog_shell=1.0` as well for 2.0 µm, give meshes that pass the checks but have not been compared with refined ones; a thinner shell may need other values.
+The example writes only the mesh; `column_width_um` in the device file has to be changed to the new dimension as well. With a shell of 0.5 µm, `prog_trans=1.2` for diameters of 0.8 and 1.0 µm, and `prog_shell=1.0` as well for 2.0 µm, give meshes that pass the checks but have not been compared with refined ones; a thinner shell may need other values.
 
 The mesh divides the pixel into two parts. A square prism of side $4\ \mu\text{m}$ round the axis holds, from the inside out, the column, the diffusion shell, and epitaxy that passes from round to square; near the tip the shell closes in a concentric hemisphere. Outside the prism, bricks split into tetrahedra fill the epitaxy, the half of the trench inside the pixel, and the substrate. There are three reasons for this layout:
 
@@ -366,7 +420,7 @@ The mesh divides the pixel into two parts. A square prism of side $4\ \mu\text{m
 - **The field peaks on the outer face of the shell,** so the radial steps shrink towards it from both sides, to first layers a few tens of nanometres thick.
 - **Carrier densities must not solve to negative values,** which requires a nonnegative [signed Voronoi face](../core/field.md) for every edge. The cells are therefore Delaunay cells, with radial mesh lines along the shaft; only one eighth of the pixel is triangulated and then mirrored into the other seven, so the mesh has the symmetry of the pixel.
 
-The mesh has about 26,000 nodes. Near the tip a few tetrahedra are almost flat; the constant field inside them is meaningless, and the peak field is taken from the recovered nodal field. The Gmsh 2.2 coordinates are depth, pixel x, and pixel y in cm. The epitaxy, substrate, and electrodes share silicon nodes in `bulk`. Where they overlap the column takes precedence, then the tip sphere, then the shell; the donor expression adds 0.0001 µm to the radii of the column and the shell against rounding.
+The mesh has about 26,000 nodes. Near the tip a few tetrahedra are almost flat; the constant field inside them is meaningless, and the peak field is taken from the recovered nodal field. The Gmsh 2.2 coordinates are depth, pixel x, and pixel y in cm. The epitaxy, substrate, and electrodes share silicon nodes in `bulk`. Where they overlap the column takes precedence, then the tip sphere, then the shell.
 
 `center` holds only the front triangles inside the column, and `trench` covers the square trench ring on the front and the whole back face at $35\ \mu\text{m}$. The trench is grounded and `center` ramps from 0 to +57 V with the [field solver](../core/field.md) defaults.
 

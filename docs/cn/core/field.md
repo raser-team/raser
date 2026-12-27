@@ -28,7 +28,7 @@ $$U = U_{\text{SRH}} + U_{\text{const}} + U_r \tag{3}$$
 
 三维 Gmsh 网格可以设置 `mesh.gmsh_mesh.tetrahedral_quadrature: true`，改用四面体的几何体积和 Voronoi 面积分。此选项默认关闭，使用条件是：
 
-- 网格是三维的，只有一个区域；`doping` 只有坐标表达式 `Donors` 和 `Acceptors`，不带 `Donors_ir` 等其他键；否则抛出 `ValueError`（`Donors` 或 `Acceptors` 缺失时为 `KeyError`）。
+- 网格是三维的，只有一个区域；`doping` 展开 `define` 后只有坐标表达式 `Donors` 和 `Acceptors`，不带 `Donors_ir` 等其他键；否则抛出 `ValueError`（`Donors` 或 `Acceptors` 缺失时为 `KeyError`）。
 - 掺杂在单元重心取值。跨越掺杂界面的单元整个按重心处的浓度计入，不报错，所以网格面应与界面重合；渐变掺杂的误差由单元尺寸决定。
 - 每条边的 Voronoi 面面积不为负。面积为负时载流子浓度会解成负值，加载网格时逐边检查，低于 $-10^{-7}$ 乘以边长平方即抛出 `ValueError`，其余负的舍入值置零。Delaunay 剖分在内部满足这一条；靠外边界的单元和面，外接圆心还须落在区域以内。
 - 单元重心处的浓度不为负，否则抛出 `ValueError`；算出无穷大或非数的表达式由 DEVSIM 报错。

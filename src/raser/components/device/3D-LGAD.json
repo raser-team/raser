@@ -21,8 +21,28 @@
     "trench_depth_um": 35,
 
     "doping": {
-        "Acceptors": "2e13 + 2e19*step(step(x-30e-4) + step(0.25e-4-y) + step(y-34.75e-4) + step(0.25e-4-z) + step(z-34.75e-4) - 0.5)",
-        "Donors": "2e20*step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(25e-4-x)*step(0.2501e-4*0.2501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*(1e17*step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))) + (1 - step(0.7501e-4*0.7501e-4 - (x-24.75e-4)*(x-24.75e-4) - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))*5e17*step(24.75e-4-x)*step(0.7501e-4*0.7501e-4 - ((y-17.5e-4)*(y-17.5e-4) + (z-17.5e-4)*(z-17.5e-4))))"
+        "define": {
+            "tolerance_um": 1e-4,
+
+            "depth_um": "1e4*x",
+            "pixel_x_um": "1e4*y",
+            "pixel_y_um": "1e4*z",
+            "from_axis_um": "((pixel_x_um - l_x/2)^2 + (pixel_y_um - l_y/2)^2)^0.5",
+            "from_edge_um": "min(min(pixel_x_um, l_x - pixel_x_um), min(pixel_y_um, l_y - pixel_y_um))",
+
+            "column_radius_um": "column_width_um/2",
+            "doped_radius_um": "column_radius_um + column_diffusion_um",
+            "tip_centre_um": "column_depth_um - column_radius_um",
+            "from_tip_centre_um": "((depth_um - tip_centre_um)^2 + from_axis_um^2)^0.5",
+
+            "in_column": "from_axis_um <= column_radius_um + tolerance_um && depth_um <= column_depth_um + tolerance_um",
+            "in_tip_sphere": "from_tip_centre_um <= doped_radius_um + tolerance_um",
+            "in_side_shell": "from_axis_um <= doped_radius_um + tolerance_um && depth_um <= tip_centre_um + tolerance_um",
+            "in_trench": "from_edge_um <= trench_width_um/2 + tolerance_um",
+            "in_substrate": "depth_um >= l_z - tolerance_um"
+        },
+        "Donors": "ifelse(in_column, 2e20, ifelse(in_tip_sphere, 1e17, ifelse(in_side_shell, 5e17, 0)))",
+        "Acceptors": "2e13 + ifelse(in_trench || in_substrate, 2e19, 0)"
     },
 
     "bias": {
