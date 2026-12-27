@@ -52,6 +52,14 @@ def _parse_integer(value: Any, what: str) -> int:
     raise ValueError(f"Expected an integer {what}, got {value!r}")
 
 
+def _parse_region(value: Any) -> int:
+    """The index of a region: a negative one, which a list counts from its end, is refused."""
+    index = _parse_integer(value, "region")
+    if index < 0:
+        raise ValueError(f"region must not be negative, got {index}")
+    return index
+
+
 def _parse_number_of_rows(value: Any) -> int:
     """The number of rows of a dataset: an integer, or a float without a
     fractional part. A boolean or a truncated float is refused, not rounded."""
@@ -410,7 +418,9 @@ def read_geometry(
     }
 
 
-def _distinguish_field_components(datasets: list[dict[str, Any]]) -> None:
+def _distinguish_field_components(
+    datasets: list[dict[str, Any]], region_names: dict[int, str], filename: str | Path
+) -> None:
     """Keep the vector's component names when Sentaurus also exports its modulus."""
     groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for item in datasets:
@@ -418,16 +428,18 @@ def _distinguish_field_components(datasets: list[dict[str, Any]]) -> None:
     for (region, name), group in groups.items():
         if len(group) == 1:
             continue
+        where = f"in region {region_names[region]} of {filename}"
         if name == "ElectricField" and len(group) == 2:
             scalar, vector = sorted(group, key=lambda item: item["nrows"])
             if scalar["nrows"] == 1 and vector["nrows"] in (2, 3):
                 components = [f"ElectricField_{i}" for i in range(vector["nrows"])]
                 for output in ["ElectricFieldMagnitude", *components]:
                     if (region, output) in groups:
-                        raise ValueError(f"{output} already exists in region {region}")
+                        raise ValueError(f"dataset {output} already exists {where}")
                 scalar["name"] = "ElectricFieldMagnitude"
                 continue
-        raise ValueError(f"dataset {name} in region {region} is repeated")
+        repeated = ", ".join(item["dataset"] for item in group)
+        raise ValueError(f"dataset {name} {where} is repeated: {repeated}")
 
 
 def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -436,7 +448,7 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
     for dataset_name, source in geometry["state_0"].items():
         if not dataset_name.startswith("dataset"):
             continue
-        region_index = _parse_integer(source.attrs["region"], "region")
+        region_index = _parse_region(source.attrs["region"])
         if data["regions"][region_index]["type"] != 0:
             continue
 
@@ -467,7 +479,8 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
                 ),
             }
         )
-    _distinguish_field_components(datasets)
+    region_names = {index: region["name"] for index, region in enumerate(data["regions"])}
+    _distinguish_field_components(datasets, region_names, geometry.file.filename)
     return datasets
 
 
@@ -499,7 +512,7 @@ def read_dataset_metadata(
         for dataset_name, dataset in geometry["state_0"].items():
             if not dataset_name.startswith("dataset"):
                 continue
-            region_index = _parse_integer(dataset.attrs["region"], "region")
+            region_index = _parse_region(dataset.attrs["region"])
             region_name = region_names.get(region_index)
             if region_name is None:
                 continue
@@ -525,12 +538,12 @@ def read_dataset_metadata(
                 "nrows": _parse_number_of_rows(dataset.attrs.get("number of rows", 1)),
                 "dataset": dataset_name,
             })
-    _distinguish_field_components(datasets)
-    metadata = {}
+    _distinguish_field_components(datasets, region_names, filename)
+    metadata: dict[tuple[str, str], dict[str, Any]] = {}
     for item in datasets:
         key = (region_names[item.pop("region")], item.pop("name"))
         if key in metadata:
-            raise ValueError(f"dataset {key[1]} in region {key[0]} is repeated")
+            raise ValueError(f"dataset {key[1]} in region {key[0]} of {filename} is repeated")
         metadata[key] = item
     return metadata
 

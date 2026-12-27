@@ -204,3 +204,19 @@ def test_field_magnitude_and_components_survive_in_either_order(tmp_path, vector
         for read in (read_tdr, read_dataset_metadata):
             with pytest.raises(ValueError, match=conflict):
                 read(path)
+
+
+# Deliberate change: a region index taken as Python indexes a list, -1 being
+# the last region; or an error that does not say where the dataset is.
+def test_a_negative_region_and_a_repeated_dataset_are_refused_by_both_readers(tmp_path: Path) -> None:
+    path = tmp_path / "sensor.tdr"
+    _write_tdr(path)
+    for name, region, said in [
+        ("ElectrostaticPotential", 0, r"in region bulk of .*sensor\.tdr is repeated: dataset_0, dataset_2"),
+        ("ElectricField_0", -1, "region must not be negative, got -1"),
+    ]:
+        with h5py.File(path, "a") as f:
+            f["collection/geometry_0/state_0/dataset_2"].attrs.update(name=np.bytes_(name), region=region)
+        for read in (read_tdr, read_dataset_metadata):
+            with pytest.raises(ValueError, match=said):
+                read(path)
