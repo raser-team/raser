@@ -30,17 +30,18 @@
             "from_axis_um": "((pixel_x_um - l_x/2)^2 + (pixel_y_um - l_y/2)^2)^0.5",
             "from_edge_um": "min(min(pixel_x_um, l_x - pixel_x_um), min(pixel_y_um, l_y - pixel_y_um))",
 
-            "doped_radius_um": "column_width_um/2 + column_diffusion_um",
-            "tip_centre_um": "column_depth_um - column_width_um/2",
+            "column_radius_um": "column_width_um/2",
+            "doped_radius_um": "column_radius_um + column_diffusion_um",
+            "tip_centre_um": "column_depth_um - column_radius_um",
             "from_tip_centre_um": "((depth_um - tip_centre_um)^2 + from_axis_um^2)^0.5",
 
-            "in_column": "from_axis_um <= column_width_um/2 + tolerance_um && depth_um <= column_depth_um + tolerance_um",
+            "in_column": "from_axis_um <= column_radius_um + tolerance_um && depth_um <= column_depth_um + tolerance_um",
             "in_tip_sphere": "from_tip_centre_um <= doped_radius_um + tolerance_um",
-            "around_column": "from_axis_um <= doped_radius_um + tolerance_um && depth_um <= tip_centre_um",
+            "in_side_shell": "from_axis_um <= doped_radius_um + tolerance_um && depth_um <= tip_centre_um + tolerance_um",
             "in_trench": "from_edge_um <= trench_width_um/2 + tolerance_um",
             "in_substrate": "depth_um >= l_z - tolerance_um"
         },
-        "Donors": "ifelse(in_column, 2e20, ifelse(in_tip_sphere, 1e17, ifelse(around_column, 5e17, 0)))",
+        "Donors": "ifelse(in_column, 2e20, ifelse(in_tip_sphere, 1e17, ifelse(in_side_shell, 5e17, 0)))",
         "Acceptors": "2e13 + ifelse(in_trench || in_substrate, 2e19, 0)"
     },
 
