@@ -279,9 +279,54 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     if any(key in device_dict and read(device_dict[key], _DEVICE_TREE[key], key) != {}
            for key in OUTER_EDGE_SECTIONS):
         doping.update(_OUTER_EDGE_DOPING)
+    # Names are for one pair of expressions, not for doping by region or by profile.
+    if doping == _DOPING:
+        doping["define"] = None
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
     _validate_defect(device, source)
     return device
+
+
+def _write_out_doping(device: dict, source: Any) -> None:
+    """Write out, in place, the names in the doping expressions of `device`.
+
+    A name of doping.define stands for its definition, and the name of a number
+    at the top level of the device file for that number, in the unit it has
+    there. "define" is then dropped: the expressions left hold numbers, the
+    coordinates x, y, z [cm] and functions.
+    """
+    doping = device.get("doping")
+    if not isinstance(doping, dict):
+        return
+    define = doping.pop("define", {})
+    numbers = {
+        key: value for key, value in device.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+    for name, meaning in define.items():
+        if not name.isidentifier() or name in ("x", "y", "z") or name in device:
+            raise ValueError(
+                f"{source}: doping.define.{name} must be a name that is neither a coordinate "
+                "nor a key of the device file"
+            )
+        if isinstance(meaning, bool) or not isinstance(meaning, (str, int, float)):
+            raise ValueError(f"{source}: doping.define.{name} must be an expression or a number")
+
+    def written_out(expression: str, inside: tuple[str, ...] = ()) -> str:
+        def meaning_of(match: re.Match[str]) -> str:
+            name = match[0]
+            if name in inside:
+                raise ValueError(f"{source}: doping.define.{name} is defined by itself")
+            if name in define:
+                return f"({written_out(str(define[name]), (*inside, name))})"
+            return f"({numbers[name]})" if name in numbers else name
+
+        # A name does not start inside a number, as the e of 1e19.
+        return re.sub(r"(?<![\w.])[A-Za-z_]\w*", meaning_of, expression)
+
+    for term in _DOPING:
+        if isinstance(doping.get(term), str):
+            doping[term] = written_out(doping[term])
 
 
 @dataclass(frozen=True)
@@ -565,6 +610,8 @@ class Detector:
             validate_outer_edge(self.device_dict)
             doping = self.device_dict["doping"]
             doping.update(activated_profiles(doping))
+        # Here and not where the file is read: a run may have set a number since.
+        _write_out_doping(self.device_dict, path)
 
         # Every key of the json is an attribute of the same name.
         self.__dict__.update(self.device_dict)

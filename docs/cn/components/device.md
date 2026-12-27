@@ -79,7 +79,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | `bias` | 无（常规器件必填） | `voltage` 为 `V` | 偏置对象，含施加偏压的电极名 `"electrode"` 和偏置电压 `"voltage"`；`direct_edep: true` 时可省略（写出时忽略） |
 | `temperature` | 无（必填） | `K` | 探测器工作温度 $T$ |
-| `doping` | 无（场求解与纯扩散收集必填） | `cm^-3` | 掺杂对象，场求解读取沿深度（网格坐标单位 `cm`）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照附加项 `"Acceptors_ir"`、`"Donors_ir"`；纯扩散收集读取数值型 `"Donors"`、`"Acceptors"` |
+| `doping` | 无（场求解与纯扩散收集必填） | `cm^-3` | 掺杂对象，场求解读取沿深度（网格坐标单位 `cm`）的 `"Acceptors"`、`"Donors"` 表达式及可选辐照附加项 `"Acceptors_ir"`、`"Donors_ir"`，可用 `"define"` 给公式里的量取名（见[掺杂公式](#掺杂公式)）；纯扩散收集读取数值型 `"Donors"`、`"Acceptors"` |
 | `defect` | 省略时无缺陷，注量为 `0` | `irradiation_flux` 为 `neq/cm^2` | `irradiation_model` 选择内置表 `Perugia`、`Schwandt`、`CommonDefect` 或自定义模式 `custom` |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持且需 $T \ge 250\ \text{K}$）；`"Schwandt"` 下显式写非 `"Slotboom"`（含显式 `null`）、非 `"Si"` 写 `"Slotboom"` 或 $T < 250\ \text{K}$ 时抛出 `ValueError` |
 | `enable_trapping` | 缺省时按 `irradiation_model` 是否非 `None` | 无 | 为真时载流子按场里的俘获率被俘获，写了就与 `irradiation_model` 无关 |
@@ -94,6 +94,30 @@ flowchart LR
 | `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿子段等分生成的子团簇数（至少为 `1`） |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}` 覆盖一个已有的区域参数。对于 4H-SiC，还可以使用 `taun` 或 `taup` 将对应载流子的局部寿命替换为固定秒数 |
+
+### 掺杂公式
+
+`Donors`、`Acceptors` 及两个辐照附加项是网格坐标 `x`、`y`、`z`（单位 `cm`）的表达式，值是浓度（`cm^-3`）。公式长时，把其中的距离、半径和区域写进 `doping.define` 各取一个名字，公式里只写名字。下面摘自 `3d_column_series`，受主掺在离读出柱中心 `doped_radius_um` 以内：
+
+```json
+"column_radius_um": 3,
+"column_diffusion_um": 0.5,
+
+"doping": {
+    "define": {
+        "margin_um": 1e-4,
+        "from_readout_um": "((1e4*x - readout_column_x_um)^2 + (1e4*y - readout_column_y_um)^2)^0.5",
+        "doped_radius_um": "column_radius_um + column_diffusion_um + margin_um"
+    },
+    "Acceptors": "ifelse(from_readout_um <= doped_radius_um, 1e19, 0)"
+}
+```
+
+- 表达式里可以写坐标、`define` 里的其他名字，以及器件文件顶层值为数的键（如 `column_radius_um`）。`define` 里的名字不分先后，值是表达式或数。
+- 单位不自动换算：坐标是 `cm`，名字以 `_um` 结尾的键是 `µm`，所以坐标写成 `1e4*x`。
+- 名字换成数值发生在构造 `Detector` 时，晚于运行对器件文件的改写，所以扫描 `device.column_radius_um` 时掺杂跟着变。
+- 名字是 `x`、`y`、`z` 或与器件文件的顶层键相同、绕回自身，或值既不是表达式也不是数时，抛出 `ValueError`；没有定义过的名字由 DEVSIM 或绘图报错。`define` 不用于 HEMT 的 `by_region` 和外缘截面的 `profiles_cm3`。
+- `^` 是乘方。DEVSIM 没有 `sqrt`，开方写 `^0.5`；它把 `-a^2` 算成 `(-a)^2`，要写 `-(a^2)`。
 
 ### 自定义缺陷能级
 

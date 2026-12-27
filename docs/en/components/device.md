@@ -79,7 +79,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | --- | --- | --- | --- |
 | `bias` | None (required for ordinary devices) | `V` for `voltage` | Bias object containing the biased contact name `"electrode"` and bias voltage `"voltage"`; may be omitted when `direct_edep: true` (ignored if present) |
 | `temperature` | None (required) | `K` | Detector operating temperature $T$ |
-| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads depth-dependent expressions (mesh coordinates in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`; pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
+| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads depth-dependent expressions (mesh coordinates in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`, with names for the quantities in them in `"define"` (see [Doping expressions](#doping-expressions)); pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
 | `defect` | No defects and zero fluence if omitted | `neq/cm^2` for `irradiation_flux` | `irradiation_model` selects `Perugia`, `Schwandt`, `CommonDefect` or the `custom` mode |
 | `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); explicitly setting another value (including explicit `null`) with `"Schwandt"`, using `"Slotboom"` on non-`"Si"`, or $T < 250\ \text{K}$ raises `ValueError` |
 | `enable_trapping` | When omitted, whether `irradiation_model` is non-`None` | None | When true, carriers are trapped at the field's trapping rate; once written, independent of `irradiation_model` |
@@ -94,6 +94,30 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the sub-segment per emission in multidimensional-field `"local_path"` multiplication mode (at least `1`) |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Positive values give uniform bulk carrier generation with the sign of TCAD `ConstantCarrierGeneration`. Internally, `U_const = -G_const`. A number or a DEVSIM node expression string applies to all semiconductor regions. A dictionary sets rates by material, e.g. `{"GaN": 1e12, "AlGaN": 0}`. An omitted key or material gives `0`. Use `Si`, `SiC`, `Diamond`, `GaN` or `AlGaN` as material keys. Loading rejects the old key `U_const`. Negate the value or the entire expression when migrating. |
 | `parameter` | None (optional) | parameter-dependent | `{"name": <str>, "value": <float>}` overrides one existing region parameter. For 4H-SiC, `taun` or `taup` also replaces that carrier’s local lifetime with a constant in seconds |
+
+### Doping expressions
+
+`Donors`, `Acceptors`, and the two irradiation additions are expressions of the mesh coordinates `x`, `y`, `z` (in `cm`) that give a concentration (`cm^-3`). In a long one, give the distances, radii, and regions names in `doping.define` and write only the names in the expression. This is from `3d_column_series`, where the acceptors lie within `doped_radius_um` of the centre of the read-out column:
+
+```json
+"column_radius_um": 3,
+"column_diffusion_um": 0.5,
+
+"doping": {
+    "define": {
+        "margin_um": 1e-4,
+        "from_readout_um": "((1e4*x - readout_column_x_um)^2 + (1e4*y - readout_column_y_um)^2)^0.5",
+        "doped_radius_um": "column_radius_um + column_diffusion_um + margin_um"
+    },
+    "Acceptors": "ifelse(from_readout_um <= doped_radius_um, 1e19, 0)"
+}
+```
+
+- An expression may hold the coordinates, other names of `define`, and the top-level keys of the device file whose value is a number, such as `column_radius_um`. The names of `define` may come in any order; each stands for an expression or a number.
+- Units are not converted: coordinates are in `cm` and keys ending in `_um` in `µm`, hence `1e4*x`.
+- The names are replaced when `Detector` is built, after a run has written its settings into the device, so the doping follows a scan of `device.column_radius_um`.
+- A name that is `x`, `y`, `z`, or a top-level key of the device file, one that leads back to itself, and a value that is neither an expression nor a number raise `ValueError`; a name that is defined nowhere is an error of DEVSIM or of the drawing. `define` is not for `by_region` of a HEMT nor for `profiles_cm3` of an outer-edge section.
+- `^` is a power. DEVSIM has no `sqrt`: write `^0.5`. It takes `-a^2` as `(-a)^2`: write `-(a^2)`.
 
 ### Custom defect levels
 

@@ -28,7 +28,7 @@ where:
 
 A 3D Gmsh mesh may set `mesh.gmsh_mesh.tetrahedral_quadrature: true` to integrate with the geometric volumes and Voronoi faces of its tetrahedra. The option is off by default and has these conditions:
 
-- The mesh is three-dimensional with a single region, and `doping` holds only the coordinate expressions `Donors` and `Acceptors`, without other keys such as `Donors_ir`; anything else raises `ValueError` (`KeyError` when `Donors` or `Acceptors` is missing).
+- The mesh is three-dimensional with a single region, and `doping`, once `define` is written out, holds only the coordinate expressions `Donors` and `Acceptors`, without other keys such as `Donors_ir`; anything else raises `ValueError` (`KeyError` when `Donors` or `Acceptors` is missing).
 - The doping is taken at cell centroids. A cell across a doping interface counts as a whole with the concentration at its centroid, without an error, so mesh faces should follow the interfaces; for a graded doping the error depends on the cell size.
 - No edge has a Voronoi face of negative area, with which carrier densities solve to negative values. Every edge is checked when the mesh is loaded: an area below $-10^{-7}$ times the squared length of the edge raises `ValueError`, and what else is below zero is rounding and set to zero. A Delaunay triangulation meets this inside; for cells and faces at the outer boundary the circumcentre must also lie inside the region.
 - The concentrations at the cell centroids are not negative; otherwise `ValueError` is raised. DEVSIM raises an error for an expression that evaluates to infinity or NaN.
