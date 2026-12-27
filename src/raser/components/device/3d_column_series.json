@@ -13,6 +13,7 @@
     "column_cell_x_um" : 50,
     "column_cell_y_um" : 50,
     "column_radius_um" : 3,
+    "column_diffusion_um" : 0.5,
     "readout_column_x_um" : 25,
     "readout_column_y_um" : 25,
     "ground_columns_um" : [[0, 0], [0, 50], [50, 0], [50, 50]],
@@ -23,8 +24,8 @@
     "y_ele_num" : 1,
 
     "doping": {
-        "Acceptors" : "1e19*step(1.225e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
-        "Donors" : "1e13+1e19*(step(1.225e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
+        "Acceptors" : "1e19*step(1.22507e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
+        "Donors" : "1e13+1e19*(step(1.22507e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.22507e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
     },
 
     "bias" : {

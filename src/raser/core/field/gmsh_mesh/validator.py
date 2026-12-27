@@ -43,17 +43,11 @@ def initialize(gmsh):
     gmsh.initialize(readConfigFiles=False)
 
 
-def validate_msh(msh_path, gmsh_mesh, dimension):
-    """Check the mesh in `msh_path` against `gmsh_mesh`, the mesh.gmsh_mesh of
-    its device, for a solve in `dimension`; ValueError naming what is wrong.
-    Returns {"nodes", "elements", "physical_groups": {name: {"dim",
-    "elements"}}, "gmsh_version"}: the nodes, the elements of every
-    dimension, and per physical group its dimension and its elements."""
-    # gmsh is an optional dependency: it is loaded when a mesh is read.
-    import gmsh
-
+def validate_gmsh_groups(msh_path, gmsh_mesh, dimension) -> list[tuple[str, int]]:
+    """Validate that `gmsh_mesh` declares non-empty `region` and `contact`
+    lists whose entries each carry a `gmsh_name`; return `(gmsh_name, dim)`."""
     msh_path = Path(msh_path)
-    roles = []
+    roles: list[tuple[str, int]] = []
     for role, dim in (("region", dimension), ("contact", dimension - 1)):
         entries = gmsh_mesh.get(role)
         if not isinstance(entries, list) or not entries:
@@ -64,6 +58,20 @@ def validate_msh(msh_path, gmsh_mesh, dimension):
                     f"{msh_path}: the device gives no mesh.gmsh_mesh.{role}[{number}].gmsh_name"
                 )
             roles.append((entry["gmsh_name"], dim))
+    return roles
+
+
+def validate_msh(msh_path, gmsh_mesh, dimension):
+    """Check the mesh in `msh_path` against `gmsh_mesh`, the mesh.gmsh_mesh of
+    its device, for a solve in `dimension`; ValueError naming what is wrong.
+    Returns {"nodes", "elements", "physical_groups": {name: {"dim",
+    "elements"}}, "gmsh_version"}: the nodes, the elements of every
+    dimension, and per physical group its dimension and its elements."""
+    # gmsh is an optional dependency: it is loaded when a mesh is read.
+    import gmsh
+
+    msh_path = Path(msh_path)
+    roles = validate_gmsh_groups(msh_path, gmsh_mesh, dimension)
     if (version := _format(msh_path)) != "2.2":
         raise ValueError(f"{msh_path}: MSH {version}, not MSH 2.2 as DEVSIM reads it")
     initialize(gmsh)
