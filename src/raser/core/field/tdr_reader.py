@@ -418,10 +418,10 @@ def read_geometry(
     }
 
 
-def _distinguish_field_components(
+def _distinguish_moduli(
     datasets: list[dict[str, Any]], region_names: dict[int, str], filename: str | Path
 ) -> None:
-    """Keep the vector's component names when Sentaurus also exports its modulus."""
+    """Name the modulus Sentaurus may write beside a vector <name>Magnitude; the vector keeps the name."""
     groups: dict[tuple[int, str], list[dict[str, Any]]] = {}
     for item in datasets:
         groups.setdefault((item["region"], item["name"]), []).append(item)
@@ -429,14 +429,14 @@ def _distinguish_field_components(
         if len(group) == 1:
             continue
         where = f"in region {region_names[region]} of {filename}"
-        if name == "ElectricField" and len(group) == 2:
+        if len(group) == 2:
             scalar, vector = sorted(group, key=lambda item: item["nrows"])
             if scalar["nrows"] == 1 and vector["nrows"] in (2, 3):
-                components = [f"ElectricField_{i}" for i in range(vector["nrows"])]
-                for output in ["ElectricFieldMagnitude", *components]:
+                components = [f"{name}_{i}" for i in range(vector["nrows"])]
+                for output in [f"{name}Magnitude", *components]:
                     if (region, output) in groups:
                         raise ValueError(f"dataset {output} already exists {where}")
-                scalar["name"] = "ElectricFieldMagnitude"
+                scalar["name"] = f"{name}Magnitude"
                 continue
         repeated = ", ".join(item["dataset"] for item in group)
         raise ValueError(f"dataset {name} {where} is repeated: {repeated}")
@@ -480,7 +480,7 @@ def read_datasets(geometry: h5py.Group, data: dict[str, Any]) -> list[dict[str, 
             }
         )
     region_names = {index: region["name"] for index, region in enumerate(data["regions"])}
-    _distinguish_field_components(datasets, region_names, geometry.file.filename)
+    _distinguish_moduli(datasets, region_names, geometry.file.filename)
     return datasets
 
 
@@ -495,7 +495,7 @@ def read_dataset_metadata(
     `names` lists the datasets whose other shapes are refused: one of them
     that is not scalar nodal data, such as an edge or cell quantity, raises a
     ValueError instead of looking absent. `regions`, when given, limits the
-    reading to those bulk regions. Only a paired field magnitude and vector may share a name.
+    reading to those bulk regions. Only a vector and its modulus may share a name.
     """
     datasets = []
     wanted = set(names)
@@ -538,7 +538,7 @@ def read_dataset_metadata(
                 "nrows": _parse_number_of_rows(dataset.attrs.get("number of rows", 1)),
                 "dataset": dataset_name,
             })
-    _distinguish_field_components(datasets, region_names, filename)
+    _distinguish_moduli(datasets, region_names, filename)
     metadata: dict[tuple[str, str], dict[str, Any]] = {}
     for item in datasets:
         key = (region_names[item.pop("region")], item.pop("name"))

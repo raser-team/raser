@@ -171,8 +171,11 @@ def test_tdr_import_creates_devsim_device_and_writes_conversion(
     assert calls[-1] == ("write_devices", {"file": str(output)})
 
 
+# Deliberate change: the pair taken for the electric field alone, as Sentaurus
+# writes the current densities twice too.
+@pytest.mark.parametrize("quantity", ["ElectricField", "eCurrentDensity"])
 @pytest.mark.parametrize("vector_first", [True, False])
-def test_field_magnitude_and_components_survive_in_either_order(tmp_path, vector_first):
+def test_a_vector_and_its_modulus_survive_in_either_order(tmp_path, vector_first, quantity):
     path = tmp_path / "sensor.tdr"
     _write_tdr(path)
     vector = np.array([[3.0, 4.0], [-5.0, 12.0], [0.0, 0.0]])
@@ -182,7 +185,7 @@ def test_field_magnitude_and_components_survive_in_either_order(tmp_path, vector
         pair = (vector, magnitude) if vector_first else (magnitude, vector)
         for i, values in enumerate(pair, 3):
             ds = state.create_group(f"dataset_{i}")
-            ds.attrs["name"] = np.bytes_("ElectricField")
+            ds.attrs["name"] = np.bytes_(quantity)
             ds.attrs["region"] = ds.attrs["location type"] = 0
             ds.attrs["structure type"] = values.shape[1] - 1
             ds.attrs["number of rows"] = values.shape[1]
@@ -191,13 +194,13 @@ def test_field_magnitude_and_components_survive_in_either_order(tmp_path, vector
     data = {d["name"]: d for d in read_tdr(path)["datasets"]}
     meta = read_dataset_metadata(path)
     for name, expected in [
-        ("ElectricField", vector),
-        ("ElectricFieldMagnitude", magnitude),
+        (quantity, vector),
+        (f"{quantity}Magnitude", magnitude),
     ]:
         np.testing.assert_array_equal(data[name]["values"].T, expected)
         assert meta["bulk", name]["dataset"] == data[name]["dataset"]
         assert meta["bulk", name]["nrows"] == expected.shape[1]
-    for conflict in ("ElectricFieldMagnitude", "ElectricField_0", "ElectricField"):
+    for conflict in (f"{quantity}Magnitude", f"{quantity}_0", quantity):
         with h5py.File(path, "a") as f:
             state = f["collection/geometry_0/state_0"]
             state["dataset_2"].attrs["name"] = np.bytes_(conflict)
