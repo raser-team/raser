@@ -3,18 +3,13 @@
 """Exploratory 2D AlGaN/GaN HEMT drift-diffusion branch for RASER/DEVSIM.
 
 This is an isolated electron-only DC transport branch. It preserves the existing
-RASER material/mesh creation and HEMT polarization parameterization, but it does
-NOT claim full quantitative validation: no hole transport, SRH recombination,
-self-heating, impact ionization, gate leakage, or Schrödinger quantum confinement.
-The electron density uses DEVSIM's built-in 3D Fermi-Dirac approximation and the
-current is driven by the electron quasi-Fermi potential. Polarization is spread
-as a normalized half-Gaussian on the GaN side of the heterointerface.
-
-The new device config places source/drain contacts on the lateral GaN edges and
-the gate on the AlGaN top surface. This is a deliberate simplified test geometry,
-not a claim to reproduce a real recessed/annealed ohmic contact profile.
+RASER material/mesh creation and HEMT polarization parameterization, with opt-in
+extensions for pure-gamma TID dosimetry/radiation traps, Caughey-Thomas velocity
+saturation, Scharfetter-Gummel / generalized Fermi-Dirac SG discretization, and
+adaptive Id-Vd output sweeps.
 """
 
+import copy
 import csv
 import json
 import math
@@ -29,6 +24,16 @@ from . import model_create
 from .create_mesh import DevsimMesh
 from .create_mesh import validate_hemt_doping
 from .create_parameter import create_parameter
+from .hemt_gamma_tid import HEMT_PHYSICS_KEYS
+from .hemt_gamma_tid import apply_tid_dose
+from .hemt_gamma_tid import install_electron_statistics
+from .hemt_gamma_tid import install_gamma_traps
+from .hemt_gamma_tid import install_velocity_saturation
+from .hemt_gamma_tid import normalize_tid_interface_kernel
+from .hemt_gamma_tid import ramp_gamma_traps
+from .hemt_gamma_tid import restore_dd_state
+from .hemt_gamma_tid import run_idvd_sweep
+from .hemt_gamma_tid import save_dd_state
 from .hemt_plots import interface_sheet_density
 from .hemt_plots import plot_transport
 from .hemt_sweep import gate_voltages
@@ -64,11 +69,14 @@ def _set_device_parameter(device, name, value):
     devsim.set_parameter(device=device, name=name, value=float(value))
 
 
-def _create_potential_contact(device, contact, bias_parameter):
+def _create_potential_contact(device, contact, bias_parameter, ohmic_enabled=False):
     model = f"HT1_{contact}_PotentialBC"
-    model_create.CreateContactNodeModel(
-        device, contact, model, f"Potential-{bias_parameter}"
+    expr = (
+        f"Potential-({bias_parameter}+HEMT_OhmicPhi*HEMT_OhmicScale)"
+        if ohmic_enabled and contact in ("source", "drain")
+        else f"Potential-{bias_parameter}"
     )
+    model_create.CreateContactNodeModel(device, contact, model, expr)
     model_create.CreateContactNodeModel(device, contact, f"{model}:Potential", "1")
     devsim.contact_equation(
         device=device,
@@ -94,7 +102,21 @@ def _create_fn_contact(device, contact, bias_parameter):
     )
 
 
-def _create_region_models(device, region, material, ef, mobility, cfg, interface_y_cm):
+def _create_region_models(
+    device,
+    region,
+    material,
+    ef,
+    mobility,
+    cfg,
+    interface_y_cm,
+    *,
+    fermi_model="devsim",
+    use_vsat=False,
+    vsat=None,
+    beta=None,
+    discretization="sg",
+):
     """Create a coupled Potential / electron quasi-Fermi system for one region."""
     devsim.set_parameter(device=device, region=region, name="HEMT_mu_n", value=float(mobility))
     devsim.set_parameter(device=device, region=region, name="HEMT_Ef_initial", value=float(ef))
@@ -108,24 +130,34 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
         device=device, region=region, name="HEMT_Fn", init_from="HEMT_FnInitial"
     )
 
-    eta = "(HEMT_Fn+Potential-EcOffset_eV)/Volt_thermal"
-    _node(device, region, "HEMT_Eta", eta)
-    _node(device, region, "HEMT_EtaSafe", "max(HEMT_Eta, -10)")
-    _node(device, region, "Electrons", "N_c*Fermi(HEMT_EtaSafe)*exp(HEMT_Eta-HEMT_EtaSafe)")
-    # DEVSIM's built-in Fermi approximation requires dFermidx in the Jacobian;
-    # using n/Vt would be incorrect in the degenerate regime.
-    _node(device, region, "HEMT_dndF", "N_c*ifelse(HEMT_Eta < -10, Fermi(HEMT_EtaSafe)*exp(HEMT_Eta-HEMT_EtaSafe), dFermidx(HEMT_EtaSafe))/Volt_thermal")
-    _node(device, region, "Electrons:Potential", "HEMT_dndF")
-    _node(device, region, "Electrons:HEMT_Fn", "HEMT_dndF")
-    devsim.edge_from_node_model(device=device, region=region, node_model="Electrons")
-    devsim.edge_from_node_model(device=device, region=region, node_model="HEMT_dndF")
+    install_electron_statistics(device, region, model=fermi_model)
 
     if material == "GaN":
         hp = cfg["hemt_physics"]
         spread_nm = float(hp.get("polarization_spread_nm", 5.0))
         if spread_nm < 1.0:
             raise ValueError("polarization_spread_nm must be >= 1 nm for this preliminary mesh model")
-        sigma = float(devsim.get_parameter(device=device, region=region, name="SigmaPol_C_cm2"))
+        pol_scale_factor = float(hp.get("polarization_scale_factor", 1.0))
+        sigma_target = (
+            float(devsim.get_parameter(device=device, region=region, name="SigmaPol_C_cm2"))
+            * pol_scale_factor
+        )
+        sigma = sigma_target
+        if bool(hp.get("normalize_polarization_fvm_v2", False)):
+            xs_p = devsim.get_node_model_values(device=device, region=region, name="x")
+            ys_p = devsim.get_node_model_values(device=device, region=region, name="y")
+            vs_p = devsim.get_node_model_values(device=device, region=region, name="NodeVolume")
+            lx_p = max(xs_p) - min(xs_p)
+            w_p = spread_nm * 1e-7
+            kern_int = sum(
+                (0.7978845608028654 / w_p)
+                * math.exp(-0.5 * ((yy - float(interface_y_cm)) / w_p) ** 2)
+                * vv
+                for yy, vv in zip(ys_p, vs_p)
+            ) / lx_p
+            if kern_int <= 0.0 or not math.isfinite(kern_int):
+                raise RuntimeError(f"Invalid FVM polarization kernel integral: {kern_int}")
+            sigma = sigma_target / kern_int
         devsim.set_parameter(device=device, region=region, name="HEMT_PolSigma", value=sigma)
         devsim.set_parameter(device=device, region=region, name="HEMT_PolWidth", value=spread_nm * 1e-7)
         devsim.set_parameter(device=device, region=region, name="HEMT_InterfaceY", value=float(interface_y_cm))
@@ -138,12 +170,9 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
     else:
         _node(device, region, "PolarizationVolume", "0")
 
-    _node(
-        device, region, "PotentialNodeCharge",
-        "ElectronCharge*(Electrons-NetDoping)-PolarizationVolume",
+    poisson_charge_model = install_gamma_traps(
+        device, region, material, ef, cfg, interface_y_cm
     )
-    _node(device, region, "PotentialNodeCharge:Potential", "ElectronCharge*HEMT_dndF")
-    _node(device, region, "PotentialNodeCharge:HEMT_Fn", "ElectronCharge*HEMT_dndF")
 
     field = "(Potential@n0-Potential@n1)*EdgeInverseLength"
     _edge(device, region, "ElectricField", field)
@@ -152,50 +181,46 @@ def _create_region_models(device, region, material, ef, mobility, cfg, interface
     _edge(device, region, "PotentialEdgeFlux", flux)
     model_create.CreateEdgeModelDerivatives(device, region, "PotentialEdgeFlux", flux, "Potential")
 
-    # Electron current: J_n = q * mu_n * n * grad(Fn), with Fn in volts.
-    # This quasi-Fermi form is compatible with the chosen Fermi-Dirac density
-    # relation when mobility is interpreted as conductivity mobility.
-    avg_n = "0.5*(Electrons@n0+Electrons@n1)"
-    grad_fn = "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength"
-    jn = f"ElectronCharge*HEMT_mu_n*{avg_n}*{grad_fn}"
-    _edge(device, region, "ElectronCurrent", jn)
+    if use_vsat:
+        install_velocity_saturation(device, region, vsat, beta, discretization)
+    else:
+        avg_n = "0.5*(Electrons@n0+Electrons@n1)"
+        grad_fn = "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength"
+        jn = f"ElectronCharge*HEMT_mu_n*{avg_n}*{grad_fn}"
+        _edge(device, region, "ElectronCurrent", jn)
 
-    # Explicit Jacobian terms: the density derivative is dFermidx, not n/Vt.
-    _edge(
-        device, region, "ElectronCurrent:HEMT_Fn@n0",
-        "ElectronCharge*HEMT_mu_n*(0.5*HEMT_dndF@n0*"
-        "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength-"
-        "0.5*(Electrons@n0+Electrons@n1)*EdgeInverseLength)",
-    )
-    _edge(
-        device, region, "ElectronCurrent:HEMT_Fn@n1",
-        "ElectronCharge*HEMT_mu_n*(0.5*HEMT_dndF@n1*"
-        "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength+"
-        "0.5*(Electrons@n0+Electrons@n1)*EdgeInverseLength)",
-    )
-    _edge(
-        device, region, "ElectronCurrent:Potential@n0",
-        "ElectronCharge*HEMT_mu_n*0.5*HEMT_dndF@n0*"
-        "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength",
-    )
-    _edge(
-        device, region, "ElectronCurrent:Potential@n1",
-        "ElectronCharge*HEMT_mu_n*0.5*HEMT_dndF@n1*"
-        "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength",
-    )
+        _edge(
+            device, region, "ElectronCurrent:HEMT_Fn@n0",
+            "ElectronCharge*HEMT_mu_n*(0.5*HEMT_dndF@n0*"
+            "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength-"
+            "0.5*(Electrons@n0+Electrons@n1)*EdgeInverseLength)",
+        )
+        _edge(
+            device, region, "ElectronCurrent:HEMT_Fn@n1",
+            "ElectronCharge*HEMT_mu_n*(0.5*HEMT_dndF@n1*"
+            "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength+"
+            "0.5*(Electrons@n0+Electrons@n1)*EdgeInverseLength)",
+        )
+        _edge(
+            device, region, "ElectronCurrent:Potential@n0",
+            "ElectronCharge*HEMT_mu_n*0.5*HEMT_dndF@n0*"
+            "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength",
+        )
+        _edge(
+            device, region, "ElectronCurrent:Potential@n1",
+            "ElectronCharge*HEMT_mu_n*0.5*HEMT_dndF@n1*"
+            "(HEMT_Fn@n1-HEMT_Fn@n0)*EdgeInverseLength",
+        )
 
     _node(device, region, "ElectronGeneration", "-ElectronCharge*U_const")
     devsim.equation(
         device=device, region=region, name="PotentialEquation",
-        variable_name="Potential", node_model="PotentialNodeCharge",
+        variable_name="Potential", node_model=poisson_charge_model,
         edge_model="PotentialEdgeFlux", variable_update="log_damp",
     )
-    # In a depleted barrier the conductivity scales with n but q*G does not.
-    # Damp the quasi-Fermi update before evaluating the next carrier density.
     devsim.equation(
         device=device, region=region, name="ElectronContinuityEquation",
         variable_name="HEMT_Fn", node_model="ElectronGeneration",
-        # Low channel density near pinch-off weakens the constraint on HEMT_Fn.
         edge_model="ElectronCurrent", variable_update="log_damp",
     )
 
@@ -285,7 +310,12 @@ def _extract_metrics(rows):
 def run_hemt_transport(detector, kwargs, paras):
     """Entry point selected only by hemt_physics.transport_model."""
     raw = detector.device_dict
-    hp = raw.get("hemt_physics", {})
+    hp_src = raw.get("hemt_physics", {})
+    hp = {}
+    for key in HEMT_PHYSICS_KEYS:
+        val = hp_src.get(key)
+        if val is not None:
+            hp[key] = copy.deepcopy(val)
     cfg = hp.get("transport_v1", {})
     device = detector.device
 
@@ -305,10 +335,23 @@ def run_hemt_transport(detector, kwargs, paras):
     if kwargs.get("bias") not in (None, 0, 0.0):
         raise ValueError("Use bias=0 for the RASER launcher; drain bias is set in the app field.drain_bias")
 
-    sweep = sweep_settings(kwargs.get("own") or {})
-    vds_target = sweep["drain_bias"]
-    vg_start, vg_stop, vg_step = (sweep[key] for key in ("gate_start", "gate_stop", "gate_step"))
-    vg_grid = gate_voltages(sweep)
+    allow_high_vds = bool(cfg.get("allow_high_vds", False))
+    own = kwargs.get("own") or {}
+    if allow_high_vds:
+        vds_target = float(own.get("drain_bias", cfg.get("drain_bias_V", 0.05)))
+        if not math.isfinite(vds_target) or not (0.0 <= vds_target <= 20.0):
+            raise ValueError("High-Vds drain_bias must be finite and in [0, 20] V")
+        vg_start = float(own.get("gate_start", cfg.get("gate_start_V", -3.0)))
+        vg_stop = float(own.get("gate_stop", cfg.get("gate_stop_V", 1.0)))
+        vg_step = float(own.get("gate_step", cfg.get("gate_step_V", 0.25)))
+        vg_grid = gate_voltages(
+            {"gate_start": vg_start, "gate_stop": vg_stop, "gate_step": vg_step}
+        )
+    else:
+        sweep = sweep_settings(own)
+        vds_target = sweep["drain_bias"]
+        vg_start, vg_stop, vg_step = (sweep[key] for key in ("gate_start", "gate_stop", "gate_step"))
+        vg_grid = gate_voltages(sweep)
 
     folder = kwargs.get("_field_directory")
     if not folder:
@@ -328,6 +371,13 @@ def run_hemt_transport(detector, kwargs, paras):
         raise ValueError("For this simplified branch, source and drain must contact GaN_buffer")
     if contacts["gate"].get("region") != ALGAN:
         raise ValueError("Gate must contact AlGaN_barrier")
+
+    work_raw = {
+        "hemt_physics": hp,
+        "mesh": {"2D_mesh": copy.deepcopy(mesh_cfg)},
+    }
+    # Apply pure-gamma TID dose/kinetics on the working copy before building region charge models.
+    tid_kinetics_info = apply_tid_dose(work_raw)
 
     mesh = DevsimMesh(detector, devsim_solve_paras=paras, output_directory=str(folder))
     mesh.mesh_define()
@@ -351,8 +401,6 @@ def run_hemt_transport(detector, kwargs, paras):
     na = float(local.get("Acceptors", doping.get("Acceptors", 0.0)))
     if nd <= na or nc_gan <= 0:
         raise ValueError("Initial model requires n-type GaN with Donors > Acceptors and Nc > 0")
-    # Non-degenerate bulk estimate is a stable initial guess; the solved density
-    # itself uses DEVSIM's Fermi-Dirac approximation.
     ef = vt * math.log((nd - na) / nc_gan)
     sigma_cm2 = float(devsim.get_parameter(device=device, region=GAN, name="SigmaPol_C_cm2"))
     delta_ec = float(devsim.get_parameter(device=device, region=ALGAN, name="EcOffset_eV"))
@@ -363,40 +411,78 @@ def run_hemt_transport(detector, kwargs, paras):
     mu_algan = float(cfg.get("mu_n_algan_cm2_Vs", 300.0))
     if min(mu_gan, mu_algan) <= 0:
         raise ValueError("Electron mobilities must be positive")
-    _create_region_models(device, ALGAN, "AlGaN", ef, mu_algan, raw, interface_y_cm)
-    _create_region_models(device, GAN, "GaN", ef, mu_gan, raw, interface_y_cm)
 
-    # The interface equation combines the regional finite-volume residuals and
-    # enforces continuity of the potential across the heterointerface.
+    use_vsat = bool(
+        cfg.get("velocity_saturation", False)
+        or "current_discretization" in cfg
+        or "vsat_gan_cm_s" in cfg
+        or "vsat_algan_cm_s" in cfg
+    )
+    discretization = cfg.get("current_discretization", "sg")
+    fermi_model = cfg.get("fermi_model", "bb" if (use_vsat and discretization == "gsg") else "devsim")
+    if use_vsat and discretization == "gsg":
+        fermi_model = "bb"
+    vsat_gan = float(cfg.get("vsat_gan_cm_s", 2.0e7))
+    vsat_algan = float(cfg.get("vsat_algan_cm_s", 1.1e7))
+    beta_gan = float(cfg.get("caughey_beta_gan", 2.6))
+    beta_algan = float(cfg.get("caughey_beta_algan", 2.6))
+
+    ohmic_cfg = hp.get("ohmic_contact_v2", {})
+    ohmic_enabled = bool(ohmic_cfg.get("enabled", False))
+    if ohmic_enabled:
+        _set_device_parameter(device, "HEMT_OhmicPhi", float(ohmic_cfg.get("phi_V", 0.36)))
+        _set_device_parameter(device, "HEMT_OhmicScale", 0.0)
+
+    _create_region_models(
+        device, ALGAN, "AlGaN", ef, mu_algan, work_raw, interface_y_cm,
+        fermi_model=fermi_model, use_vsat=use_vsat, vsat=vsat_algan,
+        beta=beta_algan, discretization=discretization,
+    )
+    _create_region_models(
+        device, GAN, "GaN", ef, mu_gan, work_raw, interface_y_cm,
+        fermi_model=fermi_model, use_vsat=use_vsat, vsat=vsat_gan,
+        beta=beta_gan, discretization=discretization,
+    )
+
     continuity = model_create.CreateContinuousInterfaceModel(device, IFACE, "Potential")
     devsim.interface_equation(
         device=device, interface=IFACE, name="PotentialEquation",
         interface_model=continuity, type="continuous",
     )
+    independent_fp = bool(hp.get("hole_equilibrium_baseline_v1", {}).get("independent_fp", False))
+    if independent_fp:
+        fp_continuity = model_create.CreateContinuousInterfaceModel(device, IFACE, "HEMT_Fp")
+        devsim.interface_equation(
+            device=device, interface=IFACE, name="HTB_HoleEquation",
+            interface_model=fp_continuity, type="continuous",
+        )
     fn_continuity = model_create.CreateContinuousInterfaceModel(device, IFACE, "HEMT_Fn")
     devsim.interface_equation(
         device=device, interface=IFACE, name="ElectronContinuityEquation",
         interface_model=fn_continuity, type="continuous",
     )
 
-    # Contact bias parameters. Source/drain electrostatic potentials are Vt; the
-    # electron quasi-Fermi potential shifts oppositely so contact density stays at
-    # its equilibrium value when an ideal terminal voltage is applied.
     for contact in ("source", "gate", "drain"):
         _set_device_parameter(device, f"HT1_{contact}_PotentialBias", 0.0)
     for contact in ("source", "drain"):
         _set_device_parameter(device, f"HT1_{contact}_FnBias", ef)
     for contact in ("source", "gate", "drain"):
-        _create_potential_contact(device, contact, f"HT1_{contact}_PotentialBias")
+        _create_potential_contact(device, contact, f"HT1_{contact}_PotentialBias", ohmic_enabled=ohmic_enabled)
     for contact in ("source", "drain"):
         _create_fn_contact(device, contact, f"HT1_{contact}_FnBias")
+        if independent_fp:
+            fp_bc = f"HTB_{contact}_FpBC"
+            model_create.CreateContactNodeModel(device, contact, fp_bc, f"HEMT_Fp-HT1_{contact}_FnBias")
+            model_create.CreateContactNodeModel(device, contact, f"{fp_bc}:HEMT_Fp", "1")
+            devsim.contact_equation(
+                device=device, contact=contact, name="HTB_HoleEquation",
+                node_model=fp_bc, edge_current_model="HTB_HoleFluxScaled",
+            )
 
     gate_base = delta_ec - ef - phi_bn
     _set_device_parameter(device, "HT1_gate_PotentialBias", 0.0)
-    for region in (ALGAN, GAN):
-        # Explicitly set initial polarization to zero before the first solve.
-        if region == GAN:
-            devsim.set_parameter(device=device, region=region, name="HEMT_PolScale", value=0.0)
+    devsim.set_parameter(device=device, region=GAN, name="HEMT_PolScale", value=0.0)
+    normalize_tid_interface_kernel(device, work_raw)
 
     solve_cfg = {
         "solver": {
@@ -405,13 +491,12 @@ def run_hemt_transport(detector, kwargs, paras):
             "maximum_iterations": int(cfg.get("maximum_iterations", 100)),
         }
     }
-    print("[HEMT-TRANSPORT] branch=electron-only 2D DD; stats=DEVSIM Fermi approximation", flush=True)
+    print(f"[HEMT-TRANSPORT] branch=electron-only 2D DD; stats={fermi_model}; vsat={use_vsat}", flush=True)
     print(f"[HEMT-TRANSPORT] x_Al={float(hp['al_mole_fraction']):.4f}, T={T:.1f} K, "
           f"sigma_pol={sigma_cm2:.6e} C/cm^2, Ef_initial={ef:.6f} V", flush=True)
     print(f"[HEMT-TRANSPORT] mobility: GaN={mu_gan:g}, AlGaN={mu_algan:g} cm^2/(V s); "
           f"gate baseline={gate_base:.6f} V", flush=True)
 
-    # Step 1: stable zero-field/no-polarization seed.
     _set_device_parameter(device, "HT1_source_PotentialBias", 0.0)
     _set_device_parameter(device, "HT1_drain_PotentialBias", 0.0)
     _set_device_parameter(device, "HT1_source_FnBias", ef)
@@ -428,39 +513,102 @@ def run_hemt_transport(detector, kwargs, paras):
     pol_steps = max(1, int(cfg.get("polarization_ramp_steps", 20)))
     for i in range(1, pol_steps + 1):
         devsim.set_parameter(device=device, region=GAN, name="HEMT_PolScale", value=i / pol_steps)
+        if ohmic_enabled:
+            _set_device_parameter(device, "HEMT_OhmicScale", i / pol_steps)
         _solve(device, solve_cfg, f"polarization ramp {i}/{pol_steps}")
 
+    ramp_gamma_traps(device, work_raw, lambda stage: _solve(device, solve_cfg, stage))
+
     vds_steps = max(1, int(cfg.get("drain_ramp_steps", 5)))
-    for i in range(1, vds_steps + 1):
-        vds = vds_target * i / vds_steps
-        _set_device_parameter(device, "HT1_source_PotentialBias", 0.0)
-        _set_device_parameter(device, "HT1_drain_PotentialBias", vds)
-        _set_device_parameter(device, "HT1_source_FnBias", ef)
-        _set_device_parameter(device, "HT1_drain_FnBias", ef - vds)
-        _solve(device, solve_cfg, f"drain bias ramp {i}/{vds_steps}, Vds={vds:.6g} V")
+    if allow_high_vds:
+        cur_vd = 0.0
+        max_dv = max(vds_target / vds_steps, 1e-4) if vds_target > 0 else 0.05
+        dv = max_dv
+        saved_vd = save_dd_state(device)
+        while abs(vds_target - cur_vd) > 1e-12:
+            nxt_vd = min(vds_target, cur_vd + dv)
+            _set_device_parameter(device, "HT1_source_PotentialBias", 0.0)
+            _set_device_parameter(device, "HT1_drain_PotentialBias", nxt_vd)
+            _set_device_parameter(device, "HT1_source_FnBias", ef)
+            _set_device_parameter(device, "HT1_drain_FnBias", ef - nxt_vd)
+            try:
+                _solve(device, solve_cfg, f"drain bias ramp Vds={nxt_vd:.6g} V")
+                cur_vd = nxt_vd
+                saved_vd = save_dd_state(device)
+                dv = min(max_dv, dv * 1.5)
+            except RuntimeError:
+                restore_dd_state(device, saved_vd)
+                _set_device_parameter(device, "HT1_drain_PotentialBias", cur_vd)
+                _set_device_parameter(device, "HT1_drain_FnBias", ef - cur_vd)
+                dv *= 0.5
+                if dv < 1e-3:
+                    raise
+    else:
+        for i in range(1, vds_steps + 1):
+            vds = vds_target * i / vds_steps
+            _set_device_parameter(device, "HT1_source_PotentialBias", 0.0)
+            _set_device_parameter(device, "HT1_drain_PotentialBias", vds)
+            _set_device_parameter(device, "HT1_source_FnBias", ef)
+            _set_device_parameter(device, "HT1_drain_FnBias", ef - vds)
+            _solve(device, solve_cfg, f"drain bias ramp {i}/{vds_steps}, Vds={vds:.6g} V")
 
-    # Ramp from Vg=0 to the negative sweep start first.
-    # Then sweep monotonically from Vg_start to Vg_stop.
-    # This avoids jumping directly from -3 V to +0.25 V.
-    pre_steps = max(1, int(math.ceil(abs(vg_start) / vg_step)))
-    for j in range(1, pre_steps + 1):
-        vg_pre = vg_start * j / pre_steps
-        _set_device_parameter(
-            device, "HT1_gate_PotentialBias", gate_base + vg_pre
-        )
-        _solve(
-            device, solve_cfg,
-            f"gate pre-ramp {j}/{pre_steps}, Vg={vg_pre:.6g} V"
-        )
-
-    sequence = sorted(vg_grid)
+    if allow_high_vds:
+        vg0_state = save_dd_state(device)
+        pos_seq = sorted(v for v in vg_grid if v >= 0.0)
+        neg_seq = sorted((v for v in vg_grid if v < 0.0), reverse=True)
+        sequence = pos_seq + neg_seq
+        split_idx = len(pos_seq)
+        cur_vg_sw = 0.0
+        cur_vg_state = vg0_state
+        pinchoff_stopped = False
+    else:
+        pre_steps = max(1, int(math.ceil(abs(vg_start) / vg_step)))
+        for j in range(1, pre_steps + 1):
+            vg_pre = vg_start * j / pre_steps
+            _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base + vg_pre)
+            _solve(device, solve_cfg, f"gate pre-ramp {j}/{pre_steps}, Vg={vg_pre:.6g} V")
+        sequence = sorted(vg_grid)
+        split_idx = -1
 
     area_factor = float(raw.get("area_factor", 1.0))
     transfer_rows = []
     max_balance = 0.0
     for idx, vg in enumerate(sequence, 1):
-        _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base + vg)
-        _solve(device, solve_cfg, f"Id-Vg point {idx}/{len(sequence)}, Vg={vg:.6g} V")
+        if allow_high_vds:
+            if idx - 1 == split_idx:
+                restore_dd_state(device, vg0_state)
+                _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base)
+                cur_vg_sw = 0.0
+                cur_vg_state = vg0_state
+            if pinchoff_stopped:
+                continue
+            dvg_s = min(abs(vg - cur_vg_sw), max(vg_step, 0.05))
+            ok_pt = True
+            while abs(vg - cur_vg_sw) > 1e-12:
+                dir_s = 1.0 if vg > cur_vg_sw else -1.0
+                nxt_s = cur_vg_sw + dir_s * min(dvg_s, abs(vg - cur_vg_sw))
+                _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base + nxt_s)
+                try:
+                    _solve(device, solve_cfg, f"Id-Vg point {idx}/{len(sequence)}, Vg={nxt_s:.6g} V")
+                    cur_vg_sw = nxt_s
+                    cur_vg_state = save_dd_state(device)
+                    dvg_s = min(max(vg_step, 0.05), dvg_s * 1.5)
+                except RuntimeError:
+                    restore_dd_state(device, cur_vg_state)
+                    _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base + cur_vg_sw)
+                    dvg_s *= 0.5
+                    if dvg_s < 2e-3:
+                        if vg < 0.0:
+                            pinchoff_stopped = True
+                            ok_pt = False
+                            break
+                        raise
+            if not ok_pt:
+                continue
+        else:
+            _set_device_parameter(device, "HT1_gate_PotentialBias", gate_base + vg)
+            _solve(device, solve_cfg, f"Id-Vg point {idx}/{len(sequence)}, Vg={vg:.6g} V")
+
         isrc = _contact_current(device, "source")
         idrn = _contact_current(device, "drain")
         balance = _current_balance(isrc, idrn)
@@ -489,16 +637,30 @@ def run_hemt_transport(detector, kwargs, paras):
         sheet,
         ("x_um", "background_cm3", "sheet_density_cm-2"),
     )
+
+    idvd_rows = run_idvd_sweep(
+        device,
+        cfg,
+        ef,
+        gate_base,
+        sequence,
+        area_factor,
+        folder,
+        _solve,
+        _set_device_parameter,
+        _contact_current,
+        _current_balance,
+    )
+
     plot_transport(folder)
     metrics = _extract_metrics(transfer_sorted)
 
     limitations = [
-        "Exploratory 2D electron-only drift-diffusion; no hole continuity or SRH recombination.",
-        "No gate leakage, self-heating, impact ionization, or radiation/trap dynamics.",
+        "Exploratory 2D electron-only drift-diffusion; no full SRH recombination or transient SET kinetics.",
+        "No gate leakage, self-heating, or impact ionization.",
         "No Schrödinger-Poisson or density-gradient quantum confinement; 2DEG is not quantum-corrected in 2D.",
         "Polarization sheet is represented by a normalized half-Gaussian in GaN; width is a numerical regularization.",
-        "Source/drain use simplified lateral GaN side contacts; this is not a calibrated fabricated-contact geometry.",
-        "Electron mobility is constant and user-configured; Id-Vg magnitudes require calibration before quantitative claims.",
+        "Source/drain use simplified lateral GaN side contacts unless ohmic_contact_v2 is explicitly enabled.",
     ]
     max_id_mA_mm = max((r["Id_mA_per_mm"] for r in transfer_sorted), default=0.0)
     run_status = (
@@ -524,6 +686,13 @@ def run_hemt_transport(detector, kwargs, paras):
         "limitations": limitations,
         "interpretation": "Successful numerical output is a transport-framework smoke test, not by itself a literature or experimental validation.",
     }
+    if tid_kinetics_info is not None or idvd_rows:
+        summary["gamma_tid"] = {
+            "kinetics": tid_kinetics_info,
+            "barrier_holes_sheet_cm2": float(hp.get("tid_barrier_holes", {}).get("sheet_density_cm2", 0.0)),
+            "interface_donor_sheet_cm2": float(hp.get("tid_interface", {}).get("sheet_density_cm2", 0.0)),
+            "idvd_points": len(idvd_rows),
+        }
     with (folder / "HEMT_TRANSPORT_summary.json").open("w", encoding="utf-8") as fp:
         json.dump(summary, fp, indent=2, ensure_ascii=False, allow_nan=False)
     print("[HEMT-TRANSPORT] outputs saved to", folder, flush=True)
