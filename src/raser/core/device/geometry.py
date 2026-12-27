@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from operator import itemgetter
 from typing import Any
 
+from .doping import write_out_doping
+
 
 def mesh_axes(my_d):
     """The device axis that each coordinate of the device's mesh runs along."""
@@ -535,6 +537,8 @@ def section_solve_device(
     canonical = copy.deepcopy(dict(device_dict))
     canonical.pop("layout", None)
     canonical.pop("comment", None)
+    # The doping means the numbers of the file, not those of the section below.
+    write_out_doping(canonical, old_name)
     canonical["det_name"] = section_name
     canonical["l_x"] = float(canonical["p_x"])
     canonical["l_y"] = 10000.0  # 1 cm unit out-of-plane length

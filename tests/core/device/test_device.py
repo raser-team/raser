@@ -587,7 +587,7 @@ def test_hemt_doping_by_region_rejects_unknown_region_and_inner_key_at_load_time
     assert Detector(ok_path).det_name == "AlGaN_GaN_HEMT_TRANSPORT_V1"
 
 
-def _doping_named(define: dict, donors: str) -> Detector:
+def _doping_named(define: object, donors: str) -> Detector:
     content = _content()
     content["doping"] = {"define": define, "Donors": donors, "Acceptors": "l_z*1e10"}
     return Detector("HPK-Si-PiN", content)
@@ -618,14 +618,22 @@ def test_doping_names_stand_for_their_definitions_in_any_order(turned: bool) -> 
         ({"x": "1e4*y"}, "define.x must be a name"),
         ({"l_z": 40}, "define.l_z must be a name"),
         ({"2nd": 1}, "define.2nd must be a name"),
+        ({"\u03b1": 1}, "define.\u03b1 must be a name"),
         ({"a": "2*b", "b": "a + 1"}, "is defined by itself"),
+        ({"a": 1, "b": "c", "c": "b"}, "is defined by itself"),  # reached by no expression
+        ([1, 2], "doping.define must be an object of names"),
         ({"a": True}, "define.a must be an expression or a number"),
         ({"a": [1, 2]}, "define.a must be an expression or a number"),
     ],
 )
-def test_doping_names_without_one_meaning_are_refused(define: dict, message: str) -> None:
+def test_doping_names_without_one_meaning_are_refused(define: object, message: str) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
         _doping_named(define, "1e13*a")
+
+
+def test_a_doping_name_is_not_taken_for_a_function_or_a_part_of_a_number() -> None:
+    device = _doping_named({"min": 2, "e": 4, "aa": 1e25, "a": -1e-22}, "1e13 + min(x, 3) + min*e*a + aa")
+    assert device.doping["Donors"] == "1e13 + min(x, 3) + (2)*(4)*(-1e-22) + (1e+25)"
 
 
 def test_doping_by_region_takes_no_names() -> None:

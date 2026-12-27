@@ -83,7 +83,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 `layout_rows` 根据焊盘中心、间距与半长排除整个焊盘。轨区独立。无轨区需要对称依据才可对两侧使用同一退让距离。端部尺寸未知时，`unresolved` 仅允许查询排中点。全部排界明确选择 `nominal_partition` 时，中央截面近似适用于各排名义开区间。排界和外端均在区间之外。`electrode_under` 对未覆盖的纵向位置返回排号 −1，`channel_index` 拒绝越界编号。
 
-`central_section_placements` 沿横向节距重复中央截面，深度止于 `layout.sections.central.depth_um`，不得超过物理厚度 `l_z`。`section_solve_device` 只接受沿条长平移不变的截面，按统一的区域名、场深及 1 cm 面外长度生成求解输入。几何、材料、温度、辐照、有效偏压和接线相同时，各排共用同一场节点。
+`central_section_placements` 沿横向节距重复中央截面，深度止于 `layout.sections.central.depth_um`，不得超过物理厚度 `l_z`。`section_solve_device` 先按器件文件的尺寸展开 `doping` 里的名字，再换成截面的尺寸；它只接受沿条长平移不变的截面，按统一的区域名、场深及 1 cm 面外长度生成求解输入。几何、材料、温度、辐照、有效偏压和接线相同时，各排共用同一场节点。
 
 ## 算法
 
@@ -120,7 +120,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 `Detector(device_name, device_dict=None, files=None)` 按以下严格顺序初始化实例属性；`files` 是本次运行已就绪的附属文件映射 `{器件 JSON 里的文件名: {"path": 绝对路径, "sha256": 字节摘要, ...}}`，存为 `self.ready_files`，供 `Detector.file()` 先查：
 
-1. **解析路径与保存字典副本**：调用 `path = device_file(device_name)`（按名称查找失败时在此步抛出 `FileNotFoundError`）。若 `device_dict is None`，调用 `device_json(device_name)` 从磁盘读取并校验字典；否则调用 `validate_device_keys(device_dict, path)` 对传入字典做同样的未知键校验。将加载器返回的独立字典保存为 `self.device_dict`，并将 `path.resolve()` 保存为 `self.definition_path`。随后 `_write_out_doping` 把 `doping` 各表达式里的名字换成 `define` 里的定义和器件文件顶层的数值，去掉 `define`（写法与报错见[掺杂公式](../components/device.md#掺杂公式)）；传入的 `device_dict` 不变。
+1. **解析路径与保存字典副本**：调用 `path = device_file(device_name)`（按名称查找失败时在此步抛出 `FileNotFoundError`）。若 `device_dict is None`，调用 `device_json(device_name)` 从磁盘读取并校验字典；否则调用 `validate_device_keys(device_dict, path)` 对传入字典做同样的未知键校验。将加载器返回的独立字典保存为 `self.device_dict`，并将 `path.resolve()` 保存为 `self.definition_path`。随后 `write_out_doping` 把 `doping` 各公式里的名字换成 `define` 里的定义和器件文件顶层的数值，去掉 `define`（写法与报错见[掺杂公式](../components/device.md#掺杂公式)）；传入的 `device_dict` 不变。
 2. **映射顶层键为同名属性**：执行 `self.__dict__.update(self.device_dict)`，将 JSON 顶层的所有键值直接写入实例属性字典。
 3. **校验直接沉积开关并提取偏压与缺陷键**：
    - 省略 `direct_edep` 时，`Detector.direct_edep` 为 `False`。写入该键时只接受 JSON 布尔值 `true`，其他值抛出 `ValueError`。
@@ -166,6 +166,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 - `__init__.py`：包说明文件。
 - `build_device.py`：实现器件 JSON 路径定位函数 `device_file`、JSON 读取函数 `device_json` 以及探测器数据结构 `Detector`（含构造校验、电极布局判断属性 `is_strip` 与 `is_pixel`、单电极面积计算 `_readout_area_um2`、缓存结电容属性 `capacitance`、材料区域量 `material_values`（只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支)） 与外部文件解析方法 `file`）。
+- `doping.py`：`write_out_doping` 就地展开 `doping` 四个公式里的名字。须在用别的数替换文件里的数之前调用：`Detector` 在构造时调用，`section_solve_device` 在换成截面尺寸前调用。
 - `geometry.py`：器件坐标到场节点坐标的放置 `Placement`（周期重复 `Repeat`、范围外报错 `OutsideSection`）、节点轴序 `mesh_axes`、物理电极表 `physical_electrodes`（数据结构 `Electrode`）、通道名 `electrode_names`/`channel_names`/`channel_index`、阵列首边 `first_edge`、点所在单元的序号 `electrode_under`，以及多排条形布局的 `StripRow`, `InterRowRegion`, `layout_rows`, `inter_row_regions`, `central_section_placements`, `section_solve_device`。
 - `draw.py`：提供 `raser device --draw` 的纯绘图与输入投影逻辑（命令行入口与 1:1 节点化落盘由 `stages/device.py` 经 `lifecycle/nodes.py` 调度）。`doping_at` 在 numpy 数组上求器件文件里的 DEVSIM 掺杂表达式，认得数字、四则与乘方、比较、`&&`、`||`、`!` 和函数 `step`、`ifelse`、`exp`、`log`、`sqrt`、`abs`、`erf`、`erfc`、`min`、`max`、`pow`，遇到别的名字报错并指名；`strip_bands_um` 取读出电极的横向范围，`doping_profile`、`doping_section` 取一维剖面和一个周期的截面，`figure_names` 定一个器件画哪几张图，`draw_inputs` 提取节点指纹输入，`geometry`、`doping`、`draw` 画图。
 
