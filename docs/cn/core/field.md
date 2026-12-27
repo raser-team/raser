@@ -351,7 +351,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 `src/raser/core/field/gmsh_mesh/` 提供纯网格生成与发布前校验能力，不导入 `stages` 或 `lifecycle`，不操作缓存目录、文件锁或 `node.json`：
 
-1. **按文件名找生成器（`src/raser/core/field/gmsh_mesh/__init__.py`）**：`mesh.gmsh_mesh.file` 写裸文件名 `<名字>.msh` 时，它的生成器是内置器件目录 `src/raser/components/device/` 里的 `<名字>.py`，大小写须一致；`core` 里不登记具体器件。有这样的生成器，称该文件名已注册（目前是 [`3d_column_series.msh` 与 `3D-LGAD.msh`](../components/device.md)）。没有同名脚本，或脚本没有声明 `geometry_keys`（如须手动运行的 `CNM-Run9088-S1M-2.py`），就是未注册，仅走外部文件。项目 `components/device/` 里的脚本不会被当作生成器运行。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
+1. **按文件名找生成器（`src/raser/core/field/gmsh_mesh/__init__.py`）**：`mesh.gmsh_mesh.file` 写裸文件名 `<名字>.msh` 时，它的生成器是内置器件目录 `src/raser/components/device/` 里的 `<名字>.py`，大小写须一致；`core` 里不登记具体器件。有这样的生成器，称该文件名已注册（目前是 [`3d_column_series.msh` 与 `3D-LGAD.msh`](../components/device.md)）。没有同名脚本，或脚本没有在顶层声明 `geometry_keys`（如须手动运行的 `CNM-Run9088-S1M-2.py`），就是未注册，仅走外部文件，查找时也不执行该脚本。项目 `components/device/` 里的脚本不会被当作生成器运行。对外暴露纯只读且不导入 `gmsh` 的接口：`registered_generator(filename)`、`is_registered(filename)`、`project_geometry(generator, device_dict)` 与 `mesh_fingerprint_inputs(filename, device_dict)`。
 2. **生成器模块定义与参数投影（`MeshGenerator`）**：每个生成器模块须声明以下名字，由 `MeshGenerator.of` 读入，文件名取自脚本名：
    - `geometry_keys: tuple[str, ...]`：读取的器件几何键清单；
    - `spec_version: int`：整数规格格式版本；

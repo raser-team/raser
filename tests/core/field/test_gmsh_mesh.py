@@ -97,6 +97,18 @@ def test_only_a_generator_beside_the_device_files_registers_its_name(name) -> No
         gmsh_mesh.registered_generator(name)
 
 
+def test_looking_for_a_generator_neither_needs_gmsh_nor_runs_other_scripts() -> None:
+    names = [NAME, "3D-LGAD.msh", "CNM-Run9088-S1M-2.msh"]
+    code = (
+        "import sys; sys.modules['gmsh'] = None\n"
+        "from raser.core.field import gmsh_mesh\n"
+        f"print([gmsh_mesh.is_registered(name) for name in {names}])\n"
+        "print('raser.components.device.CNM-Run9088-S1M-2' in sys.modules)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.stdout.split("\n")[:2] == ["[True, True, False]", "False"], done.stderr
+
+
 _MSH = """$MeshFormat
 {version} 0 8
 $EndMeshFormat

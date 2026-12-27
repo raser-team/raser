@@ -12,6 +12,7 @@ import functools
 import hashlib
 import importlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -63,18 +64,20 @@ class MeshGenerator:
 def _generator(filename: str) -> MeshGenerator | None:
     """The generator of <name>.msh, <name>.py beside the device files of the
     library; None without one. A script there that declares no geometry_keys
-    is run by hand and is no generator."""
+    is run by hand: it is no generator, and is not run to find that out."""
     name = filename.removesuffix(".msh")
     if name in (filename, "") or PurePath(name).name != name:
         return None
-    if not optional_component_path(
+    script = optional_component_path(
         "device", f"{name}.py", roots=[DEFAULT_COMPONENT_ROOT]
+    )
+    if script is None or not re.search(
+        r"^geometry_keys\b", script.read_text(encoding="utf-8"), re.MULTILINE
     ):
         return None
-    module = importlib.import_module(f"raser.components.device.{name}")
-    if not hasattr(module, "geometry_keys"):
-        return None
-    return MeshGenerator.of(filename, module)
+    return MeshGenerator.of(
+        filename, importlib.import_module(f"raser.components.device.{name}")
+    )
 
 
 def is_registered(filename) -> bool:
