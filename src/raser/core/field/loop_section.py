@@ -14,6 +14,7 @@ import os
 
 import devsim
 import numpy as np
+from scipy.sparse import csc_matrix
 
 from . import initial
 from . import physics_drift_diffusion
@@ -29,12 +30,14 @@ SMALLEST_FLUX_STEP = 1e-7
 # Time steps [s] for relaxing the carriers before retrying a failed DC solve.
 TRANSIENT_TIMESTEPS_S = (1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3)
 
-# A solved bias is kept only if the currents into the contacts sum to zero, and
-# the current of each carrier is the one generated in the device, both
+# A solved bias is kept only if the currents into the contacts sum to zero
 # within BALANCE_TOLERANCE of the current through the device, plus
-# BALANCE_FLOOR[dimension] for currents that are rounding noise.
+# BALANCE_FLOOR[dimension] for currents that are rounding noise, and if no
+# density has to change by more than BALANCE_TOLERANCE of itself plus
+# DENSITY_FLOOR to balance its node.
 # DEVSIM gives contact currents in A/cm^2 (1D), A/cm (2D), and A (3D).
 BALANCE_TOLERANCE = 1e-4
+DENSITY_FLOOR = 1e-10  # cm^-3, which DEVSIM adds to a density to judge its update
 BALANCE_FLOOR = {
     1: 1e-18,  # A/cm^2
     2: 1e-18,  # A/cm
@@ -103,29 +106,26 @@ def contact_balance(device, v):
     }
 
 
-def carrier_imbalance(device, contacts):
-    """The current of the electrons and of the holes that is generated in `device` but does not
-    reach its `contacts`: what each continuity equation leaves over, summed over the nodes off them.
+def unbalanced_nodes(device):
+    """The nodes of `device` at which electrons or holes are not conserved, as {(region, variable): mask of its nodes}.
 
-    DEVSIM ends a solve on small updates alone. Above breakdown it holds the densities that would
-    turn negative just above zero until their updates are small too, with the equations unsolved.
+    What a continuity equation leaves over at a node, divided by its derivative by the density there,
+    is the change of that density that would balance the node. DEVSIM looks at its last update alone,
+    which is as small for a density that it holds near zero past breakdown as for a solved one.
     """
-    left = np.array(devsim.get_matrix_and_rhs(format="csc")["static"]["rhs"])
-    result = dict.fromkeys(CARRIERS.values(), 0.0)
+    system = devsim.get_matrix_and_rhs(format="csc")["static"]
+    left = np.asarray(system["rhs"])
+    diagonal = csc_matrix((system["av"], system["ai"], system["ap"]), shape=(len(left), len(left))).diagonal()
+    masks = {}
     for region in devsim.get_region_list(device=device):
-        if not set(CARRIERS) <= set(devsim.get_equation_list(device=device, region=region)):
-            continue
-        at_contacts = [
-            node
-            for contact in contacts
-            if region in devsim.get_region_list(device=device, contact=contact)
-            for element in devsim.get_element_node_list(device=device, region=region, contact=contact)
-            for node in element
-        ]
-        for variable in result:
-            rows = np.array(devsim.get_equation_numbers(device=device, region=region, variable=variable))
-            result[variable] += float(np.delete(left[rows], at_contacts).sum())
-    return result
+        solved = devsim.get_equation_list(device=device, region=region)
+        for equation, variable in CARRIERS.items():
+            if equation in solved:
+                rows = np.asarray(devsim.get_equation_numbers(device=device, region=region, variable=variable))
+                density = np.asarray(devsim.get_node_model_values(device=device, region=region, name=variable))
+                allowed = BALANCE_TOLERANCE * (density + DENSITY_FLOOR)
+                masks[region, variable] = ~(np.abs(left[rows]) <= allowed * np.abs(diagonal[rows]))
+    return masks
 
 
 def check_balance(device, v, floating=()):
@@ -149,12 +149,11 @@ def check_balance(device, v, floating=()):
             f"Expected finite currents and an absolute sum of at most "
             f"{BALANCE_TOLERANCE:g} of the {report['through']:.3e} {report['unit']} through the device plus {floor:g} {report['unit']}"
         )
-    for variable, current in carrier_imbalance(device, report["contacts"]).items():
-        if not abs(current) <= report["limit"]:
+    for (region, variable), mask in unbalanced_nodes(device).items():
+        if mask.any():
             raise Unbalanced(
-                f"{device}: at {v} V {abs(current):.3e} {report['unit']} of {variable} generated in the device do not reach "
-                f"its contacts. Expected at most {report['limit']:.3e} {report['unit']}: the solve converged on densities "
-                "held at zero, as it does above breakdown"
+                f"{device}: at {v} V the solve converged, but {variable} are not conserved at {mask.sum()} of the "
+                f"{len(mask)} nodes of {region}. A step past breakdown can end like this"
             )
     return report
 

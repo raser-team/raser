@@ -13,7 +13,9 @@ import pytest
 from raser.core.field import initial, physics_drift_diffusion, solver_section
 from raser.core.field.create_mesh import _tetrahedral_quadrature
 from raser.core.field.create_parameter import create_parameter, delete_init
-from raser.core.field.loop_section import Unbalanced, contact_currents, loop_section
+from raser.core.field.loop_section import (
+    BALANCE_TOLERANCE, Unbalanced, contact_balance, contact_currents, loop_section, unbalanced_nodes
+)
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.material import Material
 
@@ -93,15 +95,15 @@ def _bricks(shape):
     )
 
 
-def _materials(donors, acceptors):
-    """The doping [cm^-3] and parameters of silicon at 300 K."""
+def _materials(donors, acceptors, temperature=300.0):
+    """The doping [cm^-3] and parameters of silicon at `temperature` [K]."""
     for name, values in (("Donors", donors), ("Acceptors", acceptors)):
         devsim.node_solution(**MESH, name=name)
         _set(name, values)
     devsim.node_model(**MESH, name="NetDoping", equation="Donors-Acceptors")
     for name in ("Donors", "Acceptors", "NetDoping"):
         devsim.edge_from_node_model(**MESH, node_model=name)
-    create_parameter(SimpleNamespace(device_dict={"temperature": 300.0}), **MESH)
+    create_parameter(SimpleNamespace(device_dict={"temperature": temperature}), **MESH)
 
 
 def _equations():
@@ -148,8 +150,9 @@ def _line(depths):
     devsim.create_device(mesh="cells", device="cells")
 
 
-def _junction(depth):
-    """The junction at 0 V. `depth` [cm] of every node says where it is in it."""
+def _breakdown(depth, step):
+    """The reverse bias in V at which the current goes to infinity, from RASER's own ramp in steps of at most `step`.
+    `depth` [cm] of every node says where it is in the junction."""
     _materials(
         np.where(depth < (N_END + 1e-6) * UM, 5e17, 0.0),
         np.where(depth > (P_START - 1e-6) * UM, 5e17, 1e15),
@@ -157,11 +160,6 @@ def _junction(depth):
     for lifetime in ("taun", "taup"):
         devsim.set_parameter(**MESH, name=lifetime, value=1e-9)
     _equations()
-
-
-def _breakdown(depth, step):
-    """The reverse bias in V at which the current goes to infinity, from RASER's own ramp in steps of at most `step`."""
-    _junction(depth)
     ramp = loop_section(paras={}, **MESH, solve_model=None, irradiation=False, path="")
     bias, currents = 0.0, []
     while step > 1e-3:
@@ -213,33 +211,86 @@ def test_a_plane_junction_breaks_down_at_the_bias_of_its_one_dimensional_mesh(
     assert _breakdown(points[:, 0], 2.0) == pytest.approx(alone, abs=0.05)
 
 
-def test_a_bias_past_the_breakdown_is_not_kept_without_its_current(tmp_path) -> None:
-    precision = ("extended_solver", "extended_model", "extended_equation")
-    for name in precision:  # as in a solve of RASER
+@pytest.fixture
+def precision_of_raser():
+    names = ("extended_solver", "extended_model", "extended_equation")
+    for name in names:
         devsim.set_parameter(name=name, value=True)
-    _line(_depths())
-    _junction(_nodes("x"))
+    yield
+    for name in names:
+        devsim.set_parameter(name=name, value=False)
+
+
+def test_a_density_is_off_by_what_it_lacks_to_balance_its_node(precision_of_raser) -> None:
+    """In cold silicon, where the holes of the n side are fewer than DEVSIM solves for."""
+    depths = _depths()
+    _line(depths)
+    _materials(np.where(depths < N_END * UM, 5e17, 0.0), np.where(depths > P_START * UM, 5e17, 1e15), 150.0)
+    _equations()
+    devsim.solve(type="dc", absolute_error=1e20, relative_error=1e-10, maximum_iterations=60)
+    assert not any(mask.any() for mask in unbalanced_nodes("cells").values())
+
+    node, resolved = 2, 1e-10  # cm^-3
+    electrons = _nodes("Electrons")[node]
+    assert _nodes("Holes")[node] < 1e-3 * resolved < electrons
+    for variable, scale, shares in (
+        ("Electrons", electrons, {0.5: False, -0.5: False, 2.0: True, -2.0: True, np.nan: True}),
+        ("Holes", resolved, {0.5: False, 2.0: True, np.nan: True}),
+    ):
+        solved = _nodes(variable)
+        for share, refused in shares.items():
+            off = solved.copy()
+            off[node] += share * BALANCE_TOLERANCE * scale
+            _set(variable, off)
+            assert unbalanced_nodes("cells")["bulk", variable][node] == refused
+        _set(variable, solved)
+
+
+def test_a_step_past_breakdown_is_refused_beside_a_larger_current(precision_of_raser, tmp_path) -> None:
+    """The plane junction and a resistor of n silicon beside it, joined below the junction, each with its own
+    contact at the far end: the current of the resistor is a million times that of the junction."""
+    depths, side = _depths(), 0.1 * UM
+    wire = np.append(depths[:4], (FIRST + np.linspace(1, 30, 30)) * UM)
+    rows = [(depths, 0), (depths, side), (wire, 2 * side), (wire, 3 * side)]
+    points = np.vstack([np.column_stack([x, np.full(len(x), y), np.zeros(len(x))]) for x, y in rows])
+    first = np.cumsum([0] + [len(x) for x, _ in rows])  # the number of the first node of every row
+
+    def between(row, columns):
+        lower, upper = first[row] + np.arange(columns), first[row + 1] + np.arange(columns)
+        return np.stack([lower, upper], axis=1).ravel()[_bricks((columns, 2))]
+
+    cells = np.vstack([between(0, len(depths)), between(1, 4), between(2, len(wire))])
+    ends = first[1:] - 1
+    _load(points, cells, (np.stack([first[:3], first[1:4]], axis=1), ends[None, :2], ends[None, 2:]))
+    depth, resistor = _nodes("x"), _nodes("y") > 1.5 * side
+    _materials(
+        np.where(resistor, 1e16, np.where(depth < (N_END + 1e-6) * UM, 5e17, 0.0)),
+        np.where(resistor, 0.0, np.where(depth > (P_START - 1e-6) * UM, 5e17, 1e15)),
+    )
+    for lifetime in ("taun", "taup"):
+        devsim.set_parameter(**MESH, name=lifetime, value=1e-9)
+    _equations()
     delete_init(**MESH)
     paras = {
-        "absolute_error_VoltageSteps": 1e10,
-        "relative_error_VoltageSteps": 1e-6,
-        "maximum_iterations_VoltageSteps": 30,
+        "absolute_error_VoltageSteps": 1e20,
+        "relative_error_VoltageSteps": 1e-4,
+        "maximum_iterations_VoltageSteps": 100,
     }
     ramp = loop_section(paras, **MESH, solve_model=None, irradiation=False, path=str(tmp_path))
     ramp.has_avalanche = True
-    try:
-        for bias in range(0, 60, 2):  # the junction breaks down at 59.5 V
+    for bias in (0, 1, 3, 7, 15, 30, 45, 55, 58):  # the junction breaks down at 59.5 V
+        ramp.loop_solver("contact1", bias, 1.0)
+
+    refusals = []
+    for bias in (61, 70, 90):
+        with pytest.raises((Unbalanced, devsim.error), match="not conserved|Convergence failure") as refusal:
             ramp.loop_solver("contact1", bias, 1.0)
-        for bias in (61, 65, 70, 90):
-            # DEVSIM converges here with the densities held at zero and the current reversed
-            try:
-                ramp.loop_solver("contact1", bias, 1.0)
-            except (devsim.error, Unbalanced):
-                continue
-            assert ramp.current[-1] > ramp.current[-2]
-    finally:
-        for name in precision:
-            devsim.set_parameter(name=name, value=False)
+        if refusal.type is Unbalanced:
+            refusals.append(bias)
+            # the contacts show nothing: their currents sum to zero
+            assert contact_balance("cells", bias)["balanced"]
+    assert refusals, "DEVSIM converged at none of these biases"
+    assert ramp.voltage[-1] == ramp.solved[-1][0] == 58
 
 
 def test_a_coaxial_junction_breaks_down_at_the_bias_of_its_radius() -> None:
