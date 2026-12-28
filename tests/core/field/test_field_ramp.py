@@ -30,7 +30,6 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
-        get_matrix_and_rhs=lambda **_: {"static": {"rhs": [0.0], "av": [1.0], "ai": [0], "ap": [0, 1]}},
         get_region_list=lambda **_: (),
         get_node_model_values=lambda **_: [0.0],
         set_node_values=lambda **_: None,
@@ -46,8 +45,8 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize(
     ("solve_model", "each_step"),
     [
-        (None, ["dc"]),
-        ("cv", ["dc", "ac"]),
+        (None, ["dc", "dc"]),  # the solve and its uncut step
+        ("cv", ["dc", "dc", "ac"]),
         ("wf", ["dc"]),
     ],
 )
@@ -132,7 +131,7 @@ def test_a_failed_current_balance_is_not_recorded(
     with pytest.raises(loop_section.Unbalanced) as refusal:
         ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=1.0)
 
-    assert solved == ["dc"]
+    assert solved == ["dc", "dc"]
     assert str(refusal.value).endswith(f"1e-18 {unit}")
     assert saved == ["folder/last_solvable.dd"]
     assert ramp.get_voltage_values() == []
@@ -191,13 +190,12 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
-        get_matrix_and_rhs=lambda **_: {"static": {"rhs": [0.0], "av": [1.0], "ai": [0], "ap": [0, 1]}},
-        get_region_list=lambda **_: (),
         get_node_model_values=lambda **asked: state[asked["name"]],
         set_node_values=set_node_values,
         write_devices=lambda **_: None,
     )
     monkeypatch.setattr(loop_section, "devsim", devsim)
+    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: None)
     monkeypatch.setattr(
         loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
     )
@@ -310,8 +308,6 @@ def _ramp_with_transient_retry(
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
-        get_matrix_and_rhs=lambda **_: {"static": {"rhs": [0.0], "av": [1.0], "ai": [0], "ap": [0, 1]}},
-        get_region_list=lambda **_: (),
         get_node_model_values=lambda **asked: state[asked["name"]],
         set_node_values=lambda **asked: state.update(
             {asked["name"]: list(asked["values"])}
@@ -321,6 +317,7 @@ def _ramp_with_transient_retry(
         write_devices=lambda **_: None,
     )
     monkeypatch.setattr(loop_section, "devsim", backend)
+    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: None)
     monkeypatch.setattr(
         loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
     )

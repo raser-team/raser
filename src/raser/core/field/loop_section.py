@@ -14,7 +14,6 @@ import os
 
 import devsim
 import numpy as np
-from scipy.sparse import csc_matrix
 
 from . import initial
 from . import physics_drift_diffusion
@@ -32,12 +31,9 @@ TRANSIENT_TIMESTEPS_S = (1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3)
 
 # A solved bias is kept only if the currents into the contacts sum to zero
 # within BALANCE_TOLERANCE of the current through the device, plus
-# BALANCE_FLOOR[dimension] for currents that are rounding noise, and if no
-# density has to change by more than BALANCE_TOLERANCE of itself plus
-# DENSITY_FLOOR to balance its node.
+# BALANCE_FLOOR[dimension] for currents that are rounding noise.
 # DEVSIM gives contact currents in A/cm^2 (1D), A/cm (2D), and A (3D).
 BALANCE_TOLERANCE = 1e-4
-DENSITY_FLOOR = 1e-10  # cm^-3, which DEVSIM adds to a density to judge its update
 BALANCE_FLOOR = {
     1: 1e-18,  # A/cm^2
     2: 1e-18,  # A/cm
@@ -48,16 +44,15 @@ CURRENT_UNIT = {
     2: "A/cm",
     3: "A",
 }
-CARRIERS = {"ElectronContinuityEquation": "Electrons", "HoleContinuityEquation": "Holes"}
 
 
 class Unbalanced(Exception):
-    """A solve converged, but its currents are not conserved."""
+    """A solve converged, but the currents into its contacts do not sum to zero."""
 
 
 def contact_currents(device):
     """Per-contact DC currents (electron, hole, total) for every ohmic contact."""
-    equations = tuple(CARRIERS)
+    equations = ("ElectronContinuityEquation", "HoleContinuityEquation")
     result = {}
     for contact in devsim.get_contact_list(device=device):
         present = set(equations).intersection(devsim.get_contact_equation_list(device=device, contact=contact))
@@ -106,30 +101,8 @@ def contact_balance(device, v):
     }
 
 
-def unbalanced_nodes(device):
-    """The nodes of `device` at which electrons or holes are not conserved, as {(region, variable): mask of its nodes}.
-
-    What a continuity equation leaves over at a node, divided by its derivative by the density there,
-    is the change of that density that would balance the node. DEVSIM looks at its last update alone,
-    which is as small for a density that it holds near zero past breakdown as for a solved one.
-    """
-    system = devsim.get_matrix_and_rhs(format="csc")["static"]
-    left = np.asarray(system["rhs"])
-    diagonal = csc_matrix((system["av"], system["ai"], system["ap"]), shape=(len(left), len(left))).diagonal()
-    masks = {}
-    for region in devsim.get_region_list(device=device):
-        solved = devsim.get_equation_list(device=device, region=region)
-        for equation, variable in CARRIERS.items():
-            if equation in solved:
-                rows = np.asarray(devsim.get_equation_numbers(device=device, region=region, variable=variable))
-                density = np.asarray(devsim.get_node_model_values(device=device, region=region, name=variable))
-                allowed = BALANCE_TOLERANCE * (density + DENSITY_FLOOR)
-                masks[region, variable] = ~(np.abs(left[rows]) <= allowed * np.abs(diagonal[rows]))
-    return masks
-
-
 def check_balance(device, v, floating=()):
-    """Raise Unbalanced if `device` at `v` [V] does not conserve its currents."""
+    """Raise Unbalanced if the currents into the contacts of `device` at `v` [V] do not sum to zero."""
     report = contact_balance(device, v)
     for contact in floating:
         if contact not in report["contacts"]:
@@ -149,13 +122,33 @@ def check_balance(device, v, floating=()):
             f"Expected finite currents and an absolute sum of at most "
             f"{BALANCE_TOLERANCE:g} of the {report['through']:.3e} {report['unit']} through the device plus {floor:g} {report['unit']}"
         )
-    for (region, variable), mask in unbalanced_nodes(device).items():
-        if mask.any():
-            raise Unbalanced(
-                f"{device}: at {v} V the solve converged, but {variable} are not conserved at {mask.sum()} of the "
-                f"{len(mask)} nodes of {region}. A step past breakdown can end like this"
-            )
     return report
+
+
+def solve_uncut(device, **tolerances):
+    """One more Newton step from a converged solve, in which the densities may become negative.
+
+    A density that a step makes negative is cut by DEVSIM to a thousandth of its last value. Past breakdown
+    every step does so, and DEVSIM, which judges by the change alone, reports convergence once the densities
+    are close to zero. A solution stays where it is without the cut; anything else is a convergence failure."""
+    carriers = [
+        devsim.get_equation_command(device=device, region=region, name=name)
+        for region in devsim.get_region_list(device=device)
+        for name in devsim.get_equation_list(device=device, region=region)
+        if name in (physics_drift_diffusion.ece_name, physics_drift_diffusion.hce_name)
+    ]
+    try:
+        for equation in carriers:
+            devsim.equation(**{**equation, "variable_update": "default"})
+        devsim.solve(type="dc", **{**tolerances, "maximum_iterations": 1})
+    finally:
+        for equation in carriers:
+            devsim.equation(**equation)
+    for equation in carriers:
+        density = {"device": device, "region": equation["region"], "name": equation["variable_name"]}
+        values = np.array(devsim.get_node_model_values(**density))
+        if values.min() <= 0:  # by less than DEVSIM resolves
+            devsim.set_node_values(**density, values=list(np.maximum(values, np.finfo(float).tiny)))
 
 
 def number(key, value):
@@ -439,6 +432,8 @@ class loop_section:
             except devsim.error as transient_error:
                 raise error from transient_error
             devsim.solve(type="dc", **tolerances)
+        if self.solve_model != "wf":
+            solve_uncut(self.device, **tolerances)
 
     @memory_decorator
     def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True):

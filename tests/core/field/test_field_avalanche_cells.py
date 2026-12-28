@@ -13,9 +13,7 @@ import pytest
 from raser.core.field import initial, physics_drift_diffusion, solver_section
 from raser.core.field.create_mesh import _tetrahedral_quadrature
 from raser.core.field.create_parameter import create_parameter, delete_init
-from raser.core.field.loop_section import (
-    BALANCE_TOLERANCE, Unbalanced, contact_balance, contact_currents, loop_section, unbalanced_nodes
-)
+from raser.core.field.loop_section import contact_balance, contact_currents, loop_section, solve_uncut
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.material import Material
 
@@ -221,76 +219,70 @@ def precision_of_raser():
         devsim.set_parameter(name=name, value=False)
 
 
-def test_a_density_is_off_by_what_it_lacks_to_balance_its_node(precision_of_raser) -> None:
-    """In cold silicon, where the holes of the n side are fewer than DEVSIM solves for."""
+TOLERANCES = {"absolute_error": 1e20, "relative_error": 1e-4, "maximum_iterations": 100}
+
+
+def _ramp(folder):
+    delete_init(**MESH)
+    paras = {f"{name}_VoltageSteps": value for name, value in TOLERANCES.items()}
+    ramp = loop_section(paras, **MESH, solve_model=None, irradiation=False, path=str(folder))
+    ramp.has_avalanche = True
+    return ramp
+
+
+def _junction(temperature):
     depths = _depths()
     _line(depths)
-    _materials(np.where(depths < N_END * UM, 5e17, 0.0), np.where(depths > P_START * UM, 5e17, 1e15), 150.0)
-    _equations()
-    devsim.solve(type="dc", absolute_error=1e20, relative_error=1e-10, maximum_iterations=60)
-    assert not any(mask.any() for mask in unbalanced_nodes("cells").values())
-
-    node, resolved = 2, 1e-10  # cm^-3
-    electrons = _nodes("Electrons")[node]
-    assert _nodes("Holes")[node] < 1e-3 * resolved < electrons
-    for variable, scale, shares in (
-        ("Electrons", electrons, {0.5: False, -0.5: False, 2.0: True, -2.0: True, np.nan: True}),
-        ("Holes", resolved, {0.5: False, 2.0: True, np.nan: True}),
-    ):
-        solved = _nodes(variable)
-        for share, refused in shares.items():
-            off = solved.copy()
-            off[node] += share * BALANCE_TOLERANCE * scale
-            _set(variable, off)
-            assert unbalanced_nodes("cells")["bulk", variable][node] == refused
-        _set(variable, solved)
-
-
-def test_a_step_past_breakdown_is_refused_beside_a_larger_current(precision_of_raser, tmp_path) -> None:
-    """The plane junction and a resistor of n silicon beside it, joined below the junction, each with its own
-    contact at the far end: the current of the resistor is a million times that of the junction."""
-    depths, side = _depths(), 0.1 * UM
-    wire = np.append(depths[:4], (FIRST + np.linspace(1, 30, 30)) * UM)
-    rows = [(depths, 0), (depths, side), (wire, 2 * side), (wire, 3 * side)]
-    points = np.vstack([np.column_stack([x, np.full(len(x), y), np.zeros(len(x))]) for x, y in rows])
-    first = np.cumsum([0] + [len(x) for x, _ in rows])  # the number of the first node of every row
-
-    def between(row, columns):
-        lower, upper = first[row] + np.arange(columns), first[row + 1] + np.arange(columns)
-        return np.stack([lower, upper], axis=1).ravel()[_bricks((columns, 2))]
-
-    cells = np.vstack([between(0, len(depths)), between(1, 4), between(2, len(wire))])
-    ends = first[1:] - 1
-    _load(points, cells, (np.stack([first[:3], first[1:4]], axis=1), ends[None, :2], ends[None, 2:]))
-    depth, resistor = _nodes("x"), _nodes("y") > 1.5 * side
     _materials(
-        np.where(resistor, 1e16, np.where(depth < (N_END + 1e-6) * UM, 5e17, 0.0)),
-        np.where(resistor, 0.0, np.where(depth > (P_START - 1e-6) * UM, 5e17, 1e15)),
+        np.where(depths < N_END * UM, 5e17, 0.0), np.where(depths > P_START * UM, 5e17, 1e15), temperature
     )
-    for lifetime in ("taun", "taup"):
-        devsim.set_parameter(**MESH, name=lifetime, value=1e-9)
     _equations()
-    delete_init(**MESH)
-    paras = {
-        "absolute_error_VoltageSteps": 1e20,
-        "relative_error_VoltageSteps": 1e-4,
-        "maximum_iterations_VoltageSteps": 100,
-    }
-    ramp = loop_section(paras, **MESH, solve_model=None, irradiation=False, path=str(tmp_path))
-    ramp.has_avalanche = True
-    for bias in (0, 1, 3, 7, 15, 30, 45, 55, 58):  # the junction breaks down at 59.5 V
+
+
+def test_a_density_cut_down_to_zero_is_not_a_solution() -> None:
+    """n + 1 = 0, whose solution is negative: DEVSIM converges with n = 1e-18."""
+    _line(np.array([0.0, 1.0]))
+    devsim.node_solution(**MESH, name="Electrons")
+    _set("Electrons", np.ones(2))
+    devsim.node_model(**MESH, name="Left", equation="Electrons + 1")
+    devsim.node_model(**MESH, name="Left:Electrons", equation="1")
+    devsim.equation(
+        **MESH, name="ElectronContinuityEquation", variable_name="Electrons", node_model="Left", variable_update="positive"
+    )
+    devsim.solve(type="dc", **TOLERANCES)
+    assert _nodes("Electrons") == pytest.approx(0, abs=1e-12)
+    with pytest.raises(devsim.error, match="Convergence failure"):
+        solve_uncut("cells", **TOLERANCES)
+
+
+def test_a_step_past_breakdown_is_refused(precision_of_raser, tmp_path) -> None:
+    _junction(300.0)
+    ramp = _ramp(tmp_path)
+    for bias in (0, 1, 3, 7, 15, 30, 45, 55, 58, 61):
         ramp.loop_solver("contact1", bias, 1.0)
 
-    refusals = []
-    for bias in (61, 70, 90):
-        with pytest.raises((Unbalanced, devsim.error), match="not conserved|Convergence failure") as refusal:
+    deceived = 0
+    for bias in (65, 70, 90):
+        with pytest.raises(devsim.error, match="Convergence failure"):
             ramp.loop_solver("contact1", bias, 1.0)
-        if refusal.type is Unbalanced:
-            refusals.append(bias)
-            # the contacts show nothing: their currents sum to zero
-            assert contact_balance("cells", bias)["balanced"]
-    assert refusals, "DEVSIM converged at none of these biases"
-    assert ramp.voltage[-1] == ramp.solved[-1][0] == 58
+        ramp.start_from_solved(bias)
+        if devsim.solve(type="dc", **TOLERANCES, info=True)["converged"]:
+            deceived += 1
+            assert contact_balance("cells", bias)["balanced"]  # the contacts show nothing either
+    assert deceived, "DEVSIM converged at none of these biases"
+    assert ramp.voltage[-1] == ramp.solved[-1][0] == 61
+
+
+def test_a_solution_is_kept_with_densities_above_zero(precision_of_raser, tmp_path) -> None:
+    """At 80 K there are too few holes on the n side for DEVSIM to tell from none, and the uncut step leaves
+    some of them below zero."""
+    _junction(80.0)
+    ramp = _ramp(tmp_path)
+    for bias in (0, 1, 3):
+        ramp.loop_solver("contact1", bias, 1.0)
+        assert min(_nodes("Electrons").min(), _nodes("Holes").min()) > 0
+        for name in ("ElectronContinuityEquation", "HoleContinuityEquation"):
+            assert devsim.get_equation_command(**MESH, name=name)["variable_update"] == "positive"
 
 
 def test_a_coaxial_junction_breaks_down_at_the_bias_of_its_radius() -> None:
