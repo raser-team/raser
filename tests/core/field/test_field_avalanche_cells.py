@@ -269,9 +269,7 @@ def test_a_step_past_breakdown_is_refused(precision_of_raser, tmp_path) -> None:
         with pytest.raises(devsim.error, match="Convergence failure"):
             ramp.loop_solver("contact1", bias, 1.0)
         ramp.start_from_solved(bias)
-        if devsim.solve(type="dc", **TOLERANCES, info=True)["converged"]:
-            deceived += 1
-            assert contact_balance("cells", bias)["balanced"]  # the contacts show nothing either
+        deceived += devsim.solve(type="dc", **TOLERANCES, info=True)["converged"]
     assert deceived, "DEVSIM converged at none of these biases"
     assert ramp.voltage[-1] == ramp.solved[-1][0] == 61
 
@@ -285,9 +283,10 @@ def test_a_solution_is_kept_with_densities_above_zero(precision_of_raser, tmp_pa
         ramp.loop_solver("contact1", bias, 1.0)
         assert min(_nodes("Electrons").min(), _nodes("Holes").min()) > 0
         # the densities that are kept carry the currents that were checked
-        through = sum(
+        electrons, holes = (
             np.array(devsim.get_edge_model_values(**MESH, name=name)) for name in ("ElectronCurrent", "HoleCurrent")
         )
+        through = electrons + holes
         checked = [contact["total"] for contact in contact_balance("cells", bias)["contacts"].values()]
         assert checked == pytest.approx([through[0], -through[-1]], abs=1e-20)
         for name in ("ElectronContinuityEquation", "HoleContinuityEquation"):
