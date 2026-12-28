@@ -279,11 +279,11 @@ def CreateECE(device, region, mu_n, impact_ionization):
     CreateNodeModel(device, region, "NCharge", NCharge)
     CreateNodeModelDerivative(device, region, "NCharge", NCharge, "Electrons")
     if impact_ionization is not None:
-        CreateImpactGeneration(device, region, impact_ionization)
+        volume_models = CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="ElectronContinuityEquation", variable_name="Electrons",
                 time_node_model = "NCharge",
                 edge_model="ElectronCurrent", variable_update="positive", node_model="ElectronGeneration",
-                edge_volume_model="ImpactGen_n",)
+                **dict.fromkeys(volume_models, "ImpactGen_n"),)
     else:
         equation(device=device, region=region, name="ElectronContinuityEquation", variable_name="Electrons",
                 time_node_model = "NCharge",
@@ -296,11 +296,11 @@ def CreateHCE(device, region, mu_p, impact_ionization):
     CreateNodeModel(device, region, "PCharge", PCharge)
     CreateNodeModelDerivative(device, region, "PCharge", PCharge, "Holes")
     if impact_ionization is not None:
-        CreateImpactGeneration(device, region, impact_ionization)
+        volume_models = CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="HoleContinuityEquation", variable_name="Holes",
                 time_node_model = "PCharge",
                 edge_model="HoleCurrent", variable_update="positive", node_model="HoleGeneration",
-                edge_volume_model="ImpactGen_p",)
+                **dict.fromkeys(volume_models, "ImpactGen_p"),)
     else:
         equation(device=device, region=region, name="HoleContinuityEquation", variable_name="Holes",
                 time_node_model = "PCharge",

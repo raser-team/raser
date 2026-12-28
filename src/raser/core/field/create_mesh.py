@@ -514,6 +514,15 @@ def _voronoi_couple(mesh, points, cells, vertices, volume):
             "of its outer cells and faces inside the region"
         )
     couple = np.maximum(couple, 0)
+    matrix = csr_matrix((np.repeat(volume / 12, 16), (rows.ravel(), columns.ravel())), matrix.shape)
+    devsim.edge_solution(**mesh, name="TetrahedronEdgeVolume")
+    devsim.set_edge_values(
+        **mesh, name="TetrahedronEdgeVolume", values=np.asarray(matrix[start, end]).ravel().tolist()
+    )
+    for i in range(2):
+        devsim.set_parameter(
+            **mesh, name=f"edge_node{i}_volume_model", value="TetrahedronEdgeVolume"
+        )
     devsim.edge_solution(**mesh, name="VoronoiCouple")
     devsim.set_edge_values(**mesh, name="VoronoiCouple", values=couple.tolist())
     devsim.set_parameter(**mesh, name="edge_couple_model", value="VoronoiCouple")
