@@ -701,7 +701,7 @@ class Detector:
         # What a field solve sums the avalanche generation over, equation (7a) of docs/en/core/field.md.
         self.impact_generation = "edge" if self.dimension == 1 else "cell"
         # The electron and hole lifetimes [s] a field solve of this material starts from.
-        self.srh_lifetime = SRH_LIFETIME.get(self.device_dict.get("material"))
+        self.srh_lifetime = SRH_LIFETIME.get(self.device_dict.get("material", ""))
 
         has_bgn_key = "bandgap_narrowing" in self.device_dict
         raw_bgn = self.device_dict.get("bandgap_narrowing")
