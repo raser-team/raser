@@ -12,8 +12,8 @@ import pytest
 
 from raser.core.field import initial, physics_drift_diffusion, solver_section
 from raser.core.field.create_mesh import _tetrahedral_quadrature
-from raser.core.field.create_parameter import create_parameter
-from raser.core.field.loop_section import contact_currents, loop_section
+from raser.core.field.create_parameter import create_parameter, delete_init
+from raser.core.field.loop_section import Unbalanced, contact_currents, loop_section
 from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.material import Material
 
@@ -148,9 +148,8 @@ def _line(depths):
     devsim.create_device(mesh="cells", device="cells")
 
 
-def _breakdown(depth, step):
-    """The reverse bias in V at which the current goes to infinity, from RASER's own ramp in steps of at most `step`.
-    `depth` [cm] of every node says where it is in the junction."""
+def _junction(depth):
+    """The junction at 0 V. `depth` [cm] of every node says where it is in it."""
     _materials(
         np.where(depth < (N_END + 1e-6) * UM, 5e17, 0.0),
         np.where(depth > (P_START - 1e-6) * UM, 5e17, 1e15),
@@ -158,6 +157,11 @@ def _breakdown(depth, step):
     for lifetime in ("taun", "taup"):
         devsim.set_parameter(**MESH, name=lifetime, value=1e-9)
     _equations()
+
+
+def _breakdown(depth, step):
+    """The reverse bias in V at which the current goes to infinity, from RASER's own ramp in steps of at most `step`."""
+    _junction(depth)
     ramp = loop_section(paras={}, **MESH, solve_model=None, irradiation=False, path="")
     bias, currents = 0.0, []
     while step > 1e-3:
@@ -207,6 +211,35 @@ def test_a_plane_junction_breaks_down_at_the_bias_of_its_one_dimensional_mesh(
     face = np.array([[0, 1]]) if dimension == 2 else np.array([[0, 1, 3], [0, 2, 3]])
     _load(points, _bricks(shape), (face, face + len(points) - side))
     assert _breakdown(points[:, 0], 2.0) == pytest.approx(alone, abs=0.05)
+
+
+def test_a_bias_past_the_breakdown_is_not_kept_without_its_current(tmp_path) -> None:
+    precision = ("extended_solver", "extended_model", "extended_equation")
+    for name in precision:  # as in a solve of RASER
+        devsim.set_parameter(name=name, value=True)
+    _line(_depths())
+    _junction(_nodes("x"))
+    delete_init(**MESH)
+    paras = {
+        "absolute_error_VoltageSteps": 1e10,
+        "relative_error_VoltageSteps": 1e-6,
+        "maximum_iterations_VoltageSteps": 30,
+    }
+    ramp = loop_section(paras, **MESH, solve_model=None, irradiation=False, path=str(tmp_path))
+    ramp.has_avalanche = True
+    try:
+        for bias in range(0, 60, 2):  # the junction breaks down at 59.5 V
+            ramp.loop_solver("contact1", bias, 1.0)
+        for bias in (61, 65, 70, 90):
+            # DEVSIM converges here with the densities held at zero and the current reversed
+            try:
+                ramp.loop_solver("contact1", bias, 1.0)
+            except (devsim.error, Unbalanced):
+                continue
+            assert ramp.current[-1] > ramp.current[-2]
+    finally:
+        for name in precision:
+            devsim.set_parameter(name=name, value=False)
 
 
 def test_a_coaxial_junction_breaks_down_at_the_bias_of_its_radius() -> None:

@@ -30,6 +30,8 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
+        get_matrix_and_rhs=lambda **_: {"static": {"rhs": []}},
+        get_region_list=lambda **_: (),
         get_node_model_values=lambda **_: [0.0],
         set_node_values=lambda **_: None,
         get_circuit_node_value=lambda **_: 1.0,
@@ -189,6 +191,8 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
+        get_matrix_and_rhs=lambda **_: {"static": {"rhs": []}},
+        get_region_list=lambda **_: (),
         get_node_model_values=lambda **asked: state[asked["name"]],
         set_node_values=set_node_values,
         write_devices=lambda **_: None,
@@ -306,6 +310,8 @@ def _ramp_with_transient_retry(
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
+        get_matrix_and_rhs=lambda **_: {"static": {"rhs": []}},
+        get_region_list=lambda **_: (),
         get_node_model_values=lambda **asked: state[asked["name"]],
         set_node_values=lambda **asked: state.update(
             {asked["name"]: list(asked["values"])}

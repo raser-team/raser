@@ -29,7 +29,8 @@ SMALLEST_FLUX_STEP = 1e-7
 # Time steps [s] for relaxing the carriers before retrying a failed DC solve.
 TRANSIENT_TIMESTEPS_S = (1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3)
 
-# A solved bias is kept only if the currents into the contacts sum to zero
+# A solved bias is kept only if the currents into the contacts sum to zero, and
+# the current of each carrier is the one generated in the device, both
 # within BALANCE_TOLERANCE of the current through the device, plus
 # BALANCE_FLOOR[dimension] for currents that are rounding noise.
 # DEVSIM gives contact currents in A/cm^2 (1D), A/cm (2D), and A (3D).
@@ -44,15 +45,16 @@ CURRENT_UNIT = {
     2: "A/cm",
     3: "A",
 }
+CARRIERS = {"ElectronContinuityEquation": "Electrons", "HoleContinuityEquation": "Holes"}
 
 
 class Unbalanced(Exception):
-    """A solve converged, but the currents into its contacts do not sum to zero."""
+    """A solve converged, but its currents are not conserved."""
 
 
 def contact_currents(device):
     """Per-contact DC currents (electron, hole, total) for every ohmic contact."""
-    equations = ("ElectronContinuityEquation", "HoleContinuityEquation")
+    equations = tuple(CARRIERS)
     result = {}
     for contact in devsim.get_contact_list(device=device):
         present = set(equations).intersection(devsim.get_contact_equation_list(device=device, contact=contact))
@@ -101,8 +103,33 @@ def contact_balance(device, v):
     }
 
 
+def carrier_imbalance(device, contacts):
+    """The current of the electrons and of the holes that is generated in `device` but does not
+    reach its `contacts`: what each continuity equation leaves over, summed over the nodes off them.
+
+    DEVSIM ends a solve on small updates alone. Above breakdown it holds the densities that would
+    turn negative just above zero until their updates are small too, with the equations unsolved.
+    """
+    left = np.array(devsim.get_matrix_and_rhs(format="csc")["static"]["rhs"])
+    result = dict.fromkeys(CARRIERS.values(), 0.0)
+    for region in devsim.get_region_list(device=device):
+        if not set(CARRIERS) <= set(devsim.get_equation_list(device=device, region=region)):
+            continue
+        at_contacts = [
+            node
+            for contact in contacts
+            if region in devsim.get_region_list(device=device, contact=contact)
+            for element in devsim.get_element_node_list(device=device, region=region, contact=contact)
+            for node in element
+        ]
+        for variable in result:
+            rows = np.array(devsim.get_equation_numbers(device=device, region=region, variable=variable))
+            result[variable] += float(np.delete(left[rows], at_contacts).sum())
+    return result
+
+
 def check_balance(device, v, floating=()):
-    """Raise Unbalanced if the currents into the contacts of `device` at `v` [V] do not sum to zero."""
+    """Raise Unbalanced if `device` at `v` [V] does not conserve its currents."""
     report = contact_balance(device, v)
     for contact in floating:
         if contact not in report["contacts"]:
@@ -122,6 +149,13 @@ def check_balance(device, v, floating=()):
             f"Expected finite currents and an absolute sum of at most "
             f"{BALANCE_TOLERANCE:g} of the {report['through']:.3e} {report['unit']} through the device plus {floor:g} {report['unit']}"
         )
+    for variable, current in carrier_imbalance(device, report["contacts"]).items():
+        if not abs(current) <= report["limit"]:
+            raise Unbalanced(
+                f"{device}: at {v} V {abs(current):.3e} {report['unit']} of {variable} generated in the device do not reach "
+                f"its contacts. Expected at most {report['limit']:.3e} {report['unit']}: the solve converged on densities "
+                "held at zero, as it does above breakdown"
+            )
     return report
 
 

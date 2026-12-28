@@ -338,8 +338,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
 | 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `--threads` |
-| 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
-| 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
+| 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡：接触电流之和、电子与空穴各自的守恒 | 无 |
+| 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声；流过器件的电流低于它时，电流平衡查不出错误 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
 | 行单元扩展倍数 | `1.5`，上限 `2` 倍 $s_0$ | 无 | 权重场单单元拼接 | 无 |
 | 单元宽度容差 | `1e-6` 倍 `p_x` | 无 | `createRowOfCells` | 无 |
@@ -426,9 +426,11 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`；求解前（`_legacy_solver_parameters`）由 `loop_section.step_settings` 检查 `voltage_step` 与 `flux_step` 各自的 `initial` 为有限正数、`increase_factor` 为大于 1 的有限数、`decrease_factor` 严格在 0 与 1 之间，否则抛出写明键路径的 `ValueError`；值不是实数（含布尔值，以及 `"1.0"`、`"2"` 这类 `float` 能解析的字符串或字节串）、或 `float` 转换出错或溢出时同样抛出写明键路径的 `ValueError`，位数超过 Python 整数转字符串上限的整数只报键路径与类型名；`raise_fluence` 入口同样检查；若设置了 `voltage_step.maximum`，则将步长绝对值限制在该值以内。步长符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。$V_t = V_c \ne V_g$（这一步没有向 $V_g$ 前进）时抛出 `RuntimeError`；$V_g = 0$ 合法：第 6 步的解即为目标，不进入步进循环，0 V 只解一次。
 9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。求电场时，带电子和空穴连续性方程的各接触电流 $I_c = I_{n,c} + I_{p,c}$（DEVSIM 原始值，未乘 `area_factor`）须满足 $\left|\sum_c I_c\right| \le 10^{-4}\cdot\tfrac12\sum_c |I_c| + B_d$，其中 $B_d$ 为对应网格维数的电流平衡下限。任一接触电流、电流和或绝对值之和的一半为非有限值时也拒绝这一步。
 
+   电子和空穴还须各自守恒：在带电子和空穴连续性方程的接触以外的节点上，把电子连续性方程的剩余量（DEVSIM 装配的右端项）带符号相加，得到器件内产生而没有流到接触的电子电流 $\Delta I_n$，空穴的 $\Delta I_p$ 同样算出；$|\Delta I_n|$ 与 $|\Delta I_p|$ 都不得超过上式右边。DEVSIM 只看各变量的更新量是否够小，不看方程是否成立。偏压越过雪崩击穿后，它把本应变负的浓度压到零附近，更新量随之变小，求解照样报收敛；此时 $\Delta I_n \approx -\Delta I_p$，接触电流之和仍为零，由这一项检查拒绝。以上任一条不满足，下文都称为电流不平衡。
+
    启用雪崩时，直流失败按第 11 步缩步，以保持原有的直流求解路径。其余偏压扫描中的直流求解若报 `"Convergence failure"`，先回到上一个收敛偏压，用该解初始化 DEVSIM 的载流子时间历史。然后在同一试探偏压 $V_t$ 用 BDF1 演化载流子，时间步依次为 $10^{-13}, 10^{-11}, 10^{-9}, 10^{-7}, 10^{-5}, 10^{-3}$ s，电势在演化期间采用完整的牛顿更新。恢复对数阻尼后，以演化结果为初值再次求解直流。保存曲线点和场文件仍要求直流收敛且电流平衡。重试期间沿用电压源的设置。伪瞬态报 DEVSIM 错误时，按原来的直流收敛失败缩步。伪瞬态成功后若直流求解出错，按第 11 步处理。
 10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`，绝对值仍受 `voltage_step.maximum` 限制。$V_t$ 是曲线点时记录电压、电流 $(I_n + I_p)\times$ `area_factor`（A），以及下节的电容。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
-11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试，$V_c + \Delta$ 舍入后不严格落在 $V_c$ 与失败的 $V_t$ 之间时抛出写明两端值的 `RuntimeError`；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、各接触电流、它们的和与容许值，指向 `last_solvable.dd`；否则抛出 `RuntimeError("Step size too small (less than 1e-7). Exiting loop.")`。
+11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试，$V_c + \Delta$ 舍入后不严格落在 $V_c$ 与失败的 $V_t$ 之间时抛出写明两端值的 `RuntimeError`；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、容许值和不平衡的电流（各接触电流及其和，或没有流到接触的电子、空穴电流），指向 `last_solvable.dd`；否则抛出 `RuntimeError("Step size too small (less than 1e-7). Exiting loop.")`。
 12. **收尾**：在 `node.json` 写 `read`，画 IV 曲线；CV 模式画 CV 与 $1/C^2$ 曲线。
 
 ### 建器件与求解两段
@@ -535,7 +537,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 ### 文件分工
 
 - `solver_section.py`：`SOLVER` 缺省设置与求解主流程 `main`（偏压扫描、权重场、行单元扩展）。
-- `loop_section.py`：`loop_section` 类与端口电流守恒检查（`contact_currents`、`contact_balance`、`check_balance`），初值求解、单步求解、逐端口 IV（电子/空穴分量与全器件守恒残差）与 CV 记录。
+- `loop_section.py`：`loop_section` 类与端口电流守恒检查（`contact_currents`、`contact_balance`、`carrier_imbalance`、`check_balance`），初值求解、单步求解、逐端口 IV（电子/空穴分量与全器件守恒残差）与 CV 记录。
 - `initial.py`：只含泊松方程与漂移-扩散的初值建模。
 - `physics_drift_diffusion.py`：泊松方程、SG 电流、SRH、连续性方程与欧姆/肖特基接触；`CreateSiliconSiliconInterface` 定义的硅/硅界面方程尚未接入求解，随多区域支持一起做。
 - `physics_avalanche.py`：碰撞电离产生率。
