@@ -15,7 +15,11 @@ SRH = Formula(
     ["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"],
 )
 
-# Lifetimes [s]. Si and diamond use fixed values with unrecorded sources.
+# Lifetimes [s]. Si takes 1 ms, the order of magnitude of detector-grade
+# silicon and not the value of one wafer or process: leakage currents of
+# unirradiated diodes give 1.35 ms (Zhang et al., arXiv:1410.0799) and
+# 1 to 10 ms (Dalla Betta et al., arXiv:1612.00608). The source of the
+# diamond values is not recorded.
 # For 4H-SiC these are the zero-doping limits at 300 K of the lifetime
 # law in Zhao et al., Solid-State Electronics 47 (2003), p. 378, Eq. (7),
 # and p. 379, Table 1 (doi:10.1016/S0038-1101(02)00223-X). The hole
@@ -24,7 +28,7 @@ SRH = Formula(
 # epitaxial layer, supporting the 0.5 us hole value. Zhao uses ionized
 # impurity concentration; N_dop is the local total dopant concentration [cm^-3].
 SRH_LIFETIME = {
-    "Si": {"tau_n": 7e-3, "tau_p": 7e-3},
+    "Si": {"tau_n": 1e-3, "tau_p": 1e-3},
     "SiC": {"tau_n": 2.5e-6, "tau_p": 5e-7},
     "Diamond": {"tau_n": 5.6e-7, "tau_p": 2.4e-7},
 }

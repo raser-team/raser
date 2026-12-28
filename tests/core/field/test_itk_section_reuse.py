@@ -68,6 +68,7 @@ def _fake_read(device: dict[str, Any], name_hint: str) -> dict[str, Any]:
     reading.material
     reading.mobility_model
     reading.bandgap_narrowing
+    reading.srh_lifetime
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict["doping"]["Donors"]
     reading.device_dict["bias"]["electrode"]

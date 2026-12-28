@@ -325,7 +325,7 @@ The quantities in the table below are written into the code. The "Key" column st
 | `eps_0` | `8.8541878128e-14` | F/cm | Same as above (from `core/model/constants.py`), and `Permittivity` of each material | None |
 | `T0` | `300.0` | K | Same as above, region parameter | None |
 | `vel_mean` | `1e7` | cm/s | Thermal velocity $v_{\text{th}}$ for defect capture in models other than HPTM | None |
-| `taun`, `taup` | Si `7e-3`/`7e-3`; SiC per “SRH Recombination” in [model.md](model.md) (Zhao et al., Eq. (7), Table 1); Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME`, `SIC_SRH_LIFETIME` | None |
+| `taun`, `taup` | Si `1e-3`/`1e-3`; SiC per “SRH Recombination” in [model.md](model.md) (Zhao et al., Eq. (7), Table 1); Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME`, `SIC_SRH_LIFETIME` | None |
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH traps placed at the intrinsic level | None |
 | `n_i` (`gas`) | `1e-9` | $\text{cm}^{-3}$ | Dielectric for weighting field | None |
 | `EDGE_FIELD` offset | `1` | V/cm | $|E| + 1$ in impact ionization coefficients | None |

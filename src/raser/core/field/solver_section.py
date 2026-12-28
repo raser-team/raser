@@ -313,7 +313,7 @@ def build(kwargs, write=True):
         )
     impact_model = _resolve_impact_model(MyDetector)
     mobility_model = MyDetector.mobility_model
-    MyDetector.bandgap_narrowing
+    MyDetector.bandgap_narrowing, MyDetector.srh_lifetime  # noted
         
     if is_wf is True:
         readout_contacts = weighting_contacts(MyDetector.device_dict)

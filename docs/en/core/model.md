@@ -295,7 +295,7 @@ where:
 - $n, p$: electron and hole concentrations, $\text{cm}^{-3}$;
 - $n_i$: intrinsic carrier concentration, $\text{cm}^{-3}$;
 - $n_1, p_1$: electron and hole concentrations when the Fermi level coincides with the trap level, $\text{cm}^{-3}$; the code places traps at the intrinsic level, setting $n_1 = p_1 = n_i$ (a comment notes that if traps were at midgap, $n_1/p_1 = N_c/N_v$);
-- $\tau_n, \tau_p$ are the electron and hole SRH lifetimes in seconds. Silicon uses fixed lifetimes of 7 ms and 7 ms, diamond uses 560 ns and 240 ns, and 4H-SiC uses the following expression.
+- $\tau_n, \tau_p$ are the electron and hole SRH lifetimes in seconds. Silicon uses fixed lifetimes of 1 ms and 1 ms, diamond uses 560 ns and 240 ns, and 4H-SiC uses the following expression. The 1 ms of silicon is the order of magnitude of detector-grade silicon, not the value of one wafer or process: lifetimes derived from the leakage current of unirradiated diodes are 1.35 ms in [29] and 1–10 ms in [30]. In a fully depleted device the current generated in the depleted region is inversely proportional to $\tau_n+\tau_p$, so a computed leakage current is comparable in order of magnitude only.
 
 $$
 \tau_i(N_{\rm dop},T) =
@@ -333,7 +333,7 @@ The table below lists all built-in physical constants and hardcoded numerical pa
 | `_HATAKEYAMA` thresholds and constants | — | $E_{\text{th}} = 10^4$, `OFF_AXIS_DEG = 4.0`, $\hbar\omega = 0.19$, $T_0 = 300.0$ | — | — | $\text{V/cm}$, deg, $\text{eV}$, $\text{K}$ | `impact_ionization.py`, Hatakeyama ionization threshold, off-axis angle, optical phonon energy, and reference temperature |
 | `THORNBER_PARAMETERS["Konstantinov"]` constants | — | $E_R = 0.36$, $\epsilon_{in} = 10$, $\epsilon_{ip} = 7$, $\lambda_n = 2.99\times 10^{-7}$, $\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`, 4H-SiC Thornber impact ionization parameters; source [23] p. 91–92, hole $E_R$ see item 4 |
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | defined in `constants.py` (`BOLTZMANN_J_PER_K`) and referenced as `_K_J_PER_K` in `band_structure.py`; CODATA 2018 Boltzmann constant for $n_i(T)$. The eV→J conversion of $E_g$ uses `ELEMENTARY_CHARGE_C` from the table above directly |
-| `SRH_LIFETIME` (`tau_n`, `tau_p`) | `7e-3`, `7e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`, electron and hole lifetimes (4H-SiC entries are the zero-doping limits at 300 K) |
+| `SRH_LIFETIME` (`tau_n`, `tau_p`) | `1e-3`, `1e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`, electron and hole lifetimes (4H-SiC entries are the zero-doping limits at 300 K) |
 
 ### Dual-Target Formula Compilation and Evaluation (`formula.py`)
 
@@ -461,3 +461,5 @@ On the command line, `raser model --draw <material>` (`Si`, `SiC`, or `Diamond`)
 - [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] J. H. Zhao, X. Li, K. Tone, P. Alexandrov, M. Pan, M. Weiner, “Design of a novel planar normally-off power VJFET in 4H-SiC”, Solid-State Electronics 47 (2003) 377, doi:10.1016/S0038-1101(02)00223-X
+- [29] J. Zhang, D. Tartarotti Maimone, D. Pennicard, M. Sarajlic, H. Graafsma, “Optimization of radiation hardness and charge collection of edgeless silicon pixel sensors for photon science”, arXiv:1410.0799 (2014)
+- [30] G.-F. Dalla Betta, M. Boscardin, R. Mendicino, S. Ronchin, D. M. S. Sultan, N. Zorzi, “Development of New 3D Pixel Sensors for Phase 2 Upgrades at LHC”, arXiv:1612.00608 (2016)

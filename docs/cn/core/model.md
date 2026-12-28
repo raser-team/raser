@@ -295,7 +295,7 @@ $$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{
 - $n, p$：电子与空穴浓度，$\text{cm}^{-3}$；
 - $n_i$：本征载流子浓度，$\text{cm}^{-3}$；
 - $n_1, p_1$：费米能级与陷阱能级重合时的电子与空穴浓度，$\text{cm}^{-3}$；代码将陷阱取在本征能级处，设 $n_1 = p_1 = n_i$（注释说明若陷阱取在禁带中央 midgap，则 $n_1/p_1 = N_c/N_v$）；
-- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅取固定值 7 ms、7 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。
+- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅取固定值 1 ms、1 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。硅的 1 ms 是探测器级硅的量级，不是某种晶圆或工艺的值：由未辐照二极管的漏电求得的寿命，文献 [29] 为 1.35 ms，文献 [30] 为 1–10 ms。全耗尽时耗尽区产生的漏电与 $\tau_n+\tau_p$ 成反比，算得的漏电因此只在量级上可比。
 
 $$
 \tau_i(N_{\rm dop},T) =
@@ -333,7 +333,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
 | `THORNBER_PARAMETERS["Konstantinov"]` 常数 | — | $E_R = 0.36$，$\epsilon_{in} = 10$，$\epsilon_{ip} = 7$，$\lambda_n = 2.99\times 10^{-7}$，$\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`，4H-SiC Thornber 碰撞电离模型参数；出处 [23] p. 91–92，空穴 $E_R$ 见第 4 条 |
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | `constants.py` 定义（`BOLTZMANN_J_PER_K`）、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 的 CODATA 2018 玻尔兹曼常数；$E_g$ 的 eV→J 换算直接使用上表的 `ELEMENTARY_CHARGE_C` |
-| `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子、空穴 SRH 寿命（4H-SiC 列为 300 K、零掺杂极限） |
+| `SRH_LIFETIME`（`tau_n`, `tau_p`） | `1e-3`, `1e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子、空穴 SRH 寿命（4H-SiC 列为 300 K、零掺杂极限） |
 
 ### 单一公式双端编译与求值（`formula.py`）
 
@@ -461,3 +461,5 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 - [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] J. H. Zhao, X. Li, K. Tone, P. Alexandrov, M. Pan, M. Weiner, “Design of a novel planar normally-off power VJFET in 4H-SiC”, Solid-State Electronics 47 (2003) 377, doi:10.1016/S0038-1101(02)00223-X
+- [29] J. Zhang, D. Tartarotti Maimone, D. Pennicard, M. Sarajlic, H. Graafsma, “Optimization of radiation hardness and charge collection of edgeless silicon pixel sensors for photon science”, arXiv:1410.0799 (2014)
+- [30] G.-F. Dalla Betta, M. Boscardin, R. Mendicino, S. Ronchin, D. M. S. Sultan, N. Zorzi, “Development of New 3D Pixel Sensors for Phase 2 Upgrades at LHC”, arXiv:1612.00608 (2016)

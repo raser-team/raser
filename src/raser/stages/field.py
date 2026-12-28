@@ -619,10 +619,12 @@ def find(settings, device, files=None, device_name=None):
 
 def _models_recorded(read, my_d):
     """Whether a solved node says which mobility and bandgap narrowing models
-    it was solved with and, with gain in two or three dimensions, that its
-    avalanche generation was summed over the cells: a node solved before the
-    solve noted them does not."""
+    it was solved with, in silicon the lifetimes, and, with gain in two or
+    three dimensions, that its avalanche generation was summed over the
+    cells: a node solved before the solve noted them does not."""
     needed = {"mobility_model", "bandgap_narrowing"}
+    if my_d.device_dict.get("material") == "Si":
+        needed.add("srh_lifetime")
     if my_d.has_avalanche and my_d.dimension != 1:
         needed.add("impact_generation")
     return needed <= read.get("attributes", {}).keys()
@@ -1060,7 +1062,7 @@ def outdated(old, record):
     if "read" not in old:
         return None  # nothing was solved yet
     if not is_imported and not _models_recorded(old["read"], my_d):
-        return "the field was solved before mobility_model, bandgap_narrowing or impact_generation was recorded"
+        return "the field was solved before mobility_model, bandgap_narrowing, srh_lifetime or impact_generation was recorded"
     if not is_imported and "defect" in my_d.device_dict and "defect" not in old["read"]["keys"]:
         return "the field was solved without recording the defect block"
     differing = changed(old["read"], my_d)

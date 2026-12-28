@@ -622,6 +622,26 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
     assert specifics[1] == pytest.approx(specifics[0], rel=1e-9)
 
 
+# Deliberate change: another silicon lifetime in core/model, or one that does not reach DEVSIM.
+@pytest.mark.devsim
+def test_the_leakage_of_depleted_silicon_is_that_of_one_millisecond_lifetimes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without carriers the traps generate n_i/(tau_n + tau_p) pairs per volume,
+    here between the junction, 1 um deep, and the back contact layer at 50 um."""
+    from raser.core.device.build_device import Detector
+    from raser.core.model.band_structure import BAND_STRUCTURE
+    from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+    _ramp(tmp_path, 100.0, monkeypatch, curve_voltage_interval=100.0, saved_voltage_interval=100.0)
+    device = Detector("HPK-Si-PiN").device_dict
+    n_i = BAND_STRUCTURE["Si"]["n_i"].value(T=device["temperature"])
+    generated = ELEMENTARY_CHARGE_C * n_i / (1e-3 + 1e-3) * 49e-4 * device["area_factor"]
+    bias, leakage = (tmp_path / "iv.csv").read_text().splitlines()[-1].split(",")
+    assert float(bias) == 100.0
+    assert float(leakage) == pytest.approx(generated, rel=0.01)
+
+
 @pytest.mark.devsim
 def test_a_voltage_retry_that_rounds_back_to_the_failed_bias_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -1468,7 +1468,7 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
     def read_of(options):
         device = options["_files"]["device"]
         reading = Reading(Detector(device["det_name"], device))
-        _ = reading.mobility_model, reading.bandgap_narrowing, reading.device_dict.get("field")
+        _ = reading.mobility_model, reading.bandgap_narrowing, reading.srh_lifetime, reading.device_dict.get("field")
         return {"read": reading.read}
 
     def write_solved_field(options):

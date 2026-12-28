@@ -11,6 +11,7 @@ import pytest
 from raser.core.device.build_device import device_json
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import noted
+from raser.core.model.recombination import SRH_LIFETIME
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -264,7 +265,11 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     """The node of a field of `device` solved at 200 V, as `raser field` records it,
     in the nodes of the field of the project."""
     read = {
-        "attributes": {"mobility_model": "Selberherr", "bandgap_narrowing": None},
+        "attributes": {
+            "mobility_model": "Selberherr",
+            "bandgap_narrowing": None,
+            "srh_lifetime": noted(SRH_LIFETIME["Si"]),
+        },
         "keys": {
             "doping": {"Acceptors": device["doping"]["Acceptors"]},
             "field": ["absent"],
@@ -509,6 +514,7 @@ def test_a_field_solved_first_for_a_point_is_the_one_that_point_takes(
                 "attributes": {
                     "mobility_model": "Selberherr",
                     "bandgap_narrowing": None,
+                    "srh_lifetime": noted(SRH_LIFETIME["Si"]),
                 },
                 "keys": {
                     "doping": {"Acceptors": solved["doping"]["Acceptors"]},

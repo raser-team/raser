@@ -129,6 +129,7 @@ def test_a_field_is_out_of_date_for_what_its_solve_read_its_flux_and_its_setting
     solved.dimension
     solved.mobility_model
     solved.bandgap_narrowing
+    solved.srh_lifetime
     solved.device_dict["doping"]["Donors"]
     old = {**_record(), "read": solved.read}
 

@@ -32,6 +32,7 @@ from ..model.band_structure import (
 from ..model.constants import ELEMENTARY_CHARGE_C, VACUUM_PERMITTIVITY_F_PER_M
 from ..model.hemt_material_params import hemt_region_parameters, resolve_hemt_material_values
 from ..model.material import Material, RELATIVE_PERMITTIVITY
+from ..model.recombination import SRH_LIFETIME
 from raser.supports.paths import component_file_path
 from raser.supports.paths import is_path_input
 from raser.supports.paths import optional_component_path
@@ -699,6 +700,8 @@ class Detector:
             self.avalanche_model = self.device_dict.get('avalanche_model')
         # What a field solve sums the avalanche generation over, equation (7a) of docs/en/core/field.md.
         self.impact_generation = "edge" if self.dimension == 1 else "cell"
+        # The electron and hole lifetimes [s] a field solve of this material starts from.
+        self.srh_lifetime = SRH_LIFETIME.get(self.device_dict.get("material"))
 
         has_bgn_key = "bandgap_narrowing" in self.device_dict
         raw_bgn = self.device_dict.get("bandgap_narrowing")
