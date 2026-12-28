@@ -239,20 +239,23 @@ def _junction(temperature):
     _equations()
 
 
-def test_a_density_cut_down_to_zero_is_not_a_solution() -> None:
+@pytest.mark.parametrize(
+    ("name", "density"), [("ElectronContinuityEquation", "Electrons"), ("HoleContinuityEquation", "Holes")]
+)
+def test_a_density_cut_down_to_zero_is_not_a_solution(name, density) -> None:
     """n + 1 = 0, whose solution is negative: DEVSIM converges with n = 1e-18."""
     _line(np.array([0.0, 1.0]))
-    devsim.node_solution(**MESH, name="Electrons")
-    _set("Electrons", np.ones(2))
-    devsim.node_model(**MESH, name="Left", equation="Electrons + 1")
-    devsim.node_model(**MESH, name="Left:Electrons", equation="1")
-    devsim.equation(
-        **MESH, name="ElectronContinuityEquation", variable_name="Electrons", node_model="Left", variable_update="positive"
-    )
+    devsim.node_solution(**MESH, name=density)
+    _set(density, np.ones(2))
+    devsim.node_model(**MESH, name="Left", equation=f"{density} + 1")
+    devsim.node_model(**MESH, name=f"Left:{density}", equation="1")
+    devsim.equation(**MESH, name=name, variable_name=density, node_model="Left", variable_update="positive")
     devsim.solve(type="dc", **TOLERANCES)
-    assert _nodes("Electrons") == pytest.approx(0, abs=1e-12)
+    assert _nodes(density) == pytest.approx(0, abs=1e-12)
+    equation = devsim.get_equation_command(**MESH, name=name)
     with pytest.raises(devsim.error, match="Convergence failure"):
         solve_uncut("cells", **TOLERANCES)
+    assert devsim.get_equation_command(**MESH, name=name) == equation
 
 
 def test_a_step_past_breakdown_is_refused(precision_of_raser, tmp_path) -> None:
@@ -281,6 +284,12 @@ def test_a_solution_is_kept_with_densities_above_zero(precision_of_raser, tmp_pa
     for bias in (0, 1, 3):
         ramp.loop_solver("contact1", bias, 1.0)
         assert min(_nodes("Electrons").min(), _nodes("Holes").min()) > 0
+        # the densities that are kept carry the currents that were checked
+        through = sum(
+            np.array(devsim.get_edge_model_values(**MESH, name=name)) for name in ("ElectronCurrent", "HoleCurrent")
+        )
+        checked = [contact["total"] for contact in contact_balance("cells", bias)["contacts"].values()]
+        assert checked == pytest.approx([through[0], -through[-1]], abs=1e-20)
         for name in ("ElectronContinuityEquation", "HoleContinuityEquation"):
             assert devsim.get_equation_command(**MESH, name=name)["variable_update"] == "positive"
 

@@ -145,10 +145,11 @@ def solve_uncut(device, **tolerances):
         for equation in carriers:
             devsim.equation(**equation)
     for equation in carriers:
-        density = {"device": device, "region": equation["region"], "name": equation["variable_name"]}
-        values = np.array(devsim.get_node_model_values(**density))
-        if values.min() <= 0:  # by less than DEVSIM resolves
-            devsim.set_node_values(**density, values=list(np.maximum(values, np.finfo(float).tiny)))
+        # DEVSIM does not start from a density below zero; a list from Python would round all of them to doubles
+        where, density = {"device": device, "region": equation["region"]}, equation["variable_name"]
+        devsim.node_model(**where, name="AboveZero", equation=f"max({density}, {np.finfo(float).tiny})")
+        devsim.set_node_values(**where, name=density, init_from="AboveZero")
+        devsim.delete_node_model(**where, name="AboveZero")
 
 
 def number(key, value):

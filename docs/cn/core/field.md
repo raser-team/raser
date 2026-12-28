@@ -426,11 +426,11 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`；求解前（`_legacy_solver_parameters`）由 `loop_section.step_settings` 检查 `voltage_step` 与 `flux_step` 各自的 `initial` 为有限正数、`increase_factor` 为大于 1 的有限数、`decrease_factor` 严格在 0 与 1 之间，否则抛出写明键路径的 `ValueError`；值不是实数（含布尔值，以及 `"1.0"`、`"2"` 这类 `float` 能解析的字符串或字节串）、或 `float` 转换出错或溢出时同样抛出写明键路径的 `ValueError`，位数超过 Python 整数转字符串上限的整数只报键路径与类型名；`raise_fluence` 入口同样检查；若设置了 `voltage_step.maximum`，则将步长绝对值限制在该值以内。步长符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。$V_t = V_c \ne V_g$（这一步没有向 $V_g$ 前进）时抛出 `RuntimeError`；$V_g = 0$ 合法：第 6 步的解即为目标，不进入步进循环，0 V 只解一次。
 9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。
 
-   求电场时，直流求解收敛后再做一次牛顿迭代（`solve_uncut`），因为 DEVSIM 报收敛时方程未必满足。RASER 为电子、空穴连续性方程选了 `variable_update="positive"`：某次迭代要把浓度变成负数时，DEVSIM 把浓度改成原值的千分之一。DEVSIM 又只看每次迭代的变化量来判断收敛，相对变化的分母是浓度加 $10^{-10}\ \text{cm}^{-3}$，浓度已经很小时，继续变小就算没有变化。偏压越过雪崩击穿后，每次迭代都要求负浓度，浓度一路降到接近零，DEVSIM 就报收敛，而连续性方程并没有满足。电子方程和空穴方程的残差相等，在总电流里相消，只查电流看不出来。
+   求电场时，直流求解收敛后再做一次牛顿迭代（`solve_uncut`），因为 DEVSIM 报收敛时方程未必满足。RASER 为电子、空穴连续性方程选了 `variable_update="positive"`：某次迭代要把浓度变成负数时，DEVSIM 把浓度改成原值的千分之一。DEVSIM 又只看每次迭代的变化量来判断收敛，相对变化的分母是浓度加 $10^{-10}\ \text{cm}^{-3}$，浓度已经很小时，继续变小就算没有变化。偏压越过雪崩击穿后，每次迭代都要求负浓度，浓度一路降到接近零，DEVSIM 就报收敛，而连续性方程并没有满足。电子方程和空穴方程各自的残差之和大小几乎相同，在总电流里相消，只查电流看不出来。
 
-   这次迭代改用 `variable_update="default"`，允许浓度变负，做完改回；容差与 `voltage_step` 相同，但只迭代一次，不受 `maximum_iterations` 影响。变化不超过容差时，保留迭代后的解，其中不大于零的浓度抬到最小正规浮点数。变化超过容差时，DEVSIM 报 `"Convergence failure"` 并恢复迭代前的解，所以 `last_solvable.dd` 里是这个偏压上 DEVSIM 报了收敛、但没通过的那个解；这个偏压按第 11 步处理，0 V 按第 6 步处理。初值求解（第 5 步）和权重场求解都不做这次迭代。
+   这次迭代改用 `variable_update="default"`，允许浓度变负，做完改回；容差与 `voltage_step` 相同，但只迭代一次，不受 `maximum_iterations` 影响。变化不超过容差时，保留迭代后的解，其中不大于零的浓度（默认容差下绝对值不超过约 $10^{-14}\ \text{cm}^{-3}$）在 DEVSIM 内抬到最小正规浮点数，其余浓度的精度不变。变化超过容差时，DEVSIM 报 `"Convergence failure"` 并恢复迭代前的解，所以 `last_solvable.dd` 里是这个偏压上 DEVSIM 报了收敛、但没通过的那个解；这个偏压按第 11 步处理，0 V 按第 6 步处理。初值求解（第 5 步）和权重场求解都不做这次迭代。
 
-   浓度太低时，这次迭代也查不出来：容差为 $10^{-4}$ 时，小于约 $10^{-14}\ \text{cm}^{-3}$ 的变化仍算没有变化。用一维薄结越过击穿实测，300 K 的 4H-SiC 和 150 K 的硅能查出，100 K 和 80 K 的硅查不出。所以在这样的低温下扫到高压没有报错，不能说明器件没有击穿。
+   浓度太低时，这次迭代也查不出来：上面的分母里有 $10^{-10}\ \text{cm}^{-3}$，容差为 $10^{-4}$ 时，量级不到 $10^{-14}\ \text{cm}^{-3}$ 的变化仍算没有变化。用一维薄结越过击穿实测，300 K 的 4H-SiC 和 150 K 的硅能查出，100 K 和 80 K 的硅查不出。所以在这样的低温下扫到高压没有报错，不能说明器件没有击穿。
 
    然后检查电流：带电子和空穴连续性方程的各接触电流 $I_c = I_{n,c} + I_{p,c}$（DEVSIM 原始值，未乘 `area_factor`）须满足 $\left|\sum_c I_c\right| \le 10^{-4}\cdot\tfrac12\sum_c |I_c| + B_d$，其中 $B_d$ 为对应网格维数的电流平衡下限。任一接触电流、电流和或绝对值之和的一半为非有限值时也拒绝这个偏压。
 
@@ -635,7 +635,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 键路径 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `initial.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e10`, `1e-4`, `100` | 无, 无, 次 | 初值求解 |
-| `voltage_step.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e20`, `1e-4`, `100` | 无, 无, 次 | 偏压步与单点电容的直流求解，包括第 9 步再做的那次迭代 |
+| `voltage_step.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e20`, `1e-4`, `100` | 无, 无, 次 | 偏压步与单点电容的直流求解，包括第 9 步再做的那次迭代（只迭代一次） |
 | `voltage_step.initial` | `1.0` | V | 初始步长 |
 | `voltage_step.maximum` | `null` | V | 步长绝对值的上限，须为有限正数；`null` 表示无上限 |
 | `voltage_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 成功放大、失败缩小倍数 |

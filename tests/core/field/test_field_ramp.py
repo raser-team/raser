@@ -317,7 +317,7 @@ def _ramp_with_transient_retry(
         write_devices=lambda **_: None,
     )
     monkeypatch.setattr(loop_section, "devsim", backend)
-    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: None)
+    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: attempts.append({"kind": "uncut"}))
     monkeypatch.setattr(
         loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
     )
@@ -355,8 +355,12 @@ def test_dc_retry_starts_from_the_saved_nodes_and_extrapolates_the_trial_potenti
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
     }
-    assert (attempts[-1]["kind"], attempts[-1]["damping"]) == ("dc", "log_damp")
-    assert attempts[-1]["nodes"]["Electrons"] == [30.0] * 3
+    # the uncut step follows each DC solve that converged, the one after the transient too
+    assert [attempt["kind"] for attempt in attempts] == [
+        "dc", "uncut", "dc", "uncut", "dc", "transient_dc", *["transient_bdf1"] * 6, "dc", "uncut"
+    ]
+    assert attempts[-2]["damping"] == "log_damp"
+    assert attempts[-2]["nodes"]["Electrons"] == [30.0] * 3
     assert equation_updates == ["default", "log_damp"]
     assert circuit_changes == []
     assert ramp.get_voltage_values() == [3.0]
@@ -382,8 +386,8 @@ def test_bdf1_error_restores_damping_and_propagates_the_initial_dc_failure(
     assert ramp.get_voltage_values() == []
 
     ramp.loop_solver("bot", 2.0, area_factor=1.0)
-    assert (attempts[-1]["bias"], attempts[-1]["damping"]) == (2.0, "log_damp")
-    assert attempts[-1]["nodes"] == {
+    assert (attempts[-2]["bias"], attempts[-2]["damping"]) == (2.0, "log_damp")
+    assert attempts[-2]["nodes"] == {
         "Potential": [0.0, 1.0, 2.0],
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
@@ -405,7 +409,7 @@ def test_second_dc_failure_allows_a_smaller_step_without_changing_the_circuit(
     assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
     assert ramp.get_voltage_values() == []
     ramp.loop_solver("bot", 2.0, area_factor=1.0)
-    assert attempts[-1]["nodes"] == {
+    assert attempts[-2]["nodes"] == {
         "Potential": [0.0, 1.0, 2.0],
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
@@ -426,7 +430,7 @@ def test_avalanche_scan_uses_dc_continuation_after_a_failed_step(
     with pytest.raises(RuntimeError, match="Convergence failure in initial DC"):
         ramp.loop_solver("bot", 3.0, area_factor=1.0)
 
-    assert [attempt["kind"] for attempt in attempts] == ["dc", "dc", "dc"]
+    assert [attempt["kind"] for attempt in attempts] == ["dc", "uncut", "dc", "uncut", "dc"]
     assert equation_updates == []
     assert circuit_changes == []
     assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
