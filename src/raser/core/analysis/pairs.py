@@ -4,6 +4,7 @@
 An event is S at a position it hit, even if no carrier drifted, B otherwise.
 """
 
+from collections import Counter
 from itertools import combinations
 from math import prod
 from typing import Any
@@ -329,6 +330,25 @@ def event_rates(per_event, recorded, signal, paired, mixed, noise, noise_and_noi
     }
 
 
+def _mean_values(values) -> float:
+    """Weighted arithmetic mean over repeated values without repeated-sum ULP drift."""
+    tally = Counter(values)
+    if len(tally) == 1:
+        (only,) = tally
+        return float(only)
+    total = sum(tally.values())
+    return sum(val * count for val, count in tally.items()) / total
+
+
+def _mean_by_count(table, counts) -> float:
+    """Mean of ``table[n]`` over sample-count sequence ``counts`` without repeated-sum ULP drift."""
+    tally = Counter(counts)
+    if len(tally) == 1:
+        (only,) = tally
+        return float(table[only])
+    return sum(table[n] * count for n, count in tally.items()) / len(counts)
+
+
 def _widths(values):
     """What `core_width` gives of the finite values; for too few of them, or
     for values whose median absolute deviation is 0 (more than half of them
@@ -470,7 +490,10 @@ def pair_timing(
             screeners = sorted({pre_screened[other][0] for other in screened_others})
             false_hits[position] = {
                 "level_V": {str(place): levels[position][place] for place in sorted(jobs)},
-                "rate_hz": sum(jobs[place][0][count] / (count * jobs[place][2]) for place, count in drawn) / len(drawn),
+                "rate_hz": _mean_values(
+                    jobs[place][0][count] / (count * jobs[place][2])
+                    for place, count in drawn
+                ),
                 "candidates": None,
                 "expected": None,
                 "candidates_upper_bound": len(upper_candidates),
@@ -490,7 +513,10 @@ def pair_timing(
         ]
         false_hits[position] = {
             "level_V": {str(place): levels[position][place] for place in sorted(jobs)},
-            "rate_hz": sum(jobs[place][0][count] / (count * jobs[place][2]) for place, count in drawn) / len(drawn),
+            "rate_hz": _mean_values(
+                jobs[place][0][count] / (count * jobs[place][2])
+                for place, count in drawn
+            ),
             "candidates": len(candidates),
             "expected": sum(
                 jobs[place][0][count]
@@ -500,7 +526,7 @@ def pair_timing(
             "observed": sum(key in selected[position] for key in candidates),
         }
     result["false_hits"] = false_hits
-    noise_and_noise, weight = 0.0, 0
+    job_terms: list[tuple[int, float]] = []
     if trigger is not None and probabilities and all(probabilities.values()):
         require, window_s = trigger
         by_job: dict[str, dict[int, list[int]]] = {position: {} for position in probabilities}
@@ -512,23 +538,34 @@ def pair_timing(
             if not all(counts.values()):
                 continue
             values = {position: jobs[place] for position, jobs in probabilities.items()}
-            length = np.mean([count * values[position][2] for position in counts for count in counts[position]])
-            count = sum(len(found_counts) for found_counts in counts.values())
-            noise_and_noise += count * noise_coincidence_rate(
-                require,
-                {
-                    position: sum(values[position][0][n] for n in counts[position]) / len(counts[position])
-                    for position in require.names()
-                },
-                {
-                    position: sum(values[position][1][n] for n in counts[position]) / len(counts[position])
-                    for position in values
-                },
-                float(length),
-                window_s,
+            length = _mean_values(
+                n * values[position][2] for position in counts for n in counts[position]
             )
-            weight += count
-    noise_and_noise = noise_and_noise / weight if weight else 0.0
+            count = sum(len(found_counts) for found_counts in counts.values())
+            job_terms.append(
+                (
+                    count,
+                    noise_coincidence_rate(
+                        require,
+                        {
+                            position: _mean_by_count(values[position][0], counts[position])
+                            for position in require.names()
+                        },
+                        {
+                            position: _mean_by_count(values[position][1], counts[position])
+                            for position in values
+                        },
+                        length,
+                        window_s,
+                    ),
+                )
+            )
+    if len(job_terms) == 1:
+        noise_and_noise = job_terms[0][1]
+    elif job_terms:
+        noise_and_noise = sum(w * r for w, r in job_terms) / sum(w for w, _ in job_terms)
+    else:
+        noise_and_noise = 0.0
     rates = event_rates(
         per_event,
         recorded,

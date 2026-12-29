@@ -105,7 +105,7 @@ def _channels(my_d):
     return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
 
 
-def _prepare_readout(kwargs, dt: float, my_d=None):
+def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = False):
     """Resolve the device circuit, amplifier chain, settling post-window [s] and cable."""
     pre_ns, max_post_ns = window_lengths(kwargs)
     if my_d is None:
@@ -166,7 +166,7 @@ def _prepare_readout(kwargs, dt: float, my_d=None):
             dt,
             max_post_ns * 1e-9,
         )
-        if post_key is not None:
+        if cache_post_window and post_key is not None:
             job_cache[post_key] = post_s
     cable = cable_of(kwargs, kwargs["det_name"], list(circuit.outputs))
     return (
@@ -234,7 +234,7 @@ def donor_windows_from_deposits(
         raise ValueError(f"{my_d.det_name}: unsupported detector dimension {dimension!r}")
     dt = t_bin[dimension]
     _, circuit, _, _, _, _, _, _, _, pre_ns, post_s, cable = _prepare_readout(
-        slot_kwargs, dt, my_d=my_d
+        slot_kwargs, dt, my_d=my_d, cache_post_window=True
     )
     before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
     _, count = donor_duration(

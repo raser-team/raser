@@ -1139,3 +1139,118 @@ def test_timeres_workflow_job_nodes_and_jobs_of_points_roundtrip(
         assert ("trigger.dut" in ref_up) or ("digitizer.dut" in ref_up)
     else:
         assert ref_up == {"deposit", "field.ref"}
+
+
+def test_noise_and_noise_rate_invariant_to_prescreened_window_count() -> None:
+    """Uniform-length windows give 0-ULP identical noise_and_noise_hz regardless of
+    how many ref windows were skipped by pre-screening."""
+    from raser.core.analysis.pairs import pair_timing
+    from raser.core.trigger.coincidence import parse_require
+
+    p_dut = 0.029411764705882353
+    p_ref = 0.018473628194628193
+    period = 6.25e-11
+    n_samples = 1600
+    probs = {
+        "dut": {0: ({n_samples: p_dut}, {n_samples: p_dut}, period)},
+        "ref": {0: ({n_samples: p_ref}, {n_samples: p_ref}, period)},
+    }
+    levels = {"dut": {0: -0.005}, "ref": {0: -0.01}}
+    req = (parse_require("all", ("ref", "dut")), None)
+    times = {
+        "dut": {
+            "ToA": np.array([10e-9]),
+            "CoG": np.array([10e-9]),
+            "CFD50": np.array([10e-9]),
+        },
+        "ref": {
+            "ToA": np.array([10e-9]),
+            "CoG": np.array([10e-9]),
+            "CFD50": np.array([10e-9]),
+        },
+    }
+    selected = {"dut": {(0, 1): 0}, "ref": {(0, 1): 0}}
+    noise_full = {
+        "dut": {(0, i): (i > 40, n_samples) for i in range(1, 141)},
+        "ref": {(0, i): (i <= 5, n_samples) for i in range(1, 141)},
+    }
+    noise_pre = {
+        "dut": noise_full["dut"],
+        "ref": {(0, i): (i <= 5, n_samples) for i in range(1, 44)},
+    }
+    res_full, _ = pair_timing(
+        times,
+        selected,
+        noise_full,
+        probs,
+        levels,
+        per_event=100.0,
+        recorded=140,
+        trigger=req,
+    )
+    res_pre, _ = pair_timing(
+        times,
+        selected,
+        noise_pre,
+        probs,
+        levels,
+        per_event=100.0,
+        recorded=140,
+        trigger=req,
+        pre_screened={"ref": ("dut", 97)},
+        deposit_hits={"ref": set(noise_full["ref"])},
+    )
+    assert (
+        res_pre["event_rates"]["coincidence"]["noise_and_noise_hz"]
+        == res_full["event_rates"]["coincidence"]["noise_and_noise_hz"]
+    )
+    assert (
+        res_pre["false_hits"]["ref"]["rate_hz"]
+        == res_full["false_hits"]["ref"]["rate_hz"]
+    )
+
+
+def test_readout_post_window_cache_only_written_by_donor_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Direct waveforms() does not add readout.post_window to _job_cache, while
+    donor_windows_from_deposits populates it and subsequent waveforms() reuses it."""
+    events, pulses = _rich_dataset()
+    _patch_field_and_currents(monkeypatch, tmp_path, pulses)
+    post_calls = 0
+
+    def spy_post_window(*args, **kwargs):
+        nonlocal post_calls
+        post_calls += 1
+        return 5e-9
+
+    monkeypatch.setattr(readout, "post_window", spy_post_window)
+
+    (_, _), kw = _synthetic_job(tmp_path / "exp", events, coincidence=False, seed=11)
+    dut_kw = {
+        **kw,
+        "_job_cache": {},
+        "_files": {**kw["_files"], "device": kw["_files"]["dut"]["device"]},
+    }
+    current.currents(dut_kw, "dut")
+    readout.waveforms(dut_kw, "dut")
+    assert post_calls == 1
+    assert dut_kw["_job_cache"] == {}
+
+    ref_kw = {
+        **kw,
+        "_job_cache": dut_kw["_job_cache"],
+        "_files": {**kw["_files"], "device": kw["_files"]["ref"]["device"]},
+    }
+    donor = readout.donor_windows_from_deposits(
+        ref_kw, "ref", output(kw, "deposit"), output(kw, "readout.dut")
+    )
+    assert donor is not None
+    assert post_calls == 2
+    assert any(
+        isinstance(k, tuple) and k[0] == "readout.post_window"
+        for k in ref_kw["_job_cache"]
+    )
+    current.currents(ref_kw, "ref")
+    readout.waveforms(ref_kw, "ref", min_duration_from="dut")
+    assert post_calls == 2  # reused cached post_window from donor_windows_from_deposits
