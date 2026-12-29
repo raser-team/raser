@@ -237,7 +237,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 | `RADIOACTIVE_DECAY` | `210` | — | `geant4/nuclide_source.py`，放射性衰变的过程子类型 | 无 |
 | $h$, $c$ | `6.62607015e-34`, `2.99792458e8` | $\text{J}\cdot\text{s}$, $\text{m/s}$ | `laser.py`，式 (8)，取 `core/model/constants.py` 的 CODATA 2018 值 | 无 |
 | 4H-SiC 吸收模型参数 | 见式 (7a)、(7b) 的变量说明 | — | `laser.py`，文献 [16] 表 I 与式 (5) | 无 |
-| 环数、扇区数 | `4`, `8` | 个 | `laser.py`，激光横截面的划分 | 无 |
+| 环数、扇区数 | `4`, `8` | 个 | `laser.py`，光斑全在器件内时激光横截面的划分 | 无 |
 | 光路采样密度 | 每个最细尺度 `50` 点 | — | `laser.py`，见“激光载流子群” | 无 |
 
 ### `simulate_deposits` 的分支
@@ -318,12 +318,12 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 1. **光路坐标**（`_beam_frame`）：`"top"` 从 $z = 0$ 沿 $+z$，光路长 $l_z$，焦点 $s_f = f_z l_z$，横向坐标 $(u, v) = (x, y)$，中心 $(f_x l_x, f_y l_y)$；`"bottom"` 从 $z = l_z$ 沿 $-z$，光路长 $l_z$，$s_f = l_z - f_z l_z$，$z = l_z - s$；`"edge"` 从 $x = 0$ 沿 $+x$，光路长 $l_x$，$s_f = f_x l_x$，$(u, v) = (y, z)$，中心 $(f_y l_y, f_z l_z)$。其中 $f_x, f_y, f_z$ 为 `fx_rel`、`fy_rel`、`fz_rel`。其他 `direction` 抛 `NameError(direction)`。
 2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。
 3. **分群**：横截面分 $4$ 环 $\times$ $8$ 扇区，光路分 $n_s = \bigl\lceil \max(N_{\text{tot}}/\texttt{pairs\_per\_group},\ \texttt{groups}) / 32 \bigr\rceil$ 段。第 $i$ 段的位置 $s_i$ 由 $M(s_i) = \frac{i + 0.5}{n_s} N_{\text{tot}}$ 反插值得到；第 $j$ 环的相对半径 $\rho_j = \sqrt{-\ln\bigl(1 - \frac{j + 0.5}{4}\bigr)/k}$；第 $m$ 扇区的方位角 $\varphi_m = \frac{m + 0.5}{8}\,2\pi$。群位于 $r = \rho_j\,w(s_i)$，$u = u_c + r\cos\varphi_m$，$v = v_c + r\sin\varphi_m$。每个群等分对数 $N_{\text{tot}}/(32 n_s)$。
-4. **去掉器件外的群**：只保留 $0 \le u \le$ 横向尺寸、$0 \le v \le$ 横向尺寸的群。近似：器件外的光不穿过器件（代码注释），去掉的群所带的对数随之舍去。
+4. **光斑伸出器件时**：只要第 3 步有群落在 $0 \le u \le L_u$、$0 \le v \le L_v$ 之外（$L_u$、$L_v$ 是器件的两个横向尺寸），就不用第 3 步的群，改为只把器件内产生的对分群；器件外的光不穿过器件，不产生对。路径 $s$ 处的对沿 $u$、$v$ 各按高斯分布，$\sigma(s) = w(s)/\sqrt{2k}$，落在两个侧面之间的份额 $P_u(s) = \Phi\bigl(\frac{L_u - u_c}{\sigma}\bigr) - \Phi\bigl(\frac{-u_c}{\sigma}\bigr)$，$P_v(s)$ 同理，$\Phi$ 是标准正态分布函数。第 2 步的积分乘上 $P_u(s) P_v(s)$ 重做，得到器件内的 $M(s)$ 与 $N_{\text{tot}}$。共 $n = \bigl\lceil \max(N_{\text{tot}}/\texttt{pairs\_per\_group},\ \texttt{groups}) \bigr\rceil$ 群，每群 $N_{\text{tot}}/n$ 对。第 $i$ 群的位置由三个份额 $(a_i, b_i, c_i)$ 定出：$M(s_i) = a_i N_{\text{tot}}$，$u_i = u_c + \sigma(s_i)\,\Phi^{-1}\bigl(\Phi\bigl(\frac{-u_c}{\sigma(s_i)}\bigr) + b_i P_u(s_i)\bigr)$，$v_i$ 同理用 $c_i$。份额取三维 Halton 序列（`scipy.stats.qmc.Halton`，不加扰，略去第一个点 $(0,0,0)$），每次运行都相同；不用规则网格，因为网格的行列会与像素的对称位置重合，少数几个横向位置代表不了整个像素。
 5. 每个群记下位置与时刻 `central_time`（写入 `track_position`）、对数（`ionized_pairs`）、时间展宽（`time_FWHM`）。
 
 `LaserInjection.deposits()` 返回一次脉冲的 `Deposits`。`laser_deposits(my_d, laser_dic, name, *, describe=False, plot_path=None)` 构造激光后调用该方法；`describe` 为真时打印激光名、入射方向、波长和焦点位置，`plot_path` 不为 `None` 且有沉积事例时绘制 `draw_nocarrier3D` 与 `draw_nocarrier2D`。`write_deposits` 将结果写入 `deposit.h5`，其中 `generated_events = 1`。有沉积时，唯一的事例号是 `0`，探测器名为 `"Device"`。每个群记录 `x`、`y`、`z`（µm，起点等于位置）、`t = central_time`（s）、`t_fwhm`（s，SPA 为 $\tau$，TPA 为 $\tau/\sqrt{2}$）、期望对数 `pairs`，以及 `e = pairs * pair_energy_ev * 1e-6`（MeV，`pair_energy_ev` 为材料的成对能量，单位 eV）。
 
-负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或没有群留在器件内的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
+负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或光全部落在器件外的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
 
 ### 文件的写出与读入
 
@@ -613,7 +613,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `l_Rayleigh` | 按式 (9) 计算 | $\mu\text{m}$ | 器件内的瑞利长度 |
 | `central_time` | 无（必填） | $\text{s}$ | 脉冲中心时刻 |
 | `pairs_per_group` | 无（必填） | 对 | 每个载流子群的对数上限 |
-| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数（去掉器件外的群之前） |
+| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数 |
 | `fx_rel`, `fy_rel`, `fz_rel` | 无（必填） | 无 | 焦点的相对坐标，绝对位置为 $(f_x l_x,\ f_y l_y,\ f_z l_z)$ |
 
 #### 吸收系数表（`laser/absorption/<material>.txt`）

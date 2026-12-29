@@ -138,6 +138,40 @@ def test_light_beside_the_detector_makes_no_pairs() -> None:
     assert half == pytest.approx(whole / 2)
 
 
+@pytest.mark.parametrize("direction", ["top", "bottom", "edge"])
+def test_a_beam_wider_than_the_detector_fills_it(direction: str) -> None:
+    # 100 times as wide as the detector, the beam is flat over its face: the
+    # pairs are the fluence at the axis, 4 ln2 / (π FWHM²) of the photons, times
+    # the volume and α, and they are spread evenly
+    size = (35.0, 35.0, 30.0)
+    fwhm = 3500.0
+    laser = _laser("LA01IR_top_Si", size, direction=direction, spacial_FWHM=fwhm, fx_rel=0.5, fy_rel=0.5, fz_rel=0.5)
+    places = np.array(laser.track_position)[:, :3] / size
+
+    photons = laser.pulse_energy / (H_C / 1.064e-6)
+    fluence = photons * 4 * math.log(2) / (math.pi * fwhm**2)  # 1/um²
+    absorbed = laser.alpha * 1e-6 * np.prod(size)  # um²
+    # over 35 um of path the light falls by 3 %, the pairs by half of it
+    assert sum(laser.ionized_pairs) == pytest.approx(fluence * absorbed, rel=2e-2)
+    assert places.min() >= 0 and places.max() <= 1
+    for axis in range(3):
+        share, _ = np.histogram(places[:, axis], bins=5, range=(0, 1))
+        assert share / len(places) == pytest.approx(np.full(5, 0.2), rel=5e-2)
+
+
+def test_pairs_of_a_spot_cut_by_the_side_faces_follow_the_gaussian() -> None:
+    # the axis is 10 um from the face x = 0 and far from the other faces: half
+    # of the light has x > 10 um, and of the other half what has x > 0 is kept
+    laser = _laser("LA01IR_top_Si", (100.0, 200.0, 50.0), spacial_FWHM=20.0, fx_rel=0.1, fy_rel=0.5)
+    sigma = 20.0 / math.sqrt(8 * math.log(2))
+    kept = (1 + math.erf(10.0 / sigma / math.sqrt(2))) / 2
+    whole = laser.pulse_energy / (H_C / 1.064e-6) * -math.expm1(-laser.alpha * 50e-6)
+    x = np.array(laser.track_position)[:, 0]
+
+    assert sum(laser.ionized_pairs) == pytest.approx(kept * whole, rel=1e-3)
+    assert np.mean(x < 10.0) == pytest.approx(1 - 0.5 / kept, abs=5e-3)
+
+
 def test_no_group_holds_more_pairs_than_the_laser_file_allows() -> None:
     laser = _laser("LA01R_top_Si", pairs_per_group=200, pulse_energy=1e-12)
 
