@@ -160,7 +160,7 @@ $$R_{\text{CSDA}}(E) < d_{\min}(\mathbf{r}) = \min(\rho-r,-z,W/2-|x|,W/2-|y|) \t
 
 $(x,y,z)$ 是局部位置（µm），$\rho=\sqrt{x^2+y^2}$。为容纳 Geant4 边界容差 `kCarTolerance` 和舍入误差，解析边界外偏差不超过 `GEOMETRY_TOLERANCE_UM = 1e-5` µm 时取 $d_{\min}=0$，超过时抛出 `ValueError`。式 (23) 使用平均射程，忽略射程涨落，仍可能提前终止个别电子。轫致辐射光子和其他粒子不受该判据影响。
 
-每块模拟 `EMISSION_BLOCK_DECAYS` 次衰变，默认为 `1_000_000`。`emission.h5` 记录 `generated_fraction = 1.0` 和 `decays = float(EMISSION_BLOCK_DECAYS)`。`emitted` 统计至少一个非中微子粒子向下游穿过出口面 $z=0$ 的衰变次数。下式在作业用到的整块上求和，给出出射概率 `emission_probability` 和出射率（每秒），其中 $n_{\text{nuclides}}$ 为核素种数。
+每块模拟 `EMISSION_BLOCK_DECAYS` 次衰变，默认为 `200_000`。`emission.h5` 记录 `generated_fraction = 1.0` 和 `decays = float(EMISSION_BLOCK_DECAYS)`。`emitted` 统计至少一个非中微子粒子向下游穿过出口面 $z=0$ 的衰变次数。下式在作业用到的整块上求和，给出出射概率 `emission_probability` 和出射率（每秒），其中 $n_{\text{nuclides}}$ 为核素种数。
 
 $$\varepsilon = \frac{\sum_b \texttt{emitted}_b}{\sum_b \texttt{decays}_b}, \qquad \dot{N}_{\text{emit}} = n_{\text{nuclides}} \cdot \texttt{activity} \cdot \varepsilon \tag{24}$$
 
@@ -223,7 +223,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 | `FANO_FACTOR` | Si `0.115`，SiC `0.128`，Diamond `0.382` | 无 | `ionization.py`，式 (2) 的 $F$ | 无（开关 `deposit.fano` 是环节设置） |
 | `PAIRS_PER_UM` | Si `80.0`，SiC `55.0` | $\mu\text{m}^{-1}$ | `mip_track.py`，式 (4) 的 $n_{\text{MIP}}$ | 无 |
 | `LANDAU_WIDTH_MEV_PER_UM` | Si `1.78e-5`，SiC `2.46e-5` | $\text{MeV}/\mu\text{m}$ | `mip_track.py`，式 (5) 的 $w$ | 无 |
-| `EMISSION_BLOCK_DECAYS` | `1_000_000` | 衰变 | Geant4 每块模拟的全空间衰变数 | 无 |
+| `EMISSION_BLOCK_DECAYS` | `200_000` | 衰变 | Geant4 每块模拟的全空间衰变数 | 无 |
 | `DEVICE_ALONE` | 见下文“装置” | — | `simulate_deposits.py`，未给装置时的装置 | 由 `deposit.g4setup` 整体替换 |
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | `simulate_deposits.py`，世界立方体的缺省半边长 | `gdml_import` 下的 `world_half_size_um` |
 | `BACKGROUND_RGB` | `(1, 1, 1)` | 无 | `vis_focus.py`，离屏图的白底 | 无 |
@@ -274,10 +274,10 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 带 `collimator` 的核素衰变源按块生成并缓存出射分布资产，不带 `collimator` 的源与 `beam` 源不生成出射分布：
 
-1. 每块保存在 `./<源名>/emission/<节点号>/`。源世界以原点为中心，半边长为 $\max(25000,2L,W,2R)$ µm，$R$ 为圆盘半径。源世界与下游使用相同的世界材料。每块只启动一个源进程，下游独立运行。
+1. 每块保存在出射缓存根目录下的 `<源名>/emission/<节点号>/`（默认在命令调用目录下即 `./<源名>/emission/<节点号>/`，缓存目录设置见 [能量沉积环节](../stages/deposit.md)）。源世界以原点为中心，半边长为 $\max(25000,2L,W,2R)$ µm，$R$ 为圆盘半径。源世界与下游使用相同的世界材料。每块只启动一个源进程，下游独立运行。
 2. 在 $-L\le z\le 0$ 建立带圆孔的方形准直体。入口圆盘上的静止核素按原生 $4\pi$ 衰变；`CollimatorStackingAction` 在入栈时按上文规则终止中微子，并在 `"G4_Galactic"` 真空世界中终止 $z \le -L$ 且 $d_z < 0$ 的非通用核衰变产物。
 3. **射程截断与出口记录**：电子在准直孔材料中满足式 (23) 时立即终止径迹并将能量就地沉积，产生的轫致辐射光子不受影响、照常输运。所有穿过出口面 $z = 0$（横贯整个世界）的非中微子粒子记录其种类（PDG 编码）、$(x, y)$、$(dx, dy, dz)$、动能 `ekin` 与全局时间 `t` 后终止。
-4. 程序根据主种子和作业号派生第 0 块的种子。在调用目录、源、世界材料、版本和块大小相同时，主种子和作业号相同的实验共享出射块，统计涨落彼此相关。不同作业号各自生成独立块序列。
+4. 程序根据主种子和作业号派生第 0 块的种子。在同一出射缓存根目录、源、世界材料、版本和块大小下，主种子和作业号相同的实验共享出射块，统计涨落彼此相关。不同作业号各自生成独立块序列。
 
 ### 从出射分布接着发
 
@@ -285,7 +285,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. **逐衰变重放**：`emission.h5` 中每一条记录是穿过出口面的一次衰变，下游运行时每个 Geant4 事例对应该次衰变，从出口面 $(x, y, 0)$ 沿 $(dx, dy, dz)$ 以动能 `ekin` 和起始时刻 `t` 同时发射该次衰变记录的全部 `count` 个粒子；一块用完后取下一块（`block = 0, 1, ...`）。程序按源姿态将位置和方向变换到下游世界坐标系，仅对位置进行平移。起点超出世界时报错。`start_event` 通过各块出射数确定行号，跨块连续编号。`event_seed` 仅重放一个事例。
 2. **归一化**。`generated_events` 统计重放的衰变。式 (24) 汇总作业使用的整块，包括空块和只读取一行的末块，排除未使用的预取块。跨作业统计时，设第 $i$ 个作业重放 $N_i$ 次、出射概率为 $p_i$。总等效全空间衰变数为 $\sum_i N_i/p_i$，合并比例为 $\sum_i N_i/\sum_i(N_i/p_i)$。
-3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 16` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
+3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 80` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
 4. **无准直孔源与束流源**：没有 `collimator` 的放射源与 `beam` 源不生成出射分布，每个事例直接发射；现行 `deposit.h5` 对束流、toy MIP 与无锥源写入 `generated_fraction = 1.0`（带 `par_cone` 的核素源写入 $(1 - \cos(\texttt{par\_cone})) / 2$）。
 
 ### 能损线切成沉积步

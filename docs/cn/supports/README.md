@@ -243,7 +243,7 @@ GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名
 
 ### 环境变量
 
-使用者不需要设置任何环境变量。下表两个变量由命令行入口经 `project_root_context()` 设置、作业脚本导出，在程序内部传递 project 和组件路径；`RASER_CALL_PATH` 由 `fixed_calling_folder()` 写入、作业脚本导出，在程序内部传递命令所在目录；表外的包路径常量、四级组件搜索顺序、`ROOT_MODULES` 与内存换算因子等参数都写死在代码里。
+使用者不需要设置任何环境变量（可选的跨目录出射块缓存变量 `RASER_EMISSION_CACHE` 见 [`stages/deposit`](../stages/deposit.md)）。下表两个变量由命令行入口经 `project_root_context()` 设置、作业脚本导出，在程序内部传递 project 和组件路径；`RASER_CALL_PATH` 由 `fixed_calling_folder()` 写入、作业脚本导出，在程序内部传递命令所在目录；表外的包路径常量、四级组件搜索顺序、`ROOT_MODULES` 与内存换算因子等参数都写死在代码里。
 
 | 选项或键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |

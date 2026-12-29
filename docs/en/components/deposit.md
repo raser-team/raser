@@ -273,7 +273,7 @@ All remaining parameters (default world half-side length, built-in Geant4 densit
 | Constant or Fixed Item | Value | Unit | Definition Location and Meaning |
 | --- | --- | --- | --- |
 | `WORLD_HALF_SIDE` | `25000` | `um` | `src/raser/core/deposit/simulate_deposits.py`, default half-side length of the Geant4 world cube when the device, surrounding objects, and source do not exceed this range |
-| `EMISSION_BLOCK_DECAYS` | `1000000` | decays | Full-space decays per block |
+| `EMISSION_BLOCK_DECAYS` | `200000` | decays | Full-space decays per block |
 | Geant4 `"Diamond"` density | `3.52` | `g/cm^3` | `src/raser/core/deposit/geant4/detector_construction.py`, fixed density when constructing the diamond detector material from carbon (`"G4_C"`) (PDG Atomic and Nuclear Properties table, diamond) |
 | Geant4 `"SiC"` density and atomic ratio | `3.211`, `50 : 50` | `g/cm^3`, dimensionless | `src/raser/core/deposit/geant4/detector_construction.py`, fixed density and silicon-to-carbon atomic ratio when constructing the silicon carbide detector material (4H-SiC density at 300 K from the Ioffe NSM archive <https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html>, originally Gomes de Mesquita (1967)) |
 | Radioactive decay time threshold | `1.0e60` | `year` | `src/raser/core/deposit/geant4/interaction.py`, passed to `SetTimeThresholdForRadioactiveDecay` to allow arbitrarily long-lived nuclides to decay |
