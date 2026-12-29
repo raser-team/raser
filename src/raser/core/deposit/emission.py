@@ -19,7 +19,7 @@ MAX_CONSECUTIVE_EMPTY_BLOCKS = 80
 GEOMETRY_TOLERANCE_UM = 1e-5
 _MAX_GENERATED = 2**31 - 1  # G4RunManager::BeamOn takes G4int
 _UNIT_TOL = 1e-12
-_NEUTRINOS = (12, -12, 14, -14, 16, -16)
+NEUTRINO_PDGS = frozenset((12, -12, 14, -14, 16, -16))
 
 
 def _integer(value: int, name: str, minimum: int = 0, maximum: int = MAX_INT64) -> int:
@@ -209,7 +209,7 @@ class EmissionBlock:
             for name in ExitParticle._fields
         ):
             raise ValueError("inconsistent particle column sizes")
-        if np.isin(self.particle, _NEUTRINOS).any():
+        if np.isin(self.particle, tuple(NEUTRINO_PDGS)).any():
             raise ValueError("neutrinos do not belong in emission.h5")
         norm = np.hypot(np.hypot(self.dx, self.dy), self.dz)
         if np.any(self.dz <= 0) or np.any(np.abs(norm - 1) > _UNIT_TOL):
@@ -238,7 +238,7 @@ def build_emission_block(
         start = len(particles)
         for p in crossings:
             pdg = _integer(p.particle, "particle", -MAX_INT64 - 1)
-            if pdg not in _NEUTRINOS:
+            if pdg not in NEUTRINO_PDGS:
                 particles.append(p)
         if len(particles) > start:
             events.append(event)

@@ -1,18 +1,26 @@
 """Native source and replay, with a separate interpreter per Geant4 run."""
 
+import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from raser.core.deposit import emission
 from raser.core.deposit.deposits import read_deposits
-from raser.core.deposit.emission import read_emission
+from raser.core.deposit.emission import (
+    GEOMETRY_TOLERANCE_UM,
+    Collimator,
+    ExitParticle,
+    read_emission,
+)
 from raser.core.deposit.simulate_deposits import DEVICE_ALONE
 from raser.core.deposit.source_pose import axis_and_plane, source_of
 from raser.core.device.build_device import Detector
@@ -20,7 +28,6 @@ from raser.lifecycle import nodes
 from raser.stages.emission import deposit_inputs, replay_stream, write_replayed_deposits
 from raser.supports.seeding import event_seed
 
-pytestmark = [pytest.mark.geant4, pytest.mark.slow]
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -80,6 +87,8 @@ def _transport(root, source, master, count, start=0, *, pose=None):
     ]
 
 
+@pytest.mark.geant4
+@pytest.mark.slow
 def test_native_default_source_cross_block_and_single_event(small_blocks):
     root = Path.cwd()
     source = source_of(DEVICE_ALONE)
@@ -137,6 +146,8 @@ def test_native_default_source_cross_block_and_single_event(small_blocks):
     assert snapshot() == before and not list(root.rglob("*.part"))
 
 
+@pytest.mark.geant4
+@pytest.mark.slow
 def test_oblique_sr90_primary_directions_and_one_decay_replay(small_blocks):
     root = Path.cwd()
     source = source_of(DEVICE_ALONE)
@@ -163,11 +174,14 @@ def test_oblique_sr90_primary_directions_and_one_decay_replay(small_blocks):
     (replayed,) = single.events
     assert replayed == target
     for name in ("primary_dx", "primary_dy", "primary_dz"):
-        assert np.asarray(getattr(replayed, name)).tobytes() == np.asarray(
-            getattr(target, name)
-        ).tobytes()
+        assert (
+            np.asarray(getattr(replayed, name)).tobytes()
+            == np.asarray(getattr(target, name)).tobytes()
+        )
 
 
+@pytest.mark.geant4
+@pytest.mark.slow
 def test_native_americium_alpha_and_delayed_products(small_blocks):
     root = Path.cwd()
     source = source_of(
@@ -192,6 +206,8 @@ def test_native_americium_alpha_and_delayed_products(small_blocks):
     assert any(min(e.t) > 1e-9 for e in deposits.events)
 
 
+@pytest.mark.geant4
+@pytest.mark.slow
 def test_native_replay_retains_both_primaries_and_delay(tmp_path):
     # Controlled input to transport. An oblique frame puts both particles in the pad.
     script = """
@@ -239,6 +255,8 @@ finally:
     assert sum(record.e) > 0
 
 
+@pytest.mark.geant4
+@pytest.mark.slow
 @pytest.mark.parametrize("case", ["outside", "unknown", "limit", "events"])
 def test_native_replay_stops_and_releases_geant4(tmp_path, case):
     script = """
@@ -287,3 +305,758 @@ finally:
             ),
         },
     )
+
+
+def _load_module(name: str):
+    spec = importlib.util.find_spec(name)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def collimator_unit(monkeypatch):
+    electron_def = SimpleNamespace(
+        GetPDGEncoding=lambda: 11,
+        GetParticleType=lambda: "lepton",
+        GetParticleSubType=lambda: "e",
+        GetExcitationEnergy=lambda: 0.0,
+    )
+    fake_g4b = SimpleNamespace(
+        include=lambda _: None,
+        G4VUserDetectorConstruction=object,
+        G4VUserPrimaryGeneratorAction=object,
+        G4UserStackingAction=object,
+        G4UserSteppingAction=object,
+        G4Electron=SimpleNamespace(ElectronDefinition=lambda: electron_def),
+        G4EmCalculator=lambda: SimpleNamespace(
+            GetCSDARange=lambda energy, particle, material: 0.0
+        ),
+        cppyy=SimpleNamespace(
+            gbl=SimpleNamespace(
+                G4Version="test-g4",
+                G4FindDataDir=lambda _: "/data/RadioactiveDecay5.6",
+            )
+        ),
+        um=1e-3,
+        MeV=1.0,
+        s=1e9,
+        fKill=-9,
+        fUrgent=0,
+        fStopAndKill=2,
+        fGeomBoundary=1,
+    )
+    fake_runtime = SimpleNamespace(
+        g4b=fake_g4b,
+        claim_run=lambda: None,
+        hand_to_geant4=lambda _: None,
+        reseed_clhep=lambda _: None,
+        volumes_to_geant4_on_error=lambda method: method,
+    )
+    package = "raser.core.deposit.geant4"
+    monkeypatch.setitem(sys.modules, f"{package}.g4ppyy_runtime", fake_runtime)
+    monkeypatch.setitem(
+        sys.modules,
+        f"{package}.detector_construction",
+        _load_module(f"{package}.detector_construction"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        f"{package}.nuclide_source",
+        _load_module(f"{package}.nuclide_source"),
+    )
+    return _load_module(f"{package}.collimator"), fake_g4b, electron_def
+
+
+def _vec(x: float, y: float, z: float):
+    return SimpleNamespace(x=lambda: x, y=lambda: y, z=lambda: z)
+
+
+class _TrackStub:
+    def __init__(
+        self,
+        *,
+        pdg: int,
+        kind: str = "lepton",
+        subtype: str = "e",
+        excitation: float = 0.0,
+        parent: int = 1,
+        track_id: int = 2,
+        process_subtype: int | None = 210,
+        process_name: str = "RadioactiveDecay",
+        pos_um: tuple[float, float, float] = (0.0, 0.0, -3000.0),
+        direction: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        time: float = 5.0,
+        energy: float = 0.5,
+        um: float = 1e-3,
+        definition=None,
+    ) -> None:
+        self._def = (
+            definition
+            if definition is not None
+            else SimpleNamespace(
+                GetPDGEncoding=lambda: pdg,
+                GetParticleType=lambda: kind,
+                GetParticleSubType=lambda: subtype,
+                GetExcitationEnergy=lambda: excitation,
+            )
+        )
+        self._parent = parent
+        self._track_id = track_id
+        self._process = (
+            None
+            if process_subtype is None
+            else SimpleNamespace(
+                GetProcessSubType=lambda: process_subtype,
+                GetProcessName=lambda: process_name,
+            )
+        )
+        self._pos = _vec(*(c * um for c in pos_um))
+        self._dir = _vec(*direction)
+        self.time = time
+        self.energy = energy
+        self.status: int | None = None
+
+    def GetDefinition(self):
+        return self._def
+
+    def GetCreatorProcess(self):
+        return self._process
+
+    def GetParentID(self) -> int:
+        return self._parent
+
+    def GetTrackID(self) -> int:
+        return self._track_id
+
+    def GetPosition(self):
+        return self._pos
+
+    def GetMomentumDirection(self):
+        return self._dir
+
+    def SetGlobalTime(self, value: float) -> None:
+        self.time = value
+
+    def SetKineticEnergy(self, value: float) -> None:
+        self.energy = value
+
+    def SetTrackStatus(self, status: int) -> None:
+        self.status = status
+
+
+class _StepStub:
+    def __init__(
+        self,
+        *,
+        track: _TrackStub,
+        volume,
+        pos_um: tuple[float, float, float],
+        direction: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        energy: float = 0.5,
+        time_s: float = 1e-11,
+        step_status: int = 4,
+        edep: float = 0.01,
+        secondaries: int = 0,
+        um: float = 1e-3,
+        MeV: float = 1.0,
+        s: float = 1e9,
+    ) -> None:
+        self._track = track
+        self._edep = edep * MeV
+        self._secondaries = secondaries
+        self._post = SimpleNamespace(
+            GetPhysicalVolume=lambda: volume,
+            GetPosition=lambda: _vec(*(c * um for c in pos_um)),
+            GetMomentumDirection=lambda: _vec(*direction),
+            GetKineticEnergy=lambda: energy * MeV,
+            GetGlobalTime=lambda: time_s * s,
+            GetStepStatus=lambda: step_status,
+        )
+
+    def GetTrack(self):
+        return self._track
+
+    def GetPostStepPoint(self):
+        return self._post
+
+    def GetSecondaryInCurrentStep(self):
+        return SimpleNamespace(size=lambda: self._secondaries)
+
+    def GetTotalEnergyDeposit(self) -> float:
+        return self._edep
+
+    def AddTotalEnergyDeposit(self, amount: float) -> None:
+        self._edep += amount
+
+
+@pytest.mark.parametrize("world", ["G4_Galactic", "G4_AIR"])
+@pytest.mark.parametrize("pdg", [12, -12, 14, -14, 16, -16])
+@pytest.mark.parametrize("process_subtype", [210, 0])
+def test_collimator_stacking_kills_neutrinos_in_any_world(
+    collimator_unit, world: str, pdg: int, process_subtype: int
+) -> None:
+    module, g4b, _ = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    action = module.CollimatorStackingAction(bore, world)
+    track = _TrackStub(
+        pdg=pdg,
+        direction=(0.0, 0.0, 1.0),
+        process_subtype=process_subtype,
+        um=g4b.um,
+    )
+    assert action.ClassifyNewTrack(track) == g4b.fKill
+
+
+def test_collimator_stacking_vacuum_kills_backward_non_nuclei_and_keeps_excited_and_boundary(
+    collimator_unit,
+) -> None:
+    module, g4b, _ = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    action = module.CollimatorStackingAction(bore, "G4_Galactic")
+
+    # Backward beta, alpha, copper-face (par_radius > radius), and delayed
+    # de-excitation gamma at exact z = -L are killed.
+    for track in (
+        _TrackStub(pdg=11, direction=(0.0, 0.0, -0.1), pos_um=(0.0, 0.0, -3000.0)),
+        _TrackStub(
+            pdg=1000020040,
+            kind="nucleus",
+            subtype="static",
+            direction=(0.0, 0.0, -0.5),
+            pos_um=(0.0, 0.0, -3000.0),
+        ),
+        _TrackStub(
+            pdg=1000020040,
+            kind="nucleus",
+            subtype="static",
+            direction=(0.0, 0.0, -0.2),
+            pos_um=(1000.0, 0.0, -3000.0),
+        ),
+        _TrackStub(
+            pdg=22,
+            kind="gamma",
+            subtype="photon",
+            parent=2,
+            direction=(0.0, 0.0, -1e-9),
+            pos_um=(0.0, 0.0, -3000.0),
+            time=31.4,
+        ),
+    ):
+        assert action.ClassifyNewTrack(track) == g4b.fKill
+
+    # Grazing backward tracks born strictly downstream of z = -L (including within
+    # GEOMETRY_TOLERANCE_UM = 1e-5 um or 1e-6 um) can hit the bore wall or travel
+    # through copper and MUST NOT be killed.
+    for pos_um, parent, time in (
+        ((0.0, 0.0, -3000.0 + GEOMETRY_TOLERANCE_UM), 2, 31.4),
+        ((0.0, 0.0, -3000.0 + 1e-6), 2, 12.0),
+        ((1000.0, 0.0, -3000.0 + 1e-6), 2, 12.0),
+    ):
+        in_strip = _TrackStub(
+            pdg=22,
+            kind="gamma",
+            subtype="photon",
+            parent=parent,
+            direction=(0.0, 0.0, -1e-9),
+            pos_um=pos_um,
+            time=time,
+        )
+        assert action.ClassifyNewTrack(in_strip) == g4b.fUrgent
+        assert in_strip.time == time
+
+    # dz == 0.0 at the entrance (both bore and copper face) is NOT killed and resets primary time.
+    for pos_um in ((0.0, 0.0, -3000.0), (1000.0, 0.0, -3000.0)):
+        grazing = _TrackStub(pdg=11, direction=(1.0, 0.0, 0.0), pos_um=pos_um)
+        assert action.ClassifyNewTrack(grazing) == g4b.fUrgent
+        assert grazing.time == 0.0
+
+    # Forward primary decay track (both bore and copper face) is kept and time-zeroed.
+    for pos_um in ((0.0, 0.0, -3000.0), (1000.0, 0.0, -3000.0)):
+        forward = _TrackStub(pdg=11, direction=(0.0, 0.0, 0.5), pos_um=pos_um)
+        assert action.ClassifyNewTrack(forward) == g4b.fUrgent
+        assert forward.time == 0.0
+
+    # Backward track born strictly downstream of entrance tolerance is NOT killed.
+    downstream = _TrackStub(
+        pdg=11,
+        direction=(0.0, 0.0, -0.5),
+        pos_um=(0.0, 0.0, -3000.0 + 2 * GEOMETRY_TOLERANCE_UM),
+    )
+    assert action.ClassifyNewTrack(downstream) == g4b.fUrgent
+    assert downstream.time == 0.0
+
+    # Excited daughter nucleus is NEVER killed even with backward recoil dz < 0.
+    excited_primary = _TrackStub(
+        pdg=1000400900,
+        kind="nucleus",
+        subtype="generic",
+        excitation=1.76,
+        parent=1,
+        direction=(0.0, 0.0, -1.0),
+        pos_um=(0.0, 0.0, -3000.0),
+        time=5.0,
+        energy=0.05,
+    )
+    assert action.ClassifyNewTrack(excited_primary) == g4b.fUrgent
+    assert excited_primary.time == 0.0
+    assert excited_primary.energy == 0.0
+
+    # Cascade excited daughter keeps its delay and is never killed.
+    excited_cascade = _TrackStub(
+        pdg=1000400900,
+        kind="nucleus",
+        subtype="generic",
+        excitation=0.5,
+        parent=3,
+        direction=(0.0, 0.0, -1.0),
+        pos_um=(0.0, 0.0, -3000.0),
+        time=12.5,
+        energy=0.01,
+    )
+    assert action.ClassifyNewTrack(excited_cascade) == g4b.fUrgent
+    assert excited_cascade.time == 12.5
+
+    # Ground-state daughter nucleus is killed.
+    ground = _TrackStub(
+        pdg=1000390900,
+        kind="nucleus",
+        subtype="generic",
+        excitation=0.0,
+        direction=(0.0, 0.0, 1.0),
+    )
+    assert action.ClassifyNewTrack(ground) == g4b.fKill
+
+    # Primary nuclide (no creator process) and non-decay EM secondaries are untouched.
+    primary_ion = _TrackStub(
+        pdg=1000380900,
+        kind="nucleus",
+        subtype="generic",
+        parent=0,
+        process_subtype=None,
+        direction=(0.0, 0.0, -1.0),
+        pos_um=(0.0, 0.0, -3000.0),
+    )
+    assert action.ClassifyNewTrack(primary_ion) == g4b.fUrgent
+
+    em_secondary = _TrackStub(
+        pdg=11,
+        parent=2,
+        process_subtype=2,
+        process_name="eIoni",
+        direction=(0.0, 0.0, -1.0),
+        pos_um=(1000.0, 0.0, -3000.0 + 0.5 * GEOMETRY_TOLERANCE_UM),
+    )
+    assert action.ClassifyNewTrack(em_secondary) == g4b.fUrgent
+
+
+def test_collimator_stacking_air_keeps_backward_tracks(collimator_unit) -> None:
+    module, g4b, _ = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    action = module.CollimatorStackingAction(bore, "G4_AIR")
+
+    beta = _TrackStub(
+        pdg=11,
+        parent=1,
+        direction=(0.0, 0.0, -0.8),
+        pos_um=(0.0, 0.0, -3000.0),
+        time=5.0,
+    )
+    assert action.ClassifyNewTrack(beta) == g4b.fUrgent
+    assert beta.time == 0.0
+
+    delayed_gamma = _TrackStub(
+        pdg=22,
+        kind="gamma",
+        subtype="photon",
+        parent=2,
+        direction=(0.0, 0.0, -0.5),
+        pos_um=(0.0, 0.0, -3000.0),
+        time=67.0,
+    )
+    assert action.ClassifyNewTrack(delayed_gamma) == g4b.fUrgent
+    assert delayed_gamma.time == 67.0
+
+
+def test_score_skips_range_um_when_d_min_is_zero_and_stops_only_deep_electrons(
+    collimator_unit,
+) -> None:
+    module, g4b, electron_def = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    collimator_pv = object()
+    exit_pv = object()
+    world_pv = object()
+    geometry = SimpleNamespace(
+        material=object(),
+        half_side=25000.0,
+        physical={"collimator": collimator_pv, "exit": exit_pv, "world": world_pv},
+    )
+    sample = module.Sample(bore, geometry)
+    sample.event = 7
+    sample.stopped_ids = set()
+
+    range_calls: list[float] = []
+    range_value = 50.0
+
+    def fake_range_um(energy: float) -> float:
+        range_calls.append(energy)
+        return range_value
+
+    sample.range_um = fake_range_um
+    scorer = module.Score(sample)
+
+    # Points with d_min == 0.0 (exact boundary or within navigation tolerance) must skip range_um.
+    for pos_um in (
+        (500.0 - GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+        (1000.0, 0.0, -3000.0 - GEOMETRY_TOLERANCE_UM),
+        (1000.0, 0.0, 0.0),
+        (4000.0 + GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+    ):
+        track = _TrackStub(pdg=11, definition=electron_def)
+        step = _StepStub(track=track, volume=collimator_pv, pos_um=pos_um, energy=0.2)
+        scorer.score(step)
+        assert track.status is None
+    assert range_calls == []
+    assert sample.info["stopped"] == 0
+
+    # Boundary step, zero-energy step, world step, and photon step in copper also skip range_um.
+    for vol, defn, energy, status in (
+        (collimator_pv, electron_def, 0.2, g4b.fGeomBoundary),
+        (collimator_pv, electron_def, 0.0, 4),
+        (world_pv, electron_def, 0.2, 4),
+        (
+            collimator_pv,
+            SimpleNamespace(GetPDGEncoding=lambda: 22),
+            0.2,
+            4,
+        ),
+    ):
+        track = _TrackStub(pdg=defn.GetPDGEncoding(), definition=defn)
+        step = _StepStub(
+            track=track,
+            volume=vol,
+            pos_um=(2000.0, 0.0, -1500.0),
+            energy=energy,
+            step_status=status,
+        )
+        scorer.score(step)
+    assert range_calls == []
+
+    # Outside navigation tolerance still raises ValueError before calling range_um.
+    bad_track = _TrackStub(pdg=11, definition=electron_def)
+    bad_step = _StepStub(
+        track=bad_track,
+        volume=collimator_pv,
+        pos_um=(500.0 - 2 * GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+        energy=0.2,
+    )
+    with pytest.raises(ValueError, match="collimator material"):
+        scorer.score(bad_step)
+    assert range_calls == []
+
+    # Deep interior point (d_min = 1500 um): reach == d_min does NOT stop; reach < d_min DOES stop.
+    range_value = 1500.0
+    edge_track = _TrackStub(pdg=11, track_id=4, definition=electron_def)
+    scorer.score(
+        _StepStub(
+            track=edge_track,
+            volume=collimator_pv,
+            pos_um=(2000.0, 0.0, -1500.0),
+            energy=0.8,
+        )
+    )
+    assert len(range_calls) == 1
+    assert edge_track.status is None
+    assert sample.info["stopped"] == 0
+
+    range_value = 100.0
+    stop_track = _TrackStub(pdg=11, track_id=5, definition=electron_def)
+    stop_step = _StepStub(
+        track=stop_track,
+        volume=collimator_pv,
+        pos_um=(2000.0, 0.0, -1500.0),
+        energy=0.3,
+        edep=0.02,
+    )
+    scorer.score(stop_step)
+    assert len(range_calls) == 2
+    assert stop_track.status == g4b.fStopAndKill
+    assert stop_track.energy == 0.0
+    assert sample.stopped_ids == {5}
+    assert sample.info["stopped"] == 1
+    assert sample.info["local_MeV"] == pytest.approx(0.3)
+    assert sample.info["first_stop"]["range_um"] == 100.0
+
+    # Exit volume records forward brem gamma from the stopped electron and kills the track.
+    brem_track = _TrackStub(
+        pdg=22,
+        parent=5,
+        track_id=6,
+        process_subtype=3,
+        process_name="eBrem",
+    )
+    scorer.score(
+        _StepStub(
+            track=brem_track,
+            volume=exit_pv,
+            pos_um=(12.0, -34.0, 0.0),
+            direction=(0.0, 0.0, 1.0),
+            energy=0.15,
+            time_s=2e-11,
+        )
+    )
+    assert brem_track.status == g4b.fStopAndKill
+    assert sample.info["brem_exits"] == 1
+    assert sample.info["brem_from_stopped"] == 1
+    (recorded,) = sample.rows[7]
+    assert isinstance(recorded, ExitParticle) and recorded.particle == 22
+    assert recorded[1:] == pytest.approx((12.0, -34.0, 0.0, 0.0, 1.0, 0.15, 2e-11))
+
+    # Exit volume kills backward tracks and neutrinos without recording them.
+    for track, direction in (
+        (_TrackStub(pdg=11, track_id=7, definition=electron_def), (0.0, 0.0, -1.0)),
+        (_TrackStub(pdg=-12, track_id=8), (0.0, 0.0, 1.0)),
+    ):
+        scorer.score(
+            _StepStub(
+                track=track,
+                volume=exit_pv,
+                pos_um=(0.0, 0.0, 0.0),
+                direction=direction,
+            )
+        )
+        assert track.status == g4b.fStopAndKill
+    assert len(sample.rows[7]) == 1
+
+    # Primary decay step increments decays count.
+    primary = _TrackStub(pdg=1000380900, parent=0, track_id=1)
+    scorer.score(
+        _StepStub(
+            track=primary, volume=world_pv, pos_um=(0.0, 0.0, -3000.0), secondaries=3
+        )
+    )
+    assert sample.info["decays"] == 1
+
+
+@pytest.mark.parametrize(
+    ("world", "kwargs"),
+    [
+        pytest.param(
+            "G4_Galactic", {"pdg": 11, "direction": (0.0, 0.0, 0.5)}, id="vac-fwd-beta"
+        ),
+        pytest.param(
+            "G4_Galactic", {"pdg": 11, "direction": (1.0, 0.0, 0.0)}, id="vac-dz0-beta"
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 22,
+                "kind": "gamma",
+                "subtype": "photon",
+                "parent": 2,
+                "direction": (0.0, 0.0, 0.2),
+                "time": 42.0,
+            },
+            id="vac-fwd-delayed-gamma",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000400900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 1.76,
+                "direction": (0.0, 0.0, -0.9),
+                "energy": 0.05,
+            },
+            id="vac-back-excited-primary",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000400900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 0.5,
+                "parent": 3,
+                "direction": (0.0, 0.0, -0.9),
+                "time": 9.5,
+                "energy": 0.01,
+            },
+            id="vac-back-excited-cascade",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000390900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 0.0,
+                "direction": (0.0, 0.0, 1.0),
+            },
+            id="vac-ground-daughter",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000380900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "parent": 0,
+                "process_subtype": None,
+                "direction": (0.0, 0.0, -1.0),
+            },
+            id="vac-primary-ion",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 11,
+                "parent": 2,
+                "process_subtype": 2,
+                "process_name": "eIoni",
+                "direction": (0.0, 0.0, -0.5),
+            },
+            id="vac-em-secondary",
+        ),
+        pytest.param(
+            "G4_AIR",
+            {"pdg": 11, "direction": (0.0, 0.0, -0.8), "time": 5.0},
+            id="air-back-beta",
+        ),
+        pytest.param(
+            "G4_AIR",
+            {
+                "pdg": 22,
+                "kind": "gamma",
+                "subtype": "photon",
+                "parent": 2,
+                "direction": (0.0, 0.0, -0.8),
+                "time": 67.0,
+            },
+            id="air-back-delayed-gamma",
+        ),
+    ],
+)
+def test_collimator_stacking_matches_decay_stacking_when_early_kill_is_false(
+    collimator_unit, world: str, kwargs: dict
+) -> None:
+    module, _, _ = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    parent_action = module.DecayStackingAction()
+    child_action = module.CollimatorStackingAction(bore, world)
+
+    t_parent = _TrackStub(**kwargs)
+    t_child = _TrackStub(**kwargs)
+    f_parent = parent_action.ClassifyNewTrack(t_parent)
+    f_child = child_action.ClassifyNewTrack(t_child)
+
+    assert (f_child, t_child.time, t_child.energy) == (
+        f_parent,
+        t_parent.time,
+        t_parent.energy,
+    )
+
+
+def test_sample_range_um_uses_cached_handles_and_rejects_invalid_range(
+    collimator_unit,
+) -> None:
+    module, g4b, electron_def = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    copper_mat = object()
+    geometry = SimpleNamespace(
+        material=copper_mat,
+        half_side=25000.0,
+        physical={"collimator": object(), "exit": object(), "world": object()},
+    )
+    seen: list[tuple[float, object, object]] = []
+    returned = [0.25]  # 0.25 mm -> 250 um at g4b.um = 1e-3
+
+    def fake_csda(energy: float, particle, material) -> float:
+        seen.append((energy, particle, material))
+        return returned[0]
+
+    g4b.G4EmCalculator = lambda: SimpleNamespace(GetCSDARange=fake_csda)
+    sample = module.Sample(bore, geometry)
+    assert sample.range_um(0.5) == pytest.approx(250.0)
+    assert seen == [(0.5, electron_def, copper_mat)]
+
+    for bad in (0.0, -0.1, math.inf, math.nan):
+        returned[0] = bad
+        with pytest.raises(ValueError, match="invalid electron CSDA range"):
+            sample.range_um(0.5)
+
+
+@pytest.mark.parametrize("world", ["G4_Galactic", "G4_AIR"])
+def test_generate_wires_collimator_stacking_action(
+    collimator_unit, monkeypatch, world: str
+) -> None:
+    module, g4b, _ = collimator_unit
+    registered_actions: list[object] = []
+
+    class FakeRunManager:
+        def SetUserInitialization(self, obj) -> None:
+            pass
+
+        def SetUserAction(self, action) -> None:
+            registered_actions.append(action)
+
+        def Initialize(self) -> None:
+            pass
+
+        def BeamOn(self, size: int) -> None:
+            scorer = next(a for a in registered_actions if isinstance(a, module.Score))
+            scorer.sample.info["decays"] = size
+
+    class FakeSourceWorld:
+        def __init__(self, c, radius, w) -> None:
+            self.material = object()
+            self.half_side = 25000.0
+            self.physical = {
+                "world": object(),
+                "collimator": object(),
+                "exit": object(),
+            }
+
+    g4b.G4RunManager = SimpleNamespace(GetRunManager=lambda: FakeRunManager())
+    g4b.cppyy.gbl.CLHEP = SimpleNamespace(
+        MixMaxRng=lambda: object(),
+        HepRandom=SimpleNamespace(setTheEngine=lambda _: None),
+    )
+    g4b.FTFP_BERT = lambda: SimpleNamespace(RegisterPhysics=lambda _: None)
+    g4b.G4RadioactiveDecayPhysics = lambda: object()
+    g4b.G4HadronicParameters = SimpleNamespace(
+        Instance=lambda: SimpleNamespace(
+            SetTimeThresholdForRadioactiveDecay=lambda _: None
+        )
+    )
+    g4b.G4EmParameters = SimpleNamespace(
+        Instance=lambda: SimpleNamespace(SetBuildCSDARange=lambda _: None)
+    )
+    g4b.G4UImanager = SimpleNamespace(
+        GetUIpointer=lambda: SimpleNamespace(ApplyCommand=lambda _: None)
+    )
+    g4b.G4GeneralParticleSource = lambda: object()
+    g4b.year = 1.0
+    monkeypatch.setattr(module, "SourceWorld", FakeSourceWorld)
+
+    source = {
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 0,
+        "collimator": {
+            "material": "G4_Cu",
+            "length": 3000,
+            "radius": 500,
+            "outer_side": 8000,
+        },
+    }
+    block, info = module.generate(source, world, 0, 7, 1)
+    assert block.generated == 1 and info["decays"] == 1
+    stacking = [
+        a for a in registered_actions if isinstance(a, module.CollimatorStackingAction)
+    ]
+    assert len(stacking) == 1
+    assert stacking[0]._kill_backward is (world == "G4_Galactic")
+    assert stacking[0]._entrance_z == pytest.approx(-3000.0 * g4b.um)
