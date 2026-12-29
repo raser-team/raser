@@ -78,6 +78,34 @@ _SpoolRow = tuple[int, np.ndarray, np.ndarray, np.ndarray]
 _SamplePlot = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]
 
 
+class _NoisePowerCache:
+    """Cache folded noise-power integrators per electrode, sharing equal spectra."""
+
+    def __init__(self, spectra, settings: DigitizerSettings):
+        self._spectra = spectra
+        self._settings = settings
+        self._by_place: dict[int, _SampledPower] = {}
+        self._by_density: dict[bytes, _SampledPower] = {}
+
+    def for_place(self, place: int) -> _SampledPower:
+        cached = self._by_place.get(place)
+        if cached is None:
+            frequencies, densities = self._spectra
+            density = densities[place]
+            key = np.asarray(density, dtype=np.float64).tobytes()
+            cached = self._by_density.get(key)
+            if cached is None:
+                cached = prepare_sampled_power(
+                    frequencies,
+                    density,
+                    self._settings.response,
+                    self._settings.bandwidth_hz,
+                )
+                self._by_density[key] = cached
+            self._by_place[place] = cached
+        return cached
+
+
 def _write_spool_row(
     stream: IO[bytes],
     event_number: int,
@@ -170,11 +198,9 @@ def _sample_event_all(event, dt, readout, settings, seed, spectra, sampled_cache
                 rng_device(device).uniform(0.0, settings.period_s)
             )
         starts[place_i] = event.t0 + phase_by_device[device]
-        if place_i not in sampled_cache:
-            sampled_cache[place_i] = _sampled_power(spectra, place_i, settings)
         generator = np.random.default_rng([seed, event.event, 2, place_i])
         values[place_i] = noise_volts(
-            sampled_cache[place_i], count, settings.period_s, generator
+            sampled_cache.for_place(place_i), count, settings.period_s, generator
         )
     return places, starts, noise_flags, values
 
@@ -227,7 +253,7 @@ def range_from_readout_files(
                 len(event.electrodes) < len(readout.electrodes) for event, _ in events
             )
             spectra = read_noise_spectra(readout_path) if drawn else None
-            sampled_cache: dict[int, _SampledPower] = {}
+            sampled_cache = _NoisePowerCache(spectra, settings)
             spool_key = str(readout_path)
             stream: IO[bytes] | None = None
             if spool is not None and readout.electrodes:
@@ -308,7 +334,7 @@ def _write_ideal(
     create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
     window = RecordWindow(readout.dt)
     drawn: list[_SamplePlot] = []
-    sampled_cache = {}
+    sampled_cache = _NoisePowerCache(spectra, settings)
     for event, dt in events:
         places = [readout.electrodes.index(name) for name in event.electrodes]
         count = _check_count(event, dt, period)
@@ -331,10 +357,10 @@ def _write_ideal(
         stored_noise = [False] * len(stored_places)
         requested = [place for place in range(len(readout.electrodes)) if place not in places]
         for place in requested:
-            if place not in sampled_cache:
-                sampled_cache[place] = _sampled_power(spectra, place, settings)
             generator = np.random.default_rng([seed, event.event, 2, place])
-            values = noise_volts(sampled_cache[place], count, period, generator)
+            values = noise_volts(
+                sampled_cache.for_place(place), count, period, generator
+            )
             stored_places.append(place)
             stored_traces.append(values)
             stored_clipped.append(0)
@@ -466,13 +492,6 @@ def write_digitized(
         )
 
 
-def _sampled_power(spectra, place, settings):
-    """``prepare_sampled_power`` of the spectrum of the electrode at ``place``
-    of ``spectra`` (frequencies [Hz], densities [V/sqrt(Hz)] per electrode)."""
-    frequencies, densities = spectra
-    return prepare_sampled_power(frequencies, densities[place], settings.response, settings.bandwidth_hz)
-
-
 def _events(readout, others):
     """Keep the original bin width of each event, including the first
     donor's window for an event missed by this position."""
@@ -574,7 +593,7 @@ def _write(
         window = RecordWindow(readout.dt)
         drawn: list[_SamplePlot] = []
         all_codes = []
-        sampled_cache: dict[int, _SampledPower] = {}
+        sampled_cache = _NoisePowerCache(spectra, settings)
         spool_key = str(readout_path)
         n_electrodes = len(readout.electrodes)
         stream = (

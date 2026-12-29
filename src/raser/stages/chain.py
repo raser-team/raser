@@ -726,7 +726,8 @@ def expand(
                         # (ngspice adaptive transient steps change).
                         # 5: one standard record length across events.
                         # 6: SciPy MNA for linear signals and thermal noise.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        version=7,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -755,7 +756,8 @@ def expand(
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
                         # 6: standard full scale and offset steps.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        version=7,
                     )
                 )
                 if coincidence and at is not None:

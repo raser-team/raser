@@ -163,14 +163,14 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 | 子过程 | 标签 | 用于 |
 | --- | --- | --- |
-| 原生漂移扩散 | `("drift", "electron")`, `("drift", "hole")` | `advance` 的单步高斯位移 |
+| 原生漂移扩散 | `("drift", "electron")`, `("drift", "hole")` | `advance` 与一维平板向量化路径 `drift_planar_1d` 的单步高斯位移 |
 | 增益漂移扩散 | `("gain_drift", "electron")`, `("gain_drift", "hole")` | 增益团簇的单步高斯位移 |
 | 随机俘获 | `("trap", "electron")`, `("trap", "hole")` | `_stochastic_survivors`（经 `survivors_and_ends` 调入；`stochastic_survivors` 留作脚本接口）的俘获与寿命抽样 |
 | 增益随机俘获 | `("gain_trap", "electron")`, `("gain_trap", "hole")` | 增益团簇的随机俘获 |
 | 纯扩散 | `("diffusion",)` | `collect_by_diffusion` 的二维随机游走 |
 | 空间涨落单元 | `derive_seed(spatial_seed, "trap_cell", spatial_variation.seed, i, j, k)` | 单元 $g_c$ 的第一个高斯数 |
 
-`write_induced_currents`、`write_laser_currents`（命令行流程不调用，供只算电流、不落 `deposit.h5` 的脚本与测试直接使用）与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在改动已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
+`write_induced_currents`、`write_laser_currents`（命令行流程不调用，供只算电流、不落 `deposit.h5` 的脚本与测试直接使用）与 `write_laser_deposit_currents` 在给定 `seed` 时以它为作业种子 `slice_seed`，否则取 `current_seed()`，并在改动已有输出文件之前校验 `slice_seed` 为不超过 `2**63 - 1` 的正整数；`current.h5` 的文件属性 `seed` 与数据集 `event_seed` 以明文 `int64` 记下实际取用的整数。高级用户不调用 `seed_generators`，在相同代码版本下直接把文件里的 `event_seed` 传给 `CalCurrent(..., seed=ev_seed)` 即可逐位复现该事例（一维平板器件开启扩散时，向量化快路径在单极性内按步同步抽取高斯样本，不保证与旧版逐簇抽取顺序跨代码版本逐位一致；`current` 环节版本号保持 `3`）。激光沉积按宽度升序分组：第 0 组使用事例种子，第 `k >= 1` 组使用 `subprocess_seed(ev_seed, "width", k)`，各组均以作业种子为 `spatial_seed`；复现多宽度事例时须分别按各组种子计算并叠加。显式传入 `seed` 而省略 `spatial_seed` 时，`spatial_seed` 固定取该 `seed`，不再读取进程全局 `current_seed()`；带空间涨落的单事例复现须显式传 `spatial_seed=文件属性 seed`。
 
 ### 内置常数
 
@@ -203,7 +203,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
    - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
-5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步（以及切分后的子段）中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇逐个完整漂移至停止，再将全部空穴团簇逐个完整漂移至停止（固定随机流抽取顺序）。
+5. **统计灵敏对数并启动漂移**：在通过筛选的沉积步（以及切分后的子段）中，将满足 `not my_f.get_conductive(x, y, z)` 的对数之和记为 `sensitive_pairs`。将通过筛选的各步分别以 `-n_pairs` 与 `+n_pairs` 构造电子与空穴团簇，先将全部电子团簇漂移至停止，再将全部空穴团簇漂移至停止（各子过程随机流独立）。当同时满足以下条件时，分派至一维平板向量化快路径 `drift_planar_1d`：场对象精确为 `DevsimField` 且 `axes == ("z",)`、`placement` 为无折叠、无平移且无 `valid_um` 的标准放置、单排器件（`layout_rows(my_d)` 为空）、实例 `__dict__` 未覆写 `get_e_field`、`get_doping`、`get_conductive` 或 `get_w_p`、电势与掺杂为严格递增的一维 `_Linear1D` 表且导电网格端点节点唯一，且迁移率为内置 `Material.cal_mobility`；其余情形分派至标量 `advance` 路径（通过 `DEBUG` 日志记录原因）。标量路径在单极性内逐簇完整漂移至停止；一维向量化快路径在 `diffusion=True` 时仍保持全部电子先于空穴、各子过程随机流独立，并在单极性内按步同步推进、每步按活跃团簇下标升序抽取 `(n_active, 3)` 高斯样本（`diffusion=False` 时不访问随机流，两条路径数值等价）。
 
 对于横跨导电区与耗尽区边界的粒子步，辅助函数 `split_at_conductor_edges(start, middle, pairs, conducts, spacing, tolerance)` 先还原步末点 $\mathbf{r}_{\text{end}} = 2\mathbf{r}_{\text{mid}} - \mathbf{r}_{\text{start}}$，以不大于 `spacing`（默认 `0.05` $\mu\text{m}$）的间距采样 `conducts(x, y, z)`，对导电状态发生跳变的相邻采样区间用二分法细化至长度 $\le$ `tolerance`（默认 `1e-4` $\mu\text{m}$），将整步切分为若干子段并按各段长度比例分配对数、置于子段中点。局限：厚度小于 `spacing` 的导电层可能未被采样命中而漏检。
 
@@ -213,7 +213,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 ### 单步推进与停止条件
 
-单个团簇从 $(\mathbf{r}_0, t_0)$ 出发，在 `drift` 循环中反复调用 `advance` 直至 `reason` 非空。每一步按以下严格顺序执行：
+标量路径下，单个团簇从 $(\mathbf{r}_0, t_0)$ 出发，在 `drift` 循环中反复调用 `advance` 直至 `reason` 非空；符合上述条件的一维平板场走向量化快路径 `drift_planar_1d`，对同极性全部活跃团簇按步同步执行相同的推进与停止判定。每一步按以下严格顺序执行：
 
 1. **超时判定（`"time_out"`）**：`advance` 先校验 `delta_t` 为正有限数、`max_drift_time` 为有限数（否则抛出 `ValueError`），并计算统一截止时刻 $t_{\text{stop}} = t_0 + \text{max\_drift\_time}$ 与剩余时长 $t_{\text{stop}} - t$。若 $t_{\text{stop}} - t \le 0$，立即停止并记 `reason = "time_out"`。`max_drift_time`（$\text{s}$）由器件文件的键 `max_drift_time_ns`（$\text{ns}$，乘 $10^{-9}$ 换算）给出；器件文件给了就用它，没给时按器件估计。`max_drift_time_ns` 不是正的有限数时抛出 `ValueError`：`"max_drift_time_ns of <det_name> must be a positive finite number in ns, not <value>"`。估计取电子、空穴各自走完整个厚度的漂移时间的较大者的 $10$ 倍：
 
@@ -356,7 +356,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 模块与函数分工
 
-- `drift.py`：实现单团簇输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止（命令行流程由 `CalCurrent` 逐簇调用 `advance`，`drift` 留作脚本与测试接口）；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数（命令行流程用 `surviving_and_ends`/`surviving_at`，`surviving` 留作脚本与测试接口），`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
+- `drift.py`：实现单团簇标量输运、一维平板向量化批量输运与单步物理量计算。`advance` 执行单步推进与停止判定，`drift` 循环推进单团簇至停止；`planar_1d_field` 与 `drift_planar_1d` 为符合条件的标准一维平板 `DevsimField` 提供步同步向量化漂移与一维网格查表（命令行流程由 `CalCurrent` 按前述条件分派至 `drift_planar_1d` 或逐簇调用 `advance`，`drift` 留作脚本与测试接口）；`induced_charges` 计算路径各步在指定电极上的 Shockley-Ramo 感应电荷；`surviving` 只返回步内平均存活载流子数（命令行流程用 `surviving_and_ends`/`surviving_at`，`surviving` 留作脚本与测试接口），`surviving_and_ends` 返回 `(步内平均, 步末存活数)`，`surviving_at` 计算确定性模式下步内任意时刻存活数，三者均交给 `trapping.py`。
 - `trapping.py`：`Trapping` 读器件的俘获与寿命衰减设置；`survivors_and_ends` 返回 `(步内平均, 步末存活数)`（随机模式分派到内部 `_stochastic_survivors`），`survivors` 只返回步内平均存活数，`survivors_at` 算确定性模式下步内任意时刻存活数，`stochastic_survivors` 只返回随机抽样的步内平均存活数（命令行流程由 `survivors_and_ends` 分派；`survivors` 与 `stochastic_survivors` 命令行不调用，留作脚本与测试接口），`spatial_factor` 给空间涨落因子。
 - `cal_current.py`：实现事例级输运调度、分箱、雪崩倍增、激光卷积与批处理写出。`CalCurrent` 完成时间窗设定、空间筛选、载流子漂移与分箱；`CalCurrentGain` 继承 `CalCurrent`，按 `gain_algorithm` 执行 `"planar_integral"` 或 `"local_path"` 倍增；`CalCurrentLaser` 结合 `pulse_in_bins` 执行激光脉冲卷积；`spread_over_bins`、`electrode_names`、`split_at_conductor_edges`、`deposits_in` 与 `log_ends` 为支撑函数；`write_induced_currents`、`write_laser_currents` 与 `write_laser_deposit_currents` 负责将事例结果写出到 HDF5 文件并触发绘图（命令行 TCT 流程走 `write_laser_deposit_currents`，`write_laser_currents` 留作只算电流、不落 `deposit.h5` 的脚本与测试接口）；`write_induced_currents` 逐事例构造 `CalCurrent`，只在画图的事例保留漂移路径（`"local_path"` 增益强制保留），经 `CurrentsWriter.append_sparse` 直接写出稀疏行（给了 `detector` 而没有一个事例在其中有沉积时，仍写出只有电极与 `dt`、没有事例的文件，不读 `my_f`，供 `digitizer` 为该位置补纯噪声窗），写出时不展开全电极数组；`plots > 0` 时电流波形图与像素收集电荷图也按 `sparse_index` 直接从稀疏行画出（`draw_currents` 收 `electrode_indices` 与 `n_electrodes`），图与全电极数组画出的逐像素相同，只有条形收集电荷图仍展开全部条带。事例先写进同目录的临时文件夹，全部事例写完、画完才替换 `currents_path`，中途失败时原有的目标文件不变。
 - `diffusion.py`：提供 `time_bin` 与 `collect_by_diffusion`，实现无场像素传感器的二维纯扩散收集（现行命令行链不调用，留作脚本与测试接口）。
