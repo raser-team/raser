@@ -243,7 +243,7 @@ GDML files are components too: when `gdml.file` of a `gdml_import` apparatus is 
 
 ### Environment Variables
 
-Users need to set no environment variable. The two variables of the table below are set by the CLI entry point through `project_root_context()` and exported by job scripts, carrying the project and the component paths inside the program; `RASER_CALL_PATH` is written by `fixed_calling_folder()` and exported by job scripts to carry the folder the command is given in inside the program; all other parameters—such as package path constants, the four-tier component search order, `ROOT_MODULES`, and the memory conversion factor—are hardcoded in the code.
+Users need to set no environment variable (for the optional cross-directory emission cache variable `RASER_EMISSION_CACHE`, see [`stages/deposit`](../stages/deposit.md)). The two variables of the table below are set by the CLI entry point through `project_root_context()` and exported by job scripts, carrying the project and the component paths inside the program; `RASER_CALL_PATH` is written by `fixed_calling_folder()` and exported by job scripts to carry the folder the command is given in inside the program; all other parameters—such as package path constants, the four-tier component search order, `ROOT_MODULES`, and the memory conversion factor—are hardcoded in the code.
 
 | Option or Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
