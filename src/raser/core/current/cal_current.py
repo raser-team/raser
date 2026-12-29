@@ -42,8 +42,12 @@ from .drift import (
     Cluster,
     Drifted,
     advance,
+    drift_planar_1d,
+    e0,
     induced_charges,
+    is_standard_material_mobility,
     max_drift_time_of,
+    planar_1d_field,
     surviving_and_ends,
     surviving_at,
 )
@@ -87,6 +91,66 @@ def spread_over_bins(bins, value, t_from, t_to, t_first, bin_width):
         end = min(t_to, t_first + (index + 1) * bin_width)
         share = max(end - start, 0.0) / duration
         bins[min(max(index + 1, 0), len(bins) - 1)] += value * share
+
+
+_MAX_VEC_BIN_INDEX = 1 << 62
+
+
+def _accumulate_bins_vectorized(
+    bins: np.ndarray,
+    values: np.ndarray,
+    t_from: np.ndarray,
+    t_to: np.ndarray,
+    t_first: float,
+    bin_width: float,
+) -> None:
+    """Vectorized equivalent of repeated `spread_over_bins` calls for one electrode."""
+    duration = t_to - t_from
+    valid = np.isfinite(duration) & (duration > 0.0)
+    if not np.all(valid):
+        bad = int(np.flatnonzero(~valid)[0])
+        raise ValueError(
+            f"step end time {float(t_to[bad])} must be strictly greater than start time {float(t_from[bad])}"
+        )
+    if len(values) == 0:
+        return
+    f_raw = np.floor((t_from - t_first) / bin_width)
+    l_raw = np.floor((t_to - t_first) / bin_width)
+    if not (
+        np.all(np.isfinite(f_raw))
+        and np.all(np.isfinite(l_raw))
+        and float(np.max(np.abs(f_raw))) < _MAX_VEC_BIN_INDEX
+        and float(np.max(np.abs(l_raw))) < _MAX_VEC_BIN_INDEX
+    ):
+        for val, t0, t1 in zip(values, t_from, t_to):
+            spread_over_bins(bins, float(val), float(t0), float(t1), t_first, bin_width)
+        return
+    first = f_raw.astype(np.int64)
+    last = l_raw.astype(np.int64)
+    n_bins = len(bins)
+    max_idx = n_bins - 1
+    simple = last <= first + 1
+    if np.all(simple):
+        s0 = np.maximum(t_from, t_first + first * bin_width)
+        e0 = np.minimum(t_to, t_first + (first + 1) * bin_width)
+        w0 = values * (np.maximum(e0 - s0, 0.0) / duration)
+        b0 = np.clip(first + 1, 0, max_idx)
+        bins += np.bincount(b0, weights=w0, minlength=n_bins)
+        split = last > first
+        if np.any(split):
+            l1 = last[split]
+            s1 = np.maximum(t_from[split], t_first + l1 * bin_width)
+            e1 = np.minimum(t_to[split], t_first + (l1 + 1) * bin_width)
+            w1 = values[split] * (np.maximum(e1 - s1, 0.0) / duration[split])
+            b1 = np.clip(l1 + 1, 0, max_idx)
+            bins += np.bincount(b1, weights=w1, minlength=n_bins)
+    else:
+        if np.any(simple):
+            _accumulate_bins_vectorized(
+                bins, values[simple], t_from[simple], t_to[simple], t_first, bin_width
+            )
+        for i in np.flatnonzero(~simple).tolist():
+            spread_over_bins(bins, float(values[i]), float(t_from[i]), float(t_to[i]), t_first, bin_width)
 
 
 # a step is sampled for conductor edges this often: a conducting layer
@@ -252,16 +316,20 @@ def _first_planar_crossing(path, depth):
     offsets = path[:, 2] - depth
     if offsets[0] == 0:
         return 0, 0.0
-    before = 0
-    for after, offset in enumerate(offsets[1:], 1):
-        if offset == 0:
-            continue
-        previous = offsets[before]
-        if (previous > 0) != (offset > 0):
-            fraction = 1.0 if after > before + 1 else float(previous / (previous - offset))
-            return before, fraction
-        before = after
-    return None
+    nonzero = np.flatnonzero(offsets)
+    if len(nonzero) < 2:
+        return None
+    signs = offsets[nonzero] > 0
+    flips = np.flatnonzero(signs[:-1] != signs[1:])
+    if len(flips) == 0:
+        return None
+    k = int(flips[0])
+    before = int(nonzero[k])
+    after = int(nonzero[k + 1])
+    if after > before + 1:
+        return before, 1.0
+    previous = float(offsets[before])
+    return before, float(previous / (previous - float(offsets[after])))
 
 
 def gain_algorithm(my_f):
@@ -360,6 +428,7 @@ class CalCurrent:
     """
     # the gain clusters other drifts of the same event made, held to gain_max_carriers with these
     gain_clusters_before = 0
+    _planar_1d_cache: tuple | None = None
 
     def __init__(
         self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True,
@@ -428,6 +497,8 @@ class CalCurrent:
         self.t_start = min(creation_times, default=0.0)
 
         self._device = my_d
+        self._planar_1d = planar_1d_field(my_d, my_f)
+        self._planar_1d_cache = (my_f, self._planar_1d)
         self.read_ele_num = my_d.read_ele_num
         if hasattr(my_d, "x_ele_num") and hasattr(my_d, "y_ele_num"):
             self.x_ele_num = my_d.x_ele_num
@@ -450,6 +521,7 @@ class CalCurrent:
         uncovered = 0.0
         uncovered_parts = 0
         first_uncovered = None
+        conducts = self._planar_1d.is_conductive if self._planar_1d is not None else my_f.get_conductive
         for index, (position, n_pairs) in enumerate(zip(track_position, ionized_pairs, strict=True)):
             if n_pairs == 0:
                 # an empty cluster induces nothing; its pairs and time still count
@@ -464,7 +536,7 @@ class CalCurrent:
                 parts = [
                     ((part_x, part_y, part_z), part_pairs)
                     for part_x, part_y, part_z, part_pairs in split_at_conductor_edges(
-                        start, (x, y, z), n_pairs, my_f.get_conductive
+                        start, (x, y, z), n_pairs, conducts
                     )
                 ]
             for (part_x, part_y, part_z), part_pairs in parts:
@@ -483,7 +555,7 @@ class CalCurrent:
         # the pairs the drift moves: born where the device does not conduct, by
         # the test drift makes before the first step
         self.sensitive_pairs = float(
-            sum(n_pairs for (x, y, z, _), n_pairs in zip(starts, pairs) if not my_f.get_conductive(x, y, z))
+            sum(n_pairs for (x, y, z, _), n_pairs in zip(starts, pairs) if not conducts(x, y, z))
         )
 
         logger.info(f"carriers inside the detector: {len(starts)} electrons, {len(starts)} holes")
@@ -591,6 +663,14 @@ class CalCurrent:
         x_num, y_num = electrode_under(x, y, my_d)
         return 0 <= x_num < my_d.x_ele_num and 0 <= y_num < my_d.y_ele_num
 
+    def _planar_for(self, my_d, my_f):
+        cache = self._planar_1d_cache
+        if cache is not None and cache[0] is my_f:
+            return cache[1]
+        planar = planar_1d_field(my_d, my_f)
+        self._planar_1d_cache = (my_f, planar)
+        return planar
+
     def drift_all(
         self, my_d, my_f, starts, carriers, *, primary=False,
         drift_tag="drift", trap_tag="trap", carrier_tag=None,
@@ -600,22 +680,33 @@ class CalCurrent:
         if not starts:
             return None
         mobility = _material_of(my_d).cal_mobility
-        clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
         if carrier_tag is None:
             carrier_tag = "electron" if carriers[0] < 0 else "hole"
         drift_rng = None if self.seed is None or not self.diffusion else generator_for_seed(subprocess_seed(self.seed, drift_tag, carrier_tag))
-        # one cluster after another, each to its end
-        for cluster in clusters:
-            while cluster.reason is None:
-                advance(cluster, my_d, my_f, mobility, self.delta_t, self.max_drift_time, self.diffusion, rng=drift_rng)
-            # an array as soon as it stops: the list of points takes about
-            # six times the memory, too much to keep for every cluster at once
-            cluster.path = np.array(cluster.path)
+        planar = self._planar_for(my_d, my_f)
+        use_planar_drift = planar is not None and is_standard_material_mobility(mobility, log_ineligible=True)
+        if use_planar_drift:
+            assert planar is not None
+            paths, reasons = drift_planar_1d(
+                starts, carriers, my_d, my_f, planar, mobility, self.delta_t, self.max_drift_time,
+                self.diffusion, rng=drift_rng,
+            )
+        else:
+            clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
+            # one cluster after another, each to its end
+            for cluster in clusters:
+                while cluster.reason is None:
+                    advance(cluster, my_d, my_f, mobility, self.delta_t, self.max_drift_time, self.diffusion, rng=drift_rng)
+                # an array as soon as it stops: the list of points takes about
+                # six times the memory, too much to keep for every cluster at once
+                cluster.path = np.array(cluster.path)
+            paths = [cluster.path for cluster in clusters]
+            reasons = [cluster.reason for cluster in clusters]
         # Reuse the step means for current and gain, and retain the last count for stop tallies.
         trap_rng = None
         if self.seed is not None and trapping.active and trapping.mode == "stochastic":
             trap_rng = generator_for_seed(subprocess_seed(self.seed, trap_tag, carrier_tag))
-        remaining: list[np.ndarray | None] = [None] * len(clusters)
+        remaining: list[np.ndarray | None] = [None] * len(paths)
         end_remaining: list[float] | None = [] if trapping.active else None
         step_ends: list[np.ndarray] | None = [] if trapping.active and getattr(self, "record_steps", False) else None
         planar_depth = None
@@ -625,26 +716,28 @@ class CalCurrent:
                 planar_depth = my_f.planar_gain_depth(my_d)
                 planar_end_counts = {}
         if end_remaining is not None:
-            for i, cluster in enumerate(clusters):
+            rate_lookup = planar.trap_rate_lookup(carriers[0]) if planar is not None else None
+            for i, (path, carrier_count) in enumerate(zip(paths, carriers, strict=True)):
                 remaining[i], step_end = surviving_and_ends(
-                    cluster.path,
-                    cluster.carriers,
+                    path,
+                    carrier_count,
                     my_f,
                     trapping,
                     rng=trap_rng,
                     spatial_seed=self.spatial_seed,
+                    rate_lookup=rate_lookup,
                 )
-                end_remaining.append(float(step_end[-1]) if len(step_end) else cluster.carriers)
+                end_remaining.append(float(step_end[-1]) if len(step_end) else carrier_count)
                 if step_ends is not None:
                     step_ends.append(step_end)
                 if planar_end_counts is not None:
-                    crossing = _first_planar_crossing(cluster.path, planar_depth)
+                    crossing = _first_planar_crossing(path, planar_depth)
                     if crossing is not None and crossing[1] == 1:
                         planar_end_counts[i] = float(step_end[crossing[0]])
         return Drifted(
             list(carriers),
-            [cluster.path for cluster in clusters],
-            [cluster.reason for cluster in clusters],
+            paths,
+            reasons,
             remaining,
             end_remaining,
             planar_end_counts,
@@ -738,12 +831,79 @@ class CalCurrent:
             return row
 
         bin_width = (self.t_end - self.t_start) / self.n_bin
+        planar = self._planar_for(my_d, my_f)
+        resistive = getattr(my_d, "resistive_layer", None) is not None
+        if planar is not None and not resistive:
+            groups: dict[tuple[int, int], list[tuple[np.ndarray, float | np.ndarray, tuple[float, float]]]] = {}
+            for born, remaining, path in zip(carrier_system.carriers, carrier_system.remaining, carrier_system.paths):
+                if len(path) < 2:
+                    continue
+                carriers = born if remaining is None else remaining
+                for number, in_field, offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
+                    groups.setdefault((number, in_field), []).append((path, carriers, offset))
+            for (number, in_field), items in groups.items():
+                paths_list = [p for p, _, _ in items]
+                if len(paths_list) == 1:
+                    path0, c0, off0 = items[0]
+                    induced = planar.induced_charges(path0, c0, in_field)
+                    if induced is None:
+                        induced = induced_charges(path0, c0, my_f, in_field, off0)
+                    if not induced.any():
+                        continue
+                    _accumulate_bins_vectorized(
+                        bins_for(number), induced / self.t_bin, path0[:-1, 3], path0[1:, 3], self.t_start, bin_width
+                    )
+                    continue
+                all_path = np.concatenate(paths_list, axis=0)
+                uw = planar.weighting_potential(all_path, in_field)
+                if uw is None:
+                    for path_i, c_i, off_i in items:
+                        ind_i = induced_charges(path_i, c_i, my_f, in_field, off_i)
+                        if ind_i.any():
+                            _accumulate_bins_vectorized(
+                                bins_for(number), ind_i / self.t_bin, path_i[:-1, 3], path_i[1:, 3],
+                                self.t_start, bin_width,
+                            )
+                    continue
+                duw = np.diff(uw)
+                lengths = np.fromiter((len(p) for p in paths_list), dtype=np.int64, count=len(paths_list))
+                ends = np.cumsum(lengths)
+                step_mask = np.ones(len(all_path) - 1, dtype=bool)
+                step_mask[ends[:-1] - 1] = False
+                step_duw = duw[step_mask]
+                if all(np.ndim(c) == 0 for _, c, _ in items):
+                    step_carriers = np.repeat(
+                        np.fromiter((float(c) for _, c, _ in items), dtype=np.float64, count=len(items)),
+                        lengths - 1,
+                    )
+                else:
+                    step_carriers = np.concatenate(
+                        [
+                            np.full(len(p) - 1, float(c), dtype=np.float64)
+                            if np.ndim(c) == 0
+                            else np.asarray(c, dtype=np.float64)
+                            for p, c, _ in items
+                        ]
+                    )
+                induced = step_carriers * e0 * step_duw
+                if not induced.any():
+                    continue
+                t_col = all_path[:, 3]
+                t_from = t_col[:-1][step_mask]
+                t_to = t_col[1:][step_mask]
+                _accumulate_bins_vectorized(
+                    bins_for(number), induced / self.t_bin, t_from, t_to, self.t_start, bin_width
+                )
+            return sparse
+
         for born, remaining, path in zip(carrier_system.carriers, carrier_system.remaining, carrier_system.paths):
             if len(path) < 2:
                 continue
             carriers = born if remaining is None else remaining
-            if getattr(my_d, "resistive_layer", None) is not None:
-                induced = induced_charges(path, carriers, my_f, 0)
+            if resistive:
+                induced = None if planar is None else planar.induced_charges(path, carriers, 0)
+                if induced is None:
+                    induced = induced_charges(path, carriers, my_f, 0)
                 for value, start, end in zip(induced, path[:-1], path[1:]):
                     middle = (0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1]))
                     for number, share in shares(my_d, middle).items():
@@ -813,6 +973,8 @@ class CalCurrentGain(CalCurrent):
 
         self.read_ele_num = my_current.read_ele_num
         self.read_out_contact = my_current.read_out_contact
+        self._planar_1d = getattr(my_current, "_planar_1d", None)
+        self._planar_1d_cache = getattr(my_current, "_planar_1d_cache", None)
 
         # the gain carriers: where and when they start, and how many pairs
         gain_starts: list[tuple[float, float, float, float]] = []
@@ -867,6 +1029,12 @@ class CalCurrentGain(CalCurrent):
 
         depth = my_f.planar_gain_depth(my_d)
         trapping = Trapping.from_device(my_d)
+        planar = self._planar_for(my_d, my_f)
+        trap_lookups = (
+            {1: planar.trap_rate_lookup(1.0), -1: planar.trap_rate_lookup(-1.0)}
+            if planar is not None and trapping.active and trapping.mode == "deterministic"
+            else None
+        )
         # Consider both carriers of each pair, giving the bulk carrier priority
         # when they reach the plane at exactly the same time.
         for index, paths in enumerate(zip(*(system.paths for system in systems), strict=True)):
@@ -894,9 +1062,11 @@ class CalCurrentGain(CalCurrent):
                 else:
                     arriving = system.remaining[index][step]
             else:
+                rate_lookup = None if trap_lookups is None else trap_lookups[1 if carriers > 0 else -1]
                 arriving = surviving_at(
                     path, carriers, my_f, step, fraction, trapping,
                     spatial_seed=self.spatial_seed,
+                    rate_lookup=rate_lookup,
                 )
             emitted_pairs = abs(arriving) * my_f.planar_gain_at(my_d, path[0, 2])
             if emitted_pairs > 0:
