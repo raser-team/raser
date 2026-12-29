@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from raser.core.deposit.emission import (
+    GEOMETRY_TOLERANCE_UM,
     ExitParticle,
     build_emission_block,
     parse_collimator,
@@ -24,15 +25,37 @@ from .g4ppyy_runtime import (
     reseed_clhep,
     volumes_to_geant4_on_error,
 )
-from .nuclide_source import PRIMARY, DecayStackingAction, NuclideGeneratorAction
+from .nuclide_source import (
+    PRIMARY,
+    RADIOACTIVE_DECAY,
+    DecayStackingAction,
+    NuclideGeneratorAction,
+)
 
+_NEUTRINOS = frozenset((12, -12, 14, -14, 16, -16))
+
+# Pre-include concrete particle and process headers so cppyy resolves RTTI
+# on GetDefinition()/GetCreatorProcess() without repeated Cling lookups.
 for header in (
     "G4EnvironmentUtils",
     "G4UserSteppingAction",
     "G4EmCalculator",
     "G4EmParameters",
     "G4Electron",
+    "G4Positron",
+    "G4Gamma",
+    "G4AntiNeutrinoE",
+    "G4NeutrinoE",
+    "G4Alpha",
+    "G4Ions",
     "G4RadioactiveDecayPhysics",
+    "G4RadioactiveDecay",
+    "G4eBremsstrahlung",
+    "G4PhotoElectricEffect",
+    "G4ComptonScattering",
+    "G4eIonisation",
+    "G4GammaConversion",
+    "G4eplusAnnihilation",
     "G4HadronicParameters",
     "G4Version",
 ):
@@ -140,6 +163,48 @@ class DecayPrimary(NuclideGeneratorAction):
             self.sample.fail(error)
 
 
+class CollimatorStackingAction(DecayStackingAction):
+    """Kill neutrinos and, in vacuum, backward non-nucleus tracks at the entrance."""
+
+    def __init__(self, collimator, world):
+        super().__init__()
+        self._kill_backward = world == "G4_Galactic"
+        self._entrance_z = -collimator.length * g4b.um + GEOMETRY_TOLERANCE_UM * g4b.um
+        self._kill = g4b.fKill
+        self._urgent = g4b.fUrgent
+
+    def ClassifyNewTrack(self, track):
+        particle = track.GetDefinition()
+        if particle.GetPDGEncoding() in _NEUTRINOS:
+            return self._kill
+        parent_id = track.GetParentID()
+        if parent_id == 0:
+            return self._urgent
+        process = track.GetCreatorProcess()
+        if not process or process.GetProcessSubType() != RADIOACTIVE_DECAY:
+            return self._urgent
+        nucleus = (
+            particle.GetParticleType() == "nucleus"
+            and particle.GetParticleSubType() == "generic"
+        )
+        if nucleus:
+            if particle.GetExcitationEnergy() == 0:
+                return self._kill
+            if parent_id == PRIMARY:
+                track.SetGlobalTime(0.0)
+                track.SetKineticEnergy(0.0)
+            return self._urgent
+        if (
+            self._kill_backward
+            and track.GetMomentumDirection().z() < 0.0
+            and track.GetPosition().z() <= self._entrance_z
+        ):
+            return self._kill
+        if parent_id == PRIMARY:
+            track.SetGlobalTime(0.0)
+        return self._urgent
+
+
 class Score(g4b.G4UserSteppingAction):
     def __init__(self, sample):
         super().__init__()
@@ -238,7 +303,11 @@ def generate(source, world, block, seed, size):
     hand_to_geant4(vars(geometry))
     hand_to_geant4(geometry)
     sample = Sample(c, geometry)
-    actions = [DecayPrimary(sample, source, seed), DecayStackingAction(), Score(sample)]
+    actions = [
+        DecayPrimary(sample, source, seed),
+        CollimatorStackingAction(c, world),
+        Score(sample),
+    ]
     for action in actions:
         manager.SetUserAction(action)
         hand_to_geant4(action)
