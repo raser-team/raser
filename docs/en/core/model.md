@@ -295,7 +295,7 @@ where:
 - $n, p$: electron and hole concentrations, $\text{cm}^{-3}$;
 - $n_i$: intrinsic carrier concentration, $\text{cm}^{-3}$;
 - $n_1, p_1$: electron and hole concentrations when the Fermi level coincides with the trap level, $\text{cm}^{-3}$; the code places traps at the intrinsic level, setting $n_1 = p_1 = n_i$ (a comment notes that if traps were at midgap, $n_1/p_1 = N_c/N_v$);
-- $\tau_n, \tau_p$ are the electron and hole SRH lifetimes in seconds. Silicon uses fixed lifetimes of 1 ms and 1 ms, diamond uses 560 ns and 240 ns, and 4H-SiC uses the following expression. The 1 ms of silicon is the order of magnitude of detector-grade silicon, not the value of one wafer or process: lifetimes derived from the leakage current of unirradiated diodes are 1.35 ms in [29] and 1–10 ms in [30]. In a fully depleted device the current generated in the depleted region is inversely proportional to $\tau_n+\tau_p$, so a computed leakage current is comparable in order of magnitude only.
+- $\tau_n, \tau_p$ are the electron and hole SRH lifetimes in seconds. Silicon uses fixed lifetimes of 1 ms and 1 ms, diamond uses 560 ns and 240 ns, and 4H-SiC uses the following expression. The 1 ms of silicon is the order of magnitude of detector-grade silicon, not the value of one wafer or process: from the leakage current of diodes, [29] takes 1.35 ms for both electrons and holes and [30] gives a generation lifetime of 1–10 ms. In a fully depleted device the current generated in the depleted region is inversely proportional to $\tau_n+\tau_p$, so a computed leakage current is comparable in order of magnitude only.
 
 $$
 \tau_i(N_{\rm dop},T) =

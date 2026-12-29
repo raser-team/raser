@@ -120,6 +120,19 @@ def generation_term(detector, material):
     return term
 
 
+def models_recorded(read, my_d):
+    """Whether a solved node says which mobility and bandgap narrowing models
+    it was solved with, in silicon the lifetimes, and, with gain in two or
+    three dimensions, that its avalanche generation was summed over the
+    cells: a node solved before the solve noted them does not."""
+    needed = {"mobility_model", "bandgap_narrowing"}
+    if my_d.device_dict.get("material") == "Si":
+        needed.add("srh_lifetime")
+    if my_d.has_avalanche and my_d.dimension != 1:
+        needed.add("impact_generation")
+    return needed <= read.get("attributes", {}).keys()
+
+
 def changed(read, my_d):
     """The attributes, json keys and files noted in `read` that are now other in `my_d`."""
 

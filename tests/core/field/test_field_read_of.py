@@ -8,7 +8,8 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
 from raser.core.field import solver_section
-from raser.core.field.reading import changed
+from raser.core.field.reading import changed, noted
+from raser.core.model.recombination import SRH_LIFETIME
 
 pytestmark = pytest.mark.devsim
 
@@ -35,6 +36,8 @@ def test_what_a_solve_reads_is_known_before_it_solves_and_nothing_is_written(
     # the doping and the bias the file gives are what the field is solved from
     assert "doping" in found["read"]["keys"]
     assert found["read"]["keys"]["bias"]["voltage"] == 200.0
+    # so are the lifetimes of silicon, which the file does not give
+    assert found["read"]["attributes"]["srh_lifetime"] == noted(SRH_LIFETIME["Si"])
     assert json.loads(json.dumps(found)) == found
     assert os.listdir(tmp_path) == []
 

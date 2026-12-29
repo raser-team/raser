@@ -191,6 +191,7 @@ A `Detector` instance provides the following on-demand properties and methods at
 | `p_x`, `p_y` | `float \| int` | $\mu\text{m}$ | Pitch or dimension of a single readout electrode along $x$ and $y$ |
 | `mobility_model` | `str \| None` | None | Mobility model name; `"Si"`, `"SiC"` and `"Diamond"` are normalized to a concrete name at construction, other materials keep the JSON value (`None` for the material's default) |
 | `avalanche_model` | `str \| None` | None | Impact ionization multiplication model name; the material's default already put in when `has_avalanche` is true |
+| `srh_lifetime` | `dict \| None` | $\text{s}$ | The default electron and hole SRH lifetimes of the material, `{"tau_n": ..., "tau_p": ...}` from `SRH_LIFETIME`, or `None` for a material it does not list; a field node is reused by it. It stays the material default when `parameter` in the device file overrides `taun` or `taup` |
 | `has_avalanche` | `bool` | None | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | Single-electrode junction capacitance (explicit value, parallel-plate estimate, or `None` for 3D models) |
 | `material_values` | `dict` | each value in its own unit | Only on a device with `hemt_physics`, see [`apps/hemt`](../apps/hemt.md#the-hemt-branch-of-the-field-solve) |

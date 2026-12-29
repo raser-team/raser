@@ -16,10 +16,10 @@ SRH = Formula(
 )
 
 # Lifetimes [s]. Si takes 1 ms, the order of magnitude of detector-grade
-# silicon and not the value of one wafer or process: leakage currents of
-# unirradiated diodes give 1.35 ms (Zhang et al., arXiv:1410.0799) and
-# 1 to 10 ms (Dalla Betta et al., arXiv:1612.00608). The source of the
-# diamond values is not recorded.
+# silicon and not the value of one wafer or process: from leakage currents,
+# Zhang et al., arXiv:1410.0799, take 1.35 ms for both carriers, and Dalla
+# Betta et al., arXiv:1612.00608, find a generation lifetime of 1 to 10 ms.
+# The source of the diamond values is not recorded.
 # For 4H-SiC these are the zero-doping limits at 300 K of the lifetime
 # law in Zhao et al., Solid-State Electronics 47 (2003), p. 378, Eq. (7),
 # and p. 379, Table 1 (doi:10.1016/S0038-1101(02)00223-X). The hole

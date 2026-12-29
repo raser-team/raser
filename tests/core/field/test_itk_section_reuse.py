@@ -589,6 +589,17 @@ def test_ls_central_approximation_routes_nonmidpoints_and_excludes_ends() -> Non
                 placed.section_cm(x / 1e4, y / 1e4, 12.25 / 1e4)
 
 
+def test_a_central_section_that_does_not_say_its_lifetimes_is_not_assembled(tmp_path: Path) -> None:
+    ls = Detector("ATLAS18LS")
+    read = _fake_read(section_solve_device(ls.device_dict), ls.definition_path)
+    del read["attributes"]["srh_lifetime"]  # as a node solved with the former lifetimes
+    settings = {"voltage": ls.voltage, "irradiation_flux": ls.irradiation_flux}
+    (tmp_path / "node.json").write_text(json.dumps({"inputs": {"read": read, "settings": settings}}))
+
+    with pytest.raises(ValueError, match="incompatible central field: models or lifetimes not recorded"):
+        AssembledField.from_central_section(ls, tmp_path)
+
+
 @pytest.mark.parametrize("nominal", [True, False])
 def test_ls_reports_the_missing_dimensions_on_the_queried_side(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nominal: bool
