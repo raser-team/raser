@@ -17,6 +17,7 @@ from raser.core.deposit.deposits import read_deposits
 from raser.core.deposit.emission import (
     GEOMETRY_TOLERANCE_UM,
     Collimator,
+    ExitParticle,
     read_emission,
 )
 from raser.core.deposit.simulate_deposits import DEVICE_ALONE
@@ -444,6 +445,51 @@ class _TrackStub:
         self.status = status
 
 
+class _StepStub:
+    def __init__(
+        self,
+        *,
+        track: _TrackStub,
+        volume,
+        pos_um: tuple[float, float, float],
+        direction: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        energy: float = 0.5,
+        time_s: float = 1e-11,
+        step_status: int = 4,
+        edep: float = 0.01,
+        secondaries: int = 0,
+        um: float = 1e-3,
+        MeV: float = 1.0,
+        s: float = 1e9,
+    ) -> None:
+        self._track = track
+        self._edep = edep * MeV
+        self._secondaries = secondaries
+        self._post = SimpleNamespace(
+            GetPhysicalVolume=lambda: volume,
+            GetPosition=lambda: _vec(*(c * um for c in pos_um)),
+            GetMomentumDirection=lambda: _vec(*direction),
+            GetKineticEnergy=lambda: energy * MeV,
+            GetGlobalTime=lambda: time_s * s,
+            GetStepStatus=lambda: step_status,
+        )
+
+    def GetTrack(self):
+        return self._track
+
+    def GetPostStepPoint(self):
+        return self._post
+
+    def GetSecondaryInCurrentStep(self):
+        return SimpleNamespace(size=lambda: self._secondaries)
+
+    def GetTotalEnergyDeposit(self) -> float:
+        return self._edep
+
+    def AddTotalEnergyDeposit(self, amount: float) -> None:
+        self._edep += amount
+
+
 @pytest.mark.parametrize("world", ["G4_Galactic", "G4_AIR"])
 @pytest.mark.parametrize("pdg", [12, -12, 14, -14, 16, -16])
 @pytest.mark.parametrize("process_subtype", [210, 0])
@@ -600,3 +646,163 @@ def test_collimator_stacking_air_keeps_backward_tracks(collimator_unit) -> None:
     )
     assert action.ClassifyNewTrack(delayed_gamma) == g4b.fUrgent
     assert delayed_gamma.time == 67.0
+
+
+def test_score_skips_range_um_when_d_min_is_zero_and_stops_only_deep_electrons(
+    collimator_unit,
+) -> None:
+    module, g4b, electron_def = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    collimator_pv = object()
+    exit_pv = object()
+    world_pv = object()
+    geometry = SimpleNamespace(
+        material=object(),
+        half_side=25000.0,
+        physical={"collimator": collimator_pv, "exit": exit_pv, "world": world_pv},
+    )
+    sample = module.Sample(bore, geometry)
+    sample.event = 7
+    sample.stopped_ids = set()
+
+    range_calls: list[float] = []
+    range_value = 50.0
+
+    def fake_range_um(energy: float) -> float:
+        range_calls.append(energy)
+        return range_value
+
+    sample.range_um = fake_range_um
+    scorer = module.Score(sample)
+
+    # Points with d_min == 0.0 (exact boundary or within navigation tolerance) must skip range_um.
+    for pos_um in (
+        (500.0 - GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+        (1000.0, 0.0, -3000.0 - GEOMETRY_TOLERANCE_UM),
+        (1000.0, 0.0, 0.0),
+        (4000.0 + GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+    ):
+        track = _TrackStub(pdg=11, definition=electron_def)
+        step = _StepStub(track=track, volume=collimator_pv, pos_um=pos_um, energy=0.2)
+        scorer.score(step)
+        assert track.status is None
+    assert range_calls == []
+    assert sample.info["stopped"] == 0
+
+    # Boundary step, zero-energy step, world step, and photon step in copper also skip range_um.
+    for vol, defn, energy, status in (
+        (collimator_pv, electron_def, 0.2, g4b.fGeomBoundary),
+        (collimator_pv, electron_def, 0.0, 4),
+        (world_pv, electron_def, 0.2, 4),
+        (
+            collimator_pv,
+            SimpleNamespace(GetPDGEncoding=lambda: 22),
+            0.2,
+            4,
+        ),
+    ):
+        track = _TrackStub(pdg=defn.GetPDGEncoding(), definition=defn)
+        step = _StepStub(
+            track=track,
+            volume=vol,
+            pos_um=(2000.0, 0.0, -1500.0),
+            energy=energy,
+            step_status=status,
+        )
+        scorer.score(step)
+    assert range_calls == []
+
+    # Outside navigation tolerance still raises ValueError before calling range_um.
+    bad_track = _TrackStub(pdg=11, definition=electron_def)
+    bad_step = _StepStub(
+        track=bad_track,
+        volume=collimator_pv,
+        pos_um=(500.0 - 2 * GEOMETRY_TOLERANCE_UM, 0.0, -500.0),
+        energy=0.2,
+    )
+    with pytest.raises(ValueError, match="collimator material"):
+        scorer.score(bad_step)
+    assert range_calls == []
+
+    # Deep interior point (d_min = 1500 um): reach == d_min does NOT stop; reach < d_min DOES stop.
+    range_value = 1500.0
+    edge_track = _TrackStub(pdg=11, track_id=4, definition=electron_def)
+    scorer.score(
+        _StepStub(
+            track=edge_track,
+            volume=collimator_pv,
+            pos_um=(2000.0, 0.0, -1500.0),
+            energy=0.8,
+        )
+    )
+    assert len(range_calls) == 1
+    assert edge_track.status is None
+    assert sample.info["stopped"] == 0
+
+    range_value = 100.0
+    stop_track = _TrackStub(pdg=11, track_id=5, definition=electron_def)
+    stop_step = _StepStub(
+        track=stop_track,
+        volume=collimator_pv,
+        pos_um=(2000.0, 0.0, -1500.0),
+        energy=0.3,
+        edep=0.02,
+    )
+    scorer.score(stop_step)
+    assert len(range_calls) == 2
+    assert stop_track.status == g4b.fStopAndKill
+    assert stop_track.energy == 0.0
+    assert sample.stopped_ids == {5}
+    assert sample.info["stopped"] == 1
+    assert sample.info["local_MeV"] == pytest.approx(0.3)
+    assert sample.info["first_stop"]["range_um"] == 100.0
+
+    # Exit volume records forward brem gamma from the stopped electron and kills the track.
+    brem_track = _TrackStub(
+        pdg=22,
+        parent=5,
+        track_id=6,
+        process_subtype=3,
+        process_name="eBrem",
+    )
+    scorer.score(
+        _StepStub(
+            track=brem_track,
+            volume=exit_pv,
+            pos_um=(12.0, -34.0, 0.0),
+            direction=(0.0, 0.0, 1.0),
+            energy=0.15,
+            time_s=2e-11,
+        )
+    )
+    assert brem_track.status == g4b.fStopAndKill
+    assert sample.info["brem_exits"] == 1
+    assert sample.info["brem_from_stopped"] == 1
+    (recorded,) = sample.rows[7]
+    assert isinstance(recorded, ExitParticle) and recorded.particle == 22
+    assert recorded[1:] == pytest.approx((12.0, -34.0, 0.0, 0.0, 1.0, 0.15, 2e-11))
+
+    # Exit volume kills backward tracks and neutrinos without recording them.
+    for track, direction in (
+        (_TrackStub(pdg=11, track_id=7, definition=electron_def), (0.0, 0.0, -1.0)),
+        (_TrackStub(pdg=-12, track_id=8), (0.0, 0.0, 1.0)),
+    ):
+        scorer.score(
+            _StepStub(
+                track=track,
+                volume=exit_pv,
+                pos_um=(0.0, 0.0, 0.0),
+                direction=direction,
+            )
+        )
+        assert track.status == g4b.fStopAndKill
+    assert len(sample.rows[7]) == 1
+
+    # Primary decay step increments decays count.
+    primary = _TrackStub(pdg=1000380900, parent=0, track_id=1)
+    scorer.score(
+        _StepStub(
+            track=primary, volume=world_pv, pos_um=(0.0, 0.0, -3000.0), secondaries=3
+        )
+    )
+    assert sample.info["decays"] == 1

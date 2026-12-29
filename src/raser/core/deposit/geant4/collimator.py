@@ -9,8 +9,8 @@ from raser.core.deposit.emission import (
     GEOMETRY_TOLERANCE_UM,
     ExitParticle,
     build_emission_block,
+    min_exit_distance,
     parse_collimator,
-    should_stop_electron,
     write_emission,
 )
 from raser.core.deposit.simulate_deposits import WORLD_HALF_SIDE
@@ -107,7 +107,13 @@ class Sample:
     def __init__(self, c, geometry):
         self.c = c
         self.material = geometry.material
+        self.exit_pv = geometry.physical["exit"]
+        self.collimator_pv = geometry.physical["collimator"]
         self.calculator = g4b.G4EmCalculator()
+        self.electron_def = g4b.G4Electron.ElectronDefinition()
+        self._csda_range = self.calculator.GetCSDARange
+        self._um = g4b.um
+        self._MeV = g4b.MeV
         self.info = dict(
             geant4=str(g4b.cppyy.gbl.G4Version),
             data=Path(g4b.cppyy.gbl.G4FindDataDir("G4RADIOACTIVEDATA")).name,
@@ -122,15 +128,10 @@ class Sample:
         self.errors = []
 
     def range_um(self, energy):
-        result = (
-            self.calculator.GetCSDARange(
-                energy, g4b.G4Electron.ElectronDefinition(), self.material
-            )
-            / g4b.um
-        )
+        result = self._csda_range(energy, self.electron_def, self.material) / self._um
         if not 0 < result < math.inf:
             raise ValueError(
-                f"invalid electron CSDA range {result} um at {energy / g4b.MeV} MeV"
+                f"invalid electron CSDA range {result} um at {energy / self._MeV} MeV"
             )
         return result
 
@@ -209,6 +210,15 @@ class Score(g4b.G4UserSteppingAction):
     def __init__(self, sample):
         super().__init__()
         self.sample = sample
+        self._exit_pv = sample.exit_pv
+        self._collimator_pv = sample.collimator_pv
+        self._electron_def = sample.electron_def
+        self._c = sample.c
+        self._um = g4b.um
+        self._MeV = g4b.MeV
+        self._s = g4b.s
+        self._stop_and_kill = g4b.fStopAndKill
+        self._geom_boundary = g4b.fGeomBoundary
 
     def UserSteppingAction(self, step):
         try:
@@ -227,56 +237,61 @@ class Score(g4b.G4UserSteppingAction):
         volume = post.GetPhysicalVolume()
         if not volume:
             return
-        name = str(volume.GetName())
-        pdg = int(track.GetDefinition().GetPDGEncoding())
-        pos = post.GetPosition()
-        energy = post.GetKineticEnergy()
-        if name == "exit":
+        if volume == self._collimator_pv:
+            if (
+                track.GetDefinition() == self._electron_def
+                and post.GetStepStatus() != self._geom_boundary
+            ):
+                energy = post.GetKineticEnergy()
+                if energy > 0.0:
+                    pos = post.GetPosition()
+                    um = self._um
+                    point = (pos.x() / um, pos.y() / um, pos.z() / um)
+                    d_min = min_exit_distance(point, self._c)
+                    if d_min > 0.0:
+                        reach = s.range_um(energy)
+                        if reach < d_min:
+                            before = step.GetTotalEnergyDeposit()
+                            step.AddTotalEnergyDeposit(energy)
+                            track.SetKineticEnergy(0.0)
+                            track.SetTrackStatus(self._stop_and_kill)
+                            added = (step.GetTotalEnergyDeposit() - before) / self._MeV
+                            if not s.info["stopped"]:
+                                s.info["first_stop"] = dict(
+                                    point_um=point,
+                                    range_um=reach,
+                                    kinetic_MeV=energy / self._MeV,
+                                    added_MeV=added,
+                                )
+                            s.stopped_ids.add(track.GetTrackID())
+                            s.info["stopped"] += 1
+                            s.info["local_MeV"] += added
+        elif volume == self._exit_pv:
             d = post.GetMomentumDirection()
-            if abs(pdg) not in (12, 14, 16) and d.z() > 0:
-                particle = ExitParticle(
-                    pdg,
-                    pos.x() / g4b.um,
-                    pos.y() / g4b.um,
-                    d.x(),
-                    d.y(),
-                    d.z(),
-                    energy / g4b.MeV,
-                    post.GetGlobalTime() / g4b.s,
-                )
-                s.rows.setdefault(s.event, []).append(particle)
-                if (
-                    pdg == 22
-                    and str(track.GetCreatorProcess().GetProcessName()) == "eBrem"
-                ):
-                    s.info["brem_exits"] += 1
-                    if track.GetParentID() in s.stopped_ids:
-                        s.info["brem_from_stopped"] += 1
-            track.SetTrackStatus(g4b.fStopAndKill)
-        elif (
-            name == "collimator"
-            and pdg == 11
-            and energy > 0
-            and post.GetStepStatus() != g4b.fGeomBoundary
-        ):
-            point = (pos.x() / g4b.um, pos.y() / g4b.um, pos.z() / g4b.um)
-            reach = s.range_um(energy)
-            if should_stop_electron(point, reach, s.c):
-                before = step.GetTotalEnergyDeposit()
-                step.AddTotalEnergyDeposit(energy)
-                track.SetKineticEnergy(0.0)
-                track.SetTrackStatus(g4b.fStopAndKill)
-                added = (step.GetTotalEnergyDeposit() - before) / g4b.MeV
-                if not s.info["stopped"]:
-                    s.info["first_stop"] = dict(
-                        point_um=point,
-                        range_um=reach,
-                        kinetic_MeV=energy / g4b.MeV,
-                        added_MeV=added,
+            if d.z() > 0.0:
+                pdg = int(track.GetDefinition().GetPDGEncoding())
+                if pdg not in _NEUTRINOS:
+                    pos = post.GetPosition()
+                    um = self._um
+                    particle = ExitParticle(
+                        pdg,
+                        pos.x() / um,
+                        pos.y() / um,
+                        d.x(),
+                        d.y(),
+                        d.z(),
+                        post.GetKineticEnergy() / self._MeV,
+                        post.GetGlobalTime() / self._s,
                     )
-                s.stopped_ids.add(track.GetTrackID())
-                s.info["stopped"] += 1
-                s.info["local_MeV"] += added
+                    s.rows.setdefault(s.event, []).append(particle)
+                    if (
+                        pdg == 22
+                        and str(track.GetCreatorProcess().GetProcessName()) == "eBrem"
+                    ):
+                        s.info["brem_exits"] += 1
+                        if track.GetParentID() in s.stopped_ids:
+                            s.info["brem_from_stopped"] += 1
+            track.SetTrackStatus(self._stop_and_kill)
 
 
 def generate(source, world, block, seed, size):
