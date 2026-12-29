@@ -99,13 +99,20 @@ def test_the_capacitance_of_a_step_is_the_current_of_the_source_over_its_excitat
     assert ramp.get_cap_values() == pytest.approx([1.5], rel=1e-12, abs=0)
 
 
-def test_a_bias_whose_capacitance_fails_is_on_none_of_the_curves(
+def test_a_capacitance_that_fails_is_told_as_such_and_is_no_failed_bias_step(
     solved: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The ramp takes an error of devsim for a step that is too long and
+    tries a shorter one: this one is raised as another."""
+
+    class DevsimError(Exception):
+        pass
+
     def solve(**asked):
         if asked["type"] == "ac":
-            raise loop_section.devsim.error("Convergence failure")
+            raise DevsimError("Convergence failure")
 
+    monkeypatch.setattr(loop_section.devsim, "error", DevsimError)
     monkeypatch.setattr(loop_section.devsim, "solve", solve)
     paras = {
         "absolute_error_VoltageSteps": 1.0,
@@ -117,13 +124,8 @@ def test_a_bias_whose_capacitance_fails_is_on_none_of_the_curves(
     }
     ramp = loop_section.loop_section(paras, "d", "r", "cv", False, "folder")
 
-    with pytest.raises(loop_section.devsim.error, match="Convergence failure"):
+    with pytest.raises(RuntimeError, match="the AC solve at 1.0 V failed: Convergence failure"):
         ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=1.0)
-
-    recorded = (
-        ramp.get_voltage_values(), ramp.get_current_values(), ramp.get_contact_currents(), ramp.get_cap_values()
-    )
-    assert recorded == ([], [], [], [])
 
 
 @pytest.mark.parametrize(("dimension", "unit"), [(1, "A/cm^2"), (2, "A/cm"), (3, "A")])

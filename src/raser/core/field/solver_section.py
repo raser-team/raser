@@ -685,7 +685,7 @@ def main(kwargs):
             try:
                 _write_curves(loop, path, cv_per_cm_power)
                 curve = f"The curve up to {last_kept} V is in {os.path.join(path, 'iv.csv')}"
-            except (OSError, ValueError, RuntimeError) as failed:  # said beside why the ramp ended, not in its place
+            except Exception as failed:  # noqa: BLE001 - said beside why the ramp ended, not in its place
                 curve = f"The curve up to {last_kept} V could not be written: {failed!r}"
             raise RuntimeError(f"{why} {curve}") from unbalanced
         if at_limit and (last_kept := float(loop.get_voltage_values()[-1])) != v_goal:

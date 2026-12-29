@@ -437,7 +437,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
    启用雪崩时，直流失败按第 11 步缩步，以保持原有的直流求解路径。其余偏压扫描中的直流求解若报 `"Convergence failure"`，先回到上一个收敛偏压，用该解初始化 DEVSIM 的载流子时间历史。然后在同一试探偏压 $V_t$ 用 BDF1 演化载流子，时间步依次为 $10^{-13}, 10^{-11}, 10^{-9}, 10^{-7}, 10^{-5}, 10^{-3}$ s，电势在演化期间采用完整的牛顿更新。恢复对数阻尼后，以演化结果为初值再次求解直流。保存曲线点和场文件仍要求直流收敛且电流平衡。重试期间沿用电压源的设置。伪瞬态报 DEVSIM 错误时，按原来的直流收敛失败缩步。伪瞬态成功后若直流求解出错，按第 11 步处理。重解的直流收敛后同样再做一次上述迭代。无论在哪次直流求解之后，这次迭代没通过都不走伪瞬态，直接按第 11 步处理。
 10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`，绝对值仍受 `voltage_step.maximum` 限制。$V_t$ 是曲线点时记录电压、电流 $I = (I_n + I_p)\times$ `area_factor`（A），以及下节的电容。$|I|$ 达到 `current_limit` 时，$V_t$ 不是曲线点也记录。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
 
-    未到 $V_g$ 而 $|I|\ge$ `current_limit` 时也结束扫描，和测量时源表的限流一样，不算出错：照第 12 步写出曲线，在 `node.json` 的 `stopped` 记停下的偏压、电流和上限，$V_g$ 处没有场。每个收敛的偏压都比较，不只是曲线点；正向和反向都管。0 V 处已达上限时不升压。比较的电流是 `iv.csv` 里的值，须是整个器件的电流：1D、2D 器件文件没有 `area_factor` 时，`iv.csv` 是每 $\text{cm}^2$、每 $\text{cm}$ 的电流，不设上限，写了 `current_limit` 则抛出 `ValueError`。共用中心截面的条形器件按截面的电流比较，即 $1\ \text{cm}$ 条长。步长可达 `curve_voltage_interval`，击穿处电流一步能涨几个数量级，停下时的电流可以比上限大很多；要停得更准，把 `voltage_step.maximum` 设小。
+    未到 $V_g$ 而 $|I|\ge$ `current_limit` 时也结束扫描，和测量时源表的限流一样，不算出错：照第 12 步写出曲线，在 `node.json` 的 `stopped` 记停下的偏压、电流和上限，$V_g$ 处没有场。每个收敛的偏压都比较，不只是曲线点；正向和反向都管。0 V 处已达上限时不升压。比较的电流是 `iv.csv` 里的值，须是整个器件的电流：1D、2D 器件文件没有 `area_factor` 时，`iv.csv` 是每 $\text{cm}^2$、每 $\text{cm}$ 的电流，不设上限，`current_limit` 写了数值则抛出 `ValueError`。共用中心截面的条形器件按截面的电流比较，即 $1\ \text{cm}$ 条长。步长可达 `curve_voltage_interval`，击穿处电流一步能涨几个数量级，停下时的电流可以比上限大很多；要停得更准，把 `voltage_step.maximum` 设小。
 11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试，$V_c + \Delta$ 舍入后不严格落在 $V_c$ 与失败的 $V_t$ 之间时抛出写明两端值的 `RuntimeError`；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止，把已解出的曲线点照第 12 步写出并报错：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、各接触电流、它们的和与容许值，指向 `last_solvable.dd`；否则抛出以 `Step size too small (less than 1e-7). Exiting loop.` 开头的 `RuntimeError`。两种报错都写明曲线的最后一个偏压和 `iv.csv` 的位置，曲线写不出时写明原因；这时场节点还是 `.part` 目录，下次求解同一个场时会删掉，要留曲线须先拷走。
 12. **收尾**：在 `node.json` 写 `read`，写 `iv.csv` 和 `contact_currents.json`，画 IV 曲线；CV 模式写 `cv.csv`，画 CV 与 $1/C^2$ 曲线。
 
@@ -452,7 +452,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 ### 小信号电容
 
-1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解：
+1. **扫描中的 CV**：CV 模式（`field` 段未单独打开 IV 扫描、单点电容或权重场子任务时的整套求解）在每个曲线点先 `circuit_alter` 到该偏压，再做频率 $f$ 的交流小信号求解（只是一次线性求解，失败时抛出 `RuntimeError` 结束扫描，不缩步重试）：
    $$C = \frac{10^{12}}{2\pi f}\,\operatorname{Im}\frac{-I_{V1}}{V_{\text{ac}}}\times\texttt{area\_factor}$$
 
    其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
