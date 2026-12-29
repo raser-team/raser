@@ -146,13 +146,15 @@ With `collimator`, nuclides are uniform on a disk of radius `par_radius` at the 
 
 `DecayStackingAction` identifies decays by creator process subtype `RADIOACTIVE_DECAY = 210`. Direct products start at time zero. Ground-state recoils stop permanently. Excited daughters de-excite in place and their products retain the relative delays. Alpha particles continue in transport.
 
+Collimated source runs use `CollimatorStackingAction` (subclassing `DecayStackingAction`), which keeps those rules and kills tracks on stacking with `fKill` when they cannot reach the exit plane: first, neutrinos (PDG $\pm 12, \pm 14, \pm 16$) are killed in every world material; second, only when the world material is strictly `"G4_Galactic"` (`SourceWorld` has no magnetic field and no solid upstream of $z = -L$), non-generic-nucleus decay and de-excitation products born at $z \le -L$ with strictly backward direction ($d_z < 0$) are killed (tracks with $d_z = 0$, excited daughters, and backward tracks in non-vacuum worlds such as `"G4_AIR"` are kept). For nuclides that emit multiple transported products per decay (such as `Am-241`), killing a backward track avoids its initial vacuum step's CLHEP random draws and shifts the remaining tracks' draws within that event; the exit distribution remains unbiased, though per-event outcomes are not required to be bit-identical, whereas single-transported-product decays (such as the main `Sr-90`/`Y-90` branches) stay bit-identical.
+
 For a point source on the axis ($R = 0$) with bore radius $r$ and length $L$, the fraction whose straight line stays entirely inside the bore is:
 
 $$f_{\text{hole}} = \frac{1 - \cos\theta_c}{2}, \qquad \theta_c = \arctan\frac{r}{L} \tag{22}$$
 
 The built-in `decay/Sr90` uses an axial point source at the entrance to a copper collimator of bore radius $r=500$ µm, length $L=3000$ µm and square width $W=8000$ µm. Eq. (22) gives a half-angle of $9.46^\circ$ and a direct geometric acceptance of about $0.68\%$. Electrons backscattered from the bore wall and bremsstrahlung photons can also emerge.
 
-Only for electrons (`pdg == 11`) inside the collimator material, at the end of a non-boundary step, `G4EmCalculator.GetCSDARange` gives the mean CSDA range in µm at the current kinetic energy $E$ in MeV. If it is strictly shorter than the minimum distance to the bore wall, exit or four outer sides, `AddTotalEnergyDeposit` deposits the remaining kinetic energy locally and `fStopAndKill` ends the track. Equality continues transport.
+Only for electrons (`pdg == 11`) inside the collimator material, at the end of a non-boundary step, the minimum distance $d_{\min}(\mathbf{r})$ to the bore wall, exit or four outer sides is evaluated first by Eq. (23); only when $d_{\min}(\mathbf{r}) > 0$ does `G4EmCalculator.GetCSDARange` query the mean CSDA range in µm at the current kinetic energy $E$ in MeV, skipping the range lookup and continuing transport when $d_{\min} = 0$. If the range is strictly shorter than $d_{\min}(\mathbf{r})$, `AddTotalEnergyDeposit` deposits the remaining kinetic energy locally and `fStopAndKill` ends the track. Equality continues transport.
 
 $$R_{\text{CSDA}}(E) < d_{\min}(\mathbf{r}) = \min(\rho-r,-z,W/2-|x|,W/2-|y|) \tag{23}$$
 
@@ -273,7 +275,7 @@ In GDML import mode, the device logical volume `"Device"` is built according to 
 Nuclide decay sources carrying `collimator` generate and cache emission distribution assets block by block; sources without `collimator` and `beam` sources do not generate emission distributions:
 
 1. Each block lives in `./<source>/emission/<node_id>/`. The source world is centered at the origin with half-side $\max(25000,2L,W,2R)$ µm for disk radius $R$. It uses the same world material as downstream. Each block runs one source process. Downstream transport runs separately.
-2. Build the square collimator with a cylindrical bore at $-L\le z\le 0$. Stationary nuclides on the entrance disk undergo native $4\pi$ decay.
+2. Build the square collimator with a cylindrical bore at $-L\le z\le 0$. Stationary nuclides on the entrance disk undergo native $4\pi$ decay; `CollimatorStackingAction` kills neutrinos on stacking and, in `"G4_Galactic"` vacuum, kills non-generic-nucleus decay products born at $z \le -L$ with $d_z < 0$.
 3. **Range rejection and exit-plane scoring**: electrons inside the collimator material satisfying Eq. (23) are immediately terminated and deposit their energy locally, while produced bremsstrahlung photons are unaffected and transported normally. Every non-neutrino particle crossing the exit plane $z = 0$ (spanning the entire world) has its species (PDG code), $(x, y)$, $(dx, dy, dz)$, kinetic energy `ekin`, and global time `t` recorded and is then terminated.
 4. The master seed and job index determine the seed of block zero. For the same calling directory, source, world material, version and block size, experiments with the same master seed and job index share blocks and have correlated fluctuations. Different job indices generate independent block sequences.
 

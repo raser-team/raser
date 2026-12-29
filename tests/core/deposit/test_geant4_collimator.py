@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
@@ -515,7 +516,8 @@ def test_collimator_stacking_vacuum_kills_backward_non_nuclei_and_keeps_excited_
     bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
     action = module.CollimatorStackingAction(bore, "G4_Galactic")
 
-    # Backward beta, alpha, and delayed de-excitation gamma at the entrance are killed.
+    # Backward beta, alpha, copper-face (par_radius > radius), and delayed
+    # de-excitation gamma at exact z = -L are killed.
     for track in (
         _TrackStub(pdg=11, direction=(0.0, 0.0, -0.1), pos_um=(0.0, 0.0, -3000.0)),
         _TrackStub(
@@ -526,26 +528,55 @@ def test_collimator_stacking_vacuum_kills_backward_non_nuclei_and_keeps_excited_
             pos_um=(0.0, 0.0, -3000.0),
         ),
         _TrackStub(
+            pdg=1000020040,
+            kind="nucleus",
+            subtype="static",
+            direction=(0.0, 0.0, -0.2),
+            pos_um=(1000.0, 0.0, -3000.0),
+        ),
+        _TrackStub(
             pdg=22,
             kind="gamma",
             subtype="photon",
             parent=2,
             direction=(0.0, 0.0, -1e-9),
-            pos_um=(0.0, 0.0, -3000.0 + GEOMETRY_TOLERANCE_UM),
+            pos_um=(0.0, 0.0, -3000.0),
             time=31.4,
         ),
     ):
         assert action.ClassifyNewTrack(track) == g4b.fKill
 
-    # dz == 0.0 at the entrance is NOT killed (strict dz < 0.0) and resets primary time.
-    grazing = _TrackStub(pdg=11, direction=(1.0, 0.0, 0.0), pos_um=(0.0, 0.0, -3000.0))
-    assert action.ClassifyNewTrack(grazing) == g4b.fUrgent
-    assert grazing.time == 0.0
+    # Grazing backward tracks born strictly downstream of z = -L (including within
+    # GEOMETRY_TOLERANCE_UM = 1e-5 um or 1e-6 um) can hit the bore wall or travel
+    # through copper and MUST NOT be killed.
+    for pos_um, parent, time in (
+        ((0.0, 0.0, -3000.0 + GEOMETRY_TOLERANCE_UM), 2, 31.4),
+        ((0.0, 0.0, -3000.0 + 1e-6), 2, 12.0),
+        ((1000.0, 0.0, -3000.0 + 1e-6), 2, 12.0),
+    ):
+        in_strip = _TrackStub(
+            pdg=22,
+            kind="gamma",
+            subtype="photon",
+            parent=parent,
+            direction=(0.0, 0.0, -1e-9),
+            pos_um=pos_um,
+            time=time,
+        )
+        assert action.ClassifyNewTrack(in_strip) == g4b.fUrgent
+        assert in_strip.time == time
 
-    # Forward primary decay track is kept and time-zeroed.
-    forward = _TrackStub(pdg=11, direction=(0.0, 0.0, 0.5), pos_um=(0.0, 0.0, -3000.0))
-    assert action.ClassifyNewTrack(forward) == g4b.fUrgent
-    assert forward.time == 0.0
+    # dz == 0.0 at the entrance (both bore and copper face) is NOT killed and resets primary time.
+    for pos_um in ((0.0, 0.0, -3000.0), (1000.0, 0.0, -3000.0)):
+        grazing = _TrackStub(pdg=11, direction=(1.0, 0.0, 0.0), pos_um=pos_um)
+        assert action.ClassifyNewTrack(grazing) == g4b.fUrgent
+        assert grazing.time == 0.0
+
+    # Forward primary decay track (both bore and copper face) is kept and time-zeroed.
+    for pos_um in ((0.0, 0.0, -3000.0), (1000.0, 0.0, -3000.0)):
+        forward = _TrackStub(pdg=11, direction=(0.0, 0.0, 0.5), pos_um=pos_um)
+        assert action.ClassifyNewTrack(forward) == g4b.fUrgent
+        assert forward.time == 0.0
 
     # Backward track born strictly downstream of entrance tolerance is NOT killed.
     downstream = _TrackStub(
@@ -806,3 +837,226 @@ def test_score_skips_range_um_when_d_min_is_zero_and_stops_only_deep_electrons(
         )
     )
     assert sample.info["decays"] == 1
+
+
+@pytest.mark.parametrize(
+    ("world", "kwargs"),
+    [
+        pytest.param(
+            "G4_Galactic", {"pdg": 11, "direction": (0.0, 0.0, 0.5)}, id="vac-fwd-beta"
+        ),
+        pytest.param(
+            "G4_Galactic", {"pdg": 11, "direction": (1.0, 0.0, 0.0)}, id="vac-dz0-beta"
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 22,
+                "kind": "gamma",
+                "subtype": "photon",
+                "parent": 2,
+                "direction": (0.0, 0.0, 0.2),
+                "time": 42.0,
+            },
+            id="vac-fwd-delayed-gamma",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000400900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 1.76,
+                "direction": (0.0, 0.0, -0.9),
+                "energy": 0.05,
+            },
+            id="vac-back-excited-primary",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000400900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 0.5,
+                "parent": 3,
+                "direction": (0.0, 0.0, -0.9),
+                "time": 9.5,
+                "energy": 0.01,
+            },
+            id="vac-back-excited-cascade",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000390900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "excitation": 0.0,
+                "direction": (0.0, 0.0, 1.0),
+            },
+            id="vac-ground-daughter",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 1000380900,
+                "kind": "nucleus",
+                "subtype": "generic",
+                "parent": 0,
+                "process_subtype": None,
+                "direction": (0.0, 0.0, -1.0),
+            },
+            id="vac-primary-ion",
+        ),
+        pytest.param(
+            "G4_Galactic",
+            {
+                "pdg": 11,
+                "parent": 2,
+                "process_subtype": 2,
+                "process_name": "eIoni",
+                "direction": (0.0, 0.0, -0.5),
+            },
+            id="vac-em-secondary",
+        ),
+        pytest.param(
+            "G4_AIR",
+            {"pdg": 11, "direction": (0.0, 0.0, -0.8), "time": 5.0},
+            id="air-back-beta",
+        ),
+        pytest.param(
+            "G4_AIR",
+            {
+                "pdg": 22,
+                "kind": "gamma",
+                "subtype": "photon",
+                "parent": 2,
+                "direction": (0.0, 0.0, -0.8),
+                "time": 67.0,
+            },
+            id="air-back-delayed-gamma",
+        ),
+    ],
+)
+def test_collimator_stacking_matches_decay_stacking_when_early_kill_is_false(
+    collimator_unit, world: str, kwargs: dict
+) -> None:
+    module, _, _ = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    parent_action = module.DecayStackingAction()
+    child_action = module.CollimatorStackingAction(bore, world)
+
+    t_parent = _TrackStub(**kwargs)
+    t_child = _TrackStub(**kwargs)
+    f_parent = parent_action.ClassifyNewTrack(t_parent)
+    f_child = child_action.ClassifyNewTrack(t_child)
+
+    assert (f_child, t_child.time, t_child.energy) == (
+        f_parent,
+        t_parent.time,
+        t_parent.energy,
+    )
+
+
+def test_sample_range_um_uses_cached_handles_and_rejects_invalid_range(
+    collimator_unit,
+) -> None:
+    module, g4b, electron_def = collimator_unit
+    bore = Collimator("G4_Cu", 3000.0, 500.0, 8000.0)
+    copper_mat = object()
+    geometry = SimpleNamespace(
+        material=copper_mat,
+        half_side=25000.0,
+        physical={"collimator": object(), "exit": object(), "world": object()},
+    )
+    seen: list[tuple[float, object, object]] = []
+    returned = [0.25]  # 0.25 mm -> 250 um at g4b.um = 1e-3
+
+    def fake_csda(energy: float, particle, material) -> float:
+        seen.append((energy, particle, material))
+        return returned[0]
+
+    g4b.G4EmCalculator = lambda: SimpleNamespace(GetCSDARange=fake_csda)
+    sample = module.Sample(bore, geometry)
+    assert sample.range_um(0.5) == pytest.approx(250.0)
+    assert seen == [(0.5, electron_def, copper_mat)]
+
+    for bad in (0.0, -0.1, math.inf, math.nan):
+        returned[0] = bad
+        with pytest.raises(ValueError, match="invalid electron CSDA range"):
+            sample.range_um(0.5)
+
+
+@pytest.mark.parametrize("world", ["G4_Galactic", "G4_AIR"])
+def test_generate_wires_collimator_stacking_action(
+    collimator_unit, monkeypatch, world: str
+) -> None:
+    module, g4b, _ = collimator_unit
+    registered_actions: list[object] = []
+
+    class FakeRunManager:
+        def SetUserInitialization(self, obj) -> None:
+            pass
+
+        def SetUserAction(self, action) -> None:
+            registered_actions.append(action)
+
+        def Initialize(self) -> None:
+            pass
+
+        def BeamOn(self, size: int) -> None:
+            scorer = next(a for a in registered_actions if isinstance(a, module.Score))
+            scorer.sample.info["decays"] = size
+
+    class FakeSourceWorld:
+        def __init__(self, c, radius, w) -> None:
+            self.material = object()
+            self.half_side = 25000.0
+            self.physical = {
+                "world": object(),
+                "collimator": object(),
+                "exit": object(),
+            }
+
+    g4b.G4RunManager = SimpleNamespace(GetRunManager=lambda: FakeRunManager())
+    g4b.cppyy.gbl.CLHEP = SimpleNamespace(
+        MixMaxRng=lambda: object(),
+        HepRandom=SimpleNamespace(setTheEngine=lambda _: None),
+    )
+    g4b.FTFP_BERT = lambda: SimpleNamespace(RegisterPhysics=lambda _: None)
+    g4b.G4RadioactiveDecayPhysics = lambda: object()
+    g4b.G4HadronicParameters = SimpleNamespace(
+        Instance=lambda: SimpleNamespace(
+            SetTimeThresholdForRadioactiveDecay=lambda _: None
+        )
+    )
+    g4b.G4EmParameters = SimpleNamespace(
+        Instance=lambda: SimpleNamespace(SetBuildCSDARange=lambda _: None)
+    )
+    g4b.G4UImanager = SimpleNamespace(
+        GetUIpointer=lambda: SimpleNamespace(ApplyCommand=lambda _: None)
+    )
+    g4b.G4GeneralParticleSource = lambda: object()
+    g4b.year = 1.0
+    monkeypatch.setattr(module, "SourceWorld", FakeSourceWorld)
+
+    source = {
+        "kind": "decay_source",
+        "nuclides": [[38, 90], [39, 90]],
+        "par_radius": 0,
+        "collimator": {
+            "material": "G4_Cu",
+            "length": 3000,
+            "radius": 500,
+            "outer_side": 8000,
+        },
+    }
+    block, info = module.generate(source, world, 0, 7, 1)
+    assert block.generated == 1 and info["decays"] == 1
+    stacking = [
+        a for a in registered_actions if isinstance(a, module.CollimatorStackingAction)
+    ]
+    assert len(stacking) == 1
+    assert stacking[0]._kill_backward is (world == "G4_Galactic")
+    assert stacking[0]._entrance_z == pytest.approx(-3000.0 * g4b.um)

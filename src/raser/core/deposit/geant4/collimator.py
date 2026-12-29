@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from raser.core.deposit.emission import (
-    GEOMETRY_TOLERANCE_UM,
+    NEUTRINO_PDGS,
     ExitParticle,
     build_emission_block,
     min_exit_distance,
@@ -31,8 +31,6 @@ from .nuclide_source import (
     DecayStackingAction,
     NuclideGeneratorAction,
 )
-
-_NEUTRINOS = frozenset((12, -12, 14, -14, 16, -16))
 
 # Pre-include concrete particle and process headers so cppyy resolves RTTI
 # on GetDefinition()/GetCreatorProcess() without repeated Cling lookups.
@@ -165,45 +163,42 @@ class DecayPrimary(NuclideGeneratorAction):
 
 
 class CollimatorStackingAction(DecayStackingAction):
-    """Kill neutrinos and, in vacuum, backward non-nucleus tracks at the entrance."""
+    """Kill neutrinos and, in vacuum, backward non-nucleus decay tracks at z <= -L.
+
+    The vacuum backward kill relies on three invariants of SourceWorld:
+    1) world material is strictly "G4_Galactic",
+    2) no magnetic field is configured, and
+    3) no solid exists upstream of the entrance plane z < -L.
+    """
 
     def __init__(self, collimator, world):
         super().__init__()
         self._kill_backward = world == "G4_Galactic"
-        self._entrance_z = -collimator.length * g4b.um + GEOMETRY_TOLERANCE_UM * g4b.um
+        self._entrance_z = -collimator.length * g4b.um
         self._kill = g4b.fKill
-        self._urgent = g4b.fUrgent
 
     def ClassifyNewTrack(self, track):
         particle = track.GetDefinition()
-        if particle.GetPDGEncoding() in _NEUTRINOS:
+        if particle.GetPDGEncoding() in NEUTRINO_PDGS:
             return self._kill
-        parent_id = track.GetParentID()
-        if parent_id == 0:
-            return self._urgent
-        process = track.GetCreatorProcess()
-        if not process or process.GetProcessSubType() != RADIOACTIVE_DECAY:
-            return self._urgent
-        nucleus = (
-            particle.GetParticleType() == "nucleus"
-            and particle.GetParticleSubType() == "generic"
-        )
-        if nucleus:
-            if particle.GetExcitationEnergy() == 0:
-                return self._kill
-            if parent_id == PRIMARY:
-                track.SetGlobalTime(0.0)
-                track.SetKineticEnergy(0.0)
-            return self._urgent
+        fate = super().ClassifyNewTrack(track)
         if (
-            self._kill_backward
+            fate != self._kill
+            and self._kill_backward
             and track.GetMomentumDirection().z() < 0.0
             and track.GetPosition().z() <= self._entrance_z
         ):
-            return self._kill
-        if parent_id == PRIMARY:
-            track.SetGlobalTime(0.0)
-        return self._urgent
+            process = track.GetCreatorProcess()
+            if (
+                process
+                and process.GetProcessSubType() == RADIOACTIVE_DECAY
+                and not (
+                    particle.GetParticleType() == "nucleus"
+                    and particle.GetParticleSubType() == "generic"
+                )
+            ):
+                return self._kill
+        return fate
 
 
 class Score(g4b.G4UserSteppingAction):
@@ -270,7 +265,7 @@ class Score(g4b.G4UserSteppingAction):
             d = post.GetMomentumDirection()
             if d.z() > 0.0:
                 pdg = int(track.GetDefinition().GetPDGEncoding())
-                if pdg not in _NEUTRINOS:
+                if pdg not in NEUTRINO_PDGS:
                     pos = post.GetPosition()
                     um = self._um
                     particle = ExitParticle(
