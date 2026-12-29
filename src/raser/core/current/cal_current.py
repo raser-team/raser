@@ -45,6 +45,7 @@ from .drift import (
     drift_planar_1d,
     e0,
     induced_charges,
+    is_standard_material_mobility,
     max_drift_time_of,
     planar_1d_field,
     surviving_and_ends,
@@ -427,6 +428,7 @@ class CalCurrent:
     """
     # the gain clusters other drifts of the same event made, held to gain_max_carriers with these
     gain_clusters_before = 0
+    _planar_1d_cache: tuple | None = None
 
     def __init__(
         self, my_d, my_f, ionized_pairs, track_position, keep_drift_paths=True, diffusion=True,
@@ -496,6 +498,7 @@ class CalCurrent:
 
         self._device = my_d
         self._planar_1d = planar_1d_field(my_d, my_f)
+        self._planar_1d_cache = (my_f, self._planar_1d)
         self.read_ele_num = my_d.read_ele_num
         if hasattr(my_d, "x_ele_num") and hasattr(my_d, "y_ele_num"):
             self.x_ele_num = my_d.x_ele_num
@@ -661,10 +664,12 @@ class CalCurrent:
         return 0 <= x_num < my_d.x_ele_num and 0 <= y_num < my_d.y_ele_num
 
     def _planar_for(self, my_d, my_f):
-        planar = getattr(self, "_planar_1d", None)
-        if planar is not None and planar.field is my_f:
-            return planar
-        return planar_1d_field(my_d, my_f)
+        cache = self._planar_1d_cache
+        if cache is not None and cache[0] is my_f:
+            return cache[1]
+        planar = planar_1d_field(my_d, my_f)
+        self._planar_1d_cache = (my_f, planar)
+        return planar
 
     def drift_all(
         self, my_d, my_f, starts, carriers, *, primary=False,
@@ -679,16 +684,13 @@ class CalCurrent:
             carrier_tag = "electron" if carriers[0] < 0 else "hole"
         drift_rng = None if self.seed is None or not self.diffusion else generator_for_seed(subprocess_seed(self.seed, drift_tag, carrier_tag))
         planar = self._planar_for(my_d, my_f)
-        batched = (
-            None
-            if planar is None
-            else drift_planar_1d(
+        use_planar_drift = planar is not None and is_standard_material_mobility(mobility, log_ineligible=True)
+        if use_planar_drift:
+            assert planar is not None
+            paths, reasons = drift_planar_1d(
                 starts, carriers, my_d, my_f, planar, mobility, self.delta_t, self.max_drift_time,
                 self.diffusion, rng=drift_rng,
             )
-        )
-        if batched is not None:
-            paths, reasons = batched
         else:
             clusters = [Cluster.starting(x, y, z, t, number) for (x, y, z, t), number in zip(starts, carriers)]
             # one cluster after another, each to its end
@@ -714,24 +716,17 @@ class CalCurrent:
                 planar_depth = my_f.planar_gain_depth(my_d)
                 planar_end_counts = {}
         if end_remaining is not None:
-            fast_det_trap = planar is not None and trapping.mode == "deterministic" and trapping.spatial is None
+            rate_lookup = planar.trap_rate_lookup(carriers[0]) if planar is not None else None
             for i, (path, carrier_count) in enumerate(zip(paths, carriers, strict=True)):
-                fast_result = (
-                    planar.deterministic_survivors_and_ends(path, carrier_count, trapping)
-                    if fast_det_trap and planar is not None
-                    else None
+                remaining[i], step_end = surviving_and_ends(
+                    path,
+                    carrier_count,
+                    my_f,
+                    trapping,
+                    rng=trap_rng,
+                    spatial_seed=self.spatial_seed,
+                    rate_lookup=rate_lookup,
                 )
-                if fast_result is not None:
-                    remaining[i], step_end = fast_result
-                else:
-                    remaining[i], step_end = surviving_and_ends(
-                        path,
-                        carrier_count,
-                        my_f,
-                        trapping,
-                        rng=trap_rng,
-                        spatial_seed=self.spatial_seed,
-                    )
                 end_remaining.append(float(step_end[-1]) if len(step_end) else carrier_count)
                 if step_ends is not None:
                     step_ends.append(step_end)
@@ -979,6 +974,7 @@ class CalCurrentGain(CalCurrent):
         self.read_ele_num = my_current.read_ele_num
         self.read_out_contact = my_current.read_out_contact
         self._planar_1d = getattr(my_current, "_planar_1d", None)
+        self._planar_1d_cache = getattr(my_current, "_planar_1d_cache", None)
 
         # the gain carriers: where and when they start, and how many pairs
         gain_starts: list[tuple[float, float, float, float]] = []
@@ -1034,7 +1030,11 @@ class CalCurrentGain(CalCurrent):
         depth = my_f.planar_gain_depth(my_d)
         trapping = Trapping.from_device(my_d)
         planar = self._planar_for(my_d, my_f)
-        fast_det_trap = planar is not None and trapping.mode == "deterministic" and trapping.spatial is None
+        trap_lookups = (
+            {1: planar.trap_rate_lookup(1.0), -1: planar.trap_rate_lookup(-1.0)}
+            if planar is not None and trapping.active and trapping.mode == "deterministic"
+            else None
+        )
         # Consider both carriers of each pair, giving the bulk carrier priority
         # when they reach the plane at exactly the same time.
         for index, paths in enumerate(zip(*(system.paths for system in systems), strict=True)):
@@ -1062,18 +1062,11 @@ class CalCurrentGain(CalCurrent):
                 else:
                     arriving = system.remaining[index][step]
             else:
-                fast_arriving = (
-                    planar.deterministic_surviving_at(path, carriers, step, fraction, trapping)
-                    if fast_det_trap and planar is not None
-                    else None
-                )
-                arriving = (
-                    fast_arriving
-                    if fast_arriving is not None
-                    else surviving_at(
-                        path, carriers, my_f, step, fraction, trapping,
-                        spatial_seed=self.spatial_seed,
-                    )
+                rate_lookup = None if trap_lookups is None else trap_lookups[1 if carriers > 0 else -1]
+                arriving = surviving_at(
+                    path, carriers, my_f, step, fraction, trapping,
+                    spatial_seed=self.spatial_seed,
+                    rate_lookup=rate_lookup,
                 )
             emitted_pairs = abs(arriving) * my_f.planar_gain_at(my_d, path[0, 2])
             if emitted_pairs > 0:

@@ -2,6 +2,7 @@
 
 import ast
 from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 import logging
@@ -11,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from raser.core.device.geometry import OutsideSection, Placement, layout_rows
+from raser.core.device.geometry import OutsideSection, layout_rows
 from raser.core.field.devsim_field import DevsimField
 from raser.core.field.interpolation import _Linear1D
 from raser.core.model.constants import BOLTZMANN_EV_PER_K
@@ -19,7 +20,7 @@ from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.core.model.material import Material
 from raser.supports.seeding import SeededGenerator, stream
 
-from .trapping import Trapping, _non_negative_rate, _positive, survivors, survivors_and_ends, survivors_at
+from .trapping import Trapping, survivors, survivors_and_ends, survivors_at
 
 kboltz = BOLTZMANN_EV_PER_K  # eV/K
 e0 = ELEMENTARY_CHARGE_C  # C
@@ -353,13 +354,32 @@ def _eval_vec_mobility(
     return result
 
 
+def is_standard_material_mobility(mobility: Any, *, log_ineligible: bool = False) -> bool:
+    """Whether `mobility` is the built-in bound `Material.cal_mobility` method."""
+    owner = getattr(mobility, "__self__", None)
+    function = getattr(mobility, "__func__", None)
+    ok = isinstance(owner, Material) and function is Material.cal_mobility
+    if not ok and log_ineligible:
+        logger.debug("1D planar fast path not used: custom mobility callable %r", mobility)
+    return ok
+
+
+def _planar_1d_field_ineligible_reason(my_f: Any) -> str | None:
+    if type(my_f) is not DevsimField:
+        return f"field type is {type(my_f).__name__}, not DevsimField"
+    if my_f.axes != ("z",):
+        return f"field axes are {my_f.axes!r}, not ('z',)"
+    placement = my_f.placement
+    if placement.valid_um or placement._moves or placement._folds:
+        return f"non-standard placement {placement!r}"
+    overridden = [name for name in _FIELD_METHODS if name in my_f.__dict__]
+    if overridden:
+        return f"instance overrides {overridden} on {my_f.name}"
+    return None
+
+
 def _is_standard_planar_1d_devsim(my_f: Any) -> bool:
-    if type(my_f) is not DevsimField or any(name in my_f.__dict__ for name in _FIELD_METHODS):
-        return False
-    if getattr(my_f, "axes", None) != ("z",):
-        return False
-    placement = getattr(my_f, "placement", None)
-    return isinstance(placement, Placement) and not (placement.valid_um or placement._moves or placement._folds)
+    return _planar_1d_field_ineligible_reason(my_f) is None
 
 
 def _linear_1d_table(interp: Any, ranges: Any) -> _Linear1DTable | None:
@@ -461,9 +481,9 @@ class _Planar1DField:
 
     def weighting_potential(self, path: np.ndarray, electrode: int) -> np.ndarray | None:
         if electrode not in self._wp_tables:
-            wps = getattr(self.field, "WeightingPotential", None)
-            ranges = getattr(self.field, "_weighting_ranges_list", None)
-            if wps is not None and ranges is not None and 0 <= electrode < min(len(wps), len(ranges)):
+            wps = self.field.WeightingPotential
+            ranges = self.field._weighting_ranges_list
+            if 0 <= electrode < min(len(wps), len(ranges)):
                 self._wp_tables[electrode] = _linear_1d_table(wps[electrode], ranges[electrode])
             else:
                 self._wp_tables[electrode] = None
@@ -474,89 +494,51 @@ class _Planar1DField:
         potential = self.weighting_potential(path, electrode)
         return None if potential is None else carriers * e0 * np.diff(potential)
 
-    def _step_losses(self, path: np.ndarray, carriers: float, trapping: Trapping) -> np.ndarray | None:
+    def trap_rate_lookup(self, carriers: float) -> Callable[[np.ndarray, str], np.ndarray] | None:
+        """Return a vectorized 1D trapping-rate lookup for `trapping.trap_rates`, or None."""
         carrier = "hole" if carriers > 0 else "electron"
-        times = path[:, 3]
-        with np.errstate(over="ignore"):
-            dt = np.diff(times)
-            if not np.all(np.isfinite(times)) or not np.all(np.isfinite(dt) & (dt >= 0.0)):
-                raise ValueError("path timestamps must be finite and non-decreasing")
-            if trapping.trap:
-                if carrier not in self._trap_tables:
-                    method = "get_trap_h" if carrier == "hole" else "get_trap_e"
-                    if getattr(self.field, "has_trapping", True) is False or method in self.field.__dict__:
-                        self._trap_tables[carrier] = None
-                    else:
-                        interp = self.field.TrappingRate_p if carrier == "hole" else self.field.TrappingRate_n
-                        ranges = getattr(self.field, "trap_p_ranges" if carrier == "hole" else "trap_n_ranges", None)
-                        self._trap_tables[carrier] = _linear_1d_table(interp, ranges)
-                table = self._trap_tables[carrier]
-                if table is None:
-                    return None
-                qty = "hole trapping rate" if carrier == "hole" else "electron trapping rate"
-                rates = _lookup_1d_linear(table, path[:-1, 2] / 1e4, qty, self.field, path[:-1, 0], path[:-1, 1], path[:-1, 2])
-                if not np.all(np.isfinite(rates) & (rates >= 0.0)):
-                    bad = int(np.flatnonzero(~(np.isfinite(rates) & (rates >= 0.0)))[0])
-                    _non_negative_rate(rates[bad], "trapping rates")
-                if trapping.scale is not None:
-                    rates = rates * _non_negative_rate(trapping.scale[carrier], "trapping rate scale")
-            else:
-                rates = np.zeros(len(path) - 1, dtype=np.float64)
-            if trapping.lifetime is not None:
-                rates = rates + 1.0 / _positive(trapping.lifetime[carrier], "carrier lifetime")
-            if not np.all(np.isfinite(rates)):
-                raise ValueError("total loss rates must be finite and non-negative")
-            return rates * dt
+        method = "get_trap_h" if carrier == "hole" else "get_trap_e"
+        if not self.field.has_trapping:
+            return None
+        if method in self.field.__dict__:
+            logger.debug("1D planar trapping lookup skipped: instance overrides %s on %s", method, self.field.name)
+            return None
+        if carrier not in self._trap_tables:
+            interp = self.field.TrappingRate_p if carrier == "hole" else self.field.TrappingRate_n
+            ranges = self.field.trap_p_ranges if carrier == "hole" else self.field.trap_n_ranges
+            self._trap_tables[carrier] = _linear_1d_table(interp, ranges)
+        table = self._trap_tables[carrier]
+        if table is None:
+            return None
+        qty = "hole trapping rate" if carrier == "hole" else "electron trapping rate"
 
-    def deterministic_survivors_and_ends(
-        self, path: np.ndarray, carriers: float, trapping: Trapping
-    ) -> tuple[np.ndarray, np.ndarray] | None:
-        if trapping.mode != "deterministic" or trapping.spatial is not None:
-            return None
-        decay = self._step_losses(path, carriers, trapping)
-        if decay is None:
-            return None
-        with np.errstate(over="ignore"):
-            end = carriers * np.exp(-np.cumsum(decay))
-        start = np.concatenate(([carriers], end))[:-1]
-        factor = np.divide(-np.expm1(-decay), decay, out=np.ones_like(decay), where=decay != 0.0)
-        return start * factor, end
+        def _lookup(starts: np.ndarray, _carrier: str) -> np.ndarray:
+            return _lookup_1d_linear(
+                table, starts[:, 2] / 1e4, qty, self.field, starts[:, 0], starts[:, 1], starts[:, 2]
+            )
 
-    def deterministic_surviving_at(
-        self, path: np.ndarray, carriers: float, step: int, fraction: float, trapping: Trapping
-    ) -> float | None:
-        if trapping.mode != "deterministic" or trapping.spatial is not None:
-            return None
-        if not 0 <= step < len(path) - 1:
-            raise IndexError(f"step {step} is out of range for a path with {len(path) - 1} steps")
-        if not 0.0 <= fraction <= 1.0:
-            raise ValueError(f"fraction must be in [0, 1], not {fraction!r}")
-        decay = self._step_losses(path[: step + 2], carriers, trapping)
-        if decay is None:
-            return None
-        partial = 0.0 if fraction == 0.0 else fraction * decay[-1]
-        with np.errstate(over="ignore"):
-            return float(carriers * np.exp(-(decay[:-1].sum() + partial)))
+        return _lookup
 
 
 def planar_1d_field(my_d: Any, my_f: Any) -> _Planar1DField | None:
-    """Return a fast 1D z-axis table view for a standard planar `DevsimField`, or None."""
-    if not _is_standard_planar_1d_devsim(my_f) or layout_rows(my_d):
+    """Return a fast 1D z-axis table view for an eligible standard planar `DevsimField`, or None."""
+    reason = _planar_1d_field_ineligible_reason(my_f)
+    if reason is not None:
+        logger.debug("1D planar fast path not used: %s", reason)
         return None
-    pot_table = _linear_1d_table(getattr(my_f, "Potential", None), getattr(my_f, "potential_ranges", None))
-    dop_table = _linear_1d_table(getattr(my_f, "Doping", None), getattr(my_f, "doping_ranges", None))
-    cond_line = getattr(my_f, "conductive_line", None)
-    if (
-        pot_table is None
-        or dop_table is None
-        or cond_line is None
-        or getattr(my_f, "conductive_order", None) is None
-        or getattr(my_f, "conductive_values", None) is None
-        or getattr(my_f, "conductive_nodes", None) is None
-        or len(cond_line) < 1
+    if layout_rows(my_d):
+        logger.debug("1D planar fast path not used: multi-row device %s", my_d.det_name)
+        return None
+    pot_table = _linear_1d_table(my_f.Potential, my_f.potential_ranges)
+    dop_table = _linear_1d_table(my_f.Doping, my_f.doping_ranges)
+    cond_line = my_f.conductive_line
+    if pot_table is None or dop_table is None:
+        logger.debug("1D planar fast path not used: non-strict 1D potential/doping table on %s", my_f.name)
+        return None
+    if len(cond_line) < 1 or (
+        len(cond_line) >= 2 and not (cond_line[0] < cond_line[1] and cond_line[-2] < cond_line[-1])
     ):
-        return None
-    if len(cond_line) >= 2 and not (cond_line[0] < cond_line[1] and cond_line[-2] < cond_line[-1]):
+        logger.debug("1D planar fast path not used: non-unique conductive boundary nodes on %s", my_f.name)
         return None
     return _Planar1DField(my_f, pot_table, dop_table)
 
@@ -582,14 +564,13 @@ def drift_planar_1d(
     diffusion: bool = True,
     *,
     rng=None,
-) -> tuple[list[np.ndarray], list[str]] | None:
+) -> tuple[list[np.ndarray], list[str]]:
     """Vectorized batch drift for a standard 1D planar `DevsimField`.
 
     Steps all active clusters synchronously in NumPy with the exact step size,
     cutoffs, boundary clipping, and stop reasons of `advance`. With `diffusion=True`,
     each step draws `(n_active, 3)` standard normals in ascending cluster-index order
-    from the carrier subprocess generator. Returns `(paths, reasons)`, or `None` to
-    fall back cleanly to scalar `advance`.
+    from the carrier subprocess generator. Returns `(paths, reasons)`.
     """
     if isinstance(delta_t, bool) or not isinstance(delta_t, (int, float)) or not math.isfinite(delta_t) or delta_t <= 0:
         raise ValueError(f"delta_t must be a positive finite number in s, not {delta_t!r}")
@@ -599,29 +580,26 @@ def drift_planar_1d(
         or not math.isfinite(max_drift_time)
     ):
         raise ValueError(f"max_drift_time must be a finite number in s, not {max_drift_time!r}")
-    owner = getattr(mobility, "__self__", None)
-    function = getattr(mobility, "__func__", None)
-    if not (isinstance(owner, Material) and function is Material.cal_mobility):
-        return None
-    if all(c > 0 for c in carriers):
+    if not is_standard_material_mobility(mobility):
+        raise ValueError(f"drift_planar_1d requires built-in Material.cal_mobility, not {mobility!r}")
+    owner: Material = mobility.__self__
+    if carriers and all(c > 0 for c in carriers):
         sign, carrier_name = 1.0, "hole"
-    elif all(c < 0 for c in carriers):
+    elif carriers and all(c < 0 for c in carriers):
         sign, carrier_name = -1.0, "electron"
     else:
-        return None
+        raise ValueError("drift_planar_1d requires non-empty single-polarity carriers")
 
-    active_depth = getattr(my_f, "active_depth_um", None)
-    lim_x, lim_y = float(my_d.l_x), float(my_d.l_y)
-    lim_z = float(active_depth) if active_depth is not None else float(my_d.l_z)
+    lim_x, lim_y, lim_z = float(my_d.l_x), float(my_d.l_y), float(my_d.l_z)
     init_pts = np.asarray(starts, dtype=np.float64)
-    if init_pts.ndim != 2 or init_pts.shape[1] != 4 or not np.all(np.isfinite(init_pts)):
-        return None
+    if init_pts.ndim != 2 or init_pts.shape[1] != 4 or len(init_pts) != len(carriers) or not np.all(np.isfinite(init_pts)):
+        raise ValueError("drift_planar_1d requires finite (n, 4) starts matching carriers")
     if (
         np.any((init_pts[:, 0] < 0.0) | (init_pts[:, 0] > lim_x))
         or np.any((init_pts[:, 1] < 0.0) | (init_pts[:, 1] > lim_y))
         or np.any((init_pts[:, 2] < 0.0) | (init_pts[:, 2] > lim_z))
     ):
-        return None
+        raise ValueError("drift_planar_1d requires starting positions inside device bounds")
 
     temp = float(my_d.temperature)
     formula = owner.mobility[carrier_name]
@@ -648,6 +626,14 @@ def drift_planar_1d(
     all_const_mu = False
     if use_mu_cells:
         const_cell = (dop_slopes == 0.0) & np.isfinite(ez_cells) & (np.abs(ez_cells) > min_intensity)
+        if has_cond:
+            # Exclude conductive cells from eager mobility precomputation so
+            # unreachable high-doping contact layers never trigger domain errors.
+            if same_cond_mesh:
+                const_cell &= ~planar.cond_interval
+            else:
+                cell_mids = 0.5 * (pot_x[:-1] + pot_x[1:])
+                const_cell &= ~cond_lookup[cond_line.searchsorted(cell_mids, "left")]
         mu_cells = np.empty(len(ez_cells), dtype=np.float64)
         dz_cells = np.empty(len(ez_cells), dtype=np.float64)
         sigma_cells = np.empty(len(ez_cells), dtype=np.float64)
@@ -941,9 +927,9 @@ def induced_charges(path, carriers, my_f, electrode, offset=(0.0, 0.0)):
     of `my_f` moved by `offset`.
     """
     if _is_standard_planar_1d_devsim(my_f) and isinstance(path, np.ndarray) and path.ndim == 2 and path.shape[1] >= 3:
-        wps = getattr(my_f, "WeightingPotential", None)
-        ranges = getattr(my_f, "_weighting_ranges_list", None)
-        if wps is not None and ranges is not None and 0 <= electrode < min(len(wps), len(ranges)):
+        wps = my_f.WeightingPotential
+        ranges = my_f._weighting_ranges_list
+        if 0 <= electrode < min(len(wps), len(ranges)):
             table = _linear_1d_table(wps[electrode], ranges[electrode])
             if table is not None:
                 return carriers * e0 * np.diff(_eval_wp_1d(table, path))
@@ -964,7 +950,7 @@ def surviving(path, carriers, my_f, trapping=None, *, rng=None, spatial_seed=Non
     return survivors(path, carriers, my_f, Trapping() if trapping is None else trapping, rng=rng, spatial_seed=spatial_seed)
 
 
-def surviving_and_ends(path, carriers, my_f, trapping=None, *, rng=None, spatial_seed=None):
+def surviving_and_ends(path, carriers, my_f, trapping=None, *, rng=None, spatial_seed=None, rate_lookup=None):
     """Return the step averages and step-end counts for a cluster."""
     return survivors_and_ends(
         path,
@@ -973,10 +959,20 @@ def surviving_and_ends(path, carriers, my_f, trapping=None, *, rng=None, spatial
         Trapping() if trapping is None else trapping,
         rng=rng,
         spatial_seed=spatial_seed,
+        rate_lookup=rate_lookup,
     )
 
 
-def surviving_at(path, carriers, my_f, step, fraction, trapping=None, *, spatial_seed=None):
+def surviving_at(path, carriers, my_f, step, fraction, trapping=None, *, spatial_seed=None, rate_lookup=None):
     """Carriers of a cluster not yet lost `fraction` of the way through
     step `step` of its path, with the rates `surviving` takes."""
-    return survivors_at(path, carriers, my_f, Trapping() if trapping is None else trapping, step, fraction, spatial_seed=spatial_seed)
+    return survivors_at(
+        path,
+        carriers,
+        my_f,
+        Trapping() if trapping is None else trapping,
+        step,
+        fraction,
+        spatial_seed=spatial_seed,
+        rate_lookup=rate_lookup,
+    )
