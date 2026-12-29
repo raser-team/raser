@@ -839,20 +839,20 @@ class CalCurrent:
         planar = self._planar_for(my_d, my_f)
         resistive = getattr(my_d, "resistive_layer", None) is not None
         if planar is not None and not resistive:
-            groups: dict[tuple[int, int], list[tuple[np.ndarray, float | np.ndarray]]] = {}
+            groups: dict[tuple[int, int], list[tuple[np.ndarray, float | np.ndarray, tuple[float, float]]]] = {}
             for born, remaining, path in zip(carrier_system.carriers, carrier_system.remaining, carrier_system.paths):
                 if len(path) < 2:
                     continue
                 carriers = born if remaining is None else remaining
-                for number, in_field, _offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
-                    groups.setdefault((number, in_field), []).append((path, carriers))
+                for number, in_field, offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
+                    groups.setdefault((number, in_field), []).append((path, carriers, offset))
             for (number, in_field), items in groups.items():
-                paths_list = [p for p, _ in items]
+                paths_list = [p for p, _, _ in items]
                 if len(paths_list) == 1:
-                    path0, c0 = items[0]
+                    path0, c0, off0 = items[0]
                     induced = planar.induced_charges(path0, c0, in_field)
                     if induced is None:
-                        induced = induced_charges(path0, c0, my_f, in_field)
+                        induced = induced_charges(path0, c0, my_f, in_field, off0)
                     if not induced.any():
                         continue
                     _accumulate_bins_vectorized(
@@ -862,8 +862,8 @@ class CalCurrent:
                 all_path = np.concatenate(paths_list, axis=0)
                 uw = planar.weighting_potential(all_path, in_field)
                 if uw is None:
-                    for path_i, c_i in items:
-                        ind_i = induced_charges(path_i, c_i, my_f, in_field)
+                    for path_i, c_i, off_i in items:
+                        ind_i = induced_charges(path_i, c_i, my_f, in_field, off_i)
                         if ind_i.any():
                             _accumulate_bins_vectorized(
                                 bins_for(number), ind_i / self.t_bin, path_i[:-1, 3], path_i[1:, 3],
@@ -876,9 +876,9 @@ class CalCurrent:
                 step_mask = np.ones(len(all_path) - 1, dtype=bool)
                 step_mask[ends[:-1] - 1] = False
                 step_duw = duw[step_mask]
-                if all(np.ndim(c) == 0 for _, c in items):
+                if all(np.ndim(c) == 0 for _, c, _ in items):
                     step_carriers = np.repeat(
-                        np.fromiter((float(c) for _, c in items), dtype=np.float64, count=len(items)),
+                        np.fromiter((float(c) for _, c, _ in items), dtype=np.float64, count=len(items)),
                         lengths - 1,
                     )
                 else:
@@ -887,7 +887,7 @@ class CalCurrent:
                             np.full(len(p) - 1, float(c), dtype=np.float64)
                             if np.ndim(c) == 0
                             else np.asarray(c, dtype=np.float64)
-                            for p, c in items
+                            for p, c, _ in items
                         ]
                     )
                 induced = step_carriers * e0 * step_duw
