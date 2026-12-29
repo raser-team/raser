@@ -13,6 +13,7 @@ now, and field/points.json is the table of them.
 
 import argparse
 import copy
+import ctypes
 import errno
 import hashlib
 import json
@@ -30,6 +31,8 @@ from pathlib import Path
 from sys import float_info
 from typing import IO
 from typing import cast
+
+import numpy as np
 
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import SOLVER
@@ -66,6 +69,9 @@ from raser.supports.paths import project_root_context
 # The settings of the field a first `raser field <device>` writes into its
 # config.json, those of the built-in templates: solved in full, at the flux of the device.
 FIRST_SETTINGS = {"field.mode": "full", "field.irradiation_flux": None}
+
+# The bit of the "invalid" flag in fenv.h, on x86 and on ARM.
+FE_INVALID = 1
 _NOTED_CODE_DIFFS: set[tuple[Path, object, str]] = set()
 
 
@@ -855,6 +861,31 @@ def _empty_devsim():
         devsim.set_parameter(name=name, value=value)
 
 
+def _load_umfpack():
+    """UMFPACK as the linear solver of devsim in this process. devsim takes MKL,
+    and where there is none UMFPACK, without the two checks made here.
+
+    devsim fails a solve when the "invalid" flag of the processor is up after a
+    factorization. On x86 it is now and then up after one that is right, so it
+    is cleared here, as devsim does itself on ARM. devsim takes a solution with
+    NaN in it for a converged one, so that is an error here."""
+    import devsim
+    from devsim.umfpack import umfshim
+
+    clear = ctypes.CDLL(None).feclearexcept
+
+    def solver(**asked):
+        answer = umfshim.local_solver_callback(**asked)
+        if asked["action"] == "factor":
+            clear(FE_INVALID)
+        elif asked["action"] == "solve" and not np.isfinite(answer["x"]).all():
+            raise FloatingPointError("UMFPACK gave a solution that is not finite")
+        return answer
+
+    devsim.set_parameter(name="solver_callback", value=solver)
+    devsim.set_parameter(name="direct_solver", value="custom")
+
+
 def solve(kwargs):
     """The field the command asks for, in its node: the node there is when
     one was solved under these settings for the device as it is, the parts
@@ -956,10 +987,6 @@ def _parts(kwargs):
     taken from a TCAD file."""
     if kwargs["input"] is not None:
         return _import(kwargs)
-    if kwargs["umf"]:
-        # Loading it makes UMFPACK the linear solver of devsim in this process,
-        # where devsim would have taken MKL; without MKL devsim loads it itself.
-        import devsim.umfpack.umfshim  # noqa: F401
     named = [
         part
         for part, asked in (
@@ -977,6 +1004,11 @@ def _parts(kwargs):
         and _weighting_written(kwargs["_run_path"], kwargs["_files"]["device"], _bias(kwargs)),
     }
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
+    if left:
+        import devsim
+
+        if kwargs["umf"] or devsim.get_parameter(name="direct_solver") == "custom":
+            _load_umfpack()
     for done, part in enumerate(left):
         # Another bias in this process can leave the same section mesh behind.
         if done or kwargs.get("_shared_section"):

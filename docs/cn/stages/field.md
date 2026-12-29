@@ -222,7 +222,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 求解场节点时，按以下顺序核对输入、加锁并启动作业进程：
 
-1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。UMFPACK 与 TCAD 导入都未打开时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
+1. **提取求解开关的指纹项（`settings(kwargs)`）**：先校验 `--tcad-trapping`（未带 `-ext`/`--extract` 传入即抛出 `ValueError`）。令 `imported = None`；若打开了 TCAD 导入（`kwargs.get("input") is not None`），读取 `Path(kwargs["input"]).read_bytes()` 的完整 64 位小写十六进制 SHA-256 摘要赋给 `imported`。返回 `{"umf": bool(kwargs.get("umf")), "imported": imported}`；只要是 TCAD 导入就**始终**再加入 `"tcad_trapping": <模式>`（默认也是 `"tdr"`）与 `"flip": bool(kwargs.get("flip"))`：旧节点没有 `tcad_trapping`，默认模式的旧节点——里面可能把复合率当俘获率——不会因指纹相同被复用，`-flip` 与不翻转也不会共用节点。没有给 `-umf`、也没有 TCAD 导入时为 `{"umf": False, "imported": None}`，非 TCAD 的 DEVSIM 场节点不受影响。
 2. **核对节点指纹与复用**：将 `field` 环节用到的设置值（含偏压、辐照注量、场模式、实验自带场设置，以及 `settings` 返回的线性求解器/TCAD 开关）与 `field` 从器件副本读取的部分（含选定的一维步长、器件 `"field"` 段，以及 `Reading` 记录进 `"read"` 的器件属性、顶层与一级嵌套 JSON 键及外部网格文件 SHA-256 哈希）汇总取指纹作为 `<节点号>`。设置值里的偏压在 TCAD 导入时取 `tcad.bias_of` 从 TDR 文件读到的偏压电极电压，辐照注量取 `_flux_of_run` 的返回值：
    - 若对应场节点在 `./<器件>/field/nodes/<节点号>/` 下已存在且已完成求解，直接复用该节点；若当前代码版本与 `node.json` 记录不一致，打印一条提示，结果照常复用。
    - 若需要求解或补算子任务，对该节点单独加锁（写到一半的节点带 `.part` 后缀，写完才改为正式名字，`find` 跳过带 `.part` 后缀的目录），并在 `node.json` 中记录输入、代码版本与运行状态。已有正式名字的节点：持锁后先用 `find` 的同一项核对（`_not_reusable`）复核其 `node.json`：记有 `inputs` 对象，否则报错 `<节点> records no inputs: remove it and run again`；顶层 `stage` 为 `field`、`node` 为其目录名，否则报错 `<节点> is not recorded as the field node of its folder: remove it and run again`；状态为 `done`，否则报错 `<节点> is not done: remove it and run again`；`inputs.settings` 就是本次设置，否则报错 `<节点> was not asked with the settings of this solve: remove it and run again`；记录的网格身份（`inputs.mesh` 与 `inputs.read.files` 里的 `D`）就是本次网格，否则报错 `<节点> does not record the mesh it is solved for now: remove it and run again`；记录的完整 `fingerprint` 等于由其 `inputs` 重算的指纹且目录名为其前 12 位，否则报错 `<节点> does not have the fingerprint of the inputs it records: remove it and run again`。任一不符都不补算。补算与新建节点时，每次建网都经 [`Detector.file()`](../core/device.md#电容计算与辅助查询) 取网格，文件字节已不是本次的 `D` 时报错 `<文件>, made ready for <file> of <器件 JSON>, is no longer the file it was made ready as: nothing is read from it`，在求解与登记 `solved` 之前停下（这是交出私有副本路径前的复核，不能防止有权限的同用户进程在 DEVSIM 打开该路径的瞬间篡改私有临时副本）；TCAD 导入在 `_weighting_written(folder, device, asked["voltage"])` 为假时调用 `_complete_import`，由 `tcad.complete_weighting(kwargs["input"], my_d, folder, kwargs["bias"], kwargs["flip"], threads=kwargs.get("threads"))` 从同一文件补写所缺的权重场文件，打印 `f"{folder}: the weighting field of {kwargs['input']} at {bias} V"`，为真时打印 `f"{folder}: already solved"`；其余器件就地补算它缺的子任务。
@@ -268,9 +268,8 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 构造 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`；
    - 调用 `bias = tcad.import_field(kwargs["input"], my_d, kwargs["_run_path"], kwargs["bias"], kwargs["flip"], trapping=_tcad_trapping(kwargs), threads=kwargs.get("threads"))` 导入体区场（默认 `tdr` 仅读取成对且单位为 `s^-1`/`1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`，缺失时记无俘获率而不静默兜底；显式指定 `--tcad-trapping lifetime` 时按 `1 / eLifetime`、`1 / hLifetime` 计算单有效寿命近似）、生成导电区、求解各读出电极权重场并更新节点记录中的 `axes`、`read`、`trapping` 与 `solved`；
    - 打印 `f"{kwargs['_run_path']}: the field of {kwargs['input']} at {bias} V"` 并直接返回（跳过 `_solved` 检查与 UMFPACK 加载）。
-3. **准备 Gmsh 网格、切换线性求解器并解析偏压、求解器配置**：
+3. **准备 Gmsh 网格并解析偏压、求解器配置**：
    - 对实际执行求解的非 TCAD 场作业，在 `solve` 里统一使用 `_solve_device(device, asked)`（与 `find`、`outdated` 一致）于 `find` 与 `_read_of` 子进程之前调用 `ensure_gmsh_mesh()` 准备 Gmsh 网格（`-b` 冷启动时各偏压场作业在此阻塞等待 1 次剖分完成，提交端自身不调用），并将可 JSON 序列化的逻辑名→已解析路径（及摘要）映射传入 `_read_of` 与后续求解；场节点 `inputs.mesh` 只记来源与 `M`，既不记路径也不记 `D`（`D` 由 `Reading` 记在 `inputs.read.files`）；若 `find` 未命中，再在 `_read_of` 返回后持场节点锁新建场节点。
-   - 若 `kwargs["umf"]` 为真，导入 `devsim.umfpack.umfshim` 将本进程 DEVSIM 线性求解器设为 UMFPACK。
    - `_bias(kwargs)`：若 `kwargs["bias"] is not None`，取 `float(kwargs["bias"])`（$\text{V}$）；否则取 `signal_device(kwargs["_files"]["device"], kwargs["det_name"]).voltage`（$\text{V}$）。
    - `_solver(kwargs)` 将加载后的 `field.solver` 逐层合并到 `SOLVER` 的独立副本。新旧运行的 `field` 设置也在按相同规则加载后比较。
 4. **规划子任务并跳过已完成项**：
@@ -281,6 +280,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      - `have["cv"] = cv_at in solved.get("capacitance", [])`；
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
+   - `left` 不为空时，下列情况用 `_load_umfpack` 把本进程 DEVSIM 的线性求解器设为 UMFPACK：`kwargs["umf"]` 为真；没有 MKL，DEVSIM 自己已选了 UMFPACK（`direct_solver` 为 `"custom"`）。
 5. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
    - 若 `done > 0`（或共用中心截面），先调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM；每个实际运行的 `_capacitance` 与 `_ramp_or_weighting` 子任务也会在 `finally` 中（`devsim` 已加载时）调用 `_empty_devsim()`，使 `solve` 正常返回或中途抛出后 DEVSIM 中均无残留器件与网格。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
@@ -327,7 +327,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 | 数据结构 | 字段 | 类型 | 单位 | 含义 |
 | --- | --- | --- | --- | --- |
-| `settings` 字典 | `umf` | `bool` | 无 | 是否打开 UMFPACK 线性求解器开关 |
+| `settings` 字典 | `umf` | `bool` | 无 | 是否给出 `-umf`；自动改用 UMFPACK 时仍为 `false` |
 | `settings` 字典 | `imported` | `str \| None` | 无 | TCAD 导入的 TDR 文件的完整 64 位 SHA-256 哈希，未导入为 `None` |
 | `settings` 字典 | `tcad_trapping`（仅 TCAD 导入） | `str` | 无 | TCAD 导入时为 `"tdr"`（默认）或 `"lifetime"`，纳入场节点指纹 |
 | `settings` 字典 | `flip`（仅 TCAD 导入） | `bool` | 无 | TCAD 导入时是否反转坐标列序（`-flip`），纳入场节点指纹 |
@@ -403,7 +403,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 - **网格**：`field.mesh` 只改变一维求解使用的步长。器件的坐标、区域、接触和面积保持不变。
 - **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
-- **UMFPACK**：求解前加载 `devsim.umfpack.umfshim`，切至 UMFPACK 线性求解器。
+- **UMFPACK**：给出 `-umf` 或没有 MKL 时，求解前由 `_load_umfpack` 切至 UMFPACK 线性求解器。DEVSIM 在矩阵分解后查处理器的浮点异常标志，“无效运算”标志被置位就判这次求解失败。在 x86 上，UMFPACK 的分解结果正确时也偶尔置位这个标志，所以 `_load_umfpack` 在每次分解后清掉它，除零和溢出照常检查。矩阵奇异，或解里有非数、无穷大时，求解报错。TCAD 导入不做这些处理。
 - **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口先读取配置并识别场文件夹，再拒绝这些导入选项。
 - **实验目录的直接选项**：`raser field <实验目录>` 拒绝 `-iv`、`-cv`、`-wf`、`-umf`、`-bias`、`-irr`、`--mode`；`--batch`、`-mem` 和 `--dry-run` 照常使用。
 
