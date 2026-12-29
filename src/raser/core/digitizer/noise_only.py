@@ -6,22 +6,28 @@ import math
 import numpy as np
 
 from raser.core.readout.spectral_noise import (
+    NoisePlan,
     RECORD,
     band_power,
     fft_bin_edges,
     noise_from_bin_power,
     power_spectrum,
+    prepare_noise_plan,
 )
 
 from .bandwidth import response_values
 from .quantize import quantize
 from .settings import DigitizerSettings
 
-_BIN_POWER_CACHE_LIMIT = 32
+_PLAN_CACHE_LIMIT = 32
 
 
 class _SampledPower:
-    """Folded baseband PSD integrator with bounded per-(count, period) cache."""
+    """Folded baseband PSD integrator with bounded per-(count, period) plan cache.
+
+    Intended for single-threaded digitizer runs; do not share one instance
+    concurrently across threads.
+    """
 
     def __init__(self, frequencies, power_density, low, high, cutoff):
         self._frequencies = frequencies
@@ -29,7 +35,8 @@ class _SampledPower:
         self._low = low
         self._high = high
         self._cutoff = cutoff
-        self._cache: OrderedDict[tuple[int, float], np.ndarray] = OrderedDict()
+        self._plans: OrderedDict[tuple[int, float], NoisePlan] = OrderedDict()
+        self._bin_powers: OrderedDict[tuple[int, float], np.ndarray] = OrderedDict()
 
     def __call__(self, edges_hz):
         nyquist = edges_hz[-1]
@@ -48,8 +55,8 @@ class _SampledPower:
             total += powers[::-1] if reflected else powers
         return total
 
-    def bin_power(self, count, period):
-        """Return cached folded bin powers for valid ``(count, period)``."""
+    @staticmethod
+    def _cache_key(count, period) -> tuple[int, float] | None:
         if (
             isinstance(count, (int, np.integer))
             and not isinstance(count, bool)
@@ -59,18 +66,41 @@ class _SampledPower:
             and math.isfinite(float(period))
             and float(period) > 0.0
         ):
-            key = (int(count), float(period))
-            cached = self._cache.get(key)
-            if cached is not None:
-                self._cache.move_to_end(key)
-                return cached
-            powers = self(fft_bin_edges(key[0], key[1]))
-            powers.flags.writeable = False
-            if len(self._cache) >= _BIN_POWER_CACHE_LIMIT:
-                self._cache.popitem(last=False)
-            self._cache[key] = powers
-            return powers
-        return self(fft_bin_edges(count, period))
+            return int(count), float(period)
+        return None
+
+    def bin_power(self, count, period):
+        """Return cached folded bin powers for valid ``(count, period)``."""
+        key = self._cache_key(count, period)
+        if key is None:
+            return self(fft_bin_edges(count, period))
+        cached = self._bin_powers.get(key)
+        if cached is not None:
+            self._bin_powers.move_to_end(key)
+            return cached
+        powers = self(fft_bin_edges(key[0], key[1]))
+        powers.flags.writeable = False
+        if len(self._bin_powers) >= _PLAN_CACHE_LIMIT:
+            self._bin_powers.popitem(last=False)
+        self._bin_powers[key] = powers
+        return powers
+
+    def noise_plan(self, count, period) -> NoisePlan:
+        """Return cached immutable noise plan for valid ``(count, period)``."""
+        key = self._cache_key(count, period)
+        if key is None:
+            in_band = self(fft_bin_edges(count, period))
+            return prepare_noise_plan(in_band, count)
+        cached = self._plans.get(key)
+        if cached is not None:
+            self._plans.move_to_end(key)
+            return cached
+        in_band = self(fft_bin_edges(key[0], key[1]))
+        plan = prepare_noise_plan(in_band, key[0])
+        if len(self._plans) >= _PLAN_CACHE_LIMIT:
+            self._plans.popitem(last=False)
+        self._plans[key] = plan
+        return plan
 
 
 def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
@@ -87,9 +117,8 @@ def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
 def noise_volts(sampled_power, count, period, generator):
     """Draw one stationary noise-only waveform in volts."""
     if isinstance(sampled_power, _SampledPower):
-        in_band = sampled_power.bin_power(count, period)
-    else:
-        in_band = sampled_power(fft_bin_edges(count, period))
+        return sampled_power.noise_plan(count, period).draw(generator)
+    in_band = sampled_power(fft_bin_edges(count, period))
     return noise_from_bin_power(in_band, count, generator)
 
 

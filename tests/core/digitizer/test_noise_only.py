@@ -328,3 +328,43 @@ def test_noise_volts_and_digitizer_cache_bin_powers_bit_identically(
     assert len(dig.events) == 8
     for ev in dig.events:
         assert ev.noise_only.tolist() == [False, True, True, True]
+
+    # Compatibility helper bin_power caches read-only arrays per (count, period).
+    bp1 = sampled.bin_power(64, settings.period_s)
+    bp2 = sampled.bin_power(64, settings.period_s)
+    assert bp1 is bp2 and not bp1.flags.writeable
+
+
+def test_twenty_distinct_digitizer_spectra_build_plans_without_thrashing(monkeypatch):
+    from raser.core.digitizer import noise_only as noise_only_mod
+    from raser.core.digitizer.job import _NoisePowerCache
+
+    settings = _settings(16, 6.0)
+    freqs = np.geomspace(1e3, 20e9, 200)
+    n_spectra = 20
+    densities = np.array(
+        [
+            (1.0 + 0.05 * i)
+            * 1e-8
+            * np.sqrt(1.0 + 1e7 / freqs)
+            / np.sqrt(1.0 + (freqs / (3e9 + 1e8 * i)) ** 2)
+            for i in range(n_spectra)
+        ]
+    )
+    cache = _NoisePowerCache((freqs, densities), settings)
+
+    builds = 0
+    real_prepare = noise_only_mod.prepare_noise_plan
+
+    def counted_prepare(in_band, bins):
+        nonlocal builds
+        builds += 1
+        return real_prepare(in_band, bins)
+
+    monkeypatch.setattr(noise_only_mod, "prepare_noise_plan", counted_prepare)
+    rng = np.random.default_rng(99)
+    for _ in range(5):
+        for place in range(n_spectra):
+            wave = noise_volts(cache.for_place(place), 1600, settings.period_s, rng)
+            assert wave.shape == (1600,) and np.all(np.isfinite(wave))
+    assert builds == n_spectra

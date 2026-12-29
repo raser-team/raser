@@ -1,9 +1,8 @@
 """Noise of a given spectrum on the time bins of a waveform."""
 
-from collections import OrderedDict
 from dataclasses import dataclass
+from functools import lru_cache
 import math
-from threading import Lock
 
 import numpy as np
 from scipy.fft import irfft, next_fast_len, rfft
@@ -13,13 +12,10 @@ from scipy.special import jv
 # so that frequencies far below one over its length are in it
 RECORD = 256
 
-_MAX_CACHE_ENTRIES = 16
-_MAX_CACHE_BYTES = 64 * 1024 * 1024
-_DIRECT_MAX_BINS = 4
+_DIRECT_MAX_BINS = 32
 _CIRCULANT_MIN_EIG_TOL = -1e-14
 _CIRCULANT_COV_TOL = 1e-13
 _CHEB_TRUNC_TOL = 1e-15
-_CHEB_EIG_TOL = 1e-16
 
 
 def fft_bin_edges(bins, dt):
@@ -111,12 +107,11 @@ def _chebyshev_poly(x: np.ndarray, count: int) -> np.ndarray:
 
 @dataclass(frozen=True)
 class _EndpointPlan:
-    """Exact sampler for zero or pure DC/Nyquist spectra."""
+    """Immutable exact sampler for zero or pure DC/Nyquist spectra."""
 
     bins: int
     std_dc: float
     std_nyq: float
-    nbytes: int = 64
 
     def draw(self, generator) -> np.ndarray:
         if self.std_dc == 0.0 and self.std_nyq == 0.0:
@@ -132,7 +127,7 @@ class _EndpointPlan:
 
 @dataclass(frozen=True)
 class _CirculantPlan:
-    """Exact circulant-embedding (or tiny direct-record) FFT sampler."""
+    """Immutable exact circulant-embedding (or tiny direct-record) FFT sampler."""
 
     bins: int
     fft_len: int
@@ -140,7 +135,6 @@ class _CirculantPlan:
     sqrt_scale: float
     std_dc: float
     std_nyq: float
-    nbytes: int
 
     def draw(self, generator) -> np.ndarray:
         spectrum = generator.normal(0.0, self.sigma) + 1j * generator.normal(
@@ -157,26 +151,24 @@ class _CirculantPlan:
 
 @dataclass(frozen=True)
 class _ChebyshevPlan:
-    """Exact spectral-grouped Chebyshev sampler for arbitrary non-negative PSDs."""
+    """Immutable exact spectral-grouped Chebyshev sampler for arbitrary PSDs."""
 
     bins: int
     fft_len: int
     active: np.ndarray
-    factor: np.ndarray  # (n_act, degree, rank)
+    factor: np.ndarray  # (n_act, degree, degree), unique symmetric PSD square root
     phase: np.ndarray  # (degree, n_act)
     basis: np.ndarray  # (degree, bins)
     sqrt_scale: float
     std_dc: float
     std_nyq: float
-    nbytes: int
 
     def draw(self, generator) -> np.ndarray:
         degree = self.basis.shape[0]
-        rank = self.factor.shape[2]
         n_coarse = self.fft_len // 2 + 1
-        if self.active.size and rank:
+        if self.active.size:
             spectrum = np.zeros((degree, n_coarse), dtype=np.complex128)
-            draws = generator.normal(0.0, 1.0, size=(self.active.size, rank, 2))
+            draws = generator.normal(0.0, 1.0, size=(self.active.size, degree, 2))
             coeffs = self.factor @ draws
             complex_coeffs = (coeffs[:, :, 0] + 1j * coeffs[:, :, 1]).T * self.phase
             spectrum[:, self.active] = complex_coeffs
@@ -202,23 +194,8 @@ class _ChebyshevPlan:
         return _add_endpoints(out, self.std_dc, self.std_nyq, generator)
 
 
-_Plan = _EndpointPlan | _CirculantPlan | _ChebyshevPlan
-
-
-@dataclass(frozen=True)
-class _CacheEntry:
-    bins: int
-    plan: _Plan
-    snapshot: np.ndarray
-    readonly_ref: np.ndarray | None
-    nbytes: int
-
-
-_CACHE_LOCK = Lock()
-_READONLY_CACHE: OrderedDict[tuple[int, int], _CacheEntry] = OrderedDict()
-_CONTENT_CACHE: OrderedDict[int, _CacheEntry] = OrderedDict()
-_CACHE_SEQ = 0
-_CACHE_BYTES = 0
+NoisePlan = _EndpointPlan | _CirculantPlan | _ChebyshevPlan
+_PLAN_TYPES = (_EndpointPlan, _CirculantPlan, _ChebyshevPlan)
 
 
 def _even_fast_len(minimum: int) -> int:
@@ -272,16 +249,14 @@ def _try_circulant_plan(
         sigma = np.sqrt((0.5 * fft_len) * eig)
         sigma[0] = math.sqrt(fft_len * float(eig[0]))
         sigma[-1] = math.sqrt(fft_len * float(eig[-1]))
-        return _CirculantPlan(
-            bins, fft_len, sigma, sqrt_scale, std_dc, std_nyq, sigma.nbytes
-        )
+        sigma.flags.writeable = False
+        return _CirculantPlan(bins, fft_len, sigma, sqrt_scale, std_dc, std_nyq)
     return None
 
 
 def _choose_chebyshev_fft_len(bins: int, record: int) -> tuple[int, bool]:
-    target = max(4, bins) if bins <= 32 else max(16, bins // 4)
-    divisors = (bins, 2 * bins) if bins <= 32 else (bins // 4, bins // 2, bins, 2 * bins)
-    for candidate in divisors:
+    target = max(16, bins // 4)
+    for candidate in (bins // 4, bins // 2, bins, 2 * bins):
         if (
             candidate >= 4
             and candidate % 2 == 0
@@ -293,6 +268,7 @@ def _choose_chebyshev_fft_len(bins: int, record: int) -> tuple[int, bool]:
     return _even_fast_len(target), False
 
 
+@lru_cache(maxsize=32)
 def _chebyshev_transform_matrix(theta_max: float, degree: int) -> np.ndarray:
     """Real matrix G with a_p(theta_max * xi) = sum_j G[p, j] T_j(xi) on [-1, 1]."""
     nodes_n = degree + 4
@@ -305,6 +281,7 @@ def _chebyshev_transform_matrix(theta_max: float, degree: int) -> np.ndarray:
     cos_mat = np.cos(np.arange(degree, dtype=np.float64)[:, None] * angles[None, :])
     transform = (2.0 / nodes_n) * np.einsum("pk,jk->pj", values, cos_mat)
     transform[:, 0] *= 0.5
+    transform.flags.writeable = False
     return transform
 
 
@@ -381,36 +358,44 @@ def _build_chebyshev_plan(
         )
         cov = 0.5 * (cov + np.swapaxes(cov, -1, -2))
         evals, evecs = np.linalg.eigh(cov)
-        evals = np.maximum(evals, 0.0)
-        rank = int(np.max(np.sum(evals > (_CHEB_EIG_TOL * evals[:, -1:]), axis=1)))
-        scaled = np.sqrt(evals[:, None, degree - rank :]) * np.sqrt(bin_scale)[
-            :, None, None
-        ]
-        factor = np.ascontiguousarray(evecs[:, :, degree - rank :] * scaled)
+        root_evals = np.sqrt(np.maximum(evals, 0.0))
+        # Unique symmetric PSD square root V diag(sqrt(lam)) V^T: invariant to
+        # eigenvector signs and degenerate-subspace rotations across LAPACKs.
+        sym_root = np.einsum("qik,qk,qjk->qij", evecs, root_evals, evecs)
+        factor = np.ascontiguousarray(sym_root * np.sqrt(bin_scale)[:, None, None])
         shift = (0.5 * fft_len) * np.exp(
             -1j * (math.pi * (bins - 1) / fft_len) * active.astype(np.float64)
         )
         phase = ((1j) ** np.arange(degree))[:, None] * shift[None, :]
     else:
-        factor = np.empty((0, degree, 0), dtype=np.float64)
+        factor = np.empty((0, degree, degree), dtype=np.float64)
         phase = np.empty((degree, 0), dtype=np.complex128)
 
     basis = _chebyshev_poly(np.linspace(-1.0, 1.0, bins), degree)
-    nbytes = factor.nbytes + phase.nbytes + basis.nbytes + active.nbytes
+    for arr in (active, factor, phase, basis):
+        arr.flags.writeable = False
     return _ChebyshevPlan(
-        bins, fft_len, active, factor, phase, basis, sqrt_scale, std_dc, std_nyq, nbytes
+        bins, fft_len, active, factor, phase, basis, sqrt_scale, std_dc, std_nyq
     )
 
 
-def _validate_inputs(in_band, bins) -> tuple[np.ndarray, int]:
+def _validate_bins(bins) -> int:
     if isinstance(bins, (bool, np.bool_)) or not isinstance(bins, (int, np.integer)):
         raise ValueError(f"bins must be a positive integer, got {bins!r}")
     count = int(bins)
     if count <= 0:
         raise ValueError(f"bins must be a positive integer, got {bins!r}")
+    return count
+
+
+def _validate_inputs(in_band, bins) -> tuple[np.ndarray, int]:
+    count = _validate_bins(bins)
     if np.iscomplexobj(in_band):
         raise ValueError("in_band must be real-valued")
-    values = np.asarray(in_band, dtype=np.float64)
+    raw = np.asarray(in_band)
+    if raw.dtype == np.bool_ or raw.dtype.kind in ("m", "M"):
+        raise ValueError("in_band must be real numbers")
+    values = np.asarray(raw, dtype=np.float64)
     expected = RECORD * count // 2 + 1
     if values.ndim != 1 or values.shape[0] != expected:
         raise ValueError(
@@ -421,137 +406,48 @@ def _validate_inputs(in_band, bins) -> tuple[np.ndarray, int]:
     return values, count
 
 
-def _build_plan(values: np.ndarray, bins: int) -> _Plan:
+def _build_plan(values: np.ndarray, bins: int) -> NoisePlan:
     record = RECORD * bins
     scale_all = float(np.max(values))
     if scale_all == 0.0:
         return _EndpointPlan(bins=bins, std_dc=0.0, std_nyq=0.0)
+    interior_raw = values[1:-1]
+    scale_int = float(np.max(interior_raw))
+    if scale_int == 0.0 and float(values[-1]) == 0.0:
+        return _EndpointPlan(bins=bins, std_dc=math.sqrt(float(values[0])), std_nyq=0.0)
     if bins <= _DIRECT_MAX_BINS:
         normalized = values / scale_all
         sigma = (0.5 * record) * np.sqrt(normalized)
         sigma[0] = record * math.sqrt(float(normalized[0]))
         sigma[-1] = record * math.sqrt(float(normalized[-1]))
-        return _CirculantPlan(
-            bins, record, sigma, math.sqrt(scale_all), 0.0, 0.0, sigma.nbytes
-        )
+        sigma.flags.writeable = False
+        return _CirculantPlan(bins, record, sigma, math.sqrt(scale_all), 0.0, 0.0)
 
     std_dc, std_nyq = math.sqrt(float(values[0])), math.sqrt(float(values[-1]))
-    interior_raw = values[1:-1]
-    scale_int = float(np.max(interior_raw))
     if scale_int == 0.0:
         return _EndpointPlan(bins=bins, std_dc=std_dc, std_nyq=std_nyq)
 
     interior = interior_raw / scale_int
     sqrt_scale = math.sqrt(scale_int)
-    circulant = _try_circulant_plan(
-        interior, bins, record, sqrt_scale, std_dc, std_nyq
-    )
+    circulant = _try_circulant_plan(interior, bins, record, sqrt_scale, std_dc, std_nyq)
     if circulant is not None:
         return circulant
     return _build_chebyshev_plan(interior, bins, record, sqrt_scale, std_dc, std_nyq)
 
 
-def _evict_cache() -> None:
-    global _CACHE_BYTES
-    while (len(_READONLY_CACHE) + len(_CONTENT_CACHE)) > _MAX_CACHE_ENTRIES or (
-        _CACHE_BYTES > _MAX_CACHE_BYTES
-        and (len(_READONLY_CACHE) + len(_CONTENT_CACHE)) > 1
-    ):
-        _, dropped = (
-            _CONTENT_CACHE.popitem(last=False)
-            if _CONTENT_CACHE
-            else _READONLY_CACHE.popitem(last=False)
-        )
-        _CACHE_BYTES -= dropped.nbytes
-
-
-def _lookup_content_cache(values: np.ndarray, count: int) -> _Plan | None:
-    mid = values.shape[0] // 2
-    v0, vm, v1 = float(values[0]), float(values[mid]), float(values[-1])
-    for seq, entry in reversed(list(_CONTENT_CACHE.items())):
-        snap = entry.snapshot
-        if (
-            entry.bins == count
-            and snap.shape == values.shape
-            and float(snap[0]) == v0
-            and float(snap[mid]) == vm
-            and float(snap[-1]) == v1
-            and np.array_equal(snap, values)
-        ):
-            _CONTENT_CACHE.move_to_end(seq)
-            return entry.plan
-    return None
-
-
-def _cache_readonly(array: np.ndarray, count: int, plan: _Plan) -> None:
-    global _CACHE_BYTES
-    entry_bytes = plan.nbytes + array.nbytes
-    _READONLY_CACHE[(id(array), count)] = _CacheEntry(
-        count, plan, array, array, entry_bytes
-    )
-    _CACHE_BYTES += entry_bytes
-    _evict_cache()
-
-
-def _get_plan(in_band, bins) -> _Plan:
-    global _CACHE_SEQ, _CACHE_BYTES
-    valid_bins = isinstance(bins, (int, np.integer)) and not isinstance(
-        bins, (bool, np.bool_)
-    )
-    is_f64_1d = (
-        valid_bins
-        and isinstance(in_band, np.ndarray)
-        and in_band.dtype == np.float64
-        and in_band.ndim == 1
-        and in_band.size > 0
-    )
-    is_immutable = is_f64_1d and in_band.base is None and not in_band.flags.writeable
-
-    if is_immutable:
-        ro_key = (id(in_band), int(bins))
-        with _CACHE_LOCK:
-            entry = _READONLY_CACHE.get(ro_key)
-            if entry is not None and entry.readonly_ref is in_band:
-                _READONLY_CACHE.move_to_end(ro_key)
-                return entry.plan
-    elif is_f64_1d and int(bins) > 0:
-        count = int(bins)
-        if in_band.shape[0] == RECORD * count // 2 + 1:
-            with _CACHE_LOCK:
-                hit = _lookup_content_cache(in_band, count)
-                if hit is not None:
-                    return hit
-
+def prepare_noise_plan(in_band, bins) -> NoisePlan:
+    """Validate extended FFT bin powers and build an immutable reusable sampler."""
     values, count = _validate_inputs(in_band, bins)
-    with _CACHE_LOCK:
-        if is_immutable:
-            ro_key = (id(in_band), count)
-            entry = _READONLY_CACHE.get(ro_key)
-            if entry is not None and entry.readonly_ref is in_band:
-                _READONLY_CACHE.move_to_end(ro_key)
-                return entry.plan
-
-        hit = _lookup_content_cache(values, count)
-        if hit is not None:
-            if is_immutable:
-                _cache_readonly(in_band, count, hit)
-            return hit
-
-        plan = _build_plan(values, count)
-        if is_immutable:
-            _cache_readonly(in_band, count, plan)
-        else:
-            snapshot = values.copy()
-            entry_bytes = plan.nbytes + snapshot.nbytes
-            _CACHE_SEQ += 1
-            _CONTENT_CACHE[_CACHE_SEQ] = _CacheEntry(
-                count, plan, snapshot, None, entry_bytes
-            )
-            _CACHE_BYTES += entry_bytes
-            _evict_cache()
-        return plan
+    return _build_plan(values, count)
 
 
 def noise_from_bin_power(in_band, bins, generator):
-    """Draw a waveform from the one-sided FFT bin powers of an extended record."""
-    return _get_plan(in_band, bins).draw(generator)
+    """Draw a waveform from one-sided extended FFT bin powers or a prepared plan."""
+    if isinstance(in_band, _PLAN_TYPES):
+        count = _validate_bins(bins)
+        if in_band.bins != count:
+            raise ValueError(
+                f"noise plan was prepared for {in_band.bins} bins, got {count}"
+            )
+        return in_band.draw(generator)
+    return prepare_noise_plan(in_band, bins).draw(generator)
