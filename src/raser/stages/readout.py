@@ -12,9 +12,13 @@ import h5py
 import numpy as np
 
 from raser.core.device.geometry import channel_names, electrode_names, layout_rows
+from raser.core.current.cal_current import t_bin
 from raser.core.current.currents import read_currents_dt
+from raser.core.deposit.deposits import drifted
+from raser.core.deposit.deposits import read_deposits
 from raser.core.device import build_device as bdv
 from raser.core.device.build_device import device_json
+from raser.core.digitizer.job import DonorWindows
 from raser.core.field.circuit_parameters import device_circuit_of
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import part_of_row
@@ -31,6 +35,7 @@ from raser.core.readout.circuit import read_chain_texts
 from raser.core.readout.circuit import read_subcircuit_text
 from raser.core.readout.circuit import set_afe_element_value
 from raser.core.readout.job import write_waveforms
+from raser.core.readout.waveforms import read_windows
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.network import NETWORK_CHARGE_C
 from raser.core.readout.network import NETWORK_DT_S
@@ -40,6 +45,7 @@ from raser.core.readout.network import scan_points
 from raser.core.readout.network import write_network_file
 from raser.core.readout.pulse_edge import pulse_edges
 from raser.core.readout.window import post_window
+from raser.supports.steps import ceil_step
 from raser.lifecycle import nodes
 from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _commit
@@ -99,39 +105,8 @@ def _channels(my_d):
     return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
 
 
-def waveforms(kwargs, position=None):
-    """The currents through the circuit of the device and the chain the
-    amplifier names: readout_<job>.h5. The noise of the circuit is drawn
-    with the seed lifecycle gives the slice; a run without seeds has no noise.
-    The file says which way the pulse of each output goes.
-
-    A device with a resistive layer has its currents on the RC nodes of the
-    layer and is read out on the strips or the pads on it. Its sheet
-    resistance is that of its file unless sheet_resistance [Ohm] is
-    given; a device without a resistive layer takes none. It takes from
-    the field the capacitance of the RC nodes and the undepleted layer, as
-    the other devices do.
-
-    Other devices take from the field at their bias the capacitances between
-    strips of a row and the undepleted bulk of a planar device; the junction
-    capacitance is the measured one of the device file, else that of the
-    row or the one the field solved at the bias, else, for now, the
-    estimate of the device, until the field solves one at every bias.
-    A row of strips solves, for each event, only the strips hit and those
-    their charge reaches, as job.write_waveforms widens the part of the row
-    part_of_row gives, and the file holds those strips of the event alone.
-
-    With a position, the slice readout.<position> on the file of
-    current.<position>; a position that left no currents leaves no file and
-    {"events": 0} with its mark."""
-    small_signal = kwargs.get("small_signal", False)
-    if not isinstance(small_signal, bool):
-        raise ValueError("readout.small_signal must be a boolean")
-    current = "current" if position is None else f"current.{position}"
-    device = kwargs.get("_files", {}).get("device")
-    my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
-    if position is not None and not os.path.exists(output(kwargs, current)):
-        return {"events": 0}
+def _prepare_readout(kwargs, dt: float, my_d=None):
+    """Resolve the device circuit, amplifier chain, settling post-window [s] and cable."""
     pre_ns, max_post_ns = window_lengths(kwargs)
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
@@ -162,17 +137,185 @@ def waveforms(kwargs, position=None):
     else:
         chain_name = str(kwargs["amplifier"])
         chain = named_chain(chain_name)
-    dt = read_currents_dt(output(kwargs, current))
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
     else:
         farad = max(values["junction_capacitance"]["farad"].values())
-    post_s = post_window(
+    job_cache = kwargs.get("_job_cache")
+    post_key = (
+        (
+            "readout.post_window",
+            nodes.text(
+                {
+                    "chain": chain,
+                    "farad": farad,
+                    "dt": dt,
+                    "max_post_ns": max_post_ns,
+                }
+            ),
+        )
+        if isinstance(job_cache, dict) and isinstance(chain, dict)
+        else None
+    )
+    if post_key is not None and post_key in job_cache:
+        post_s = float(job_cache[post_key])
+    else:
+        post_s = post_window(
+            chain,
+            farad,
+            dt,
+            max_post_ns * 1e-9,
+        )
+        if post_key is not None:
+            job_cache[post_key] = post_s
+    cable = cable_of(kwargs, kwargs["det_name"], list(circuit.outputs))
+    return (
+        my_d,
+        circuit,
+        values,
+        part_of,
+        afe,
+        chain_name,
         chain,
         farad,
-        dt,
-        max_post_ns * 1e-9,
+        sheet_ohm,
+        pre_ns,
+        post_s,
+        cable,
     )
+
+
+def donor_duration(
+    dt: float,
+    pre_ns: float,
+    post_s: float,
+    cable,
+    outputs: list[str],
+    other_readout_path: str | os.PathLike | None = None,
+) -> tuple[float, int]:
+    """Standard ceil_step window duration [s] and bin count for a deferred slot,
+    at least as long as its own pre+post+cable window and ``other_readout_path``."""
+    before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
+    after = math.ceil(round(post_s / dt, 9))
+    delay = (
+        0.0
+        if cable is None
+        else max((cable.delay_s(name) for name in outputs), default=0.0)
+    )
+    base_needed = before + after + math.ceil(round(delay / dt, 9))
+    base_s = base_needed * dt
+    other_s = 0.0
+    if other_readout_path is not None and os.path.exists(other_readout_path):
+        other_dt, _, _, other_counts = read_windows(other_readout_path)
+        if other_counts.size:
+            other_s = float(other_counts.max()) * other_dt
+    target_s = max(base_s, other_s)
+    duration = ceil_step(target_s) if target_s > 0 else 0.0
+    count = max(base_needed, round(duration / dt))
+    return duration, count
+
+
+def donor_windows_from_deposits(
+    slot_kwargs: dict,
+    slot: str,
+    deposits_path: str | os.PathLike,
+    other_readout_path: str | os.PathLike | None = None,
+) -> DonorWindows | None:
+    """Compute donor window metadata ``(dt, event, t0, count)`` for ``slot``
+    from ``deposit.h5``, its solved field and readout settings before its own
+    ``current`` / ``readout`` slices run."""
+    deposits = read_deposits(str(deposits_path))
+    events = drifted(deposits, slot)
+    if not events:
+        return None
+    my_d = signal_device(slot_kwargs["_files"]["device"], slot_kwargs["det_name"])
+    dimension = 1 if my_d.is_plugin() else my_d.dimension
+    if dimension is None or dimension not in t_bin:
+        raise ValueError(f"{my_d.det_name}: unsupported detector dimension {dimension!r}")
+    dt = t_bin[dimension]
+    _, circuit, _, _, _, _, _, _, _, pre_ns, post_s, cable = _prepare_readout(
+        slot_kwargs, dt, my_d=my_d
+    )
+    before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
+    _, count = donor_duration(
+        dt, pre_ns, post_s, cable, list(circuit.outputs), other_readout_path
+    )
+    numbers = np.array([record.event for record in events], dtype=np.int64)
+    starts = np.array(
+        [
+            min(
+                float(t)
+                for det, t in zip(record.detector, record.t, strict=True)
+                if det == slot
+            )
+            - before * dt
+            for record in events
+        ],
+        dtype=np.float64,
+    )
+    counts = np.full(len(events), count, dtype=np.int64)
+    return DonorWindows(dt, numbers, starts, counts)
+
+
+def waveforms(kwargs, position=None, *, min_duration_from=None):
+    """The currents through the circuit of the device and the chain the
+    amplifier names: readout_<job>.h5. The noise of the circuit is drawn
+    with the seed lifecycle gives the slice; a run without seeds has no noise.
+    The file says which way the pulse of each output goes.
+
+    A device with a resistive layer has its currents on the RC nodes of the
+    layer and is read out on the strips or the pads on it. Its sheet
+    resistance is that of its file unless sheet_resistance [Ohm] is
+    given; a device without a resistive layer takes none. It takes from
+    the field the capacitance of the RC nodes and the undepleted layer, as
+    the other devices do.
+
+    Other devices take from the field at their bias the capacitances between
+    strips of a row and the undepleted bulk of a planar device; the junction
+    capacitance is the measured one of the device file, else that of the
+    row or the one the field solved at the bias, else, for now, the
+    estimate of the device, until the field solves one at every bias.
+    A row of strips solves, for each event, only the strips hit and those
+    their charge reaches, as job.write_waveforms widens the part of the row
+    part_of_row gives, and the file holds those strips of the event alone.
+
+    With a position, the slice readout.<position> on the file of
+    current.<position>; a position that left no currents leaves no file and
+    {"events": 0} with its mark. With `min_duration_from`, enforces the
+    pre-screened standard window duration computed against
+    readout.<min_duration_from> so donor noise windows and deferred waveforms
+    share one exact record length."""
+    small_signal = kwargs.get("small_signal", False)
+    if not isinstance(small_signal, bool):
+        raise ValueError("readout.small_signal must be a boolean")
+    current = "current" if position is None else f"current.{position}"
+    device = kwargs.get("_files", {}).get("device")
+    my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
+    if position is not None and not os.path.exists(output(kwargs, current)):
+        return {"events": 0}
+    dt = read_currents_dt(output(kwargs, current))
+    (
+        my_d,
+        circuit,
+        values,
+        part_of,
+        afe,
+        chain_name,
+        chain,
+        farad,
+        sheet_ohm,
+        pre_ns,
+        post_s,
+        cable,
+    ) = _prepare_readout(kwargs, dt, my_d=my_d)
+    min_duration_s = 0.0
+    strict_min_duration = False
+    if min_duration_from is not None:
+        other_readout = output(kwargs, f"readout.{min_duration_from}")
+        min_duration_s, _ = donor_duration(
+            dt, pre_ns, post_s, cable, list(circuit.outputs), other_readout
+        )
+        strict_min_duration = True
     slice_name = "readout" if position is None else f"readout.{position}"
     write_waveforms(
         output(kwargs, current),
@@ -180,13 +323,15 @@ def waveforms(kwargs, position=None):
         chain,
         circuit,
         kwargs.get("seed"),
-        cable_of(kwargs, kwargs["det_name"], list(circuit.outputs)),
+        cable,
         circuit_values=values,
         pulse_edge=pulse_edges(my_d, chain, list(circuit.outputs)),
         part_of=part_of,
         pre_window_s=pre_ns * 1e-9,
         post_window_s=post_s,
         small_signal=small_signal,
+        min_duration_s=min_duration_s,
+        strict_min_duration=strict_min_duration,
     )
     _draw_runtime_circuit_plots(
         kwargs,

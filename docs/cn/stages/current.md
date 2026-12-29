@@ -143,7 +143,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
 
 ### 源文件分工
 
-- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None)` 复用 `core/deposit/deposits.py:hits_slot` 做槽位能量窗筛选、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。
+- `src/raser/stages/current.py`：`solved(my_d, kwargs)` 调用 `folder_of` 取场目录并构造 `DevsimField`；`currents(kwargs, position=None, *, detector=None, screen_by=None, coincidence_positions=None)` 复用 `core/deposit/deposits.py:hits_slot` 做槽位能量窗筛选、构造 `Detector`、拼出输出与绘图路径并调用 `write_induced_currents`。当多位置实验（如 `timeres`）传入 `screen_by` 时，先按 `stages/trigger.py:screened_events` 取得触发事例集合并只漂移落入该集合的合格事例，同时在 `current.<位置>.h5` 属性与 `node.json` 的 `notes` 中写入 `pre_screened_by` 和 `pre_screened_skipped`；筛选后无事例时同样按版本 `3` 写出不含事例的电流文件且不读场。
 - `src/raser/stages/chain.py`：定义按需导入 `current` 模块的入口 `_currents` 和作业开始时核对场是否就绪的 `_field`。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出本环节在当前作业下的输出文件路径。

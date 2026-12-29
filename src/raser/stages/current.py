@@ -12,6 +12,7 @@ from raser.stages.field import signal_device
 from raser.stages.files import field_project
 from raser.stages.files import output
 from raser.stages.files import plots
+from raser.stages.trigger import screened_events
 
 
 def solved(my_d, kwargs):
@@ -43,7 +44,14 @@ def solved(my_d, kwargs):
     )
 
 
-def currents(kwargs, position=None, *, detector=None):
+def currents(
+    kwargs,
+    position=None,
+    *,
+    detector=None,
+    screen_by=None,
+    coincidence_positions=None,
+):
     """The deposits drifted in the solved field of the device: current_<job>.h5,
     and the pictures of the first `plots` events in plots/ of its node.
 
@@ -52,6 +60,13 @@ def currents(kwargs, position=None, *, detector=None):
     energy window before loading the field, even for a single device. A
     position no event hit writes a file without events, without loading the
     field, and {"events": 0}: its readout still writes the noise spectra.
+
+    With `screen_by`, lazily pre-screens this position's eligible deposit
+    events to those that triggered on `screen_by` (reading trigger.<screen_by>
+    for oscilloscope triggers, or evaluating digitizer.<screen_by> against the
+    coincidence trigger device when `coincidence_positions` is given), and
+    records `pre_screened_by` and `pre_screened_skipped` on the HDF5 file and
+    slice notes.
 
     With the setting record_steps (current.record_steps of config.json, true,
     or null or left out) the step record drift_steps.h5 is written beside it."""
@@ -75,6 +90,24 @@ def currents(kwargs, position=None, *, detector=None):
         events = [record for record in events if hits_slot(deposits, record, ONE)]
     if not events and position is None:
         return {"events": 0, "ended": True}
+    extra_attrs: dict[str, object] | None = None
+    notes: dict[str, object] | None = None
+    if screen_by is not None:
+        total_before = len(events)
+        kept = screened_events(
+            kwargs, screen_by, coincidence_positions=coincidence_positions
+        )
+        events = [record for record in events if record.event in kept]
+        skipped = total_before - len(events)
+        extra_attrs = {
+            "pre_screened_by": str(screen_by),
+            "pre_screened_skipped": int(skipped),
+        }
+        notes = {
+            "pre_screened_by": str(screen_by),
+            "pre_screened_skipped": int(skipped),
+            **({} if events else {"events": 0}),
+        }
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
     write_induced_currents(
@@ -88,5 +121,8 @@ def currents(kwargs, position=None, *, detector=None):
         seed=kwargs.get("seed"),
         events=events,
         record_steps=record_steps is True,
+        extra_attrs=extra_attrs,
     )
+    if notes is not None:
+        return notes
     return None if events else {"events": 0}

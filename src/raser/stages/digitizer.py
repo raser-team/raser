@@ -4,14 +4,24 @@ import atexit
 import os
 from typing import IO
 
+import h5py
+import numpy as np
+
+from raser.core.deposit.deposits import drifted
+from raser.core.deposit.deposits import read_deposits
 from raser.core.digitizer.job import DigitizerRange
+from raser.core.digitizer.job import DonorWindows
 from raser.core.digitizer.job import _close_spool
 from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.job import write_digitized
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.digitizer.settings import number
+from raser.core.readout.waveforms import read_windows
+from raser.stages import chain as stages_chain
 from raser.stages.files import output
 from raser.stages.files import plots
+from raser.stages.readout import donor_windows_from_deposits
+from raser.stages.trigger import screened_events
 
 
 def _settings(kwargs, slot=None):
@@ -128,7 +138,32 @@ def _range_together(kwargs, positions, settings):
     return _ranges_together[key]
 
 
-def digitized(kwargs, position=None, *, slot=None, together=None):
+def _readout_kwargs_for_slot(kwargs: dict, slot_name: str, device_name: str | None) -> dict:
+    """Restore field/readout bare keys from dotted workflow options for ``slot_name``."""
+    seen = dict(kwargs)
+    for section in ("field", "readout"):
+        prefix = f"{section}."
+        for key, value in kwargs.items():
+            if key.startswith(prefix):
+                seen[key[len(prefix) :]] = value
+    return stages_chain._of(seen, slot_name, device_name)
+
+
+def _has_noise_spectra(readout_path: str | os.PathLike) -> bool:
+    with h5py.File(str(readout_path), "r") as file:
+        return "noise_frequency" in file and "noise_density" in file
+
+
+def digitized(
+    kwargs,
+    position=None,
+    *,
+    slot=None,
+    together=None,
+    donor_windows_of=None,
+    screen_by=None,
+    coincidence_positions=None,
+):
     """The output voltages of the electronics sampled and quantized by the
     digitizer component of the slot digitizer.device, whose content lifecycle
     gives as kwargs["_files"]["digitizer"] and whose name is kwargs["device"]:
@@ -141,6 +176,13 @@ def digitized(kwargs, position=None, *, slot=None, together=None):
     write_digitized: the events this position missed are windows of its noise.
     A position that left no readout leaves no file and {"events": 0} with its
     mark. Its device slot supplies optional overrides of the common full scale and range centre.
+
+    With `donor_windows_of` (sequence of ``(slot_name, device_name)`` pairs),
+    computes donor windows for deferred slots from ``deposit.h5``, their solved
+    fields and readout settings instead of requiring their ``readout.<slot>``
+    files up front. With `screen_by`, restricts donor windows from other
+    positions to events that passed ``screen_by`` so pre-screened-out signal
+    events of this position are never turned into synthetic pure-noise windows.
 
     A missing kwargs["sampling_rate_GSps"], ["full_scale_V"] or ["offset_V"],
     or a missing content of the component, is a ValueError naming it. The range
@@ -156,11 +198,55 @@ def digitized(kwargs, position=None, *, slot=None, together=None):
     component, _, settings = _settings(kwargs, slot)
     upstream = "readout" if position is None else f"readout.{position}"
     name = "digitizer" if position is None else f"digitizer.{position}"
-    others = []
+    others: list[object] = []
+    force_noise_stats = False
     if position is not None:
-        if not os.path.exists(output(kwargs, upstream)):
+        upstream_path = output(kwargs, upstream)
+        if not os.path.exists(upstream_path):
             return {"events": 0}
-        others = _readout_others(kwargs, upstream)
+        if donor_windows_of is not None:
+            deposit_path = output(kwargs, "deposit")
+            for donor_slot, donor_device in donor_windows_of:
+                donor_kwargs = _readout_kwargs_for_slot(kwargs, donor_slot, donor_device)
+                donor = donor_windows_from_deposits(
+                    donor_kwargs, donor_slot, deposit_path, other_readout_path=upstream_path
+                )
+                if donor is not None:
+                    others.append(donor)
+        elif screen_by is not None:
+            kept = screened_events(
+                kwargs, screen_by, coincidence_positions=coincidence_positions
+            )
+            kept_arr = np.fromiter(kept, dtype=np.int64, count=len(kept))
+            deposit_path = (
+                output(kwargs, "deposit")
+                if "deposit" in kwargs.get("_node_paths", {})
+                else None
+            )
+            eligible_ids: set[int] | None = None
+            if deposit_path is not None and os.path.exists(deposit_path):
+                eligible_ids = {
+                    record.event for record in drifted(read_deposits(deposit_path), position)
+                }
+            had_missed_in_other = False
+            for other_path in _readout_others(kwargs, upstream):
+                other_dt, numbers, starts, counts = read_windows(other_path)
+                if eligible_ids is not None and any(
+                    int(ev) not in eligible_ids for ev in numbers
+                ):
+                    had_missed_in_other = True
+                if kept_arr.size and numbers.size:
+                    mask = np.isin(numbers, kept_arr)
+                    if np.any(mask):
+                        others.append(
+                            DonorWindows(
+                                other_dt, numbers[mask], starts[mask], counts[mask]
+                            )
+                        )
+            if had_missed_in_other and _has_noise_spectra(upstream_path):
+                force_noise_stats = True
+        else:
+            others = list(_readout_others(kwargs, upstream))
     spool: dict[str, IO[bytes]] | None = None
     try:
         if together and not settings.ideal and settings.full_scale_V is None:
@@ -189,6 +275,7 @@ def digitized(kwargs, position=None, *, slot=None, together=None):
             resolved_range=kwargs.get("_resolved_range"),
             others=others,
             _spool=spool,
+            force_noise_stats=force_noise_stats,
         )
     except BaseException:
         _close_spool(spool)

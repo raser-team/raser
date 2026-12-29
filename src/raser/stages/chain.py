@@ -242,25 +242,59 @@ def field_only(keys, own):
     return Slice("field", partial(_field, shared=shared), keys=keys, shared=shared, needs=())
 
 
-def _currents(kwargs, device=None, position=None, name=None, detector=None):
+def _currents(
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    detector=None,
+    *,
+    screen_by=None,
+    coincidence_positions=None,
+):
     from . import current
 
-    return current.currents(_of(kwargs, device, name), position, detector=detector)
+    return current.currents(
+        _of(kwargs, device, name),
+        position,
+        detector=detector,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
+    )
 
 
-def _waveforms(kwargs, device=None, position=None, name=None):
+def _waveforms(
+    kwargs, device=None, position=None, name=None, *, min_duration_from=None
+):
     from . import readout
 
-    return readout.waveforms(_of(kwargs, device, name), position)
+    return readout.waveforms(
+        _of(kwargs, device, name), position, min_duration_from=min_duration_from
+    )
 
 
 def _digitized(
-    kwargs, device=None, position=None, name=None, *, slot=None, together=None
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    *,
+    slot=None,
+    together=None,
+    donor_windows_of=None,
+    screen_by=None,
+    coincidence_positions=None,
 ):
     from . import digitizer
 
     return digitizer.digitized(
-        _of(kwargs, device, name), position, slot=slot, together=together
+        _of(kwargs, device, name),
+        position,
+        slot=slot,
+        together=together,
+        donor_windows_of=donor_windows_of,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
     )
 
 

@@ -70,7 +70,7 @@ raser trig [路径]
 
 ## 软件实现
 
-- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None, *, together=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`，`together` 为与本位置共定电平的全部位置（`chain.expand` 以 `together=True` 展开时给出，否则为 `None`）；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。
+- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None, *, together=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`，`together` 为与本位置共定电平的全部位置（`chain.expand` 以 `together=True` 展开时给出，否则为 `None`）；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。`screened_events(kwargs, screen_by, *, coincidence_positions=None)` 为惰性预筛提供触发事例集合：示波器模式读 `trigger.<screen_by>.h5`，独立符合设备模式复用 `core/trigger/job.py:slot_hit_events` 直接在 `digitizer.<screen_by>.h5` 上按同一槽位边沿与过阈逻辑求命中事例。
 - `src/raser/core/trigger/`：越过电平、边沿、码型、槽位之间的符合与写出，见[触发（`core/trigger`）](../core/trigger.md)。
 
 ## 接口
