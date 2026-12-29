@@ -1042,6 +1042,13 @@ def _check_active_generation(root, generation) -> bool:
     return False
 
 
+def _refusal_fails(kwargs) -> bool:
+    """Whether a point whose shared slice cannot be made fails the command.
+    Not one that a job started again: it would be tried again. Nor one whose
+    jobs the host submits: it submits none of a command that fails."""
+    return not kwargs.get("generation") and not (kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"))
+
+
 def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None, held=None, snapshots=None) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
@@ -1102,7 +1109,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None,
             if unready or any(not slices.mark(place, i, piece).exists() for piece, place in before)
         ]
         if why := [refused[key] for piece in unready if (key := _shared_key(piece, options, files)) in refused]:
-            if not kwargs.get("generation"):  # a job that started this command again tries once more on a failure
+            if _refusal_fails(kwargs):
                 failed.append(f"  {folder}: {why[0]}")
             continue
         if waiting:
@@ -1354,11 +1361,12 @@ def make_shared(workflow, kwargs, root) -> None:
             for _, options, files in needs:
                 for piece in shared:
                     seen = flat(workflow, options, stage_of(piece.name))
-                    state = "ready" if piece.shared.ready(seen, files) is not None else "to be made"
+                    ready = piece.shared.ready(seen, files) is not None
+                    state = "ready" if ready else piece.shared.refused(seen, files) or "to be made"
                     print(f"{root}: {piece.name} {state} for {options}")
             return
         _, refused = _make_shared(workflow, kwargs, needs, root)
-    if refused:
+    if refused and _refusal_fails(kwargs):
         raise SystemExit("\n".join(refused.values()))
 
 

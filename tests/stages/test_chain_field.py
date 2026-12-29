@@ -647,12 +647,17 @@ def test_a_field_that_another_command_is_solving_makes_the_points_wait(
     assert experiment["ran"] == []
 
 
-@pytest.mark.parametrize("command", ["typed", "started again", "field alone"])
+@pytest.mark.parametrize("command", ["typed", "started again", "queued for the host", "field alone"])
 def test_a_point_whose_field_cannot_be_made_fails_with_the_reason_and_the_others_run(
-    experiment: dict[str, Any], signal_config, command: str, capsys: pytest.CaptureFixture[str]
+    experiment: dict[str, Any],
+    signal_config,
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The field of 300 V stops on the way, that of 100 V is solved. A command
-    that a job started again does not fail for it: it would be started again."""
+    that a job started again does not fail for it: it would be started again.
+    Nor does one whose jobs the host submits: it would submit none."""
     signal_config(experiment["root"], "dev", scan={"field.voltage": [300, 100]})
     solved: list[float] = []
     (node,) = (experiment["root"].parents[1] / "fields" / "field" / "nodes").iterdir()
@@ -670,11 +675,21 @@ def test_a_point_whose_field_cannot_be_made_fails_with_the_reason_and_the_others
         with pytest.raises(SystemExit, match="^it stopped at 48 V$"):
             workflow.make_shared(toy, _kwargs(), experiment["root"])
         assert sorted(solved) == [100, 300]
+        capsys.readouterr()
+        workflow.make_shared(toy, _kwargs(dry_run=True), experiment["root"])
+        assert "field ready for" in (said := capsys.readouterr().out) and "field it stopped at 48 V for" in said
         return
     with pytest.raises(SystemExit, match="1 of 3 points failed:\n.*voltage_300.*: it stopped at 48 V"):
         execute(toy, _kwargs())
     assert sorted(solved) == [100, 300]
     assert experiment["ran"].count("deposit") == experiment["ran"].count("current") == 1
+    if command == "queued for the host":
+        monkeypatch.setenv("RASER_SUBMIT_QUEUE", "queue")
+        monkeypatch.setattr(jobs, "run_indexed_jobs", lambda *args, **options: None)
+        workflow.make_shared(toy, _kwargs(batch=True), experiment["root"])
+        execute(toy, _kwargs(batch=True))
+        with pytest.raises(SystemExit, match="1 of 3 points failed"):  # no job is queued
+            execute(toy, _kwargs())
     if command == "started again":
         generation = json.loads((experiment["root"] / "runs" / "voltage_100" / "seed_1" / "run.json").read_text())["generation"]
         capsys.readouterr()

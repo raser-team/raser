@@ -1402,12 +1402,16 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
         seen.append(("start", here))
         made.add(here)
 
+    def refused(options: Any, files: Any) -> None:
+        seen.append(("refused", project_root().resolve()))
+
     monkeypatch.setattr(field, "ready", ready)
     monkeypatch.setattr(field, "start", start)
+    monkeypatch.setattr(field, "refused", refused)
     monkeypatch.setattr(field, "stamp", lambda options, files: "stub")
 
     assert cli_raser.main(["field", str(folder)]) == 0
-    assert seen == [("ready", home), ("start", home), ("ready", home)]
+    assert seen == [("ready", home), ("refused", home), ("start", home), ("refused", home), ("ready", home)]
 
 
 def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_device_project(

@@ -902,14 +902,12 @@ def solve(kwargs):
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
     _view(asked, raw_device, folder, kwargs, wait=True)
-    # The node is whole by now, whatever was asked for beyond its stop.
-    beyond = [asked["voltage"]] if kwargs["wf"] or kwargs["cv"] is True else []
-    if kwargs["cv"] is not None and kwargs["cv"] is not True:
-        beyond.append(kwargs["cv"])
-    for bias in beyond:
-        if (why := _stopped(folder, bias)) is not None:
-            raise RuntimeError(why)
     if (why := _stopped(folder, asked["voltage"])) is not None:
+        # The node is whole by now, whatever was asked for beyond its stop.
+        if kwargs["wf"] or kwargs["cv"] is True:
+            raise RuntimeError(why)
+        if kwargs["cv"] is not None and (beyond := _stopped(folder, kwargs["cv"])) is not None:
+            raise RuntimeError(beyond)
         print(why)
     return None
 

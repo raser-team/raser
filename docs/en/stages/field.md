@@ -80,11 +80,11 @@ the ramp stopped at 399.637451171875 V, where the current 0.000102 A reaches fie
 - A full solve and an IV scan print this and end normally; a full solve skips the single-point capacitance and the weighting field at 900 V. Running it again does not repeat the ramp and prints the same message.
 - `raser field <device> -bias 900` with `-wf`, `-cv` or `-cv=500` asks for a result at a bias that was not reached and raises `RuntimeError` with this message; the curve and the fields solved so far stay in the field node. `-cv=100` asks for 100 V, saved during the ramp, and is solved as usual.
 - A scan point of `raser signal`, `raser current` and the like that needs the field at 900 V fails with this message as its reason, and the field is not solved again; the points at other biases of the same scan run as usual, and the command ends with a nonzero exit code and the list of the points that failed.
-- On the cluster (`-b`) the field job ends normally with this message in its log; the points that need the field do not start, and `raser status` writes `waiting [0]: ` and this message on the line of their field.
+- On the cluster (`-b`) the field job ends normally with this message in its log; the points that need the field do not start, those at other biases run as usual, and `raser status` writes `waiting [0]: ` and this message on the line of their field.
 
 The current at the stop can be far above the limit; a smaller `voltage_step.maximum` stops closer to it, see step 10 of [Bias Sweep and Convergence](../core/field.md#bias-sweep-and-convergence).
 
-The limit is written in the device file, in A, with `null` for no limit. It is a current of the whole device, so the device file needs an `area_factor` (except for a 3D device): without one there is no limit, and writing `current_limit` raises `ValueError`. A changed limit makes another field node, ramped from 0 V; the former node stays and is used again when the limit is changed back:
+The limit is written in the device file, in A, with `null` for no limit. It is a current of the whole device, so the device file needs an `area_factor` (except for a 3D device): without one there is no limit, and a number in `current_limit` raises `ValueError`. A changed limit makes another field node, ramped from 0 V; the former node stays and is used again when the limit is changed back:
 
 ```json
 "field": {"solver": {"current_limit": 1e-3}}
