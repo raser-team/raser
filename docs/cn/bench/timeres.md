@@ -163,6 +163,7 @@ raser timeres NJU-PiN
 | `deposit.plots` | `0` | 事例 | 每作业画 Geant4 几何与径迹图的前若干个记录事例数 |
 | `current.plots` | `0` | 事例 | 每作业画载流子漂移路径图与电流图的前若干个记录事例数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 两槽位共用的前端放大器与终端负载组件链，以 `+` 连接 |
+| `readout.small_signal` | `true`（省略时环节默认 `false`） | 无 | 在静态工作点附近用冲激响应卷积代替逐事例瞬态求解（见 [`stages/readout`](../stages/readout.md)）。在 $\beta$ 源常规信号区间（输出幅度至约 $400\ \text{mV}$）内 `SantaCruz+Gali52+Termination50` 处于线性区；研究更高电荷或放大器饱和区时可改回 `false` |
 | `trigger.device` | `null` | 无 | `null` 时每块器件按 `trigger` 段的 `mode`、`source`、`slope`、`level_V` 各自触发。指定独立触发设备组件（见[触发组件](../components/trigger.md#符合条件)）时两块器件按它的符合条件共用一个片，`trigger` 段其余键填写 `null`。`timeres-coincidence` 示例使用 `{"name": "coincidence", "slope": null, "level_V": null}`（沿用组件默认值 `require = "all"`）。`timeres-ref` 示例使用 `{"name": "coincidence", "require": "ref", "slope": null, "level_V": null}`（只由参考道开窗）。两个示例中，各槽位都自动确定触发沿和 5σ 电平，再将电平向远离基线的方向取整到 3 位有效数字。取整规则与量程无关。对象里还可覆写按槽位的 `level_V` 与 `coincidence_window_ns` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 提取 `ToA`、`ToT`、`CoG`、`area` 及邻近电极入簇的过阈阈值；各槽位可用 `reconstruction.<槽位>.threshold` 单独覆写 |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的脉冲幅度阈值；在 `trigger` 记录的事例里找到种子的记为 `selected`；各槽位可用 `reconstruction.<槽位>.amplitude_threshold` 单独覆写（例如只改 `dut` 的幅度选择时不重算 `trigger` 与 `ref`） |
