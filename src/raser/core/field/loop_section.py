@@ -459,15 +459,21 @@ class loop_section:
         amperes = None if balance is None else balance["contacts"][circuit_contact]["total"] * area_factor
         reached = amperes is not None and abs(amperes) >= current_limit
         kept = on_curve or reached
-        if kept:
-            self.voltage.append(v_trial)
-
         if balance is not None:
             self.keep_solved(v_trial)
             if self.hurkx:
                 project_hurkx_field(self.device, self.region)
             if not kept:  # a step between two points of the IV and CV curves
                 return reached
+            if self.solve_model == "cv":  # it can fail: before anything of this bias is recorded
+                devsim.circuit_alter(name="V1", value=v_trial)
+                devsim.solve(type="ac", frequency=self.frequency_hz)
+                current = complex(
+                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
+                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
+                )
+                cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
+                self.capacitance.append(cap*area_factor)
             physics_drift_diffusion.PrintCurrents(device=self.device, contact=circuit_contact)
             self.current.append(amperes)
             scale = float(area_factor) if self.paras.get("has_current_scale", True) else None
@@ -480,15 +486,8 @@ class loop_section:
             if "measurement_mode" in self.paras:
                 balance["measurement_mode"] = self.paras["measurement_mode"]
             self.contact_currents.append({**balance, "area_factor": scale})
-            if self.solve_model == "cv":
-                devsim.circuit_alter(name="V1", value=v_trial)
-                devsim.solve(type="ac", frequency=self.frequency_hz)
-                current = complex(
-                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
-                    devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
-                )
-                cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
-                self.capacitance.append(cap*area_factor)
+        if kept:
+            self.voltage.append(v_trial)
         return reached
 
     def get_voltage_values(self):

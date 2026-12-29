@@ -306,6 +306,13 @@ def build(kwargs, write=True):
             raise ValueError("a CV sweep requires CV wiring")
     cv_per_cm_power = 0 if "area_factor" in MyDetector.device_dict else 3 - default_dimension
     paras["has_current_scale"] = cv_per_cm_power == 0
+    if not paras["has_current_scale"]:  # its currents are per cm^2 or per cm: the limit is one in A
+        if MyDetector.device_dict.get("field", {}).get("solver", {}).get("current_limit") is not None:
+            raise ValueError(
+                f"{MyDetector.det_name}: field.solver.current_limit is a current in A, and a "
+                f"{default_dimension}D device without area_factor has none: give it an area_factor"
+            )
+        paras["current_limit"] = math.inf
     irradiation = "defect" in MyDetector.device_dict and not is_wf
     create_parameter(MyDetector, device, region)
 
@@ -574,7 +581,10 @@ def main(kwargs):
         )
         v_current = 0
         try:
-            loop.loop_solver(circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"])
+            at_limit = loop.loop_solver(
+                circuit_contact=bias_contact, v_trial=0, area_factor=paras["area_factor"],
+                current_limit=paras["current_limit"],
+            )
         except (devsim.error, loop_section.Unbalanced) as error:
             raise RuntimeError(
                 f"{MyDetector.det_name}: the solve at 0 V failed and is not retried: {error}; the state at "
@@ -601,7 +611,7 @@ def main(kwargs):
         voltage_milestones = _voltage_milestones(v_goal, milestone_step)
         curve_points = _voltage_milestones(v_goal, paras['curve_step'] if v_goal > 0 else -paras['curve_step'])
         # a goal of 0 V is reached by the solve above
-        while v_goal != 0 and abs(v_current) <= abs(v_goal):
+        while v_goal != 0 and not at_limit and abs(v_current) <= abs(v_goal):
             v_trial = v_current + voltage_step
             # The step ends at the nearest bias it has to stop at, if it would pass it.
             next_stop = min([v_goal] + voltage_milestones[:1] + curve_points[:1], key=abs)
@@ -636,9 +646,6 @@ def main(kwargs):
                         voltage_milestones.pop(0)
                         milestone_flag = False
                 if at_limit:
-                    save_milestone.save_record(path, stopped={
-                        "voltage_V": v_trial, "current_A": loop.get_current_values()[-1], "limit_A": paras["current_limit"],
-                    })
                     break
 
             except (devsim.error, loop_section.Unbalanced) as msg:
@@ -668,20 +675,24 @@ def main(kwargs):
         else:
             print("Loop completed successfully.")
         if step_too_small:
-            _write_curves(loop, path, cv_per_cm_power)
-        if step_too_small and unbalanced is not None:
-            raise RuntimeError(
-                f"{MyDetector.det_name}: the solve converges but its currents do not balance, however small "
-                f"the bias step, down to 1e-7 V: {unbalanced}; the state is in {os.path.join(path, 'last_solvable.dd')}, "
-                f"the curve up to {v_current} V in {os.path.join(path, 'iv.csv')}"
-            ) from unbalanced
-        if step_too_small:
-            raise RuntimeError(
-                "Step size too small (less than 1e-7). Exiting loop. "
-                f"The curve up to {v_current} V is in {os.path.join(path, 'iv.csv')}"
-            )
-        else:
-            print("Loop completed successfully.")
+            last_kept = float(loop.get_voltage_values()[-1])
+            why = "Step size too small (less than 1e-7). Exiting loop."
+            if unbalanced is not None:
+                why = (
+                    f"{MyDetector.det_name}: the solve converges but its currents do not balance, however small "
+                    f"the bias step, down to 1e-7 V: {unbalanced}; the state is in {os.path.join(path, 'last_solvable.dd')}."
+                )
+            try:
+                _write_curves(loop, path, cv_per_cm_power)
+                curve = f"The curve up to {last_kept} V is in {os.path.join(path, 'iv.csv')}"
+            except (OSError, ValueError, RuntimeError) as failed:  # said beside why the ramp ended, not in its place
+                curve = f"The curve up to {last_kept} V could not be written: {failed!r}"
+            raise RuntimeError(f"{why} {curve}") from unbalanced
+        if at_limit and (last_kept := float(loop.get_voltage_values()[-1])) != v_goal:
+            save_milestone.save_record(path, stopped={
+                "voltage_V": last_kept, "current_A": loop.get_current_values()[-1], "limit_A": paras["current_limit"],
+            })
+        print("Loop completed successfully.")
 
     # The number of the field node is computed from what the build read.
     _check_read_all(MyDetector, read_when_built)
