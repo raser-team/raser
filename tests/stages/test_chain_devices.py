@@ -1574,7 +1574,6 @@ def test_timeres_templates_enable_small_signal(
     exp.mkdir()
     (exp / "config.json").write_text(json.dumps(cfg))
     monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
-    monkeypatch.setattr(workflow, "device_json", lambda name: {"det_name": name, "bias": {"voltage": 200.0}})
     opts = workflow.read_config(TIMERES, exp)["set"]
     assert opts["readout.small_signal"] is True
 
