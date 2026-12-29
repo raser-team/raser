@@ -247,3 +247,84 @@ def test_an_electrode_without_noise_beside_one_with_noise_adds_no_crossing():
         )
     alone = false_hit_probability(([2.6e-3], [0.67], [0.26e-3]), 1485, 240, 10e-3, None)
     assert both == pytest.approx(alone, rel=1e-12) and alone > 0
+
+
+def test_noise_volts_and_digitizer_cache_bin_powers_bit_identically(
+    tmp_path, monkeypatch
+):
+    from raser.core.digitizer import noise_only as noise_only_mod
+    from raser.core.digitizer.digital_waveforms import read_digitized
+    from raser.core.digitizer.job import write_digitized
+    from raser.core.readout.waveforms import (
+        EventWaveforms,
+        append_waveforms,
+        write_noise_spectra,
+    )
+
+    frequencies = np.linspace(0.0, 20e9, 401)
+    density_a = np.full_like(frequencies, 2e-8)
+    density_b = np.full_like(frequencies, 5e-8)
+    settings = _settings(16, 6.0)
+    sampled = prepare_sampled_power(
+        frequencies, density_a, settings.response, settings.bandwidth_hz
+    )
+
+    calls = 0
+    real_band_power = noise_only_mod.band_power
+
+    def counted_band_power(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_band_power(*args, **kwargs)
+
+    monkeypatch.setattr(noise_only_mod, "band_power", counted_band_power)
+    first = noise_volts(sampled, 64, settings.period_s, np.random.default_rng(19))
+    calls_after_first = calls
+    assert calls_after_first >= 1
+    second = noise_volts(sampled, 64, settings.period_s, np.random.default_rng(19))
+    assert calls == calls_after_first
+    np.testing.assert_array_equal(first, second)
+
+    # Uncached plain callable must match bit-for-bit.
+    def uncached(edges):
+        return sampled(edges)
+
+    expected = noise_volts(uncached, 64, settings.period_s, np.random.default_rng(19))
+    np.testing.assert_array_equal(first, expected)
+
+    # Different count triggers recomputation, then reuses cache again.
+    other = noise_volts(sampled, 80, settings.period_s, np.random.default_rng(23))
+    calls_after_other = calls
+    assert calls_after_other > calls_after_first
+    again = noise_volts(sampled, 80, settings.period_s, np.random.default_rng(23))
+    assert calls == calls_after_other
+    np.testing.assert_array_equal(other, again)
+
+    # Across many events and electrodes in write_digitized, equal spectra share
+    # one folded-power integration per (spectrum, count, period).
+    readout = tmp_path / "readout.h5"
+    dt = 25e-12
+    for ev in range(8):
+        append_waveforms(
+            readout,
+            ["e0", "e1", "e2", "e3"],
+            dt,
+            10 * dt,
+            EventWaveforms(ev, 0.0, np.zeros((1, 80)), ["e0"]),
+            pulse_edge=["falling"] * 4,
+        )
+    # e1 and e2 share density_a; e3 has density_b.
+    write_noise_spectra(
+        readout, frequencies, [density_a, density_a, density_a, density_b]
+    )
+    calls = 0
+    output = tmp_path / "digitizer.h5"
+    write_digitized(readout, output, settings, "test", 31, 0, tmp_path / "plots")
+    # 2 unique spectra * 1 Nyquist zone (0..6 GHz < 8 GHz) for events +
+    # noise_statistics (4 electrodes) + baseline_rms (4 electrodes) = 2 + 8 = 10
+    # vs 8 events * 3 noise electrodes + 8 = 32 without caching.
+    assert calls == 2 + 8
+    dig = read_digitized(output)
+    assert len(dig.events) == 8
+    for ev in dig.events:
+        assert ev.noise_only.tolist() == [False, True, True, True]

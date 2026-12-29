@@ -1,5 +1,8 @@
 """Direct sampling of stationary noise-only channels."""
 
+from collections import OrderedDict
+import math
+
 import numpy as np
 
 from raser.core.readout.spectral_noise import (
@@ -14,6 +17,61 @@ from .bandwidth import response_values
 from .quantize import quantize
 from .settings import DigitizerSettings
 
+_BIN_POWER_CACHE_LIMIT = 32
+
+
+class _SampledPower:
+    """Folded baseband PSD integrator with bounded per-(count, period) cache."""
+
+    def __init__(self, frequencies, power_density, low, high, cutoff):
+        self._frequencies = frequencies
+        self._power_density = power_density
+        self._low = low
+        self._high = high
+        self._cutoff = cutoff
+        self._cache: OrderedDict[tuple[int, float], np.ndarray] = OrderedDict()
+
+    def __call__(self, edges_hz):
+        nyquist = edges_hz[-1]
+        total = np.zeros(len(edges_hz) - 1)
+        if self._low >= self._high:
+            return total
+        for zone in range(int(self._low / nyquist), int(self._high / nyquist) + 1):
+            left, right = zone * nyquist, (zone + 1) * nyquist
+            # Odd Nyquist zones are reflected, even zones are translated.
+            reflected = zone % 2
+            analogue_edges = right - edges_hz[::-1] if reflected else left + edges_hz
+            analogue_edges[0], analogue_edges[-1] = left, right
+            powers = band_power(
+                self._frequencies, self._power_density, analogue_edges, self._cutoff
+            )
+            total += powers[::-1] if reflected else powers
+        return total
+
+    def bin_power(self, count, period):
+        """Return cached folded bin powers for valid ``(count, period)``."""
+        if (
+            isinstance(count, (int, np.integer))
+            and not isinstance(count, bool)
+            and isinstance(period, (int, float, np.integer, np.floating))
+            and not isinstance(period, bool)
+            and count > 0
+            and math.isfinite(float(period))
+            and float(period) > 0.0
+        ):
+            key = (int(count), float(period))
+            cached = self._cache.get(key)
+            if cached is not None:
+                self._cache.move_to_end(key)
+                return cached
+            powers = self(fft_bin_edges(key[0], key[1]))
+            powers.flags.writeable = False
+            if len(self._cache) >= _BIN_POWER_CACHE_LIMIT:
+                self._cache.popitem(last=False)
+            self._cache[key] = powers
+            return powers
+        return self(fft_bin_edges(count, period))
+
 
 def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
     """Return a function integrating the folded power for baseband bin edges."""
@@ -23,28 +81,15 @@ def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
     )  # validate the same response as sampling
     cutoff = np.inf if bandwidth_hz is None else float(bandwidth_hz)
     low, high = frequencies[0], min(frequencies[-1], cutoff)
-
-    def sampled_power(edges_hz):
-        nyquist = edges_hz[-1]
-        total = np.zeros(len(edges_hz) - 1)
-        if low >= high:
-            return total
-        for zone in range(int(low / nyquist), int(high / nyquist) + 1):
-            left, right = zone * nyquist, (zone + 1) * nyquist
-            # Odd Nyquist zones are reflected, even zones are translated.
-            reflected = zone % 2
-            analogue_edges = right - edges_hz[::-1] if reflected else left + edges_hz
-            analogue_edges[0], analogue_edges[-1] = left, right
-            powers = band_power(frequencies, power_density, analogue_edges, cutoff)
-            total += powers[::-1] if reflected else powers
-        return total
-
-    return sampled_power
+    return _SampledPower(frequencies, power_density, low, high, cutoff)
 
 
 def noise_volts(sampled_power, count, period, generator):
     """Draw one stationary noise-only waveform in volts."""
-    in_band = sampled_power(fft_bin_edges(count, period))
+    if isinstance(sampled_power, _SampledPower):
+        in_band = sampled_power.bin_power(count, period)
+    else:
+        in_band = sampled_power(fft_bin_edges(count, period))
     return noise_from_bin_power(in_band, count, generator)
 
 
