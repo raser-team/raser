@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import pickle
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,17 +16,27 @@ from raser.core.current import drift as drift_module
 from raser.core.current.cal_current import (
     CalCurrent,
     CalCurrentLaser,
+    _accumulate_bins_vectorized,
+    _first_planar_crossing,
+    spread_over_bins,
     write_induced_currents,
 )
 from raser.core.current.currents import read_currents
-from raser.core.current.drift import drift_planar_1d, induced_charges, planar_1d_field
+from raser.core.current.drift import (
+    Cluster,
+    advance,
+    drift_planar_1d,
+    induced_charges,
+    is_standard_material_mobility,
+    planar_1d_field,
+)
 from raser.core.current.drift_steps import drift_steps_path, read_drift_steps
 from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.device.geometry import Placement
 from raser.core.field.devsim_field import DevsimField
 from raser.core.model.material import Material
 from raser.supports import seeding
-from raser.supports.seeding import event_seed
+from raser.supports.seeding import event_seed, generator_for_seed, subprocess_seed
 
 
 def _write_1d_field(
@@ -329,7 +340,7 @@ def test_all_five_stop_reasons_and_exact_face_clamping(
     # ULP stall at t0 = 1.0 s with tiny delta_t = 1e-18 s
     planar = planar_1d_field(dev_short, field_full)
     assert planar is not None
-    res = drift_planar_1d(
+    paths, reasons = drift_planar_1d(
         [(500.0, 500.0, 25.0, 1.0)],
         [-10.0],
         dev_short,
@@ -340,8 +351,6 @@ def test_all_five_stop_reasons_and_exact_face_clamping(
         1.0e-9,
         diffusion=False,
     )
-    assert res is not None
-    paths, reasons = res
     assert reasons == ["time_out"]
     assert len(paths[0]) == 1
 
@@ -813,7 +822,7 @@ def test_nonfinite_field_trapping_errors_and_clean_fallbacks(
         )
         assert cur.charge[0] != 0.0
 
-    # Clean fallback for subclassed DevsimField, monkeypatched method, mirrored Placement, custom mobility
+    # Explicit dispatch gates for subclassed DevsimField, instance method override, and mirrored Placement
     class _SubField(DevsimField):
         pass
 
@@ -848,3 +857,380 @@ def test_nonfinite_field_trapping_errors_and_clean_fallbacks(
     q_ref = _run_scalar(monkeypatch, lambda: induced_charges(path, 100.0, field, 0))
     np.testing.assert_allclose(q_fast, q_ref, rtol=1e-14, atol=0.0)
     seeding.seed_generators(1)
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_diffusion_rng_replay_matches_scalar_advance_bit_for_bit(
+    tmp_path: Path, graded: bool
+) -> None:
+    """Replay the fast path's exact Gaussian draws into scalar `advance` in lockstep.
+
+    Directly catches diffusion scaling errors (e.g. sigma * 1.15 on both the
+    precomputed constant-doping and graded-doping branches) and axis-noise
+    aliasing (e.g. reusing x noise on y), while covering all five stop reasons.
+    """
+    z_cm = np.linspace(2e-4, 48e-4, 231)
+    ez = np.where(z_cm[:-1] >= 40e-4, 0.5, 1.2e4 + 4e3 * (1.0 - z_cm[:-1] / 48e-4))
+    pot = np.zeros_like(z_cm)
+    pot[1:] = -np.cumsum(ez * np.diff(z_cm))
+    pot -= pot[-1]
+    dop = np.linspace(-1e16, 2e15, len(z_cm)) if graded else np.full_like(z_cm, -5e14)
+    cond = np.where(z_cm <= 4e-4, 1.0, 0.0)
+    field = _write_1d_field(tmp_path, z_cm, pot, doping=dop, conductive=cond)
+    dev = _device(l_x=12.0, l_y=12.0, l_z=50.0, max_drift_time_ns=0.06)
+
+    positions = [
+        [6.0, 6.0, 3.0, 0.0],  # collected immediately
+        [6.0, 6.0, 49.0, 0.0],  # outside potential mesh -> no_field
+        [6.0, 6.0, 43.0, 0.0],  # low_field slab
+        [0.02, 6.0, 20.0, 0.0],  # lateral x boundary under diffusion -> left_device
+        [6.0, 11.98, 20.0, 0.0],  # lateral y boundary under diffusion -> left_device
+        [6.0, 6.0, 5.2, 0.0],  # electrons drift into conductive contact -> collected
+        [6.0, 6.0, 25.0, 1e-12],  # mid-bulk -> time_out under 60 ps cap
+        [6.0, 6.0, 38.5, 2e-12],  # holes drift into low_field slab
+    ]
+    pairs = [80.0, 40.0, 50.0, 60.0, 70.0, 90.0, 110.0, 100.0]
+    ev_seed = event_seed(77, 13)
+
+    cur_fast = CalCurrent(
+        dev,
+        field,
+        pairs,
+        positions,
+        diffusion=True,
+        seed=ev_seed,
+        keep_drift_paths=True,
+    )
+    assert cur_fast._planar_1d is not None
+    mobility = Material("Si").cal_mobility
+    delta_t = cur_fast.delta_t
+    max_dt = cur_fast.max_drift_time
+
+    class _ReplayRNG:
+        def __init__(self, np_gen: np.random.Generator) -> None:
+            self._gen = np_gen
+            self.draws = 0
+
+        def Gaus(self, mean: float, sigma: float) -> float:
+            self.draws += 1
+            return mean + sigma * float(self._gen.standard_normal())
+
+    all_reasons: set[str] = set()
+    ref_systems: dict[str, tuple[list[np.ndarray], list[float], list[str]]] = {}
+    for tag, sys_fast, signed in (
+        ("electron", cur_fast.electron_system, [-p for p in pairs]),
+        ("hole", cur_fast.hole_system, list(pairs)),
+    ):
+        sub = subprocess_seed(ev_seed, "drift", tag)
+        # Run drift_planar_1d directly with a fresh SeededGenerator to verify exact RNG state
+        fast_gen = generator_for_seed(sub)
+        direct_paths, direct_reasons = drift_planar_1d(
+            [tuple(p) for p in positions],
+            signed,
+            dev,
+            field,
+            cur_fast._planar_1d,
+            mobility,
+            delta_t,
+            max_dt,
+            diffusion=True,
+            rng=fast_gen,
+        )
+        replay_gen = generator_for_seed(sub)
+        replay_rng = _ReplayRNG(replay_gen.rng)
+        clusters = [
+            Cluster.starting(x, y, z, t, c)
+            for (x, y, z, t), c in zip(positions, signed, strict=True)
+        ]
+        while any(c.reason is None for c in clusters):
+            for c in clusters:
+                if c.reason is None:
+                    advance(
+                        c,
+                        dev,
+                        field,
+                        mobility,
+                        delta_t,
+                        max_dt,
+                        diffusion=True,
+                        rng=replay_rng,
+                    )
+
+        assert replay_rng.draws > 0
+        assert fast_gen.rng.bit_generator.state == replay_gen.rng.bit_generator.state
+        ref_reasons = [str(c.reason) for c in clusters]
+        ref_paths = [np.array(c.path) for c in clusters]
+        assert direct_reasons == ref_reasons
+        assert sys_fast.reasons == ref_reasons
+        all_reasons.update(ref_reasons)
+        for p_cal, p_dir, p_ref in zip(
+            sys_fast.paths, direct_paths, ref_paths, strict=True
+        ):
+            np.testing.assert_array_equal(p_cal, p_dir)
+            assert p_cal.shape == p_ref.shape
+            np.testing.assert_allclose(p_cal, p_ref, rtol=1e-13, atol=1e-15)
+        ref_systems[tag] = (ref_paths, signed, ref_reasons)
+
+    assert all_reasons == {
+        "collected",
+        "no_field",
+        "low_field",
+        "left_device",
+        "time_out",
+    }
+
+    # Independently bin the replayed scalar paths via get_w_p + spread_over_bins
+    bin_width = (cur_fast.t_end - cur_fast.t_start) / cur_fast.n_bin
+    ref_bins = np.zeros(cur_fast.n_bin + 2, dtype=np.float64)
+    for ref_paths, signed, _ in ref_systems.values():
+        for path, count in zip(ref_paths, signed, strict=True):
+            if len(path) < 2:
+                continue
+            pot_w = np.array([field.get_w_p(x, y, z, 0) for x, y, z, _ in path])
+            q_steps = count * drift_module.e0 * np.diff(pot_w)
+            for val, t0, t1 in zip(q_steps, path[:-1, 3], path[1:, 3], strict=True):
+                spread_over_bins(
+                    ref_bins,
+                    float(val) / cur_fast.t_bin,
+                    float(t0),
+                    float(t1),
+                    cur_fast.t_start,
+                    bin_width,
+                )
+
+    scale_i = max(float(np.abs(ref_bins).max()), 1e-30)
+    np.testing.assert_allclose(
+        cur_fast.current[0], ref_bins[1:-1], rtol=1e-12, atol=1e-12 * scale_i
+    )
+    np.testing.assert_allclose(
+        cur_fast.charge[0], ref_bins.sum() * cur_fast.t_bin, rtol=1e-12, atol=0.0
+    )
+
+
+def test_first_planar_crossing_and_accumulate_bins_direct_expected_values() -> None:
+    """Direct analytical expectations for `_first_planar_crossing` and `_accumulate_bins_vectorized`."""
+
+    def _path(zs: list[float]) -> np.ndarray:
+        return np.array(
+            [[0.0, 0.0, z, float(k)] for k, z in enumerate(zs)], dtype=np.float64
+        )
+
+    # _first_planar_crossing: born on plane, interior, exact-node, multi-zero, rebound, stop-on-plane
+    assert _first_planar_crossing(_path([10.0]), 10.0) is None
+    assert _first_planar_crossing(_path([10.0, 12.0]), 10.0) == (0, 0.0)
+    assert _first_planar_crossing(_path([8.0, 12.0]), 10.0) == (0, 0.5)
+    assert _first_planar_crossing(_path([7.0, 11.0]), 10.0) == (0, 0.75)
+    assert _first_planar_crossing(_path([8.0, 10.0, 12.0]), 10.0) == (0, 1.0)
+    assert _first_planar_crossing(_path([8.0, 10.0, 10.0, 12.5]), 10.0) == (0, 1.0)
+    assert _first_planar_crossing(_path([8.0, 10.0, 9.0]), 10.0) is None
+    assert _first_planar_crossing(_path([8.0, 10.0, 9.0, 10.0, 11.0]), 10.0) == (2, 1.0)
+    assert _first_planar_crossing(_path([8.0, 10.0]), 10.0) is None
+
+    # _accumulate_bins_vectorized: single-bin, two-bin, multi-bin (4 bins), underflow, overflow
+    bins = np.zeros(6, dtype=np.float64)
+    values = np.array([10.0, 9.0, 30.0, 8.0, 12.0], dtype=np.float64)
+    t_from = np.array([1.0, 4.0, 2.5, -2.0, 18.0], dtype=np.float64)
+    t_to = np.array([3.0, 7.0, 17.5, 2.0, 22.0], dtype=np.float64)
+    _accumulate_bins_vectorized(bins, values, t_from, t_to, 0.0, 5.0)
+    # Analytical breakdown per bin: [underflow, [0,5), [5,10), [10,15), [15,20), overflow]
+    expected = np.array([4.0, 22.0, 16.0, 10.0, 11.0, 6.0], dtype=np.float64)
+    np.testing.assert_allclose(bins, expected, rtol=1e-14, atol=0.0)
+
+    # Pure multi-bin step alone
+    bins_multi = np.zeros(6, dtype=np.float64)
+    _accumulate_bins_vectorized(
+        bins_multi, np.array([20.0]), np.array([0.0]), np.array([20.0]), 0.0, 5.0
+    )
+    np.testing.assert_allclose(
+        bins_multi, np.array([0.0, 5.0, 5.0, 5.0, 5.0, 0.0]), rtol=1e-14, atol=0.0
+    )
+
+    # Extreme bin index (> 1<<62) falls back to spread_over_bins without int64 overflow
+    bins_big = np.zeros(4, dtype=np.float64)
+    ref_big = np.zeros(4, dtype=np.float64)
+    _accumulate_bins_vectorized(
+        bins_big, np.array([6.0]), np.array([0.0]), np.array([0.5]), -1.0e20, 1.0
+    )
+    spread_over_bins(ref_big, 6.0, 0.0, 0.5, -1.0e20, 1.0)
+    np.testing.assert_array_equal(bins_big, ref_big)
+
+    # Non-increasing step timestamps are still rejected
+    with pytest.raises(ValueError, match="strictly greater"):
+        _accumulate_bins_vectorized(
+            np.zeros(4, dtype=np.float64),
+            np.array([1.0]),
+            np.array([5.0]),
+            np.array([5.0]),
+            0.0,
+            1.0,
+        )
+
+
+def test_dispatch_gates_multirow_valid_um_and_custom_mobility(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Explicit dispatch gates send multi-row, valid_um, and custom mobility to scalar `advance`."""
+    z_cm = np.linspace(0.0, 50e-4, 101)
+    pot = 200.0 * (1.0 - z_cm / 50e-4)
+    trap_e = np.full_like(z_cm, 1.0e8)
+    trap_h = np.full_like(z_cm, 1.0e8)
+    field = _write_1d_field(
+        tmp_path, z_cm, pot, trap_e=trap_e, trap_h=trap_h, bounds={"z": (0.0, 50.0)}
+    )
+    pos = [[500.0, 500.0, 20.0, 0.0], [500.0, 500.0, 35.0, 1e-12]]
+    pairs = [80.0, 60.0]
+
+    def _forbid_fast_drift(*args, **kwargs):
+        raise AssertionError(
+            "drift_planar_1d must not be called when gate excludes fast path"
+        )
+
+    # 1. Multi-row device gate
+    dev_multi = _device(
+        device_dict={
+            "layout": {
+                "rows": [
+                    {
+                        "name": "row0",
+                        "y_um": [0.0, 1000.0],
+                        "ends": ["a", "b"],
+                        "readout_strips": 1,
+                    }
+                ],
+                "inter_row_regions": [],
+            }
+        }
+    )
+    with caplog.at_level(logging.DEBUG, logger="raser.core.current"):
+        caplog.clear()
+        assert planar_1d_field(dev_multi, field) is None
+    assert any("multi-row" in rec.message for rec in caplog.records)
+
+    # Also verify CalCurrent on a multi-row device never invokes drift_planar_1d
+    field_multi = _write_1d_field(
+        tmp_path / "multi", z_cm, pot, bounds={"z": (0.0, 50.0)}
+    )
+    field_multi.section_at = lambda x, y, z: "s0"  # type: ignore[attr-defined]
+    field_multi.sections = (("s0", SimpleNamespace(placement=Placement(("z",)))),)  # type: ignore[attr-defined]
+    with monkeypatch.context() as patch:
+        patch.setattr(cal_current_module, "drift_planar_1d", _forbid_fast_drift)
+        cur_multi = CalCurrent(dev_multi, field_multi, pairs, pos, diffusion=False)
+        assert cur_multi.charge[0] != 0.0
+
+    # 2. Non-empty valid_um on Placement gate
+    dev = _device()
+    field_valid = field.with_placement(Placement(("z",), valid_um=(("z", 0.0, 50.0),)))
+    with caplog.at_level(logging.DEBUG, logger="raser.core.current"):
+        caplog.clear()
+        assert planar_1d_field(dev, field_valid) is None
+    assert any("non-standard placement" in rec.message for rec in caplog.records)
+    with monkeypatch.context() as patch:
+        patch.setattr(cal_current_module, "drift_planar_1d", _forbid_fast_drift)
+        cur_valid = CalCurrent(dev, field_valid, pairs, pos, diffusion=False)
+        assert cur_valid.charge[0] != 0.0
+
+    # 3. Custom mobility callable gate
+    real_mob = Material("Si").cal_mobility
+    mob_calls = {"n": 0}
+
+    def custom_mobility(
+        temp: float, doping: float, charge: float, e_field: float
+    ) -> float:
+        mob_calls["n"] += 1
+        return float(real_mob(temp, doping, charge, e_field))
+
+    assert is_standard_material_mobility(real_mob)
+    assert not is_standard_material_mobility(custom_mobility)
+
+    with (
+        monkeypatch.context() as patch,
+        caplog.at_level(logging.DEBUG, logger="raser.core.current"),
+    ):
+        caplog.clear()
+        patch.setattr(cal_current_module, "drift_planar_1d", _forbid_fast_drift)
+        patch.setattr(
+            cal_current_module,
+            "_material_of",
+            lambda my_d, *, avalanche_model=None: SimpleNamespace(
+                cal_mobility=custom_mobility
+            ),
+        )
+        cur_custom = CalCurrent(dev, field, pairs, pos, diffusion=False)
+    assert mob_calls["n"] > 0
+    assert any("custom mobility" in rec.message for rec in caplog.records)
+    cur_ref = CalCurrent(dev, field, pairs, pos, diffusion=False)
+    _assert_cal_current_close(cur_custom, cur_ref)
+
+    # 4. Instance-level override of get_trap_e is honored by shared trapping lookup
+    trap_calls = {"n": 0}
+    field_trap = _write_1d_field(
+        tmp_path / "trap_spy",
+        z_cm,
+        pot,
+        trap_e=trap_e,
+        trap_h=trap_h,
+        bounds={"z": (0.0, 50.0)},
+    )
+    orig_trap_e = field_trap.get_trap_e
+
+    def spy_trap_e(x: float, y: float, z: float) -> float:
+        trap_calls["n"] += 1
+        return float(orig_trap_e(x, y, z))
+
+    field_trap.get_trap_e = spy_trap_e  # type: ignore[method-assign]
+    dev_trap = _device(enable_trapping=True)
+    cur_t = CalCurrent(
+        dev_trap, field_trap, [80.0], [[500.0, 500.0, 25.0, 0.0]], diffusion=False
+    )
+    assert cur_t._planar_1d is not None
+    assert trap_calls["n"] > 0
+
+
+def test_precompute_skips_conductive_cells_high_temp_high_doping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """High-doping conductive contact cells must not crash eager mobility precomputation."""
+    z_cm = np.linspace(0.0, 50e-4, 251)
+    pot = 50.0 * (1.0 - z_cm / 50e-4)  # |E| = 1e4 V/cm > 1 V/cm everywhere
+    # High doping lies strictly inside the conductive contact layer (z <= 2 um)
+    # so no drifting carrier can ever evaluate mobility there.
+    dop = np.where(z_cm <= 1.6e-4, 1.0e22, -1.0e14)
+    cond = np.where(z_cm <= 2.0e-4, 1.0, 0.0)
+    dev = _device(
+        material="Si",
+        mobility_model="Reggiani",
+        temperature=500.0,
+        max_drift_time_ns=50.0,
+    )
+    positions = [[500.0, 500.0, 1.0, 0.0], [500.0, 500.0, 25.0, 0.0]]
+    pairs = [50.0, 100.0]
+
+    for tag, cond_z in (
+        ("same_mesh", None),
+        ("mismatched_mesh", np.linspace(0.0, 50e-4, 101)),
+    ):
+        c_vals = cond if cond_z is None else np.where(cond_z <= 2.0e-4, 1.0, 0.0)
+        field = _write_1d_field(
+            tmp_path / tag,
+            z_cm,
+            pot,
+            doping=dop,
+            conductive=c_vals,
+            conductive_z_cm=cond_z,
+            bounds={"z": (0.0, 50.0)},
+        )
+        fast = CalCurrent(dev, field, pairs, positions, diffusion=False)
+        ref = _run_scalar(
+            monkeypatch,
+            lambda: CalCurrent(dev, field, pairs, positions, diffusion=False),
+        )
+        assert fast._planar_1d is not None
+        assert "collected" in fast.ends
+        _assert_cal_current_close(fast, ref)
+
+        fast_diff = CalCurrent(
+            dev, field, pairs, positions, diffusion=True, seed=event_seed(19, 3)
+        )
+        assert fast_diff.charge[0] != 0.0
