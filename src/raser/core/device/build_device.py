@@ -127,6 +127,7 @@ SOLVER: dict[str, Any] = {
     "flux_step": {"initial": 0.01, "increase_factor": 2.0, "decrease_factor": 0.5},
     "saved_voltage_interval": 100.0,
     "curve_voltage_interval": 10.0,
+    "current_limit": 1e-4,
     "ac": {"real": 1.0, "imaginary": 0.0, "frequency": 1000.0},
     "weighting_tolerance": 5e-2,
     "crosstalk_tolerance": 5e-2,

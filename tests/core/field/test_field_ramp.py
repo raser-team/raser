@@ -600,7 +600,8 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
     from raser.core.device.build_device import Detector
     from raser.core.field import solver_section
 
-    tried = _ramp(tmp_path, goal, monkeypatch)
+    # -2 V is forward bias here: its current is above the default limit
+    tried = _ramp(tmp_path, goal, monkeypatch, current_limit=None)
     expected = [0.0] if goal == 0 else [0.0, -1.0, -2.0]
     if goal == 0:
         assert tried == [0]
@@ -620,6 +621,72 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
             solver_section._forget_devices()
     assert math.isfinite(specifics[0]) and specifics[0] > 0.0
     assert specifics[1] == pytest.approx(specifics[0], rel=1e-9)
+
+
+def _iv(folder: Path) -> list[tuple[float, float]]:
+    rows = (folder / "iv.csv").read_text().splitlines()[1:]
+    return [(float(bias), float(current)) for bias, current in (row.split(",") for row in rows)]
+
+
+@pytest.mark.devsim
+def test_a_ramp_ends_at_the_first_bias_whose_current_reaches_the_limit_and_keeps_it_on_the_curve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first step of a forward biased diode, to -1 V, passes the default
+    limit; it lies between two curve points, which are 10 V apart."""
+    import json
+
+    limit = 1e-4
+    tried = _ramp(tmp_path, -10.0, monkeypatch, curve_voltage_interval=10.0, saved_voltage_interval=10.0)
+
+    assert tried == [0, -1.0]
+    (zero, below), (stop, current) = _iv(tmp_path)
+    assert (zero, stop) == (0.0, -1.0)
+    assert abs(below) < limit <= abs(current)
+    record = json.loads((tmp_path / "node.json").read_text())
+    assert record["stopped"] == {"voltage_V": stop, "current_A": current, "limit_A": limit}
+    assert record["solved"]["potential"] == [0.0]
+    assert "read" in record
+    assert [row["voltage_V"] for row in json.loads((tmp_path / "contact_currents.json").read_text())] == [0.0, -1.0]
+
+
+@pytest.mark.devsim
+def test_a_ramp_below_the_limit_goes_to_its_goal_and_records_no_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    _ramp(tmp_path, 2.0, monkeypatch)
+
+    assert [bias for bias, _ in _iv(tmp_path)] == [0.0, 1.0, 2.0]
+    assert "stopped" not in json.loads((tmp_path / "node.json").read_text())
+
+
+@pytest.mark.devsim
+def test_a_ramp_that_cannot_go_on_keeps_the_curve_it_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Above:
+        def __contains__(self, bias):
+            return bias > 1.0
+
+    with pytest.raises(RuntimeError, match=r"Step size too small .* The curve up to 1.0 V is in .*iv.csv"):
+        _ramp(tmp_path, 3.0, monkeypatch, fails=Above(), limit=40)
+
+    assert [bias for bias, _ in _iv(tmp_path)] == [0.0, 1.0]
+
+
+@pytest.mark.parametrize("limit", [0, -1e-4, math.inf, math.nan, True, "1e-4"])
+def test_a_current_limit_that_is_not_a_finite_positive_number_is_refused(limit: Any) -> None:
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field.solver_section import _legacy_solver_parameters
+
+    def used(value: Any) -> float:
+        return _legacy_solver_parameters(
+            {"solver": {**SOLVER, "current_limit": value}, "area_factor": 1.0}, weightfield=False
+        )["current_limit"]
+
+    assert (used(1e-3), used(None)) == (1e-3, math.inf)
+    with pytest.raises(ValueError, match="field.solver.current_limit"):
+        used(limit)
 
 
 @pytest.mark.devsim

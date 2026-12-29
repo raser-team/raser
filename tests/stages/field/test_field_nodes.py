@@ -212,6 +212,38 @@ def test_reusing_a_field_node_prints_a_notice_when_the_code_differs(
     assert f"{tdr_folder}: already solved" in tdr_out
 
 
+def test_a_field_that_stopped_at_the_current_limit_is_not_solved_again_and_says_why(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole command ends with the reason; asking for the weighting field
+    or the capacitance at the bias that was not reached is an error, and so is
+    a point of the chain that needs the field there."""
+    device = _device()
+    folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 100.0]})
+    record = nodes.read(folder)
+    stop = {"voltage_V": 120.5, "current_A": 2e-4, "limit_A": 1e-4}
+    (folder / "node.json").write_text(json.dumps({**record, "stopped": stop}))
+    solved: list[str] = []
+    monkeypatch.setattr(field, "_ramp_or_weighting", lambda kwargs, cv, wf: solved.append("wf" if wf else "iv"))
+    monkeypatch.setattr(field, "_capacitance", lambda kwargs: solved.append("cv"))
+    why = "stopped at 120.5 V, where the current 0.0002 A reaches field.solver.current_limit = 0.0001 A"
+
+    field.solve(_parsed(device, "-bias", "200"))
+    assert why in capsys.readouterr().out
+    for word in ("-wf", "-cv"):
+        with pytest.raises(RuntimeError, match=why):
+            field.solve(_parsed(device, "-bias", "200", word))
+    assert solved == []
+
+    field.solve(_parsed(device, "-bias", "200", "-cv=100"))  # saved on the way
+    assert solved == ["cv"]
+
+    point = {"mode": "full", "bias": 200.0}
+    assert field.ready(point, {"device": device}) is None
+    with pytest.raises(RuntimeError, match=why):
+        field.start({"batch": True}, point, {"device": device})
+
+
 # Deliberate change: view() reusing a ready shared field without calling
 # nodes.code_differs (or printing once per point without deduplicating).
 def test_make_shared_reusing_a_field_node_prints_the_code_differs_notice_once(

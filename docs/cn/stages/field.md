@@ -71,6 +71,23 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 
 跳过的子任务不重算，节点里没有的 `iv.csv`、`cv.csv` 也不补写；只求过 IV 的节点再做整套求解时，CV 按单点电容补算，不写 `cv.csv`。
 
+**电流达到上限时提前停止。** 升压途中偏压电极的电流达到 `current_limit`（缺省 100 µA）就停下，曲线保留到这一点，目标偏压没有场：
+
+```text
+the ramp to 900.0 V stopped at 399.637451171875 V, where the current 0.000102 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <场目录>/iv.csv
+```
+
+- 整套求解和 IV 扫描打印这句话后正常结束；整套求解跳过目标偏压的单点电容和权重场。
+- 指定了目标偏压的单点电容或权重场时，以同一句话抛出 `RuntimeError`。停下之前存过的偏压仍可求单点电容。
+- 再运行同一条命令不会重新升压。
+- `raser signal` 等实验需要这个偏压的场时，以同一句话抛出 `RuntimeError`，不重算、不等待。
+
+上限写在器件文件里，单位 A，`null` 表示不设上限；改了它会另算一个场节点：
+
+```json
+"field": {"solver": {"current_limit": 1e-3}}
+```
+
 单点电容子任务若在目录中找不到对应的 `<voltage>V.devsim` 状态归档，作业报错中止：
 
 ```text
@@ -277,11 +294,12 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 按顺序生成 `named`：`kwargs["iv"]` 为真加 `"iv"`、`kwargs["cv"] is not None` 加 `"cv"`、`kwargs["wf"]` 为真加 `"wf"`。
    - 令 `cv_at = _bias(kwargs)`（当 `kwargs["cv"] is True`）或 `kwargs["cv"]`（$\text{V}$）。
    - 调用 `_solved(kwargs, asset, at)` 读取当前场节点记录中的 `"solved"`，判断：
-     - `have["iv"] = _bias(kwargs) in solved.get("potential", [])`；
+     - `have["iv"]`：`_bias(kwargs) in solved.get("potential", [])`，或 `_stopped` 给出原因（节点记有 `stopped`，升压因电流上限停在目标偏压之前）；
      - `have["cv"] = cv_at in solved.get("capacitance", [])`；
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
 5. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
+   - 升压因电流上限停下时，跳过目标偏压的 `"cv"` 和 `"wf"`；`solve` 在节点写完、视图更新后打印原因，命令指定了这两项之一时改为抛出 `RuntimeError`。
    - 若 `done > 0`（或共用中心截面），先调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM；每个实际运行的 `_capacitance` 与 `_ramp_or_weighting` 子任务也会在 `finally` 中（`devsim` 已加载时）调用 `_empty_devsim()`，使 `solve` 正常返回或中途抛出后 DEVSIM 中均无残留器件与网格。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
      1. 令 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
@@ -306,6 +324,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数（`<device>` 是器件名；按名字找到的器件 JSON 不是本次运行的那份（[`device_file_of_run()`](../lifecycle/experiments.md)）时改给那份 JSON 的绝对路径，场在它旁边找网格），只求场的实验加上 `-iv`，显式指定线程数时加上 `--threads <N>`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（`overlay["set"]["field.irradiation_flux"]` 是这个点的辐照注量，与器件文件里的值相同时为 `null`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`），不写回实验配置；子作业（`execute(..., register=False)`）不读场自己的 `config.json`，只有一个点，文件夹是 `field/runs/shared_<编号>/`，`<编号>` 是这个点的设置、器件文件与 `job_command` 选项的指纹（计算方法与节点号相同，不含 `--threads`）：输入相同的补算用同一个文件夹，输入不同的各有各的 `run.json`。场的 `config.json` 不存在时，子作业写出第一次 `raser field <器件>` 写的那份（`FIRST_SETTINGS`），供 `raser status` 读；已有的（含空的 `{}`、断开的软链接和旧格式）不读也不改。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（辐照注量不同于器件文件或有实验自带的场设置时为 `None`，否则为命令词）、`_first_settings=FIRST_SETTINGS`、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（辐照注量不同于器件文件时的 `field.irradiation_flux=<值>` 和实验自带的场设置在末尾括号中列出），启动场求解。
+     4. 启动前和返回后各用 `_refuse_stopped` 查一次：这个点的场节点因电流上限停在目标偏压之前时，抛出写明原因的 `RuntimeError`，不再求解。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
    - 若非 `-b` 且非 `--dry-run`，`start` 返回后再次检查 `ready(options, files)`；仍为 `None` 时抛出 `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：

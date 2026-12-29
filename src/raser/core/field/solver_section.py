@@ -92,6 +92,11 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         maximum = float(maximum)
         if not math.isfinite(maximum) or maximum <= 0:
             raise ValueError("voltage_step.maximum must be a finite positive voltage")
+    limit = solver["current_limit"]
+    if limit is not None:
+        limit = loop_section.number("field.solver.current_limit", limit)
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError(f"field.solver.current_limit must be a finite positive current [A] or null, not {limit!r}")
     return {
         "absolute_error_Initial": float(initial["absolute_error"]),
         "relative_error_Initial": float(initial["relative_error"]),
@@ -104,6 +109,7 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "milestone_mode": True,
         "milestone_step": float(solver["saved_voltage_interval"]),
         "curve_step": float(solver["curve_voltage_interval"]),
+        "current_limit": math.inf if limit is None else limit,
         "increase_factor": voltage[1],
         "decrease_factor": voltage[2],
         "voltage_step": voltage[0],
@@ -404,6 +410,18 @@ def read_of(kwargs):
     return json.loads(json.dumps({"read": read, "axes": axes}))
 
 
+def _write_curves(loop, path, cv_per_cm_power=None):
+    """The IV curve, the currents of every contact and, given the power of cm
+    it is per, the CV curve of the points `loop` has kept, into `path`."""
+    draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(), path=path)
+    per_contact = loop.get_contact_currents()
+    if per_contact:
+        with written_whole(os.path.join(path, "contact_currents.json")) as stream:
+            json.dump(per_contact, stream, indent=2, allow_nan=False)
+    if cv_per_cm_power is not None:
+        draw_cv(V=loop.get_voltage_values(), C=loop.get_cap_values(), path=path, per_cm_power=cv_per_cm_power)
+
+
 def main(kwargs):
     built = build(kwargs)
     saved_point.configure_assembly(kwargs.get("threads"))
@@ -431,6 +449,7 @@ def main(kwargs):
         readout_contacts = built.readout_contacts
     else:
         bias_contact = built.bias_contact
+        cv_per_cm_power = built.cv_per_cm_power if is_cv else None
     T1 = time.time()
     print("================RASER info============\nWelcome to RASER TCAD PART, mesh load successfully\n=============info===============")
     devsim.set_parameter(name = "debug_level", value="info")
@@ -596,7 +615,10 @@ def main(kwargs):
             milestone_flag = bool(voltage_milestones) and v_trial == voltage_milestones[0]
             on_curve = bool(curve_points) and v_trial == curve_points[0]
             try:
-                loop.loop_solver(circuit_contact=bias_contact, v_trial=v_trial, area_factor=paras["area_factor"], on_curve=on_curve,)
+                at_limit = loop.loop_solver(
+                    circuit_contact=bias_contact, v_trial=v_trial, area_factor=paras["area_factor"],
+                    on_curve=on_curve, current_limit=paras["current_limit"],
+                )
                 voltage_step = direction * min(abs(voltage_step) * paras["increase_factor"], maximum_step)
                 if on_curve:
                     curve_points.pop(0)
@@ -613,6 +635,11 @@ def main(kwargs):
                     if milestone_flag:
                         voltage_milestones.pop(0)
                         milestone_flag = False
+                if at_limit:
+                    save_milestone.save_record(path, stopped={
+                        "voltage_V": v_trial, "current_A": loop.get_current_values()[-1], "limit_A": paras["current_limit"],
+                    })
+                    break
 
             except (devsim.error, loop_section.Unbalanced) as msg:
                 milestone_flag = False
@@ -640,13 +667,19 @@ def main(kwargs):
 
         else:
             print("Loop completed successfully.")
+        if step_too_small:
+            _write_curves(loop, path, cv_per_cm_power)
         if step_too_small and unbalanced is not None:
             raise RuntimeError(
                 f"{MyDetector.det_name}: the solve converges but its currents do not balance, however small "
-                f"the bias step, down to 1e-7 V: {unbalanced}; the state is in {os.path.join(path, 'last_solvable.dd')}"
+                f"the bias step, down to 1e-7 V: {unbalanced}; the state is in {os.path.join(path, 'last_solvable.dd')}, "
+                f"the curve up to {v_current} V in {os.path.join(path, 'iv.csv')}"
             ) from unbalanced
         if step_too_small:
-            raise RuntimeError("Step size too small (less than 1e-7). Exiting loop.")
+            raise RuntimeError(
+                "Step size too small (less than 1e-7). Exiting loop. "
+                f"The curve up to {v_current} V is in {os.path.join(path, 'iv.csv')}"
+            )
         else:
             print("Loop completed successfully.")
 
@@ -660,17 +693,6 @@ def main(kwargs):
         save_milestone.save_record(path, read=MyDetector.read)
 
         field_plots.draw_by_bias(path, path, save_milestone.record_of(path))
-        draw_iv(V=loop.get_voltage_values(), I=loop.get_current_values(),path=path)
-        per_contact = loop.get_contact_currents()
-        if per_contact:
-            with written_whole(os.path.join(path, "contact_currents.json")) as stream:
-                json.dump(per_contact, stream, indent=2, allow_nan=False)
-        if is_cv is True:
-            draw_cv(
-                V=loop.get_voltage_values(),
-                C=loop.get_cap_values(),
-                path=path,
-                per_cm_power=built.cv_per_cm_power,
-            )
+        _write_curves(loop, path, cv_per_cm_power)
     T2 =time.time()
     print("=========RASER info===========\nSimulation finish ,total used time: {}s !^w^!\n================".format(T2-T1))
