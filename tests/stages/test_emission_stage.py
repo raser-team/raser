@@ -43,11 +43,6 @@ WORLD = "G4_Galactic"
 PARTICLE = ExitParticle(11, 0, 0, 0, 0, 1, 0.35, 2e-9)
 
 
-@pytest.fixture(autouse=True)
-def clear_emission_cache_env(monkeypatch):
-    monkeypatch.delenv("RASER_EMISSION_CACHE", raising=False)
-
-
 @pytest.fixture
 def source():
     # Keep the published fingerprint tied to the explicit manual example.
@@ -440,6 +435,7 @@ def test_block_size_cannot_alias_production(tmp_path, source):
 def test_consecutive_empty_blocks_are_bounded_even_when_skipping(start):
     requested = []
     limit = emission.MAX_CONSECUTIVE_EMPTY_BLOCKS
+    assert limit == 80
 
     def load(number):
         assert number < 2 * limit
@@ -450,7 +446,7 @@ def test_consecutive_empty_blocks_are_bounded_even_when_skipping(start):
     rows = emission.Replay(load).rows(start)
     if not start:
         assert next(rows).event == 3
-    with pytest.raises(RuntimeError, match="16 consecutive empty"):
+    with pytest.raises(RuntimeError, match=f"{limit} consecutive empty"):
         next(rows)
     assert requested == list(range(2 * limit))
 

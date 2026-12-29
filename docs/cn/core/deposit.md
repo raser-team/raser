@@ -283,7 +283,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. **逐衰变重放**：`emission.h5` 中每一条记录是穿过出口面的一次衰变，下游运行时每个 Geant4 事例对应该次衰变，从出口面 $(x, y, 0)$ 沿 $(dx, dy, dz)$ 以动能 `ekin` 和起始时刻 `t` 同时发射该次衰变记录的全部 `count` 个粒子；一块用完后取下一块（`block = 0, 1, ...`）。程序按源姿态将位置和方向变换到下游世界坐标系，仅对位置进行平移。起点超出世界时报错。`start_event` 通过各块出射数确定行号，跨块连续编号。`event_seed` 仅重放一个事例。
 2. **归一化**。`generated_events` 统计重放的衰变。式 (24) 汇总作业使用的整块，包括空块和只读取一行的末块，排除未使用的预取块。跨作业统计时，设第 $i$ 个作业重放 $N_i$ 次、出射概率为 $p_i$。总等效全空间衰变数为 $\sum_i N_i/p_i$，合并比例为 $\sum_i N_i/\sum_i(N_i/p_i)$。
-3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 16` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
+3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 80` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
 4. **无准直孔源与束流源**：没有 `collimator` 的放射源与 `beam` 源不生成出射分布，每个事例直接发射；现行 `deposit.h5` 对束流、toy MIP 与无锥源写入 `generated_fraction = 1.0`（带 `par_cone` 的核素源写入 $(1 - \cos(\texttt{par\_cone})) / 2$）。
 
 ### 能损线切成沉积步
