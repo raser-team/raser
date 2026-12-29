@@ -57,6 +57,22 @@ class DigitizerRange:
     range_from: str  # "waveforms" or "none"
 
 
+@dataclass(frozen=True)
+class DonorWindows:
+    """Pre-computed donor window metadata for missed events of another position."""
+
+    dt: float
+    event: np.ndarray
+    t0: np.ndarray
+    count: np.ndarray
+
+
+def _read_donor_windows(source):
+    if isinstance(source, DonorWindows):
+        return source.dt, source.event, source.t0, source.count
+    return read_windows(source)
+
+
 _SampledPower = Callable[[np.ndarray], np.ndarray]
 _SpoolRow = tuple[int, np.ndarray, np.ndarray, np.ndarray]
 _SamplePlot = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]
@@ -206,7 +222,7 @@ def range_from_readout_files(
             readout_paths, seeds, others_list, strict=True
         ):
             readout = read_waveforms(readout_path)
-            events = _events(readout, [read_windows(path) for path in pos_others])
+            events = _events(readout, [_read_donor_windows(path) for path in pos_others])
             drawn = any(
                 len(event.electrodes) < len(readout.electrodes) for event, _ in events
             )
@@ -389,6 +405,7 @@ def write_digitized(
     others=(),
     *,
     _spool: dict[str, IO[bytes]] | None = None,
+    force_noise_stats: bool = False,
 ):
     """Write all readout events to a new sparse digitizer file.
 
@@ -416,9 +433,9 @@ def write_digitized(
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
     readout = read_waveforms(readout_path)
-    events = _events(readout, [read_windows(path) for path in others])
+    events = _events(readout, [_read_donor_windows(path) for path in others])
     drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
-    spectra = read_noise_spectra(readout_path) if drawn else None
+    spectra = read_noise_spectra(readout_path) if (drawn or (force_noise_stats and bool(events))) else None
     _write(
         readout_path,
         readout,

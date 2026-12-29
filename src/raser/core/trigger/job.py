@@ -213,6 +213,50 @@ def _slot_edge(path, digitized, slot, slope, level):
     return used
 
 
+def _evaluate_slot(path, digitized, slot, slope, level):
+    """Evaluate one coincidence slot on its already-read digitized file.
+
+    Returns ``(hit_times, edge)`` where ``hit_times`` maps each hitting event
+    number to its earliest crossing time [s] and ``edge`` holds the resolved
+    slope/level metadata (including ``reached``).
+    """
+    edge = _slot_edge(path, digitized, slot, slope, level)
+    # A level no sample of the slot reaches leaves it hit in no event.
+    edge["reached"] = require_representable(
+        digitized,
+        edge["level_V"],
+        path,
+        "key 'level_V'",
+        f"digitizer.{slot}",
+        edge["slope"],
+    )
+    numbers = [event.event for event in digitized.events]
+    if len(set(numbers)) != len(numbers):
+        raise ValueError(f"{path} has an event number twice")
+    hits: dict[int, float] = {}
+    if math.isfinite(edge["level_V"]) and edge["reached"]:
+        for event in digitized.events:
+            time = _slot_hit_time(digitized, event, edge["level_V"], edge["slope"])
+            if time is not None:
+                hits[event.event] = time
+    return hits, edge
+
+
+def slot_hit_events(digitizer_path, settings: CoincidenceSettings, slot: str) -> set[int]:
+    """Event numbers that cross the coincidence trigger threshold of ``slot``."""
+    if slot not in settings.slots:
+        raise ValueError(f"slot {slot!r} is not one of the coincidence slots {list(settings.slots)}")
+    digitized = read_digitized(digitizer_path, f"digitizer.{slot}")
+    hits, _ = _evaluate_slot(
+        digitizer_path,
+        digitized,
+        slot,
+        settings.slope[slot],
+        settings.level_V[slot],
+    )
+    return set(hits)
+
+
 def write_coincidence(
     digitizer_paths,
     trigger_paths,
@@ -247,30 +291,21 @@ def write_coincidence(
         for slot in slots
         if digitizer_paths[slot] is not None
     }
-    events = {}
+    slot_hits: dict[str, dict[int, float]] = {}
     edges = {}
+    seen_sets: list[set[int]] = []
     for slot, digitized in waveforms.items():
-        edges[slot] = _slot_edge(
+        hits, edge = _evaluate_slot(
             digitizer_paths[slot],
             digitized,
             slot,
             settings.slope[slot],
             settings.level_V[slot],
         )
-        # A level no sample of the slot reaches leaves it hit in no event.
-        edges[slot]["reached"] = require_representable(
-            digitized,
-            edges[slot]["level_V"],
-            digitizer_paths[slot],
-            "key 'level_V'",
-            f"digitizer.{slot}",
-            edges[slot]["slope"],
-        )
-        numbers = [event.event for event in digitized.events]
-        if len(set(numbers)) != len(numbers):
-            raise ValueError(f"{digitizer_paths[slot]} has an event number twice")
-        events[slot] = {event.event: event for event in digitized.events}
-    numbers = sorted(set().union(*(set(by_number) for by_number in events.values())))
+        slot_hits[slot] = hits
+        edges[slot] = edge
+        seen_sets.append({event.event for event in digitized.events})
+    numbers = sorted(set().union(*seen_sets)) if seen_sets else []
     used_slots = settings.require.names()
     all_slots = parse_require("all", slots)
     slot_events: dict[str, list[int]] = {slot: [] for slot in slots}
@@ -278,17 +313,8 @@ def write_coincidence(
     recorded = []
     for number in numbers:
         hit_times = {}
-        for slot in events:
-            event = events[slot].get(number)
-            if (
-                event is None
-                or not math.isfinite(edges[slot]["level_V"])
-                or not edges[slot]["reached"]
-            ):
-                continue
-            time = _slot_hit_time(
-                waveforms[slot], event, edges[slot]["level_V"], edges[slot]["slope"]
-            )
+        for slot, hits in slot_hits.items():
+            time = hits.get(number)
             if time is not None:
                 hit_times[slot] = time
                 slot_events[slot].append(number)

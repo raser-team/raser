@@ -239,6 +239,8 @@ def write_waveforms(
     pre_window_s,
     post_window_s,
     small_signal=False,
+    min_duration_s=0.0,
+    strict_min_duration=False,
 ):
     """Solve the chain for every event of the currents file and write the
     output voltages to the waveforms file, event by event.
@@ -295,6 +297,7 @@ def write_waveforms(
     for name, duration in (
         ("pre_window_s", pre_window_s),
         ("post_window_s", post_window_s),
+        ("min_duration_s", min_duration_s),
     ):
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
@@ -318,9 +321,22 @@ def write_waveforms(
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
-    needed = before + longest + after + math.ceil(round(delay / currents.dt, 9))
-    duration = ceil_step(needed * currents.dt) if needed else 0.0
+    delay_bins = math.ceil(round(delay / currents.dt, 9))
+    base_needed = before + after + delay_bins
+    needed = base_needed + longest
+    needed_s = needed * currents.dt
+    target_s = max(needed_s, min_duration_s)
+    duration = ceil_step(target_s) if target_s > 0 else 0.0
     count = max(needed, round(duration / currents.dt))
+    if strict_min_duration and min_duration_s > 0 and currents.events:
+        expected_duration = ceil_step(max(base_needed * currents.dt, min_duration_s))
+        expected_count = max(base_needed, round(expected_duration / currents.dt))
+        if count > expected_count:
+            raise ValueError(
+                f"{waveforms_path}: current drift requires {needed} bins "
+                f"({needed_s * 1e9:.6g} ns), exceeding the pre-screened window of "
+                f"{expected_count} bins ({expected_duration * 1e9:.6g} ns)"
+            )
 
     if noise_seed is not None:
         # the spectrum of every output as its noise is drawn, cable included:

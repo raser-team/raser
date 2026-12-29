@@ -342,7 +342,19 @@ def _widths(values):
         return {"events": len(found), "error": str(no_width)}
 
 
-def pair_timing(times, selected, noise, probabilities, levels, per_event, recorded, trigger=None):
+def pair_timing(
+    times,
+    selected,
+    noise,
+    probabilities,
+    levels,
+    per_event,
+    recorded,
+    trigger=None,
+    *,
+    pre_screened=None,
+    deposit_hits=None,
+):
     """The timing of the events selected at every position, each position S or B.
 
     times    : position -> time name (ToA, CoG, CFD<k>) -> times [s] of its
@@ -415,11 +427,59 @@ def pair_timing(times, selected, noise, probabilities, levels, per_event, record
             "S+B": {name: _widths(values[name]) for name in names},
         }
 
+    pre_screened = dict(pre_screened or {})
+    deposit_hits = dict(deposit_hits or {})
     false_hits = {}
     for position, jobs in probabilities.items():
         if not jobs:
             continue
         others = [other for other in found if other != position]
+        drawn = [(place, count) for (place, _), (_, count) in noise[position].items() if place in jobs]
+        screened_others = [other for other in others if other in pre_screened]
+        if screened_others:
+            observed = sum(
+                1
+                for key, (only, _) in noise[position].items()
+                if only
+                and key in selected[position]
+                and all(
+                    key in selected[other]
+                    and key in noise[other]
+                    and not noise[other][key][0]
+                    for other in others
+                )
+            )
+            upper_candidates = [
+                key
+                for key, (only, _) in noise[position].items()
+                if only
+                and all(
+                    (key in deposit_hits.get(other, ()))
+                    if other in pre_screened
+                    else (key in selected[other] and not noise[other][key][0])
+                    for other in others
+                )
+            ]
+            expected_upper = sum(
+                jobs[place][0][count]
+                for place, count in (
+                    (key[0], noise[position][key][1]) for key in upper_candidates
+                )
+                if place in jobs
+            )
+            screeners = sorted({pre_screened[other][0] for other in screened_others})
+            false_hits[position] = {
+                "level_V": {str(place): levels[position][place] for place in sorted(jobs)},
+                "rate_hz": sum(jobs[place][0][count] / (count * jobs[place][2]) for place, count in drawn) / len(drawn),
+                "candidates": None,
+                "expected": None,
+                "candidates_upper_bound": len(upper_candidates),
+                "expected_upper_bound": expected_upper,
+                "observed": observed,
+                "pre_screened_by": screeners[0] if len(screeners) == 1 else screeners,
+                "pre_screened_skipped": sum(pre_screened[other][1] for other in screened_others),
+            }
+            continue
         candidates = [
             key
             for key, (only, _) in noise[position].items()
@@ -428,7 +488,6 @@ def pair_timing(times, selected, noise, probabilities, levels, per_event, record
                 key in selected[other] and not noise[other][key][0] for other in others
             )
         ]
-        drawn = [(place, count) for (place, _), (_, count) in noise[position].items() if place in jobs]
         false_hits[position] = {
             "level_V": {str(place): levels[position][place] for place in sorted(jobs)},
             "rate_hz": sum(jobs[place][0][count] / (count * jobs[place][2]) for place, count in drawn) / len(drawn),
@@ -470,7 +529,7 @@ def pair_timing(times, selected, noise, probabilities, levels, per_event, record
             )
             weight += count
     noise_and_noise = noise_and_noise / weight if weight else 0.0
-    result["event_rates"] = event_rates(
+    rates = event_rates(
         per_event,
         recorded,
         {
@@ -482,4 +541,15 @@ def pair_timing(times, selected, noise, probabilities, levels, per_event, record
         {position: hits["rate_hz"] for position, hits in false_hits.items()},
         noise_and_noise,
     )
+    if "positions" in rates:
+        for position, (by_pos, skipped) in pre_screened.items():
+            if position in rates["positions"]:
+                rates["positions"][position] = {
+                    "S_hz": None,
+                    "B_hz": rates["positions"][position]["B_hz"],
+                    "noise_share": None,
+                    "pre_screened_by": by_pos,
+                    "pre_screened_skipped": skipped,
+                }
+    result["event_rates"] = rates
     return result, differences

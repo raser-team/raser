@@ -1288,7 +1288,7 @@ def _replacing_pair(currents_path, record_steps: bool):
 
 def write_induced_currents(
     deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None,
-    *, seed=None, events=None, record_steps=False,
+    *, seed=None, events=None, record_steps=False, extra_attrs=None,
 ):
     """Drift the pairs of every selected event in the field and write the
     currents they induce, event by event. Read the deposits file when the
@@ -1397,6 +1397,10 @@ def write_induced_currents(
                         current.charge_collection_strip(plot_path, event)
                     if my_d.is_pixel:
                         current.charge_collection_pixel(plot_path, event)
+        if extra_attrs:
+            with h5py.File(written, "a") as file:
+                for attr_key, attr_value in extra_attrs.items():
+                    file.attrs[attr_key] = attr_value
     log_ends(ends, without_field)
 
 
