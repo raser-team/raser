@@ -1565,6 +1565,19 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert slice_ops.reads(flow.slices, "reconstruction.dut.amplitude_threshold", dut_i)
 
 
+@pytest.mark.parametrize("template", ("timeres", "timeres-coincidence", "timeres-ref"))
+def test_timeres_templates_enable_small_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str
+) -> None:
+    cfg = json.loads((EXAMPLES / "HPK-Si-PiN" / template / "config.json").read_text())
+    exp = tmp_path / template
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps(cfg))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    opts = workflow.read_config(TIMERES, exp)["set"]
+    assert opts["readout.small_signal"] is True
+
+
 def test_digitizer_v6_invalidates_v5_node_and_preserves_upstream_reuse(
     tmp_path: Path,
 ) -> None:
