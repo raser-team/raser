@@ -346,6 +346,7 @@ def write_waveforms(
                     powers[key] = band_power(
                         grid, psd, fft_bin_edges(count, currents.dt)
                     )
+                    powers[key].flags.writeable = False
                 return powers[key]
 
     def calculate(event):
