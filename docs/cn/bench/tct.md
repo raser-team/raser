@@ -181,7 +181,7 @@ raser tct NJU-PiN
 | 路径 | 写出环节 / 函数 | 内容 | 坐标与物理量单位 |
 | --- | --- | --- | --- |
 | `nodes/deposit/<节点号>/plots/pair_density_3d.png`、`.pdf` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier3D`） | 激光脉冲在器件内生成的初始电子-空穴对的三维体密度（三维散点图，`50 × 50 × 50` 个格点，按吸收公式在各格点算出，低于最大值 `10%` 的格点不画） | 三轴 `x [μm]`、`y [μm]`、`z [μm]`，色标为对每 $\mu\text{m}^3$ |
-| `nodes/deposit/<节点号>/plots/pair_density.png`、`.pdf` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier2D`） | $y = \text{fy\_rel}\cdot l_y$ 的 $x$-$z$ 面（过光轴）上初始电子-空穴对的体密度，按吸收公式在 `200 × 200` 网格上算出（viridis 色表，带色标） | 横轴 `x [μm]`，纵轴 `z [μm]`，色标 `Pair density [μm⁻³]` |
+| `nodes/deposit/<节点号>/plots/pair_density.png`、`.pdf` | [`deposit`](../stages/deposit.md)（`LaserInjection.draw_nocarrier2D`） | $y = \text{fy\_rel}\cdot l_y$ 的 $x$-$z$ 面（过光轴；在器件外时取最近的侧面）上初始电子-空穴对的体密度，按吸收公式在 `200 × 200` 网格上算出（viridis 色表，带色标） | 横轴 `x [μm]`，纵轴 `z [μm]`，色标 `Pair density [μm⁻³]` |
 | `nodes/current/<节点号>/plots/current_0.png`, `.pdf`（多个读出电极时为 `current_0_electrode_<k>`） | [`current`](../stages/current.md)（`draw_currents`） | 第 $k$ 号非零电流电极（从 `1` 起）经激光时间脉冲卷积后的 `electrons`、`holes`、`total`（开启雪崩时含 `gain electrons`、`gain holes`）感应电流波形 | 横轴 `Time [ns]`，纵轴 `Current [μA]` |
 | `analysis/plots/trend.png`、`.pdf` | [`analysis`](../stages/analysis.md) | 只扫一个数值轴时画出：左栏收集效率，右栏各 CFD 时间分辨率，随该轴变化 | 横轴为扫描的键，左纵轴无量纲，右纵轴 $\text{ps}$ |
 
