@@ -226,13 +226,13 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 ### 频域噪声分析与时域合成（`spice.py`、`job.py`、`spectral_noise.py`）
 
 1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 用器件文件的 `temperature` 求器件电阻的噪声，前端和终端取 `27 °C`，并执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
-2. **频带功率积分与复高斯谱抽样（`band_power`、`noise_from_spectrum`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$ 与复高斯谱标准差 $\sigma_k$：
+2. **频带功率积分与目标分布定义（`band_power`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$；参考构造中的复高斯谱标准差 $\sigma_k$ 为：
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    其中：
    - $\Delta P_k$：频率点 $f_k$ 周围宽度 $\Delta f$ 频带内的噪声电压方差，$\text{V}^2$；
    - $N_{\text{rec}} = 256\,n_{\text{bin}}$：扩展时域记录点数（无量纲）；
-   - $\sigma_k$：内部频率点（$0 < k < N_{\text{rec}}/2$）复谱 $X_k$ 的实部与虚部各自独立抽取零均值高斯分布的标准差，$\text{V}$；直流分量 $X_0$（承接低于 $\Delta f / 2$ 的全部功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移）及偶数 $N_{\text{rec}}$ 下的最高频分量 $X_{N_{\text{rec}}/2}$ 按实高斯分布 $\mathcal{N}(0,\, N_{\text{rec}}^2 \Delta P_k)$ 抽样。
-3. **逆变换截取与叠加**：随机数生成器由 `np.random.default_rng([noise_seed, event.event, place[name]])` 按种子、事例号和通道全局下标独立初始化，调用 `np.fft.irfft(X, n=N_rec)[:bins]` 截取前 $n_{\text{bin}}$ 个点（单位 `V`），直接加到该通道的输出电压波形上。
+   - $\sigma_k$：参考构造中内部频率点（$0 < k < N_{\text{rec}}/2$）复谱 $X_k$ 的实部与虚部各自独立抽取零均值高斯分布的标准差，$\text{V}$；直流分量 $X_0$（承接低于 $\Delta f / 2$ 的全部功率，使慢于波形时长的低频噪声表现为逐事例变化的基线偏移）及偶数 $N_{\text{rec}}$ 下的最高频分量 $X_{N_{\text{rec}}/2}$ 按实高斯分布 $\mathcal{N}(0,\, N_{\text{rec}}^2 \Delta P_k)$ 抽样，共同定义目标平稳高斯分布。
+3. **抽样计划合成与叠加（`prepare_noise_plan`、`noise_from_bin_power`）**：随机数生成器由 `np.random.default_rng([noise_seed, event.event, place[name]])` 按种子、事例号和通道全局下标独立初始化，由 `prepare_noise_plan` 从 $\Delta P_k$ 预构建作业级不可变抽样计划（端点快路径、短窗直接 `irfft`、Wood–Chan 循环嵌入或切比雪夫频域分组展开，详见[信号读出核心](../core/readout.md#给定谱的频域热噪声与时域合成)），并由 `noise_from_bin_power` 合成与上述目标分布数学上精确等价的 $n_{\text{bin}}$ 点噪声波形（单位 `V`），直接加到该通道的输出电压波形上。
 
 ### 脉冲边沿方向判定（`pulse_edge.py`）
 
