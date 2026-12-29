@@ -332,6 +332,11 @@ def _shared_field(device, name=None, *, application=False, base=None):
         with field_project(of):
             base.start(kwargs, of, of["_files"])
 
+    def refused(options, files):
+        of = seen(options, files)
+        with field_project(of):
+            return base.refused(of, of["_files"])
+
     def stamp(options, files):
         of = seen(options, files)
         with field_project(of):
@@ -358,6 +363,7 @@ def _shared_field(device, name=None, *, application=False, base=None):
     return Shared(
         ready=ready,
         start=start,
+        refused=refused,
         stamp=stamp,
         view=view,
         snapshot_of=snapshot,

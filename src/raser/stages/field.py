@@ -46,6 +46,7 @@ from raser.core.field import gmsh_mesh
 from raser.core.field.gmsh_mesh.validator import validate_msh
 from raser.core.field.reading import changed
 from raser.core.field.solved import HAS_DEVSIM
+from raser.core.field.solved import record_of
 from raser.core.field.solved import validate_tcad_trapping_mode
 from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
@@ -133,12 +134,11 @@ def _solved(kwargs, asset, at):
 def _stopped(folder, bias):
     """Why the node `folder` has no field at `bias` and none is to be solved:
     its ramp ended at the current limit before it. None when it did not."""
-    record = Path(folder) / "node.json"
-    stop = json.loads(record.read_text()).get("stopped") if record.is_file() else None
-    if stop is None:
+    stop = record_of(folder).get("stopped")
+    if stop is None or abs(bias) <= abs(stop["voltage_V"]):
         return None
     return (
-        f"the ramp to {float(bias)} V stopped at {stop['voltage_V']} V, where the current {stop['current_A']:.3g} A "
+        f"the ramp stopped at {stop['voltage_V']} V, where the current {stop['current_A']:.3g} A "
         f"reaches field.solver.current_limit = {stop['limit_A']:g} A: there is no field at {float(bias)} V, "
         f"the curve is in {Path(folder) / 'iv.csv'}"
     )
@@ -902,9 +902,14 @@ def solve(kwargs):
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
     _view(asked, raw_device, folder, kwargs, wait=True)
-    if (why := _stopped(folder, asked["voltage"])) is not None:
-        if kwargs["wf"] or kwargs["cv"] is True or kwargs["cv"] == asked["voltage"]:
+    # The node is whole by now, whatever was asked for beyond its stop.
+    beyond = [asked["voltage"]] if kwargs["wf"] or kwargs["cv"] is True else []
+    if kwargs["cv"] is not None and kwargs["cv"] is not True:
+        beyond.append(kwargs["cv"])
+    for bias in beyond:
+        if (why := _stopped(folder, bias)) is not None:
             raise RuntimeError(why)
+    if (why := _stopped(folder, asked["voltage"])) is not None:
         print(why)
     return None
 
@@ -997,7 +1002,7 @@ def _parts(kwargs):
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
     for done, part in enumerate(left):
         at = cv_at if part == "cv" else _bias(kwargs)
-        if part != "iv" and at == _bias(kwargs) and _stopped(kwargs["_run_path"], at) is not None:
+        if part != "iv" and _stopped(kwargs["_run_path"], at) is not None:
             continue  # there is no field to find it in: solve says so
         # Another bias in this process can leave the same section mesh behind.
         if done or kwargs.get("_shared_section"):
@@ -1589,14 +1594,14 @@ def _device_word(device, path):
     return device["det_name"] if named == path else str(path)
 
 
-def _refuse_stopped(options, files):
-    """Raise for a point whose field stopped at the current limit before its
-    bias: the same field solved again stops there again."""
+def refused(options, files):
+    """Why a point has no field and solving it again gives none: its ramp
+    stopped at the current limit before the bias of the point. None when it
+    did not, or when the field is not solved."""
     device = _selected_device(options, files)
     asked = _settings(options, device)
     folder = find(asked, device, device_name=device_file_of_run())
-    if folder is not None and (why := _stopped(folder, asked["voltage"])) is not None:
-        raise RuntimeError(why)
+    return None if folder is None else _stopped(folder, asked["voltage"])
 
 
 def start(kwargs, options, files, iv_only=False):
@@ -1606,7 +1611,6 @@ def start(kwargs, options, files, iv_only=False):
     the cluster when the command has -b. With `iv_only` the field and its IV
     alone, -iv; the field settings the experiment has of its own,
     options["own"], are handed as one object, field.own."""
-    _refuse_stopped(options, files)
     device = _selected_device(options, files)
     path = device_file_of_run()
     my_d = signal_device(device, path)
@@ -1653,7 +1657,6 @@ def start(kwargs, options, files, iv_only=False):
     print("solving the field first: " + " ".join(["raser", *words]) + (f" ({extra})" if extra else ""))
     # The point is this experiment's, not one of the field's own scans.
     execute(WORKFLOW, field_kwargs, register=False)
-    _refuse_stopped(options, files)
 
 
 def shared(own=(), iv_only=False):
@@ -1668,6 +1671,7 @@ def shared(own=(), iv_only=False):
     return Shared(
         ready=lambda options, files: ready(mine(options), files, iv_only),
         start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
+        refused=lambda options, files: refused(mine(options), files),
         stamp=lambda options, files: stamp(mine(options), files, iv_only),
         view=lambda options, files: view(mine(options), files, iv_only),
         snapshot_of=lambda options, files: snapshot(mine(options), files, iv_only),

@@ -74,15 +74,17 @@ A skipped subtask is not solved again, and an `iv.csv` or `cv.csv` the node does
 **Stopping early at the current limit.** When the current of the bias electrode reaches `current_limit` (100 µA by default) during the ramp, the ramp stops, the curve is kept up to that point, and there is no field at the target bias:
 
 ```text
-the ramp to 900.0 V stopped at 399.637451171875 V, where the current 0.000102 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <field_dir>/iv.csv
+the ramp stopped at 399.637451171875 V, where the current 0.000102 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <field_dir>/iv.csv
 ```
 
-- A full solve and an IV scan print this and end normally; a full solve skips the single-point capacitance and the weighting field at the target bias.
-- Asking for the single-point capacitance or the weighting field at the target bias raises `RuntimeError` with the same message. The capacitance at a bias saved before the stop can still be solved.
-- Running the same command again does not repeat the ramp.
-- An experiment such as `raser signal` that needs the field at this bias raises `RuntimeError` with the same message; it neither solves again nor waits.
+- A full solve and an IV scan print this and end normally; a full solve skips the single-point capacitance and the weighting field at 900 V. Running it again does not repeat the ramp and prints the same message.
+- `raser field <device> -bias 900` with `-wf`, `-cv` or `-cv=500` asks for a result at a bias that was not reached and raises `RuntimeError` with this message; the curve and the fields solved so far stay in the field node. `-cv=100` asks for 100 V, saved during the ramp, and is solved as usual.
+- A scan point of `raser signal`, `raser current` and the like that needs the field at 900 V fails with this message as its reason, and the field is not solved again; the points at other biases of the same scan run as usual, and the command ends with a nonzero exit code and the list of the points that failed.
+- On the cluster (`-b`) the field job ends normally with this message in its log; the points that need the field do not start, and `raser status` writes `waiting [0]: ` and this message on the line of their field.
 
-The limit is written in the device file, in A, with `null` for no limit; changing it makes another field node:
+The current at the stop can be far above the limit; a smaller `voltage_step.maximum` stops closer to it, see step 10 of [Bias Sweep and Convergence](../core/field.md#bias-sweep-and-convergence).
+
+The limit is written in the device file, in A, with `null` for no limit. It is a current of the whole device, so the device file needs an `area_factor` (except for a 3D device): without one there is no limit, and writing `current_limit` raises `ValueError`. A changed limit makes another field node, ramped from 0 V; the former node stays and is used again when the limit is changed back:
 
 ```json
 "field": {"solver": {"current_limit": 1e-3}}
@@ -299,7 +301,7 @@ A field-solving job enters `solve(kwargs)` and executes in the following strict 
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`, and `_weighting_written` is true: `Potential_<V>V.pkl` and `Capacitance_<V>V.json` of every readout electrode are there.
    - Set `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`. If `left` is empty, print `f"{kwargs['_run_path']}: already solved"` and return.
 5. **Solve remaining subtasks sequentially and reset DEVSIM state**: Iterate `done, part in enumerate(left)`:
-   - When the current limit ended the ramp, skip `"cv"` and `"wf"` at the target bias; once the node is written and the views updated, `solve` prints the reason, or raises it as `RuntimeError` when the command named one of the two.
+   - When the current limit ended the ramp, skip `"cv"` and `"wf"` at a bias that was not reached; once the node is written and the views updated, `solve` prints the reason, or raises it as `RuntimeError` when the command named one of the two.
    - When `done > 0` (or on a shared central section), call `_empty_devsim()`: read `"direct_solver"` and `"solver_callback"` if present in `devsim.get_parameter_list()`, call `devsim.reset_devsim()`, and restore those two parameters in DEVSIM; each real `_capacitance` and `_ramp_or_weighting` subtask also calls `_empty_devsim()` in `finally` whenever `devsim` is loaded, so `solve` leaves no residual DEVSIM device or mesh on either return or exception.
    - When `part == "cv"`, call `_capacitance(kwargs)`:
      1. Set `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`, `voltage = _bias(kwargs)` (when `kwargs["cv"] is True`) or `float(kwargs["cv"])` ($\text{V}$), and `folder = Path(kwargs["_run_path"])`;
@@ -324,7 +326,7 @@ The eight-stage simulation chain and multi-device experiments interact with shar
      1. Builds `raser field <device> -bias <bias> --mode <mode>` arguments (`<device>` the device name, or the absolute path of the device JSON of the run ([`device_file_of_run()`](../lifecycle/experiments.md)) when the name finds another JSON, so that the field finds the mesh beside it), with `-iv` for a field-only experiment and `--threads <N>` when specified, and hands the job the whole device file as the scan point resolved it, under `"files"` of an internal overlay (`overlay["set"]["field.irradiation_flux"]` is the fluence of the point, `null` when it is the device file's; the field settings of the experiment's own go as one object in `overlay["set"]["field.own"]`), without writing back to the experiment config; the job (`execute(..., register=False)`) does not read the field's own `config.json` and has one point, in the folder `field/runs/shared_<id>/`, where `<id>` is the fingerprint of the settings, device file and `job_command` options of the point (computed like a node ID, excluding `--threads`): solves with the same inputs share a folder, and solves with other inputs each have a `run.json` of their own. When the field has no `config.json`, the job writes the one the first `raser field <device>` writes (`FIRST_SETTINGS`), for `raser status` to read; one that is there (an empty `{}`, a broken symlink and an older format included) is neither read nor changed.
      2. Sets `batch=kwargs["batch"]`, `mem=kwargs["mem"]`, `jobs=1` (ensuring execution in an isolated subprocess or cluster job where DEVSIM loads exclusively), `_argv` (`None` when the fluence differs from the device file's or the experiment has field settings of its own, otherwise the command words), `_first_settings=FIRST_SETTINGS`, `_entry_command_prefix=("field",)`, `overlay=overlay`, and `_waiting=kwargs.get("_waiting")` (non-empty only under `-b`).
      3. Prints `"solving the field first: " + " ".join(["raser", *words])` (with `field.irradiation_flux=<value>` when the fluence differs from the device file's, and the field settings of the experiment's own, in brackets at the end) and launches the field solve.
-     4. Calls `_refuse_stopped` before launching and again after it returns: when the current limit ended the ramp of the field of this point before its bias, raises `RuntimeError` with the reason instead of solving again.
+   - `_make_shared` asks `refused(options, files)` before calling `start` and again after it returns: when the current limit ended the ramp of the field of this point before its bias it returns the reason, otherwise `None`. With a reason, `_make_shared` prints `f"{piece.name}: {why}"` and does not solve; the main command records the points that need this field as failed and runs the others.
    - If `start` raises `Running` because another process holds the node lock, `_make_shared` prints `f"{piece.name}: {running}"` and skips it; the main command subsequently sees `ready` return `None`, moves the corresponding downstream jobs into the waiting state, and prints the waiting message.
    - When neither `-b` nor `--dry-run` is active, `ready(options, files)` is rechecked after `start` returns; if still `None`, raises `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`.
 5. **Parameter table recording, view symlinking, and in-job verification (`chain._field`)**:

@@ -254,16 +254,17 @@ not starting raser ...: 8 starts deep
 4. **准备器件场（`_make_shared`）**：
    - 遍历各扫描点要读的器件场，同样输入的只处理一次；
    - 对还没有的器件场调用其求解入口（`-b` 时连同等待它的本实验命令和工作目录一起传入）；若捕获 `Running`，打印 `f"{名字}: {running}"` 并继续，下游扫描点随后进入等待；
+   - 求解前后各问一次器件场为什么做不出来（`Shared.refused`，现有的原因只有[电流达到上限时提前停止](../stages/field.md)）；有原因时打印 `f"{名字}: {why}"`，不求解也不等待；
    - 若不是 `-b`、也不是 `--dry-run`，求解结束后器件场仍不可用，抛出 `RuntimeError(f"{名字} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **执行各扫描点并汇总**：逐个扫描点启动作业。若有扫描点失败，全部结束后抛出 `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))`。
 
-单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
+单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`，有做不出来的器件场时在全部处理完后以 `SystemExit` 报出原因。
 
 ### 扫描点调度与作业启动
 
 对每个扫描点，按以下顺序执行（有代时，在清理标记或旧运行目录、写 `run.json` 与启动作业前均在 `views_lock` 下核对 `generation_active(root, generation)`；写 `run.json` 时亦在 `_waiting_lock` 内复核；若当前代已非活跃代，打印 `<实验目录>: <代> is no longer the run of <种子标签>: a newer command took it over; nothing to go on with` 并立即中止调度，后续也不再分析或发布视图）：
 
-1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出，打印等待提示并记入 `failed`。
+1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出，打印等待提示并记入 `failed`。器件场做不出来的点（`_make_shared` 给出了原因）不启动任何作业，原因记入 `failed`；由集群作业重新拉起的命令（带 `--generation`）只打印原因，不记失败，否则 `_run_again` 会当作没拉起来而再试几次。
 2. **记下续跑信息**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，跳过这一步；`-b` 且 `RASER_SUBMIT_QUEUE` 未设或为空时，记下去掉内部续跑参数的原命令词与 `os.getcwd()`，再调用 `_not_submitted` 过滤待跑作业：
    - 这次运行有代且持有该运行目录锁（`_folder_lock` 返回非 `None`）时，先删掉 `batch/` 里名字不以 `.<这一代>.submitted` 结尾的全部提交记录（别的代的，和名字不带代号的旧格式），每条打印 `<记录名> was submitted for another run: its job is submitted again`；未持运行目录锁时跳过这一步，不删其他代的记录；
    - 作业没有这一代名下的提交记录时保留；

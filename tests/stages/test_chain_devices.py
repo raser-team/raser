@@ -1039,6 +1039,7 @@ def test_make_shared_selects_points_only_from_config_json(
         ),
     )
     monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+    monkeypatch.setattr(chain.field, "refused", lambda options, files: None)
 
     toy = Workflow(
         name="toy",

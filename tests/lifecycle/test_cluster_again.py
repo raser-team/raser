@@ -369,6 +369,23 @@ def test_status_names_the_commands_that_wait_for_a_shared_job(cluster: dict[str,
     assert "  waited for by: (in /work) raser -b signal D -s 2 " + " ".join(GOING_ON) in lines
 
 
+def test_status_says_why_a_shared_slice_that_is_waited_for_cannot_be_made(cluster: dict[str, Any], tmp_path: Path) -> None:
+    from raser.lifecycle import status
+
+    shared = Shared(
+        ready=lambda options, files: None,
+        start=lambda kwargs, options, files: None,
+        refused=lambda options, files: "it stopped at 48 V",
+    )
+    waits = replace(TOY, slices=(Slice("first", lambda options: None, shared=shared), TOY.slices[1]))
+    execute(TOY, _kwargs(jobs=1))
+    root = tmp_path / "toy"
+
+    lines = status._lines(waits, root, {})
+
+    assert [line.split("; ")[-1] for line in lines if line.startswith("  first")] == ["waiting [0]: it stopped at 48 V"]
+
+
 def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_it(
     cluster: dict[str, Any], tmp_path: Path
 ) -> None:

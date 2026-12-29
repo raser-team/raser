@@ -216,8 +216,8 @@ def test_a_field_that_stopped_at_the_current_limit_is_not_solved_again_and_says_
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The whole command ends with the reason; asking for the weighting field
-    or the capacitance at the bias that was not reached is an error, and so is
-    a point of the chain that needs the field there."""
+    or the capacitance at a bias that was not reached is an error, and a
+    point of the chain that needs the field there is told why it has none."""
     device = _device()
     folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 100.0]})
     record = nodes.read(folder)
@@ -230,7 +230,7 @@ def test_a_field_that_stopped_at_the_current_limit_is_not_solved_again_and_says_
 
     field.solve(_parsed(device, "-bias", "200"))
     assert why in capsys.readouterr().out
-    for word in ("-wf", "-cv"):
+    for word in ("-wf", "-cv", "-cv=150"):
         with pytest.raises(RuntimeError, match=why):
             field.solve(_parsed(device, "-bias", "200", word))
     assert solved == []
@@ -240,8 +240,31 @@ def test_a_field_that_stopped_at_the_current_limit_is_not_solved_again_and_says_
 
     point = {"mode": "full", "bias": 200.0}
     assert field.ready(point, {"device": device}) is None
-    with pytest.raises(RuntimeError, match=why):
-        field.start({"batch": True}, point, {"device": device})
+    assert why in (field.SHARED.refused(point, {"device": device}) or "")
+
+
+def test_a_ramp_that_stops_before_a_capacitance_asked_with_it_leaves_a_whole_node(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = _device()
+    done: list[str] = []
+
+    def ramp(kwargs, cv, wf):
+        done.append("iv")
+        record = Path(kwargs["_run_path"]) / "node.json"
+        stop = {"voltage_V": 1.0, "current_A": 2e-4, "limit_A": 1e-4}
+        record.write_text(json.dumps({**json.loads(record.read_text()), "solved": {"potential": [0.0]}, "stopped": stop}))
+
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": _read(device)})
+    monkeypatch.setattr(field, "_ramp_or_weighting", ramp)
+    monkeypatch.setattr(field, "_capacitance", lambda kwargs: done.append("cv"))
+
+    for _ in range(2):  # the second command finds the node of the first
+        with pytest.raises(RuntimeError, match="stopped at 1.0 V.*there is no field at 100.0 V"):
+            field.solve(_parsed(device, "-bias", "200", "-iv", "-cv=100"))
+
+    assert done == ["iv"]
+    assert field.find(_settings(device, "-bias", "200"), device) is not None
 
 
 # Deliberate change: view() reusing a ready shared field without calling
