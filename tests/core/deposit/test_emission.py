@@ -9,6 +9,8 @@ import h5py
 import numpy as np
 import pytest
 from raser.core.deposit.emission import (
+    DEFAULT_EMISSION_BLOCK_DECAYS,
+    EMISSION_BLOCK_DECAYS,
     GEOMETRY_TOLERANCE_UM,
     Collimator,
     EmissionBlock,
@@ -32,6 +34,11 @@ SOURCE = {
     "par_radius": 0,
     "collimator": vars(BORE),
 }
+
+
+def test_default_block_decays():
+    assert DEFAULT_EMISSION_BLOCK_DECAYS == 200_000
+    assert EMISSION_BLOCK_DECAYS == 200_000
 
 
 @pytest.mark.parametrize("key", ["material", "length", "radius", "outer_side"])
