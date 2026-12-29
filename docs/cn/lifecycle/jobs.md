@@ -35,7 +35,7 @@ RuntimeError: <环节> was made in this process and is still not ready for a poi
 
 原因是刚求解出的场缺少当前扫描点需要的结果，或校验没有通过。查看这个场节点的 `node.json` 和作业日志后再重跑。
 
-加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready` 还是 `to be made`。
+加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready`、`to be made`，还是做不出来的原因。
 
 以双偏压扫描为例（`config.json` 的 `field.voltage` 写成 `[100, 200]`），下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
 
@@ -258,7 +258,7 @@ not starting raser ...: 8 starts deep
    - 若不是 `-b`、也不是 `--dry-run`，求解结束后器件场仍不可用，抛出 `RuntimeError(f"{名字} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **执行各扫描点并汇总**：逐个扫描点启动作业。若有扫描点失败，全部结束后抛出 `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))`。
 
-单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> <状态> for <options>`，状态为 `ready`、`to be made` 或器件场做不出来的原因；否则直接调用 `_make_shared`，有做不出来的器件场时在全部处理完后以 `SystemExit` 报出原因（上述两种命令除外）。
+单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> <状态> for <options>`，状态为 `ready`、`to be made` 或器件场做不出来的原因；否则直接调用 `_make_shared`，有做不出来的器件场时在全部处理完后以 `SystemExit` 报出原因（下一节第 1 条的两种命令除外）。
 
 ### 扫描点调度与作业启动
 
@@ -352,7 +352,7 @@ not starting raser ...: 8 starts deep
 | 选项或键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `-s`, `--jobs` | 无（按 `1` 处理） | 个 | 每个扫描点并行运行的作业数，作业号为 `0` 到 `<数量> - 1` |
-| `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回；对 `raser field <实验文件夹>` 打印器件场是 `ready` 还是 `to be made` |
+| `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回；对 `raser field <实验文件夹>` 打印器件场是 `ready`、`to be made`，还是做不出来的原因 |
 | `-b`, `--batch`（子命令选项） | 关 | 无 | 把待运行作业提交到集群；省略 `-s` 时提交作业 `0` |
 | `-b`, `--batch`（顶层全局选项） | `0`（计数） | 档（`8000 MB`） | 写在子命令前，可连写为 `-b`、`-bb`、`-bbb` 等；开启集群提交，内存档位取 $\max(\text{-mem},\, \text{计数})$ |
 | `-mem` | `1` | 档（`8000 MB`） | 每个集群作业申请的内存档位，须为正整数；实际申请 $8000 \times \text{档位}\ \text{MB}$ |

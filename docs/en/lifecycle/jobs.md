@@ -35,7 +35,7 @@ RuntimeError: <stage> was made in this process and is still not ready for a poin
 
 This means the newly solved field is missing results needed by the current scan point or failed validation. Inspect that field node's `node.json` and job log before rerunning.
 
-Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready` or `to be made`.
+Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready`, `to be made`, or why it cannot be made.
 
 As an example running jobs `0` and `1` in parallel at each scan point (with `--seed 1` fixed):
 
@@ -258,7 +258,7 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
    - when neither `-b` nor `--dry-run` is active, if the device field is still unavailable after solving finishes, raises `RuntimeError(f"{name} was made in this process and is still not ready for a point of {root}: waiting would not help")`.
 5. **Executing scan points and summarizing**: Launches jobs for each scan point in turn. If any scan point fails, raises `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))` once all points have been processed.
 
-When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> <state> for <options>` for each point, the state being `ready`, `to be made` or why the device field cannot be made, and otherwise invokes `_make_shared` directly, raising `SystemExit` with the reasons once everything is processed when a device field cannot be made (except for the two kinds of command above).
+When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> <state> for <options>` for each point, the state being `ready`, `to be made` or why the device field cannot be made, and otherwise invokes `_make_shared` directly, raising `SystemExit` with the reasons once everything is processed when a device field cannot be made (except for the two kinds of command in item 1 of the next section).
 
 ### Scan-Point Scheduling and Job Launch
 
@@ -352,7 +352,7 @@ The only job and cluster parameters configurable by users are the command-line o
 | Option or key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `-s`, `--jobs` | None (treated as `1`) | jobs | Number of parallel jobs per scan point, with job indices `0` through `<count> - 1` |
-| `--dry-run` | Off | None | Prints only the scan points, stages, and job statuses to be run and returns immediately; for `raser field <experiment_folder>`, prints whether each device field is `ready` or `to be made` |
+| `--dry-run` | Off | None | Prints only the scan points, stages, and job statuses to be run and returns immediately; for `raser field <experiment_folder>`, prints whether each device field is `ready`, `to be made`, or why it cannot be made |
 | `-b`, `--batch` (subcommand option) | Off | None | Submits pending jobs to the cluster; submits job `0` when `-s` is omitted |
 | `-b`, `--batch` (top-level global option) | `0` (count) | tiers (`8000 MB`) | Placed before the subcommand, stackable as `-b`, `-bb`, `-bbb`, etc.; enables cluster submission with memory tier $\max(\text{-mem},\, \text{count})$ |
 | `-mem` | `1` | tiers (`8000 MB`) | Memory tier requested per cluster job; must be a positive integer; actually requests $8000 \times \text{tier}\ \text{MB}$ |

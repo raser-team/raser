@@ -24,7 +24,7 @@ raser field --draw ./HPK-Si-PiN/field/nodes/ba34c2c9e8a1 --plot-dir ./comparison
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，可以提供相对或绝对路径。省略路径时，当前目录必须包含 `config.json`。使用 `--draw` 时，绘图目标取代位置参数。器件网格图统一保存在 `<器件场项目>/field/mesh_check/plots/`，详见[选项与配置键](#选项与配置键)。常规求解根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标。
 
 - **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 里有自己的器件文件 `<project>/components/device/<名字>.json` 就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `./<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件 JSON 保留几何和默认网格。求解一维场时，可以用 `field.mesh` 选择另一份步长表。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。器件或工程写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。只写器件名时，config、器件、节点与点表都在同一个 project 里，project 按以下顺序定：设了 `RASER_PROJECT_PATH` 时取它（相对路径按命令所在目录化成绝对路径，交给作业的也是这个绝对路径）；否则当前文件夹名为 `field`、其 `config.json` 是这个器件的场（`workflow` 为 `"field"`，`device` 为这个名字）时取它的上一级；否则取命令所在目录下的 `./<器件>/`，它不存在而名字是内置模板时先把模板复制成 `./<器件>/`（模板带的 `field/config.json` 随之而来），不是模板时直接用 `./<器件>/`，没有就由这次运行建出。这个 project 的 `field/config.json` 不存在时（第一次求这个器件的场），命令以 `{"mode": "full", "irradiation_flux": null}`（与内置模板的场配置相同）求解，在占住要写的节点文件夹之后写出这份 `config.json`；`--dry-run` 与 `-b -t` 只打印，不建文件夹或文件；空的 `{}` 或断开软链接的 `config.json` 不覆盖，照样报 `config.json` 不存在。目标按这条判据是路径而不存在时，命令在读任何文件之前报 `FileNotFoundError: <目标>: no such file or directory`，不按同名器件求解，不建文件夹或锁。本页的 `<器件场项目>` 指按上述规则选定的项目，路径参数由 `project_of` 推断项目根目录。按名称绘图时跳过当前 `field/config.json` 的检查。网格缓存位于 `<器件场项目>/field/mesh/<M[:12]>/`，通常为 `./<器件>/field/mesh/<M[:12]>/`。
-- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
+- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready`、`to be made`，还是因[电流上限](../core/field.md#偏压扫描与收敛)做不出来的原因。
 
 如果把共享场文件夹本身作为目标传入，命令立即中止：
 
@@ -41,7 +41,7 @@ raser field ./my-PiN/signal --dry-run
 raser field my-PiN -bias 200 -cv 200
 ```
 
-第一条命令逐点打印 `<实验文件夹绝对路径>: field ready for <options>` 或 `to be made`。第二条命令加载 `200.0V.devsim`，写出 `200.0V.cv.json` 并把 `200.0` 记入已完成求解的 `capacitance`，同时在终端打印写入的点记录字典：
+第一条命令逐点打印 `<实验文件夹绝对路径>: field ready for <options>`，未就绪时把 `ready` 换成 `to be made` 或场做不出来的原因。第二条命令加载 `200.0V.devsim`，写出 `200.0V.cv.json` 并把 `200.0` 记入已完成求解的 `capacitance`，同时在终端打印写入的点记录字典：
 
 ```text
 {'voltage_V': 200.0, 'specific_capacitance_pF': ..., 'per': 'cm^2', 'area_factor': 0.0169, 'frequency_Hz': 1000.0}
@@ -79,7 +79,7 @@ the ramp stopped at 399.637451171875 V, where the current 0.000102 A reaches fie
 
 - 整套求解和 IV 扫描打印这句话后正常结束；整套求解跳过 900 V 的单点电容和权重场。再运行一次，不重新升压，打印同一句话。
 - `raser field <device> -bias 900 -wf`、`-cv`、`-cv=500` 要的是没有到达的偏压处的结果，以这句话报 `RuntimeError`，曲线和已求出的场照常留在场节点里。`-cv=100` 要的是升压途中存过的 100 V，照常求解。
-- `raser signal`、`raser current` 等要用 900 V 场的扫描点记为失败，原因就是这句话，不再求解这个场；同一次扫描里其他偏压的点照常运行，命令最后以非零退出码列出失败的点。
+- `raser signal`、`raser current` 等要用 900 V 场的扫描点记为失败，原因就是这句话，不再求解这个场；同一次扫描里其他偏压的点照常运行，命令最后以非零退出码列出失败的点。由集群作业重新拉起的命令，和 `-b` 且 `RASER_SUBMIT_QUEUE` 非空的命令只打印这句话，不因此以非零退出码结束，所以它们的退出码 0 不表示这个点有结果。
 - 集群（`-b`）上场作业正常结束，这句话在它的日志里；要用这个场的点不会再启动，其他偏压的点照常运行，`raser status` 在它的场一行写 `waiting [0]: ` 和这句话。
 
 停下时的电流可能远大于上限，要停得更准就调小 `voltage_step.maximum`，见[偏压扫描与收敛](../core/field.md#偏压扫描与收敛)第 10 步。
@@ -234,7 +234,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 先检查实验视图布局。普通文件或目录占用 `analysis`、隐藏指针不是软链接或 `points.json` 是目录时，程序在求解前报错。
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
    - 收集各扫描点所需的共享场需求。
-   - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"` 或 `"to be made"`）后返回。
+   - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"`、`refused(options, files)` 给出的原因或 `"to be made"`）后返回。
    - 否则调用 `_make_shared` 补算全部未就绪的共享场节点。
 
 ### 节点指纹、加锁与进程启动
@@ -326,7 +326,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数（`<device>` 是器件名；按名字找到的器件 JSON 不是本次运行的那份（[`device_file_of_run()`](../lifecycle/experiments.md)）时改给那份 JSON 的绝对路径，场在它旁边找网格），只求场的实验加上 `-iv`，显式指定线程数时加上 `--threads <N>`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（`overlay["set"]["field.irradiation_flux"]` 是这个点的辐照注量，与器件文件里的值相同时为 `null`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`），不写回实验配置；子作业（`execute(..., register=False)`）不读场自己的 `config.json`，只有一个点，文件夹是 `field/runs/shared_<编号>/`，`<编号>` 是这个点的设置、器件文件与 `job_command` 选项的指纹（计算方法与节点号相同，不含 `--threads`）：输入相同的补算用同一个文件夹，输入不同的各有各的 `run.json`。场的 `config.json` 不存在时，子作业写出第一次 `raser field <器件>` 写的那份（`FIRST_SETTINGS`），供 `raser status` 读；已有的（含空的 `{}`、断开的软链接和旧格式）不读也不改。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（辐照注量不同于器件文件或有实验自带的场设置时为 `None`，否则为命令词）、`_first_settings=FIRST_SETTINGS`、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（辐照注量不同于器件文件时的 `field.irradiation_flux=<值>` 和实验自带的场设置在末尾括号中列出），启动场求解。
-   - 调用 `start` 之前和它返回之后，`_make_shared` 各问一次 `refused(options, files)`：这个点的场节点因电流上限停在目标偏压之前时，它返回原因，否则返回 `None`。有原因就打印 `f"{piece.name}: {why}"`，不求解，主命令把用这个场的点记为失败，其余点照常运行。
+   - 调用 `start` 之前和它返回之后，`_make_shared` 各问一次 `refused(options, files)`：这个点的场节点因电流上限停在目标偏压之前时，它返回原因，否则返回 `None`。有原因就打印 `f"{piece.name}: {why}"`，不求解，主命令把用这个场的点记为失败，其余点照常运行；只打印、不记失败的两种命令见[扫描点调度与作业启动](../lifecycle/jobs.md#扫描点调度与作业启动)第 1 条。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
    - 若非 `-b` 且非 `--dry-run`，`start` 返回后再次检查 `ready(options, files)`；仍为 `None` 时抛出 `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
