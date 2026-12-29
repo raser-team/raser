@@ -11,6 +11,7 @@
 import math
 import numbers
 import os
+from contextlib import contextmanager
 
 import devsim
 import numpy as np
@@ -28,6 +29,9 @@ SMALLEST_FLUX_STEP = 1e-7
 
 # Time steps [s] for relaxing the carriers before retrying a failed DC solve.
 TRANSIENT_TIMESTEPS_S = (1e-13, 1e-11, 1e-9, 1e-7, 1e-5, 1e-3)
+
+# The smallest time step of a hold, as a fraction of the step that raised the bias there.
+SMALLEST_HOLD_STEP = 1e-3
 
 # A solved bias is kept only if the currents into the contacts sum to zero
 # within BALANCE_TOLERANCE of the current through the device, plus
@@ -258,6 +262,7 @@ class loop_section:
         self.has_avalanche = False
         self.voltage = []
         self.solved = []  # the last two solved biases: (bias, {solution name: node values})
+        self.ramp: tuple[float, float] | None = None  # (seconds per volt, seconds held at a recorded bias); None solves DC at every bias
         self.current = []
         self.contact_currents = []
         self._circuit_voltages_and_currents = {}
@@ -394,6 +399,16 @@ class loop_section:
                 for node in devsim.get_circuit_node_list()
             }
 
+    @contextmanager
+    def _undamped_potential(self):
+        """Full Newton updates of the potential, as the steps in time take them."""
+        poisson = devsim.get_equation_command(device=self.device, region=self.region, name="PotentialEquation")
+        devsim.equation(**{**poisson, "variable_update": "default"})
+        try:
+            yield
+        finally:
+            devsim.equation(**poisson)
+
     def _transient_guess(self, bias_name, v_trial, tolerances):
         """Evolve the last accepted state at the new bias to seed a second DC solve."""
         previous_bias = self.solved[-1][0]
@@ -403,20 +418,48 @@ class loop_section:
 
         self.start_from_solved(v_trial)
         devsim.set_parameter(device=self.device, name=bias_name, value=v_trial)
-        poisson = devsim.get_equation_command(device=self.device, region=self.region, name="PotentialEquation")
-        devsim.equation(**{**poisson, "variable_update": "default"})
-        try:
+        with self._undamped_potential():
             for dt in TRANSIENT_TIMESTEPS_S:
                 devsim.solve(type="transient_bdf1", tdelta=dt, charge_error=1.0, **tolerances)
-        finally:
-            devsim.equation(**poisson)
 
-    def _solve_dc(self, bias_name, v_trial):
-        tolerances = {
+    def _tolerances(self):
+        return {
             "absolute_error": self.paras["absolute_error_VoltageSteps"],
             "relative_error": self.paras["relative_error_VoltageSteps"],
             "maximum_iterations": self.paras["maximum_iterations_VoltageSteps"],
         }
+
+    def start_ramp(self, seconds_per_volt, hold_s):
+        """Raise the bias in time from the DC solution that is there: `seconds_per_volt`
+        for each volt, and `hold_s` seconds at every bias that is recorded."""
+        devsim.solve(type="transient_dc", **self._tolerances())
+        self.ramp = seconds_per_volt, hold_s
+
+    def _solve_in_time(self, v_trial, seconds_per_volt, hold_s):
+        """One backward Euler step to v_trial, then the steps of a hold of `hold_s` seconds there."""
+        step = {"type": "transient_bdf1", "charge_error": 1.0, **self._tolerances()}
+        seconds = seconds_per_volt * abs(v_trial - self.solved[-1][0])
+        devsim.solve(tdelta=seconds, **step)
+        smallest = SMALLEST_HOLD_STEP * seconds
+        seconds *= self.paras["increase_factor"]
+        left = hold_s
+        while left > 0.0:
+            seconds = min(seconds, left)
+            try:
+                devsim.solve(tdelta=seconds, **step)
+                left -= seconds
+                seconds *= self.paras["increase_factor"]
+            except devsim.error as error:
+                seconds *= self.paras["decrease_factor"]
+                if "Convergence failure" not in str(error) or seconds < smallest:
+                    # not a devsim.error: the ramp has arrived at v_trial, which a smaller step of the bias does not undo
+                    raise RuntimeError(
+                        f"{self.device}: the hold at {v_trial} V failed {left:g} s before its end: {error}; "
+                        f"the state is in {os.path.join(self.path, 'last_solvable.dd')}"
+                    ) from error
+
+    def _solve_dc(self, bias_name, v_trial):
+        tolerances = self._tolerances()
         try:
             devsim.solve(type="dc", **tolerances)
         except devsim.error as error:
@@ -437,20 +480,29 @@ class loop_section:
             solve_uncut(self.device, **tolerances)
 
     @memory_decorator
-    def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True):
+    def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True, saved=False):
         if self.solve_model != "wf":
             self.start_from_solved(v_trial)
         bias_name = physics_drift_diffusion.GetContactBiasName(circuit_contact)
         devsim.set_parameter(device=self.device, name=bias_name, value=v_trial)
         balance = None
+        recorded = on_curve or saved
         try:
-            self._solve_dc(bias_name, v_trial)
+            if self.ramp is None:
+                self._solve_dc(bias_name, v_trial)
+            else:
+                seconds_per_volt, hold_s = self.ramp
+                with self._undamped_potential():
+                    self._solve_in_time(v_trial, seconds_per_volt, hold_s if recorded else 0.0)
+                if not recorded:
+                    self.keep_solved(v_trial)
+                    return
             if self.solve_model != "wf":
                 balance = check_balance(self.device, v_trial, self.paras.get("floating_contacts", {}))
                 required = self.paras.get("current_contacts")
                 if required is not None and required != set(balance["contacts"]):
                     raise Unbalanced(f"{self.device}: expected currents at {sorted(required)}, got {sorted(balance['contacts'])}")
-        except (devsim.error, Unbalanced):
+        except (devsim.error, RuntimeError, Unbalanced):
             devsim.write_devices(file=os.path.join(self.path, "last_solvable.dd"), type="tecplot")
             raise
         if on_curve:

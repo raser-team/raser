@@ -280,7 +280,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      - `have["cv"] = cv_at in solved.get("capacitance", [])`；
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
-   - `left` 不为空时，下列情况用 `_load_umfpack` 把本进程 DEVSIM 的线性求解器设为 UMFPACK：`kwargs["umf"]` 为真；没有 MKL，DEVSIM 自己已选了 UMFPACK（`direct_solver` 为 `"custom"`）。
+   - `left` 不为空时，下列情况用 `_load_umfpack` 把本进程 DEVSIM 的线性求解器设为 UMFPACK：`kwargs["umf"]` 为真；器件的求解器设置给出 `voltage_step.ramp_time`（[按时间升压](../core/field.md#按时间升压)）；没有 MKL，DEVSIM 自己已选了 UMFPACK（`direct_solver` 为 `"custom"`）。
 5. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
    - 若 `done > 0`（或共用中心截面），先调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM；每个实际运行的 `_capacitance` 与 `_ramp_or_weighting` 子任务也会在 `finally` 中（`devsim` 已加载时）调用 `_empty_devsim()`，使 `solve` 正常返回或中途抛出后 DEVSIM 中均无残留器件与网格。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
@@ -403,7 +403,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 - **网格**：`field.mesh` 只改变一维求解使用的步长。器件的坐标、区域、接触和面积保持不变。
 - **子任务**：IV 扫描从 `0 V` 扫到目标偏压求解电势与电场并输出 IV 曲线；单点电容从已有 `<V>V.devsim` 重载该偏压做小信号电容求解，写出 `<V>V.cv.json`；权重场读取同偏压 `Conductive_<V>V.pkl` 求解各读出电极权重场并存下它到其余电极的电容（单节距重复排布的条形电极另算条间互容），读出取它作结电容。三个都不打开时做整套求解：含沿途 CV 的偏压扫描，在目标偏压求单点电容，再求权重场。
-- **UMFPACK**：给出 `-umf` 或没有 MKL 时，求解前由 `_load_umfpack` 切至 UMFPACK 线性求解器。DEVSIM 在矩阵分解后查处理器的浮点异常标志，“无效运算”标志被置位就判这次求解失败。在 x86 上，UMFPACK 的分解结果正确时也偶尔置位这个标志，所以 `_load_umfpack` 在每次分解后清掉它，除零和溢出照常检查。矩阵奇异，或解里有非数、无穷大时，求解报错。TCAD 导入不做这些处理。
+- **UMFPACK**：给出 `-umf`、器件设置了[按时间升压](../core/field.md#按时间升压)，或没有 MKL 时，求解前由 `_load_umfpack` 切至 UMFPACK 线性求解器。DEVSIM 在矩阵分解后查处理器的浮点异常标志，“无效运算”标志被置位就判这次求解失败。在 x86 上，UMFPACK 的分解结果正确时也偶尔置位这个标志，所以 `_load_umfpack` 在每次分解后清掉它，除零和溢出照常检查。矩阵奇异，或解里有非数、无穷大时，求解报错。TCAD 导入不做这些处理。
 - **TCAD 导入**：给出 Sentaurus TDR 文件（`-ext`/`--extract`），跳过 DEVSIM 偏压扫描，导入体区场并在其网格上求权重场；坐标翻转（`-flip`）只配合 TCAD 导入，反转节点坐标列序（2D 绘图交换 `x` 与 `y` 轴，3D 的 `points[:, ::-1]` 与导电区、权重势一致）；俘获率导入模式由 `--tcad-trapping {tdr,lifetime}` 指定（仅可配合 `-ext` 使用，未带 `-ext` 传入即报 `ValueError`）：默认 `tdr` 严格读取单位为 `s^-1` 或 `1/s` 的自定义 `TrappingRate_n`/`TrappingRate_p`（缺失时把该偏压记为 `trapping.by_bias.<V>.available = false` 而不写俘获率文件，重导时删除该偏压旧俘获文件和旧图，下游开启俘获时直接报 `ValueError`），显式传入 `--tcad-trapping lifetime` 时要求单位为 `s` 的正有限 `eLifetime`/`hLifetime` 并按 `1 / eLifetime`、`1 / hLifetime` 写出俘获率。实验目录入口先读取配置并识别场文件夹，再拒绝这些导入选项。
 - **实验目录的直接选项**：`raser field <实验目录>` 拒绝 `-iv`、`-cv`、`-wf`、`-umf`、`-bias`、`-irr`、`--mode`；`--batch`、`-mem` 和 `--dry-run` 照常使用。
 

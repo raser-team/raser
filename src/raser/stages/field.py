@@ -1007,7 +1007,12 @@ def _parts(kwargs):
     if left:
         import devsim
 
-        if kwargs["umf"] or devsim.get_parameter(name="direct_solver") == "custom":
+        # MKL converges slowly in the long time steps of a hold.
+        if (
+            kwargs["umf"]
+            or _solver(kwargs)["voltage_step"]["ramp_time"] is not None
+            or devsim.get_parameter(name="direct_solver") == "custom"
+        ):
             _load_umfpack()
     for done, part in enumerate(left):
         # Another bias in this process can leave the same section mesh behind.

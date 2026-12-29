@@ -92,6 +92,14 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         maximum = float(maximum)
         if not math.isfinite(maximum) or maximum <= 0:
             raise ValueError("voltage_step.maximum must be a finite positive voltage")
+    ramp = {key: voltage_step.get(key) for key in ("ramp_time", "hold_time")}
+    if any(value is not None for value in ramp.values()):
+        for key, value in ramp.items():
+            ramp[key] = loop_section.number(f"field.solver.voltage_step.{key}", value)
+            if not (math.isfinite(ramp[key]) and ramp[key] > 0):
+                raise ValueError(
+                    f"field.solver.voltage_step.{key} must be a finite number of seconds above 0, not {value}"
+                )
     return {
         "absolute_error_Initial": float(initial["absolute_error"]),
         "relative_error_Initial": float(initial["relative_error"]),
@@ -108,6 +116,7 @@ def _legacy_solver_parameters(configuration, *, weightfield):
         "decrease_factor": voltage[2],
         "voltage_step": voltage[0],
         "voltage_step_maximum": math.inf if maximum is None else maximum,
+        **ramp,
         "flux_step_initial": flux[0],
         "flux_step_increase": flux[1],
         "flux_step_decrease": flux[2],
@@ -209,6 +218,8 @@ def build(kwargs, write=True):
     paras["area_factor"] = float(MyDetector.device_dict.get("area_factor", 1.0))
     # HEMT_TRANSPORT_V1_DISPATCH
     if MyDetector.device_dict.get("hemt_physics", {}).get("transport_model") == "drift_diffusion_v1":
+        if paras["ramp_time"] is not None:
+            raise ValueError(f"{MyDetector.det_name}: the HEMT transport solve does not take field.solver.voltage_step.ramp_time")
         # What the HEMT solve reads from the device is read here as well,
         # so that all of it is noted before the solve starts.
         # The transfer sweep is that of `raser hemt`: told before anything is built.
@@ -312,6 +323,10 @@ def build(kwargs, write=True):
             device, region, MyDetector.device_dict["defect"], irradiation_flux
         )
     impact_model = _resolve_impact_model(MyDetector)
+    if paras["ramp_time"] is not None and not is_wf:
+        for present, what in ((impact_model, "an avalanche model"), (floating, "a floating terminal")):
+            if present:
+                raise ValueError(f"{MyDetector.det_name}: field.solver.voltage_step.ramp_time does not go with {what}")
     mobility_model = MyDetector.mobility_model
     MyDetector.bandgap_narrowing
         
@@ -581,6 +596,8 @@ def main(kwargs):
         goal_flag = False
         voltage_milestones = _voltage_milestones(v_goal, milestone_step)
         curve_points = _voltage_milestones(v_goal, paras['curve_step'] if v_goal > 0 else -paras['curve_step'])
+        if paras["ramp_time"] is not None and v_goal != 0:
+            loop.start_ramp(paras["ramp_time"] / abs(v_goal), paras["hold_time"])
         # a goal of 0 V is reached by the solve above
         while v_goal != 0 and abs(v_current) <= abs(v_goal):
             v_trial = v_current + voltage_step
@@ -596,7 +613,7 @@ def main(kwargs):
             milestone_flag = bool(voltage_milestones) and v_trial == voltage_milestones[0]
             on_curve = bool(curve_points) and v_trial == curve_points[0]
             try:
-                loop.loop_solver(circuit_contact=bias_contact, v_trial=v_trial, area_factor=paras["area_factor"], on_curve=on_curve,)
+                loop.loop_solver(circuit_contact=bias_contact, v_trial=v_trial, area_factor=paras["area_factor"], on_curve=on_curve, saved=milestone_flag or goal_flag,)
                 voltage_step = direction * min(abs(voltage_step) * paras["increase_factor"], maximum_step)
                 if on_curve:
                     curve_points.pop(0)
@@ -620,6 +637,11 @@ def main(kwargs):
                 if isinstance(msg, devsim.error) and "Convergence failure" not in str(msg) and "negative or zero value before update" not in str(msg):
                     raise
                 unbalanced = msg if isinstance(msg, loop_section.Unbalanced) else None
+                if unbalanced and paras["ramp_time"] is not None:
+                    raise RuntimeError(  # the ramp has arrived at v_trial: a smaller step does not undo that
+                        f"{MyDetector.det_name}: the currents do not balance after a hold of {paras['hold_time']:g} s: {msg}; "
+                        f"the state is in {os.path.join(path, 'last_solvable.dd')}"
+                    ) from msg
                 # of the step that was tried, which a stop may have cut short
                 voltage_step = (v_trial - v_current) * paras['decrease_factor']
 

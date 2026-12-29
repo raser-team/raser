@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import platform
 from collections.abc import Iterator
+from typing import Any
 
 import devsim
 import pytest
@@ -102,6 +103,7 @@ def _loaded_for_iv(
     monkeypatch: pytest.MonkeyPatch,
     *,
     umf: bool = False,
+    step: dict[str, Any] | None = None,
     own: str = "mkl_pardiso",
     solved: bool = False,
 ) -> list[str]:
@@ -113,6 +115,10 @@ def _loaded_for_iv(
         field, "_ramp_or_weighting", lambda *_, **__: calls.append("solve")
     )
     monkeypatch.setattr(field, "_solved", lambda *_: solved)
+    device = {
+        **device_json("HPK-Si-PiN"),
+        "field": {"solver": {"voltage_step": step or {}}},
+    }
 
     field._parts(
         {
@@ -123,7 +129,7 @@ def _loaded_for_iv(
             "wf": False,
             "bias": None,
             "det_name": "HPK-Si-PiN",
-            "_files": {"device": device_json("HPK-Si-PiN")},
+            "_files": {"device": device},
             "_run_path": "node",
         }
     )
@@ -143,6 +149,11 @@ def test_a_field_that_is_solved_leaves_the_linear_solver_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert _loaded_for_iv(monkeypatch, umf=True, solved=True) == []
+
+
+def test_a_ramp_in_time_is_solved_with_umfpack(monkeypatch: pytest.MonkeyPatch) -> None:
+    step = {"ramp_time": 1.0, "hold_time": 1e5}
+    assert _loaded_for_iv(monkeypatch, step=step) == ["umfpack", "solve"]
 
 
 @pytest.mark.devsim

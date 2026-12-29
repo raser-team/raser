@@ -338,8 +338,9 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 接触 $n_0$ 偏移 | `1e-10` | $\text{cm}^{-3}$ | 欧姆接触浓度 | 无 |
 | 最小偏压步长 | `1e-7` | V | 偏压扫描放弃条件 | 无 |
 | 装配线程数 `ASSEMBLY_THREADS`、任务粒度 `ASSEMBLY_TASK_SIZE` | 默认上限 `4`、`1024` | 个 | `solver_section.main`、`saved_point.load_point`、`tcad.import_field`、`tcad.complete_weighting`：DEVSIM 模型装配（线性求解保持 `OMP_NUM_THREADS=1`） | `--threads` |
-| 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步与单点电容的电流平衡 | 无 |
+| 电流平衡容差 `BALANCE_TOLERANCE` | `1e-4` | 无 | 偏压扫描每步（[按时间升压](#按时间升压)时只在停留之后）与单点电容重解直流后的电流平衡 | 无 |
 | 电流平衡下限 `BALANCE_FLOOR` | 各维均为 `1e-18` | 1D $\text{A/cm}^2$、2D $\text{A/cm}$、3D A | 以 DEVSIM 原始接触电流的单位计入容差，允许舍入噪声 | 无 |
+| 停留的最小时间步 `SMALLEST_HOLD_STEP` | `1e-3` 倍升压那一步的时长 | s | [按时间升压](#按时间升压)中停留的放弃条件 | 无 |
 | 最小注量步长 | `1e-7` 倍目标注量 | $\text{cm}^{-2}$ | 初值里升注量的放弃条件 | 无 |
 | 行单元扩展倍数 | `1.5`，上限 `2` 倍 $s_0$ | 无 | 权重场单单元拼接 | 无 |
 | 单元宽度容差 | `1e-6` 倍 `p_x` | 无 | `createRowOfCells` | 无 |
@@ -424,7 +425,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 6. **零偏压**：在 $0\ \text{V}$ 求解并存盘，写 `0.0V.dd`、`0.0V.devsim`、`0.0V.parameters.json`（与其他偏压同用浮点格式，`saved_point.capacitance` 按此读 0 V），在 `node.json` 的 `solved.potential` 记 `0.0`。这一步也不重试：DEVSIM 报错或电流不平衡（第 9 步）时先在场节点目录写出出错时的状态 `last_solvable.dd`，再改抛 `RuntimeError`，写明器件名、“0 V 求解”和 DEVSIM 的原话或不平衡的各接触电流。
 7. **目标与停点**：目标偏压 $V_g$ 取 `field.voltage`，为 `null` 时取 `bias.voltage`。一个场节点对应一个目标偏压；节点里存的中间偏压文件是升压到 $V_g$ 途中的存盘点。存盘点为 $\pm k\Delta_s$（$k = 1, \dots, \lfloor |V_g|/\Delta_s\rfloor$，$\Delta_s$ = `saved_voltage_interval`），末点不足 $|V_g|$ 时补上 $V_g$；曲线点同样按 `curve_voltage_interval` 生成。正负号随 $V_g$。间隔为 `0` 时抛出 `ValueError`。
 8. **步进**：初始步长 $\Delta$ = `voltage_step.initial`；求解前（`_legacy_solver_parameters`）由 `loop_section.step_settings` 检查 `voltage_step` 与 `flux_step` 各自的 `initial` 为有限正数、`increase_factor` 为大于 1 的有限数、`decrease_factor` 严格在 0 与 1 之间，否则抛出写明键路径的 `ValueError`；值不是实数（含布尔值，以及 `"1.0"`、`"2"` 这类 `float` 能解析的字符串或字节串）、或 `float` 转换出错或溢出时同样抛出写明键路径的 `ValueError`，位数超过 Python 整数转字符串上限的整数只报键路径与类型名；`raise_fluence` 入口同样检查；若设置了 `voltage_step.maximum`，则将步长绝对值限制在该值以内。步长符号随 $V_g$。每步试探 $V_t = V_c + \Delta$；若 $|V_t|$ 超过最近的停点（$V_g$、下一个存盘点、下一个曲线点中绝对值最小者），把 $V_t$ 截到该停点。$V_t = V_c \ne V_g$（这一步没有向 $V_g$ 前进）时抛出 `RuntimeError`；$V_g = 0$ 合法：第 6 步的解即为目标，不进入步进循环，0 V 只解一次。
-9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。
+9. **单步求解**（`loop_solver`）：初值取上一个解，电子、空穴浓度不低于最小正规浮点数；已有两个解时电势按两点线性外推到 $V_t$。设偏压后用 `voltage_step` 的容差直流求解。给出 `voltage_step.ramp_time` 与 `.hold_time` 时改为按时间升压，见[按时间升压](#按时间升压)。
 
    求电场时，直流求解收敛后再做一次牛顿迭代（`solve_uncut`），因为 DEVSIM 报收敛时方程未必满足。RASER 为电子、空穴连续性方程选了 `variable_update="positive"`：某次迭代要把浓度变成负数时，DEVSIM 把浓度改成原值的千分之一。DEVSIM 又只看每次迭代的变化量来判断收敛，相对变化的分母是浓度加 $10^{-10}\ \text{cm}^{-3}$，浓度已经很小时，继续变小就算没有变化。偏压越过雪崩击穿后，每次迭代都要求负浓度，浓度一路降到接近零，DEVSIM 就报收敛，而连续性方程并没有满足。电子方程和空穴方程各自的残差之和大小几乎相同、符号相反，在总电流里相消，只查电流往往看不出来。
 
@@ -438,6 +439,54 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 10. **成功**（收敛且电流平衡）：$\Delta \leftarrow \Delta \times$ `increase_factor`，绝对值仍受 `voltage_step.maximum` 限制。$V_t$ 是曲线点时记录电压、电流 $(I_n + I_p)\times$ `area_factor`（A），以及下节的电容。$V_t$ 是存盘点或 $V_g$ 时存盘，写 `<V_t>V.dd`、`<V_t>V.devsim`、`<V_t>V.parameters.json`，记入 `solved.potential`；到达 $V_g$ 即结束。
 11. **失败**：单步求解出任何 DEVSIM 错误或电流不平衡时先写 `last_solvable.dd`，这一步的电压、电流和解都不记。报错信息含 `"Convergence failure"` 或 `"negative or zero value before update"`，或电流不平衡时，令 $\Delta \leftarrow (V_t - V_c)\times$ `decrease_factor` 后重试，$V_c + \Delta$ 舍入后不严格落在 $V_c$ 与失败的 $V_t$ 之间时抛出写明两端值的 `RuntimeError`；其他 DEVSIM 错误原样抛出。$|\Delta| < 10^{-7}\ \text{V}$ 时停止：最后一次失败是电流不平衡的，抛出 `RuntimeError`，写明器件名、偏压、各接触电流、它们的和与容许值，指向 `last_solvable.dd`；否则抛出 `RuntimeError("Step size too small (less than 1e-7). Exiting loop.")`。
 12. **收尾**：在 `node.json` 写 `read`，画 IV 曲线；CV 模式画 CV 与 $1/C^2$ 曲线。
+
+### 按时间升压
+
+p-stop 这类不接电极的掺杂区，电位由流进和流出它的漏电流相等来定。温度低时漏电流极小。DEVSIM 的线性方程组按双精度求解，舍入误差会盖过这点电流，直流求解于是反复缩小电压步，甚至走不到目标偏压。按时间升压让偏压随时间上升，求解带时间项的连续性方程。浮空区电荷的变化率进入方程，它的电位不再只由漏电流决定。Sentaurus Device 称这种做法为 Transient Ramps [30]。
+
+直流扫描反复缩步，或报 `Step size too small` 时，在器件文件里给出升压时长 $T_r$ 和停留时长 $T_h$，单位都是秒：
+
+```json
+"field": {"solver": {
+  "voltage_step": {"ramp_time": 1.0, "hold_time": 1e5},
+  "curve_voltage_interval": 50.0
+}}
+```
+
+然后照常运行 `raser field <器件>`；实验自动补算的场也这样求解。每个曲线点都要停留一次，`curve_voltage_interval` 用默认的 10 V 时，升到 −300 V 要停 30 次，加大它可以省时间，代价是 IV、CV 曲线的点变稀；存盘点仍各停留一次。两个键默认为 `null`，即每个偏压求直流解；不写它们，已有的场节点照用。
+
+给出这两个键后，偏压扫描第 9 步的求解与检查换成下面的做法，容差不变。第 11 步的缩步重试只用于升压；停留走不下去，或停留后的检查不通过，就结束求解：
+
+1. **起点**：第 6 步的 0 V 直流解（`loop_section.start_ramp`，DEVSIM 的 `transient_dc`）。
+2. **升压**：偏压在 $T_r$ 秒内从 0 V 匀速升到 $V_g$。从 $V_c$ 到 $V_t$ 是一步后向欧拉（`transient_bdf1`），时间步为 $T_r\,|V_t - V_c|/|V_g|$。初值、停点和电压步的放大照旧。不收敛时按第 11 步缩小电压步，时间步按同一比例缩小。电势取完整的牛顿更新。第 9 步的再迭代和伪瞬态重试都不做。
+3. **停留**：到曲线点、存盘点和 $V_g$ 时，偏压不变，再走 $T_h$ 秒，让浮空区的电位稳定下来。第一个时间步是升到这个偏压的那一步时长的 `increase_factor` 倍，以后每收敛一步再乘以 `increase_factor`，最后一步截到 $T_h$。DEVSIM 报 `Convergence failure` 时，时间步乘以 `decrease_factor`，从上一个收敛的时刻重试。重试的时间步小于升到这个偏压的那一步时长的 $10^{-3}$ 倍，或 DEVSIM 报别的错误时，写 `last_solvable.dd` 并抛出 `RuntimeError`。
+4. **检查与记录**：停留结束后按第 9 步检查电流平衡，不重解直流。通过后照第 10 步记录和存盘，沿途 CV 也在这时的解上求；不通过时写 `last_solvable.dd` 并抛出 `RuntimeError`。其余偏压收敛即可，不检查电流：升压途中电极电流含充电电流，和不为零。
+5. **单点电容**：读回存点后不重解直流，也不再检查电流平衡，直接做交流求解。存点不含接触电流，电流平衡在存盘前已经查过。
+
+`raser field` 这时总用 UMFPACK，不要另给 `-umf`：给了会另建一个场节点，实验不用那个节点。DEVSIM 在 x86 上默认的 MKL 遇到停留时的长时间步收敛很慢。
+
+$T_h$ 决定记录的解离直流解多远。$T_r$ 影响收敛：取得长，时间项就小，又回到直流的困难。1 s 和 $10^5$ s 是在条形器件上试出来的，没有文献来源。换器件时把 $T_h$ 加长到十倍再算一遍，记录的解不变，就说明停留够长。
+
+`ATLAS18SS` 去掉 `defect` 块（未辐照）后，取 $T_r = 1\ \text{s}$ 得到下表，都用 UMFPACK 求解。$\psi$ 是 −300 V 时 p-stop 表面的电位，$C$ 是单点电容。最后两行的 $T_h$ 差十倍，结果相同。243.15 K 的直流换成 MKL 时停在 −50 V，报 `Step size too small`：
+
+| 温度 | 求解 | $\psi$ [V] | $C$ [pF/cm] |
+| --- | --- | --- | --- |
+| 300 K | 直流 | −67.118768 | 0.24464057 |
+| 300 K | $T_h = 10^5\ \text{s}$ | −67.118768 | 0.24464057 |
+| 243.15 K | 直流 | −67.085696 | 0.24455199 |
+| 243.15 K | $T_h = 10^5\ \text{s}$ | −67.085695 | 0.24455199 |
+| 243.15 K | $T_h = 10^6\ \text{s}$ | −67.085695 | 0.24455199 |
+
+直流走不到目标时，不必先试 `-umf`：UMFPACK 的直流能走到比 MKL 更低的温度，但同样会卡住。同一器件单核升到 −300 V，`curve_voltage_interval` 取 100 V：233.15 K 时，直流缩步 359 次，用 151 分钟；按时间升压（$T_r = 1\ \text{s}$、$T_h = 10^5\ \text{s}$）没有一步失败，用 11 分钟，$C$ 的前 9 位有效数字与直流相同。213.15 K 时，直流停在 −9.3 V，报 `Step size too small`；按时间升压仍没有一步失败，用 3 小时。
+
+有缺陷时，式 (11) 的占据率取当时载流子浓度下的稳态值，代码不求它随时间的变化。升压途中的解因此不是真实的瞬态过程，只是走向目标偏压的路径。停留到稳定后，记录的解就是直流解，直流解取的也是稳态占据率。`tests/core/field/test_field_ramp_in_time.py` 用 243.15 K、−1 V 的辐照后二极管核对，缺陷上的电荷和电流与直流相差不到 $10^{-5}$。
+
+下列情况在求解前抛出 `ValueError`：
+
+- 只给出一个键，或值不是有限的正数。
+- 器件开了雪崩（`has_avalanche` 为真）。越过击穿的假收敛要靠第 9 步的再迭代查出，按时间升压时没有这次迭代。
+- 有浮空端口，即半截面里 `dc` 为 `floating` 的欧姆端口；p-stop 不接电极，不算端口。浮空端口的电流条件不含位移电流，只在直流下成立。
+- HEMT 输运求解。它用自己的扫描。
 
 ### 建器件与求解两段
 
@@ -455,7 +504,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
    其中 $I_{V1}$ 为偏压电路节点 `V1` 上的交流小信号电流，复数（1D 为 $\text{A/cm}^2$，2D 为 $\text{A/cm}$，3D 为 A）；$V_{\text{ac}} =$ `ac.real` $+\,j\,$`ac.imaginary` 为复数交流激励（V）；$f$ 为频率（Hz）。$f$ 不是有限正数、或 $V_{\text{ac}}$ 不是有限的非零值时，在初值求解之前抛出 `ValueError`（`small_signal.settings`）。交流求解给出的电流算不出有限的电容时抛出 `RuntimeError`（`small_signal.capacitance`，单点电容同）。
    给出 `area_factor` 时，CV 记录比电容乘以该因子，纵轴用 pF 和 pF⁻²。省略该键时，1D 和 2D 记录比电容，单位分别为 pF/cm² 和 pF/cm，平方倒数的单位分别为 cm⁴/pF² 和 cm²/pF²；3D 仍用 pF 与 pF⁻²。结果画进 CV 图；`cv.json` 由下一步的单点电容写出。
-2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步再做一次迭代并检查电流平衡，都通过后再做交流求解，按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。直流求解或再做的那次迭代不收敛时原样抛出 DEVSIM 的错误，电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
+2. **单点电容**（`saved_point.capacitance`，单点电容子任务）：读 `<V>V.devsim`（文件名用浮点格式，如 `200.0V.devsim`；不存在时抛出 `FileNotFoundError`，列出已有文件）；频率与激励照上一步检查，在读回存点之前。`.devsim` 只存网格、模型和解，不存参数，所以存盘时把 DEVSIM 里当时的全部参数另写进 `<V>V.parameters.json`：全局参数、器件参数、各区域参数三组，值是数、字符串或布尔的都写，别的类型（回调之类）不写。读回时先设全局参数，载入器件，再设器件参数和各区域参数，然后把各区域的电子、空穴浓度截到不低于最小正规浮点数（约 $2.2\times10^{-308}\ \text{cm}^{-3}$），与升压时每一步初值的做法相同（第 9 步）：存点里低到下溢的浓度读回为 $0$，DEVSIM 不接受从 $0$ 开始的求解；截断只改动低于这个值的浓度，比器件里起作用的载流子浓度小数百个数量级；`<V>V.parameters.json` 不存在时抛出 `FileNotFoundError`，写明这个存点要重解。直流重解前，读回过程为各 HPTM 区域恢复 DEVSIM 的自定义组装回调，使陷阱电荷与复合项继续参与直流和交流求解。然后偏压电极置 $V$、其余置 $0$，用 `voltage_step` 的容差直流求解，按第 9 步再做一次迭代并检查电流平衡，都通过后再做交流求解（[按时间升压](#按时间升压)得到的存点不重解，直接做交流求解），按上式（不乘 `area_factor`）得比电容：1D 为 $\text{pF/cm}^2$，2D 为 $\text{pF/cm}$，3D 为 pF。直流求解或再做的那次迭代不收敛时原样抛出 DEVSIM 的错误，电流不平衡时抛出 `Unbalanced`。只有存盘点（$0\ \text{V}$、`saved_voltage_interval` 的倍数与目标偏压）有 `.devsim` 文件。
 
 ### 权重场求解
 
@@ -543,7 +592,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 ### 文件分工
 
 - `solver_section.py`：`SOLVER` 缺省设置与求解主流程 `main`（偏压扫描、权重场、行单元扩展）。
-- `loop_section.py`：`loop_section` 类、收敛后再做的一次迭代（`solve_uncut`）与端口电流守恒检查（`contact_currents`、`contact_balance`、`check_balance`），初值求解、单步求解、逐端口 IV（电子/空穴分量与全器件守恒残差）与 CV 记录。
+- `loop_section.py`：`loop_section` 类、收敛后再做的一次迭代（`solve_uncut`）与端口电流守恒检查（`contact_currents`、`contact_balance`、`check_balance`），初值求解、单步求解、按时间升压（`start_ramp`、`_solve_in_time`）、逐端口 IV（电子/空穴分量与全器件守恒残差）与 CV 记录。
 - `initial.py`：只含泊松方程与漂移-扩散的初值建模。
 - `physics_drift_diffusion.py`：泊松方程、SG 电流、SRH、连续性方程与欧姆/肖特基接触；`CreateSiliconSiliconInterface` 定义的硅/硅界面方程尚未接入求解，随多区域支持一起做。
 - `physics_avalanche.py`：碰撞电离产生率。
@@ -638,6 +687,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `voltage_step.absolute_error`, `.relative_error`, `.maximum_iterations` | `1e20`, `1e-4`, `100` | 无, 无, 次 | 偏压步与单点电容的直流求解，包括第 9 步再做的那次迭代（只迭代一次） |
 | `voltage_step.initial` | `1.0` | V | 初始步长 |
 | `voltage_step.maximum` | `null` | V | 步长绝对值的上限，须为有限正数；`null` 表示无上限 |
+| `voltage_step.ramp_time`, `.hold_time` | `null`, `null` | s | [按时间升压](#按时间升压)的时长 $T_r$ 与在每个曲线点、存盘点和 $V_g$ 停留的时长 $T_h$，须同为有限正数；都为 `null` 时每个偏压求直流解 |
 | `voltage_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 成功放大、失败缩小倍数 |
 | `flux_step.initial` | `0.01` | 无 | 0 V 延拓的第一步占目标注量或浓度比例的份额 |
 | `flux_step.increase_factor`, `.decrease_factor` | `2.0`, `0.5` | 无 | 0 V 延拓一步成功时放大、失败时缩小步长的倍数 |
@@ -667,7 +717,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `weightingfield/<contact>/Capacitance_<V>V.json` | `unit`（一维 `"F/cm^2"`、二维 `"F/cm"`、三维 `"F"`）、`of`、`total`、`to`（各其余电极；拼接行为 `neighbour<k>` 及不读出的电极）；拼接行另有 `neighbours_coupled` | `unit` |
 | `<V>V.devsim`, `<V>V.dd`（0 V 为 `0.0V.devsim`、`0.0V.dd`） | DEVSIM 状态（供单点电容重载）与 Tecplot 数据 | cm, V |
 | `<V>V.parameters.json`（0 V 为 `0.0V.parameters.json`） | 存 `.devsim` 时 DEVSIM 里的全部参数：`global`、`device`、`regions.<区域名>` 三组，各是参数名到值的表；`.devsim` 不存参数，读回时靠它 | 各参数自己的单位 |
-| `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、出错时的状态（第 6、9、11 步）、TCAD 转换结果 | cm, V |
+| `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、出错时的状态（第 6、9、11 步，[按时间升压](#按时间升压)的停留与其后的检查）、TCAD 转换结果 | cm, V |
 | `iv.csv` | IV 曲线，偏压爬升（整套新求解或 `-iv`）时写出，每个扫描点一行，按扫描次序，0 V 那一点和图上不画的离群点都在；表头 `voltage_V,current_A`，带符号，数值逐位写出双精度 | V, A |
 | `contact_currents.json` | 半截面记录还包括 `measurement_mode`。每个记录偏压点的逐端口直流电流与守恒检查：`voltage_V`、`area_factor`、`unit`、`contacts`（各欧姆接触的 `electron`、`hole`、`total` 与换算后 `scaled_total_A`）、`sum`、`through`、`limit`、`ratio`、`balanced`。`floating_voltage_V` 记录浮空端口的直流电位。二维截面有 `area_factor` 时按挤出长度换算，缺少几何因子的低维场仅记录原始单位，`scaled_total_A` 为 `null` | V；`unit` 与 A |
 | `cv.csv` | CV 曲线，只在整套新求解沿爬升算 CV 时写出（`-iv`、单点 `-cv` 与复用已解的节点都不写），写法同 `iv.csv`；表头 `voltage_V` 与按单位取的 `capacitance_pF`、`capacitance_pF_per_cm` 或 `capacitance_pF_per_cm2` | V，pF、pF/cm 或 pF/cm²，同 CV 图 |
@@ -739,3 +789,4 @@ DEVSIM 通用路径求解的 1D、2D、3D 器件，图都存进场节点目录�
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] O. C. Zienkiewicz, J. Z. Zhu, “A simple error estimator and adaptive procedure for practical engineering analysis”, Int. J. Numer. Methods Eng. 24 (1987) 337, doi:10.1002/nme.1620240206
 - [29] M. Kantner, “Generalized Scharfetter–Gummel schemes for electro-thermal transport in degenerate semiconductors using the Kelvin formula for the Seebeck coefficient”, J. Comput. Phys. 402 (2020) 109091, doi:10.1016/j.jcp.2019.109091, arXiv:1911.00377, 附录 C
+- [30] Synopsys, *Sentaurus Device User Guide*, V-2023.09 (2023), “Transient Ramps”, p. 150
