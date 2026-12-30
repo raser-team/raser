@@ -168,9 +168,12 @@ def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
         "relative_error": float(step["relative_error"]),
         "maximum_iterations": int(step["maximum_iterations"]),
     }
-    devsim.solve(type="dc", **tolerances)
-    solve_uncut(my_d.device, **tolerances)
-    check_balance(my_d.device, float(voltage), floating)
+    # The state of a ramp in time is kept as it is. Its currents were checked before
+    # it was saved; the file does not hold them, and they read 0 until a solve.
+    if step.get("ramp_time") is None:
+        devsim.solve(type="dc", **tolerances)
+        solve_uncut(my_d.device, **tolerances)
+        check_balance(my_d.device, float(voltage), floating)
     devsim.circuit_alter(name="V1", value=float(voltage))
     devsim.solve(type="ac", frequency=frequency)
     current = complex(

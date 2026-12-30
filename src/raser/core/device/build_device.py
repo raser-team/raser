@@ -121,6 +121,8 @@ SOLVER: dict[str, Any] = {
         "maximum_iterations": 100,
         "initial": 1.0,
         "maximum": None,
+        "ramp_time": None,
+        "hold_time": None,
         "increase_factor": 2.0,
         "decrease_factor": 0.5,
     },
