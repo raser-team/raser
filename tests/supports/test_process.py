@@ -56,6 +56,27 @@ def test_memory_takes_smallest_batch_host_and_cgroup_headroom(
 
 
 @pytest.mark.usefixtures("resources")
+def test_cgroup_path_preserves_utf8_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group = tmp_path / "sys/fs/cgroup/作业"
+    group.mkdir(parents=True)
+    (group / "memory.max").write_text("4096")
+    (group / "memory.current").write_text("1024")
+    membership = tmp_path / "proc/self/cgroup"
+    membership.parent.mkdir(parents=True)
+    membership.write_bytes(b"1:cpu:/other\xff\n" + "0::/作业/step".encode())
+
+    def local_path(path: str) -> Path:
+        if path in ("/proc/self/cgroup", "/sys/fs/cgroup"):
+            return tmp_path / path.lstrip("/")
+        return Path(path)
+
+    monkeypatch.setattr(process, "Path", local_path)
+    assert process._cgroup_memory() == [3072]
+
+
+@pytest.mark.usefixtures("resources")
 def test_darwin_memory_estimate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(
@@ -106,17 +127,46 @@ def test_worker_environment_does_not_change_parent() -> None:
     assert base == {"RASER_LOCAL_WORKERS": "3", "OMP_NUM_THREADS": "8"}
 
 
-def test_worker_lowers_only_its_own_priority_once() -> None:
+@pytest.mark.parametrize("workers", [0, -1])
+def test_worker_environment_rejects_nonpositive_count(workers: int) -> None:
+    with pytest.raises(ValueError, match="workers"):
+        process.worker_env(workers)
+
+
+def test_worker_lowers_only_its_own_priority_once(tmp_path: Path) -> None:
     before = os.nice(0)
     env = process.worker_env(2)
     env["PYTHONPATH"] = str(Path(process.__file__).resolve().parents[2])
-    command = "import os; from raser.supports import process; print(os.nice(0), 'RASER_WORKER_NICE' in os.environ)"
-    nice, pending = subprocess.check_output(
-        [sys.executable, "-c", command], env=env, text=True
-    ).split()
-    assert int(nice) >= before + 10
-    assert pending == "False"
+    script = tmp_path / "worker.py"
+    script.write_text(
+        """import os, subprocess, sys
+from raser.supports import process
+
+print(os.nice(0), os.environ.get("RASER_WORKER_NICE"), flush=True)
+if sys.argv[1] == "job":
+    subprocess.run([sys.executable, __file__, "transport"], check=True)
+elif sys.argv[1] == "transport":
+    subprocess.run([sys.executable, __file__, "collimator"], env=process.worker_env(3), check=True)
+"""
+    )
+    output = subprocess.check_output(
+        [sys.executable, script, "job"], env=env, text=True
+    )
+    job, transport, collimator = output.splitlines()
+    assert int(job.split()[0]) >= before + 10
+    assert job == transport == collimator
+    assert job.split()[1] == "applied"
     assert os.nice(0) == before
+
+
+def test_invalid_priority_marker_is_discarded() -> None:
+    env = dict(os.environ, RASER_WORKER_NICE="-10")
+    env["PYTHONPATH"] = str(Path(process.__file__).resolve().parents[2])
+    command = "import os; from raser.supports import process; print(os.nice(0), 'RASER_WORKER_NICE' in os.environ)"
+    output = subprocess.check_output(
+        [sys.executable, "-c", command], env=env, text=True
+    )
+    assert output.split() == [str(os.nice(0)), "False"]
 
 
 def test_priority_adjustment_is_best_effort(monkeypatch: pytest.MonkeyPatch) -> None:

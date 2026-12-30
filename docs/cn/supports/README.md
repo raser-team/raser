@@ -48,7 +48,9 @@ raser: ROOT's Python bindings are not available in this Python. Install them wit
 
 调用方提供每个工作进程的内存估算（字节）时，各上层作业均分可用内存的 80%。`available_memory_bytes` 取可读上限中的最小值，包括 Slurm 的 `SLURM_MEM_PER_NODE` 和 `SLURM_MEM_PER_CPU` 乘以分配核数（两者均按 MiB 换算）、Linux cgroup v1/v2 限额减去已用量、`/proc/meminfo` 的 `MemAvailable`。macOS 按物理内存的 75% 估算。无法取得任何上限时返回 `None`，仅按核数、任务数和调用方上限分配。
 
-`worker_env` 复制环境，将各层并发数相乘。并发数大于 1 时，子进程的 `OMP_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`MKL_NUM_THREADS`、`NUMEXPR_NUM_THREADS`、`VECLIB_MAXIMUM_THREADS` 均为 1。工作子进程首次加载 `process` 时读取并移除内部标记 `RASER_WORKER_NICE=10`，通过 `lower_worker_priority` 调用 `os.nice(10)` 降低调度优先级。系统不支持或拒绝调整时，子进程继续运行。
+`worker_env` 要求 `workers` 至少为 1，否则抛出 `ValueError`。它复制环境，将各层并发数相乘。并发数大于 1 时，子进程的 `OMP_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`MKL_NUM_THREADS`、`NUMEXPR_NUM_THREADS`、`VECLIB_MAXIMUM_THREADS` 均为 1。
+
+工作子进程首次加载 `process` 时，如果内部标记为 `RASER_WORKER_NICE=10`，就通过 `lower_worker_priority` 调用一次 `os.nice(10)`，随后将标记更新为 `applied`。系统不支持或拒绝调整时，子进程仍会继续运行。后代进程继承优先级和 `applied` 标记，即使中间进程没有调用 `worker_env`，后续调用也会保留标记，避免重复降低优先级。加载模块时会清除其他无效标记。
 
 需要在进程结束前释放外部资源或收尾运行状态的模块，在运行期间调用 `raser.supports.process.at_process_end()` 注册无参清理函数。命令在 `main()` 的 `finally` 块中调用 `process.close()`，按后进先出（LIFO）顺序逐个弹出并执行已注册的回调，每个回调只运行一次：
 
@@ -227,7 +229,9 @@ GDML 文件也是组件：`gdml_import` 装置里的 `gdml.file` 只写文件名
 - `src/raser/supports/components.py`：组件文件的读取（`component_directory`、`config_path`、`load_component`、`load_python_component`、`read_g4setup`），找文件用 `paths.py` 的 `component_path` 与 `is_path_input`。
 - `src/raser/supports/output.py`：实现项目内相对路径片段校验（`_relative_parts`）、兼容旧调用的模块输出目录创建（`output`）以及按需目录创建（`create_path`）。
 - `src/raser/supports/dependency.py`：定义缺失依赖异常 `MissingDependency`，以及 PyROOT 模块名集合 `ROOT_MODULES` 和预构造异常实例 `ROOT_MISSING`。
-- `src/raser/supports/process.py`：维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。解析资源环境变量时，`positive_env_int` 读取正整数并按调用方上限截断；`available_cpus` 综合进程 CPU 亲和性、`os.cpu_count()`（缺省回退至调用方给定值）及批作业核数提示（`PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS` 与 `_CONDOR_JOB_AD` 指向的不超过 64 KiB 常规文件中的数值字面量 `CpusProvisioned`/`RequestCpus`，超限文件忽略）给出当前进程可用核数，供本地作业池与 DEVSIM 装配线程共用。
+- `src/raser/supports/process.py` 维护模块级清理回调列表 `_callbacks`，提供去重注册函数 `at_process_end` 和后进先出清理函数 `close`。`positive_env_int` 读取正整数并按调用方上限截断。`available_cpus` 综合进程 CPU 亲和性、`os.cpu_count()`（缺省回退至调用方给定值）及批作业核数提示（`PYTHON_CPU_COUNT`、`SLURM_CPUS_PER_TASK`、`PBS_NP`、`NSLOTS` 与 `_CONDOR_JOB_AD` 指向的不超过 64 KiB 常规文件中的数值字面量 `CpusProvisioned`/`RequestCpus`，超限文件忽略）给出当前进程可用核数，供本地作业池与 DEVSIM 装配线程共用。
+  - `stages/emission.py` 调用 `worker_budget`，结合 `available_cpus` 和 `available_memory_bytes` 的结果确定同时生成的出射块数。
+  - `lifecycle/jobs.py` 和 `stages/emission.py` 调用 `worker_env` 准备子进程环境。子进程加载 `process` 时按标记调用 `lower_worker_priority`。
 - `src/raser/supports/memory_decorator.py`：提供函数装饰器 `memory_decorator`，通过 `psutil.Process().memory_info()` 在函数执行前后采样并打印进程的 `RSS` 与 `VMS`。
 - `src/raser/supports/steps.py` 的 `ceil_step` 将正有限数向上取到最近的十进制工程档位，供[读出](../core/readout.md)和[数字化](../core/digitizer.md)使用。`round_away_sigfigs` 将[自动触发电平](../core/trigger.md)向远离基线的方向取到指定位数的有效数字。
 - `src/raser/supports/seeding.py`：作业随机数的统一播种、事例与子过程种子派生及命名随机流，供 `core/deposit`、`core/current` 与 `lifecycle` 共用；名字与用途见[播种](seeding.md)。

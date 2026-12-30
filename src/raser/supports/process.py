@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 LOCAL_WORKERS_ENV = "RASER_LOCAL_WORKERS"
+_WORKER_NICE_ENV = "RASER_WORKER_NICE"
 _POSITIVE_INT = re.compile(r"[0-9]+")
 _BATCH_CPU_ENV_VARS = (
     "PYTHON_CPU_COUNT",
@@ -123,6 +124,8 @@ def available_cpus(*, fallback: int = 1) -> int:
 
 def _read(path: Path) -> str:
     try:
+        if path == Path("/proc/self/cgroup"):
+            return path.read_text(encoding="utf-8", errors="ignore").strip()
         return path.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         return ""
@@ -218,9 +221,12 @@ def worker_env(
     workers: int, base_env: Mapping[str, str] | None = None
 ) -> dict[str, str]:
     """Build the child environment before it imports any numerical libraries."""
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
     env = dict(os.environ if base_env is None else base_env)
     env[LOCAL_WORKERS_ENV] = str(_inherited(env) * workers)
-    env["RASER_WORKER_NICE"] = "10"
+    if env.get(_WORKER_NICE_ENV) != "applied":
+        env[_WORKER_NICE_ENV] = "10"
     if workers > 1:
         for key in (
             "OMP_NUM_THREADS",
@@ -240,9 +246,12 @@ def lower_worker_priority(increment: int = 10) -> None:
         pass
 
 
-# Consume the one-shot marker in the new interpreter, never in a fork callback.
-if os.environ.pop("RASER_WORKER_NICE", None) == "10":
+# Descendants inherit both the nice value and the record of the first attempt.
+if os.environ.get(_WORKER_NICE_ENV) == "10":
     lower_worker_priority()
+    os.environ[_WORKER_NICE_ENV] = "applied"
+elif os.environ.get(_WORKER_NICE_ENV) != "applied":
+    os.environ.pop(_WORKER_NICE_ENV, None)
 
 
 def at_process_end(callback: Callable[[], None]) -> None:
