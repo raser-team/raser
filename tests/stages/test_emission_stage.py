@@ -16,6 +16,7 @@ import pytest
 
 from raser.cli.raser import main
 from raser.core.deposit import emission
+from raser.core.deposit.deposits import Deposits, EventDeposits, write_deposits
 from raser.core.deposit.emission import (
     ExitParticle,
     build_emission_block,
@@ -458,6 +459,157 @@ def test_default_emission_block_decays():
     assert emission_stage.VERSION == 3
 
 
+@pytest.fixture
+def parallel(monkeypatch, small):
+    monkeypatch.delenv("RASER_LOCAL_WORKERS", raising=False)
+    monkeypatch.setattr(emission_stage.process, "available_cpus", lambda **kw: 4)
+    monkeypatch.setattr(emission_stage.process, "available_memory_bytes", lambda: None)
+
+
+def _two_rows(inputs):
+    number = inputs["settings"]["block"]
+    records = [(i, [PARTICLE]) for i in (0, 1)]
+    return build_emission_block(number, inputs["seed"], 10, records), {}
+
+
+@pytest.mark.usefixtures("parallel")
+def test_parallel_transport_keeps_only_consumed_prefix(tmp_path, source, monkeypatch):
+    # One hit in block zero predicts three more blocks. Only two are needed.
+    inputs = {
+        **emission_stage.deposit_inputs(source, 1, 0),
+        "settings": {"deposit.events_per_job": 4, "deposit.generated_limit": 50},
+    }
+    calls = []
+    together = Barrier(3, timeout=5)
+
+    def produce(inputs, *, workers):
+        number = inputs["settings"]["block"]
+        calls.append((number, workers))
+        if workers > 1:
+            together.wait()
+        return _two_rows(inputs)
+
+    def transport(path, devices, source, setup, *, replay, observers):
+        events = []
+        for i, row in enumerate(replay.rows(0)):
+            for observer in observers:
+                observer.recorded(i, i > 0)
+            if i:
+                p = row.particles[0]
+                events.append(
+                    EventDeposits(
+                        i,
+                        ["Device"],
+                        [p.x],
+                        [p.y],
+                        [float(row.block)],
+                        [p.t],
+                        [p.ekin],
+                        [1.0],
+                    )
+                )
+            if len(events) == 4:
+                break
+        write_deposits(
+            path,
+            Deposits(
+                5,
+                {"Device": (None, None)},
+                "any",
+                None,
+                events,
+                generated_fraction=None,
+                emission_probability=replay.probability,
+            ),
+        )
+
+    monkeypatch.setattr(emission_stage, "_produce", produce)
+    monkeypatch.setattr(emission_stage, "write_simulated_deposits", transport)
+
+    def run(name, cache):
+        folder = tmp_path / name
+        folder.mkdir()
+        record = {"inputs": inputs, "job": {}, "code": "test"}
+        nodes._write_json(folder / "node.json", record)
+        path = folder / "deposit.h5"
+        emission_stage._transport(
+            path, tmp_path / cache, tmp_path, {}, source, {"world": WORLD}, [], {}
+        )
+        return path.read_bytes(), nodes.read(folder)["emission_blocks"]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(emission_stage.process, "available_cpus", lambda **kw: 1)
+        serial = run("one", "serial")
+    assert calls == [(0, 1), (1, 1), (2, 1)]
+    calls.clear()
+    assert run("many", "shared") == serial
+    assert sorted(calls) == [(0, 1), (1, 3), (2, 3), (3, 3)]
+    assert [(b["block"], b["stop_row"]) for b in serial[1]] == [(0, 2), (1, 2), (2, 1)]
+    assert len(list((tmp_path / "shared").glob("Sr90/emission/*/emission.h5"))) == 4
+    calls.clear()
+    monkeypatch.setattr(
+        emission_stage, "ThreadPoolExecutor", Mock(side_effect=AssertionError)
+    )
+    assert run("warm", "shared") == serial
+    assert calls == []
+
+
+@pytest.mark.usefixtures("parallel")
+@pytest.mark.parametrize(("goal", "workers"), [(2, 0), (3, 1), (6, 2)])
+def test_generated_target_starts_no_unneeded_children(
+    tmp_path, source, monkeypatch, goal, workers
+):
+    calls = []
+
+    def produce(inputs, *, workers):
+        calls.append((inputs["settings"]["block"], workers))
+        return _two_rows(inputs)
+
+    monkeypatch.setattr(emission_stage, "_produce", produce)
+    inputs = emission_stage.deposit_inputs(source, 1, 0)
+    inputs["settings"] = {"deposit.generated_per_job": goal}
+    record = {"inputs": inputs, "job": {}, "code": "test"}
+    rows = replay_stream(tmp_path, source, WORLD, record).rows(0)
+    for i in range(goal):
+        assert next(rows).block == i // 2
+    assert sorted(calls) == [(0, 1)] + [(n + 1, workers) for n in range(workers)]
+
+
+@pytest.mark.usefixtures("parallel")
+def test_failed_prefetch_propagates_and_releases_locks(tmp_path, source, monkeypatch):
+    together = Barrier(2, timeout=5)
+
+    def produce(inputs, *, workers):
+        if workers == 2:
+            together.wait()
+        if inputs["settings"]["block"] == 2:
+            raise subprocess.CalledProcessError(7, "collimator")
+        return _two_rows(inputs)
+
+    monkeypatch.setattr(emission_stage, "_produce", produce)
+    inputs = emission_stage.deposit_inputs(source, 1, 0)
+    inputs["settings"] = {"deposit.events_per_job": 100, "deposit.generated_limit": 6}
+    counter = emission_stage._RecordCount()
+    record = {"inputs": inputs, "job": {}, "code": "test"}
+    stream = replay_stream(tmp_path, source, WORLD, record, counter=counter)
+    rows = stream.rows(0)
+    for i in range(2):
+        assert next(rows).block == 0
+        counter.recorded(i, True)
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        next(rows)
+    assert failed.value.returncode == 7
+    assert [b["block"] for b in stream.blocks] == [0]
+    assert len(list(tmp_path.glob("Sr90/emission/*/emission.h5"))) == 2
+    failed_dir = emission_folder(
+        tmp_path, source, WORLD, 2, emission_block_seed(1, 0, 2)
+    )
+    assert not failed_dir.exists()
+    held = nodes.lock(failed_dir)
+    if held:
+        held.close()
+
+
 def test_emission_cache_root_env_fallback_and_template_guard(tmp_path, monkeypatch):
     caller = tmp_path / "caller"
     nested = caller / "nested" / "exp"
@@ -561,7 +713,8 @@ def test_cross_directory_emission_cache_reuse_and_fingerprint_invariance(
     produced = []
     replayed_rows = []
 
-    def fake_produce(inputs):
+    def fake_produce(inputs, *, workers):
+        assert workers == 1
         produced.append(inputs["settings"]["block"])
         block = build_emission_block(
             inputs["settings"]["block"], inputs["seed"], 10, [(4, [PARTICLE])]

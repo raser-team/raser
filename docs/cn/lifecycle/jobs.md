@@ -43,6 +43,8 @@ RuntimeError: <环节> was made in this process and is still not ready for a poi
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
+本地独立子作业和池内子作业都使用 [`worker_env`](../supports/README.md)。子作业启动时尝试将 nice 值增加 10，让正常优先级的任务优先使用 CPU。多个作业并发时，每个子作业的 BLAS 和 OpenMP 各使用一个线程。主命令的环境和优先级保持不变。
+
 ### 作业日志与失败摘要
 
 本地运行的每个作业都写一份作业日志。
