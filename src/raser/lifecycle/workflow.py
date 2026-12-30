@@ -897,16 +897,32 @@ def _table(root, generation=None) -> dict:
     )
 
 
-def _generation_files(root: Path, generation: str | None, view: str | None = None) -> dict | None:
-    """Frozen component snapshot (`record["files"]`) recorded by `generation`."""
+def _generation_files_by_view(root: Path, generation: str | None) -> dict[str, dict]:
+    """Map view name to frozen component snapshot (`record["files"]`) recorded
+    by `generation`, scanning `runs/` once."""
+    if not generation:
+        return {}
+    by_view: dict[str, dict] = {}
+    for depth in ("*/run.json", "*/*/run.json"):
+        for path in sorted((root / RUNS).glob(depth)):
+            record = _read(path)
+            if record.get("generation") != generation:
+                continue
+            view = record.get("view")
+            files = record.get("files")
+            if isinstance(view, str) and isinstance(files, dict) and view not in by_view:
+                by_view[view] = files
+    return by_view
+
+
+def _generation_files(root: Path, generation: str | None) -> dict | None:
+    """First frozen component snapshot (`record["files"]`) recorded by `generation`."""
     if not generation:
         return None
     for depth in ("*/run.json", "*/*/run.json"):
         for path in sorted((root / RUNS).glob(depth)):
             record = _read(path)
             if record.get("generation") != generation:
-                continue
-            if view is not None and record.get("view") != view:
                 continue
             files = record.get("files")
             if isinstance(files, dict):
@@ -925,9 +941,13 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
         return []  # no command ran yet
     base = WORKFLOWS[_read(root / "config.json")["workflow"]] if pieces is None else None
     settings = read_config(base, root).get("set", {}) if base else {}
+    reslices = base is not None and base.reslice is not None
+    files_by_view = _generation_files_by_view(root, generation) if reslices else {}
     done = []
     for name, row in table.items():
-        if base:
+        if base is None:
+            mine = pieces
+        elif reslices:
             with (
                 project_root_context(active_project_root(base, root)),
                 component_directory(root),
@@ -935,10 +955,10 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
                 mine = of_run(
                     base,
                     {**settings, **row["values"]},
-                    _generation_files(root, generation, name),
+                    files_by_view.get(name),
                 ).slices
         else:
-            mine = pieces
+            mine = base.slices
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
         # a point of shared slices only, as of an app of a field, has no job: it is whole once they are;
@@ -1490,7 +1510,8 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
         component_directory(root),
     ):
         asked = read_config(workflow, root).get("set", {})
-        workflow = of_run(workflow, asked, _generation_files(root, generation))
+        if workflow.reslice is not None:
+            workflow = of_run(workflow, asked, _generation_files(root, generation))
 
     def own_of(flow) -> list:
         """The slices a run of `flow` runs itself."""

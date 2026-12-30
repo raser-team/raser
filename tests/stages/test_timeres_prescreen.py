@@ -1327,7 +1327,7 @@ def test_b1_near_boundary_pre_window_bumps_tier_and_default_lgad_stays_100ns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """B1 regression: pre_window_ns near a ceil_step tier (18 ns + Termination50
-    + 1.5 ns drift) automatically bumps to the 40 ns tier instead of failing
+    + 1.5 ns drift) automatically bumps to the 25 ns tier instead of failing
     strict_min_duration, while default HPK-Si-LGAD (93.705 ns base) stays at 100 ns."""
     from raser.core.current.drift import drift_window_margin_of
     from raser.core.model.material import Material
@@ -1742,30 +1742,35 @@ def test_b4_unequal_window_lengths_prescreened_noise_and_noise_hz_matches_full(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dut_only_triggers: bool
 ) -> None:
     """B4 regression: when dut (SICAR-1.4-PiN, 20 ns = 200 samples) and ref
-    (HPK-Si-LGAD, 40 ns = 400 samples) have unequal window lengths under fixed
-    digitizer range and trigger level, pre-screened noise_and_noise_hz,
-    positions.ref.B_hz, and coincidence.B_hz match full mode strictly."""
+    (HPK-Si-LGAD, 25 ns = 250 samples) have unequal window lengths under fixed
+    digitizer range and ~3-sigma trigger levels (producing strictly positive
+    noise rates), pre-screened noise_and_noise_hz, positions.ref.B_hz, and
+    coincidence.B_hz match full mode strictly."""
     events: list[tuple[int, list[str], dict[str, float]]] = []
     ref_pulses: dict[int, float] = {}
     dut_pulses: dict[int, float] = {}
-    # 1..20: both hit, strong S pulses
+    # 1..20: both hit, strong S pulses (~1.5-1.75 mV into 50 Ohm, well inside 4 mV full scale)
     for i in range(1, 21):
         events.append((i, ["ref", "dut"], {"ref": 1e-9, "dut": 1e-9}))
-        ref_pulses[i] = 4.0e-4
-        dut_pulses[i] = 3.0e-4
-    # 21..100: 80 ref-only events (skipped by pre-screening if dut does not false-trigger)
+        ref_pulses[i] = 3.5e-5
+        dut_pulses[i] = 3.0e-5
+    # 21..100: 80 ref-only events (most skipped by pre-screening)
     for i in range(21, 101):
         events.append((i, ["ref"], {"ref": 1.1e-9}))
-        ref_pulses[i] = 4.0e-4
+        ref_pulses[i] = 3.5e-5
     # 101..120: 20 dut-only (ref-miss) events -> ref gets 200-sample donor windows
     for i in range(101, 121):
         events.append((i, ["dut"], {"dut": 1.1e-9}))
-        dut_pulses[i] = 3.0e-4 if (dut_only_triggers and i <= 105) else 1.0e-6
+        dut_pulses[i] = 3.0e-5 if (dut_only_triggers and i <= 105) else 1.0e-7
 
     pulses = {"ref": ref_pulses, "dut": dut_pulses}
     # SICAR-1.4-PiN is biased negatively on top -> positive induced pulse (pulse_edge="rising").
+    # With full_scale_V=4 mV and Termination50 noise RMS (SICAR-1.4-PiN has smaller C -> higher
+    # noise RMS ~0.06 mV; HPK-Si-LGAD ~0.034 mV), thresholds at +0.22 mV / -0.14 mV (~3.5-4 sigma)
+    # skip most ref-only windows while making analytical noise_and_noise_hz and false_hits.ref.rate_hz
+    # strictly positive so unequal-window weight restoration is genuinely exercised.
     signs = {"dut": +1.0, "ref": -1.0}
-    level_V = {"dut": +0.0025, "ref": -0.0025}
+    level_V = {"dut": +0.00022, "ref": -0.00014}
     # pre_window_ns=17.0, drift=2.0 ns (400 bins):
     # - SICAR-1.4-PiN post=0.462 ns -> 19.46 ns -> 20 ns (4000 bins -> 200 samples)
     # - HPK-Si-LGAD post=1.237 ns -> 20.24 ns (full) / 20.94 ns (donor) -> 25 ns (5000 bins -> 250 samples)
@@ -1780,7 +1785,9 @@ def test_b4_unequal_window_lengths_prescreened_noise_and_noise_hz_matches_full(
         pre_window_ns=17.0,
         drift_bins=400,
         sign_by_slot=signs,
+        full_scale_V=0.004,
         level_V=level_V,
+        amplitude_threshold_mV=0.3,
     )
     pre_exp, pre_nodes, pre_res, ref_note = _run_pipeline(
         tmp_path / "pre",
@@ -1793,9 +1800,11 @@ def test_b4_unequal_window_lengths_prescreened_noise_and_noise_hz_matches_full(
         pre_window_ns=17.0,
         drift_bins=400,
         sign_by_slot=signs,
+        full_scale_V=0.004,
         level_V=level_V,
+        amplitude_threshold_mV=0.3,
     )
-    assert ref_note is not None and ref_note["pre_screened_skipped"] >= 75
+    assert ref_note is not None and ref_note["pre_screened_skipped"] >= 50
 
     _, _, _, dut_cnt = read_windows(
         node_dir(full_exp, "readout", full_nodes["readout.dut"]) / "readout.dut.h5"
@@ -1821,16 +1830,23 @@ def test_b4_unequal_window_lengths_prescreened_noise_and_noise_hz_matches_full(
             250,
         ]
 
+    # Guard against vacuous 0 == 0: noise rates must be strictly positive.
+    full_nn = full_res["timing"]["event_rates"]["coincidence"]["noise_and_noise_hz"]
+    full_ref_rate = full_res["timing"]["false_hits"]["ref"]["rate_hz"]
+    full_ref_b_hz = full_res["timing"]["event_rates"]["positions"]["ref"]["B_hz"]
+    assert full_nn > 0.0
+    assert full_ref_rate > 0.0
+    assert full_ref_b_hz > 0.0
+
     assert pre_res["timing"]["event_rates"]["coincidence"][
         "noise_and_noise_hz"
-    ] == pytest.approx(
-        full_res["timing"]["event_rates"]["coincidence"]["noise_and_noise_hz"],
-        rel=1e-12,
-        abs=0.0,
-    )
+    ] == pytest.approx(full_nn, rel=1e-12, abs=0.0)
     assert pre_res["timing"]["false_hits"]["ref"]["rate_hz"] == pytest.approx(
-        full_res["timing"]["false_hits"]["ref"]["rate_hz"], rel=1e-12, abs=0.0
+        full_ref_rate, rel=1e-12, abs=0.0
     )
+    assert pre_res["timing"]["event_rates"]["positions"]["ref"][
+        "B_hz"
+    ] == pytest.approx(full_ref_b_hz, rel=1e-12, abs=0.0)
     assert pre_res["timing"]["event_rates"]["coincidence"]["B_hz"] == pytest.approx(
         full_res["timing"]["event_rates"]["coincidence"]["B_hz"], rel=1e-12, abs=0.0
     )

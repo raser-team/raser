@@ -118,9 +118,16 @@ def _explicit_max_drift_time_s(my_d) -> float | None:
     return float(given) * 1e-9
 
 
-def _transit_times(my_d, my_f, mobility) -> tuple[float, float]:
+def _transit_times(
+    my_d, my_f, mobility, *, log_timeout: bool = False
+) -> tuple[float, float]:
     """Zero-diffusion transit times ``(electrons_s, holes_s)`` across the active
-    thickness along representative depth lines of ``my_f``."""
+    thickness along representative depth lines of ``my_f``.
+
+    Cached on ``my_f._estimated_max_drift_times`` so field/doping reloads that
+    reset that cache invalidate both ``max_drift_time_of`` and
+    ``drift_window_margin_of`` together.
+    """
     owner = getattr(mobility, "__self__", None)
     function = getattr(mobility, "__func__", None)
     if isinstance(owner, Material) and function is Material.cal_mobility:
@@ -131,9 +138,19 @@ def _transit_times(my_d, my_f, mobility) -> tuple[float, float]:
         mobility_key = (id(owner), function)
     depth = getattr(my_f, "active_depth_um", None) or my_d.l_z
     key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, depth)
-    estimates = getattr(my_f, "_estimated_transit_times", None)
+    estimates = getattr(my_f, "_estimated_max_drift_times", None)
     if estimates is not None and key in estimates:
-        return estimates[key][1]
+        cached_owner, pair, logged = estimates[key]
+        if log_timeout and not logged:
+            t_e, t_h = pair
+            logger.info(
+                "max_drift_time estimated: electrons %.4g s, holes %.4g s through the thickness, taken %.4g s",
+                t_e,
+                t_h,
+                margin * max(t_e, t_h),
+            )
+            estimates[key] = (cached_owner, pair, True)
+        return pair
     count = math.ceil(depth / depth_step)
     dz = depth / count
     axes = getattr(my_f, "axes", ("z",))
@@ -167,14 +184,21 @@ def _transit_times(my_d, my_f, mobility) -> tuple[float, float]:
             "give max_drift_time_ns in the device file".format(my_d.det_name, min_intensity, my_d.voltage)
         )
     pair = (times["electrons"], times["holes"])
+    if log_timeout:
+        logger.info(
+            "max_drift_time estimated: electrons %.4g s, holes %.4g s through the thickness, taken %.4g s",
+            pair[0],
+            pair[1],
+            margin * max(pair),
+        )
     if estimates is None:
         estimates = {}
         try:
-            my_f._estimated_transit_times = estimates
+            my_f._estimated_max_drift_times = estimates
         except (AttributeError, TypeError):
             return pair
     # Keep custom owners alive with their entries so their ids cannot be reused.
-    estimates[key] = (owner, pair)
+    estimates[key] = (owner, pair, log_timeout)
     return pair
 
 
@@ -214,34 +238,8 @@ def max_drift_time_of(my_d, my_f, mobility):
     explicit = _explicit_max_drift_time_s(my_d)
     if explicit is not None:
         return explicit
-    owner = getattr(mobility, "__self__", None)
-    function = getattr(mobility, "__func__", None)
-    if isinstance(owner, Material) and function is Material.cal_mobility:
-        mobility_key = (owner.mat_name, owner.mobility_model)
-        owner = None
-    else:
-        owner = mobility if function is None else owner
-        mobility_key = (id(owner), function)
-    depth = getattr(my_f, "active_depth_um", None) or my_d.l_z
-    key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, depth)
-    estimates = getattr(my_f, "_estimated_max_drift_times", None)
-    if estimates is not None and key in estimates:
-        return estimates[key][1]
-    t_e, t_h = _transit_times(my_d, my_f, mobility)
-    estimate = margin * max(t_e, t_h)
-    logger.info(
-        "max_drift_time estimated: electrons %.4g s, holes %.4g s through the thickness, taken %.4g s",
-        t_e, t_h, estimate,
-    )
-    if estimates is None:
-        estimates = {}
-        try:
-            my_f._estimated_max_drift_times = estimates
-        except (AttributeError, TypeError):
-            return estimate
-    # Keep custom owners alive with their entries so their ids cannot be reused.
-    estimates[key] = (owner, estimate)
-    return estimate
+    t_e, t_h = _transit_times(my_d, my_f, mobility, log_timeout=True)
+    return margin * max(t_e, t_h)
 
 
 def advance(cluster, my_d, my_f, mobility, delta_t, max_drift_time, diffusion=True, *, rng=None):
