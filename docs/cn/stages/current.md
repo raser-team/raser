@@ -137,6 +137,7 @@ ValueError: <deposits_path> holds no event: there is no current to write
    - 传入已选事例；直接调用写入函数时可从沉积文件读取事例。不给 `detector` 时空输入会抛出 `ValueError(f"{deposits_path} holds no event: there is no current to write")`。
    - 给了 `detector=position` 时，用 `deposits_in(record, detector)` 只留 `record.detector` 等于该位置的沉积步，并滤掉没有沉积步的事例；该函数按保留索引一并保留 `x_start`、`y_start`、`z_start` 等可选列。过滤后为空时写出只有电极名和 `dt`、不含事例的文件，不读场（`my_f` 可为 `None`）。
    - 逐事例构造 `CalCurrent(my_d, my_f, record.pairs, positions, keep_drift_paths=(count < plots))`：事例同时带 `x_start`、`y_start`、`z_start` 时按这三列传 `step_starts`，让跨越导电边界的能损步先切分；三列全无时传 `None`，只有一部分时抛出 `ValueError` 并写明缺哪一列。激光沉积的起点与位置重合，零长步不切分；`CalCurrentLaser` 直接构造时不传 `step_starts`。由同一个 `CurrentsWriter` 经 `writer.append_sparse(sparse_event(record.event, my_current))` 追加写进同目录的临时文件夹，全部事例写完、画完才替换已有的电流文件，中途失败时它不变；`plots > 0` 时开画前先删掉 `plot_path` 里上次留下的 `current_`、`drift_path_`、`charge_per_electrode_` 开头的 `.png`、`.pdf`、`.root` 图（`.root` 是以前版本画的），其他文件不动；`count < plots` 时画轨迹图、波形图，以及（`my_d.is_strip` 或 `my_d.is_pixel` 为真时的）各电极电荷图。
+   - 非空事例使用 `DevsimField` 或 `AssembledField` 时，`currents` 将已加载场的绝对目录和器件参数交给 `_SolvedFieldLoader`。子进程据此重建同一份场解。分片条件和进程预算见[感应电流](../core/current.md#按事例分片计算)。空位置仍不加载场。
    - 全部事例结束后调用 `log_ends(ends, without_field)` 汇总停止原因。
 
 ## 软件实现

@@ -1,9 +1,13 @@
 """The currents slice of a signal job, and the solved field it drifts in."""
 
+from dataclasses import dataclass
+from pathlib import Path
+
 from raser.core.current.cal_current import write_induced_currents
 from raser.core.deposit.deposits import drifted
 from raser.core.deposit.deposits import hits_slot
 from raser.core.deposit.deposits import read_deposits
+from raser.core.device.build_device import Detector
 from raser.core.device.geometry import layout_rows
 from raser.core.field import devsim_field as devfield
 from raser.lifecycle.experiment import ONE
@@ -17,6 +21,33 @@ from raser.stages.trigger import screened_events
 
 def solved(my_d, kwargs):
     """The solved field of the device at its bias."""
+    with field_project(kwargs):
+        directory = folder_of(kwargs)
+    return _load_field(
+        my_d, directory, kwargs.get("bias"), kwargs.get("irradiation_flux")
+    )
+
+
+@dataclass(frozen=True)
+class _SolvedFieldLoader:
+    """Reload the selected node without repeating the stage's field lookup."""
+
+    detector: Detector
+    directory: str
+    bias: float | None
+    irradiation_flux: float | None
+
+    def __call__(self):
+        return _load_field(
+            self.detector, self.directory, self.bias, self.irradiation_flux
+        )
+
+
+def _load_field(my_d, directory, bias, irradiation_flux):
+    if layout_rows(my_d):
+        return devfield.AssembledField.from_central_section(
+            my_d, directory, bias, irradiation_flux=irradiation_flux
+        )
     electrodes = my_d.read_out_contact
     pitch = {"x": my_d.p_x, "y": my_d.p_y}
     electrode_counts = {"x": my_d.x_ele_num, "y": my_d.y_ele_num}
@@ -27,15 +58,6 @@ def solved(my_d, kwargs):
         # The field sees the whole resistive contact as one electrode.
         pitch = {"x": my_d.l_x, "y": my_d.l_y}
         electrode_counts = {"x": 1, "y": 1}
-    with field_project(kwargs):
-        directory = folder_of(kwargs)
-    if layout_rows(my_d):
-        return devfield.AssembledField.from_central_section(
-            my_d,
-            directory,
-            kwargs.get("bias"),
-            irradiation_flux=kwargs.get("irradiation_flux"),
-        )
     return devfield.DevsimField(
         my_d.device,
         my_d.voltage,
@@ -115,11 +137,27 @@ def currents(
         }
     if my_d is None:
         my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])
+    field = solved(my_d, kwargs) if events else None
+    field_loader = None
+    if events and isinstance(field, (devfield.DevsimField, devfield.AssembledField)):
+        # Pin the node actually loaded, even if a newer one becomes ready.
+        section = (
+            field.sections[0][1]
+            if isinstance(field, devfield.AssembledField)
+            else field
+        )
+        directory = Path(section._doping_file).parent
+        field_loader = _SolvedFieldLoader(
+            my_d,
+            str(directory.resolve()),
+            kwargs.get("bias"),
+            kwargs.get("irradiation_flux"),
+        )
     write_induced_currents(
         deposits_path,
         output(kwargs, name),
         my_d,
-        solved(my_d, kwargs) if events else None,
+        field,
         int(kwargs["plots"]),
         plots(kwargs, name),
         detector=label,
@@ -127,6 +165,7 @@ def currents(
         events=events,
         record_steps=record_steps is True,
         extra_attrs=extra_attrs,
+        field_loader=field_loader,
     )
     if notes is not None:
         return notes

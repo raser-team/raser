@@ -10,9 +10,14 @@ Description:
 
 import logging
 import math
+import multiprocessing
 import os
 import shutil
 import tempfile
+import threading
+from collections import deque
+from concurrent.futures import Future, ProcessPoolExecutor
+from contextlib import closing
 from contextlib import contextmanager
 from contextlib import nullcontext
 import errno
@@ -23,6 +28,7 @@ import h5py
 import numpy as np
 from scipy.ndimage import correlate1d
 
+from raser.supports import process
 from raser.supports.seeding import (
     MAX_INT64,
     as_positive_seed,
@@ -1796,6 +1802,116 @@ def _replacing_pair(currents_path, record_steps: bool):
             shutil.rmtree(folder)
 
 
+# IHEP aicpu001, four workers: peak VmHWM per worker was 149 MiB for
+# 500 Sr90 events (1D HPK pads) and 204 MiB for a 101 x 101 2D mesh.
+# Allow headroom for larger fields, event buffers and spawn (ru_maxrss 343 MiB).
+CURRENT_WORKER_MEM_BYTES = 512 * 2**20
+_SPAWN_LOCK = threading.Lock()
+_WORKER_DEVICE = None
+_WORKER_FIELD = None
+
+
+def _drift_event(my_d, my_f, record, slice_seed, drawn=False, record_steps=False):
+    ev_seed = None if slice_seed is None else event_seed(slice_seed, record.event)
+    positions = [
+        list(point)
+        for point in zip(record.x, record.y, record.z, record.t, strict=True)
+    ]
+    current = CalCurrent(
+        my_d,
+        my_f,
+        record.pairs,
+        positions,
+        keep_drift_paths=drawn,
+        seed=ev_seed,
+        spatial_seed=slice_seed,
+        step_starts=step_starts_of(record),
+        record_steps=record_steps,
+    )
+    return current, ev_seed
+
+
+def _init_current_worker(my_d, field_loader, launched):
+    global _WORKER_DEVICE, _WORKER_FIELD
+    # No worker may become idle and suppress a lazy spawn during startup.
+    launched.wait()
+    _WORKER_DEVICE = my_d
+    _WORKER_FIELD = field_loader()
+
+
+def _current_chunk(records, slice_seed):
+    rows = []
+    for record in records:
+        current, ev_seed = _drift_event(
+            _WORKER_DEVICE, _WORKER_FIELD, record, slice_seed
+        )
+        rows.append(
+            (
+                sparse_event(record.event, current, ev_seed),
+                current.ends,
+                current.without_field,
+            )
+        )
+    return rows
+
+
+@contextmanager
+def _spawn_environment(workers):
+    with _SPAWN_LOCK:
+        env = process.worker_env(workers)
+        previous = {
+            k: os.environ.get(k) for k, v in env.items() if os.environ.get(k) != v
+        }
+        try:
+            for key in previous:
+                os.environ[key] = env[key]
+            yield
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def _parallel_currents(my_d, my_f, field_loader, events, slice_seed, workers):
+    planar = gain_algorithm(my_f) == "planar_integral"
+    if my_d.has_avalanche:
+        if planar:
+            my_f.planar_gain(my_d)
+        else:
+            my_f.check_breakdown(my_d)
+    size = max(1, min(16 if planar else 4, len(events) // (4 * workers)))
+    chunks = (events[i : i + size] for i in range(0, len(events), size))
+    context = multiprocessing.get_context("spawn")
+    launched = context.Event()
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=context,
+        initializer=_init_current_worker,
+        initargs=(my_d, field_loader, launched),
+    ) as pool:
+        pending: deque[Future] = deque()
+        try:
+            try:
+                with _spawn_environment(workers):
+                    for _ in range(workers):
+                        pending.append(
+                            pool.submit(_current_chunk, next(chunks), slice_seed)
+                        )
+            finally:
+                launched.set()
+            for chunk in chunks:
+                if len(pending) == 2 * workers:
+                    yield from pending.popleft().result()
+                pending.append(pool.submit(_current_chunk, chunk, slice_seed))
+            while pending:
+                yield from pending.popleft().result()
+        finally:
+            for future in pending:
+                future.cancel()
+
+
 def write_induced_currents(
     deposits_path,
     currents_path,
@@ -1809,10 +1925,14 @@ def write_induced_currents(
     events=None,
     record_steps=False,
     extra_attrs=None,
+    field_loader=None,
 ):
     """Drift the pairs of every selected event in the field and write the
     currents they induce, event by event. Read the deposits file when the
     caller does not pass selected events.
+
+    A picklable zero-argument `field_loader` enables spawned workers for
+    seeded events that need neither drawings nor step records.
 
     With `record_steps`, the path of every cluster and its carriers at the
     end of each step are also written, to `drift_steps_path(currents_path)`;
@@ -1875,28 +1995,34 @@ def write_induced_currents(
             else nullcontext() as steps,
         ):
             writer.create()
-            for count, record in enumerate(events):
-                drawn = count < plots
-                ev_seed = (
-                    None if slice_seed is None else event_seed(slice_seed, record.event)
+
+            def append(row, event_ends, missing):
+                nonlocal without_field
+                for reason, (clusters, carriers) in event_ends.items():
+                    total = ends.setdefault(reason, [0, 0.0])
+                    total[0] += clusters
+                    total[1] += carriers
+                if without_field is None and missing is not None:
+                    without_field = (row.event, missing)
+                writer.append_sparse(row)
+
+            prefix = min(max(plots, 0), len(events))
+            workers = 1
+            if (
+                field_loader is not None
+                and not record_steps
+                and slice_seed is not None
+                and prefix < len(events)
+            ):
+                per_worker = 32 if len(my_f.axes) == 1 else 4
+                workers = process.worker_budget(
+                    (len(events) - prefix) // per_worker,
+                    mem_per_worker_bytes=CURRENT_WORKER_MEM_BYTES,
                 )
-                positions = [
-                    list(point)
-                    for point in zip(
-                        record.x, record.y, record.z, record.t, strict=True
-                    )
-                ]
-                step_starts = step_starts_of(record)
-                my_current = CalCurrent(
-                    my_d,
-                    my_f,
-                    record.pairs,
-                    positions,
-                    keep_drift_paths=drawn,
-                    seed=ev_seed,
-                    spatial_seed=slice_seed,
-                    step_starts=step_starts,
-                    record_steps=record_steps,
+            for count, record in enumerate(events[:prefix] if workers > 1 else events):
+                drawn = count < plots
+                my_current, ev_seed = _drift_event(
+                    my_d, my_f, record, slice_seed, drawn, record_steps
                 )
                 if steps is not None:
                     gain = getattr(my_current, "gain_current", None)
@@ -1909,13 +2035,11 @@ def write_induced_currents(
                             (None if gain is None else gain.hole_system, True),
                         ],
                     )
-                for reason, (clusters, carriers) in my_current.ends.items():
-                    total = ends.setdefault(reason, [0, 0.0])
-                    total[0] += clusters
-                    total[1] += carriers
-                if without_field is None and my_current.without_field is not None:
-                    without_field = (record.event, my_current.without_field)
-                writer.append_sparse(sparse_event(record.event, my_current, ev_seed))
+                append(
+                    sparse_event(record.event, my_current, ev_seed),
+                    my_current.ends,
+                    my_current.without_field,
+                )
                 if drawn:
                     from .draw_drift_path import draw_drift_path
 
@@ -1931,6 +2055,14 @@ def write_induced_currents(
                     )
                     # drawn after the loop, on the time axis all drawn events share
                     drawn_currents.append((record.event, my_current))
+            if workers > 1:
+                with closing(
+                    _parallel_currents(
+                        my_d, my_f, field_loader, events[prefix:], slice_seed, workers
+                    )
+                ) as results:
+                    for row, event_ends, missing in results:
+                        append(row, event_ends, missing)
             if drawn_currents:
                 window = (
                     min(0.0, *(current.t_start for _, current in drawn_currents)),
