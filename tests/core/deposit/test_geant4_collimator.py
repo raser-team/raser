@@ -26,7 +26,7 @@ from raser.core.deposit.source_pose import axis_and_plane, source_of
 from raser.core.device.build_device import Detector
 from raser.lifecycle import nodes
 from raser.stages.emission import deposit_inputs, replay_stream, write_replayed_deposits
-from raser.supports.seeding import event_seed
+from raser.supports.seeding import event_seed, subprocess_seed
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -367,6 +367,74 @@ def collimator_unit(monkeypatch):
         _load_module(f"{package}.nuclide_source"),
     )
     return _load_module(f"{package}.collimator"), fake_g4b, electron_def
+
+
+def test_decay_primary_reseeds_around_each_vertex_by_event_id(
+    collimator_unit, monkeypatch
+) -> None:
+    module, g4b, _ = collimator_unit
+    nuclide = sys.modules[module.NuclideGeneratorAction.__module__]
+    calls: list[object] = []
+    errors: list[Exception] = []
+    sample = SimpleNamespace(
+        c=Collimator("G4_Cu", 3000.0, 500.0, 8000.0),
+        stopped_ids=set(),
+        fail=errors.append,
+    )
+    g4b.G4GeneralParticleSource = lambda: SimpleNamespace(
+        GeneratePrimaryVertex=lambda event: calls.append(("vertex", event.GetEventID()))
+    )
+    monkeypatch.setattr(nuclide, "reseed_clhep", calls.append)
+    monkeypatch.setattr(module, "reseed_clhep", calls.append)
+    seed, size = 1919443568, 17
+    action = module.DecayPrimary(sample, source_of(DEVICE_ALONE), seed, size)
+
+    def prepare():
+        calls.append("prepare")
+        action.ready = True
+
+    monkeypatch.setattr(action, "_prepare", prepare)
+    monkeypatch.setattr(nuclide, "subprocess_seed", lambda *_: pytest.fail("rederived"))
+    expected: list[object] = ["prepare"]
+    for i in [*reversed(range(size)), 0, 4]:
+        ev = event_seed(seed, i)
+        primary = subprocess_seed(ev, "geant4_primary")
+        transport = subprocess_seed(ev, "geant4_transport")
+        assert action.primary_seeds[i] == primary
+        assert action.transport_seeds[i] == transport
+        sample.stopped_ids.add(5)
+        action.GeneratePrimaries(SimpleNamespace(GetEventID=lambda: i))
+        expected.extend([primary, ("vertex", i), transport])
+        assert not errors and sample.event == i and not sample.stopped_ids
+        assert calls == expected
+
+    action.GeneratePrimaries(SimpleNamespace(GetEventID=lambda: -1))
+    assert len(errors) == 1 and isinstance(errors[0], ValueError)
+    assert calls == expected
+
+
+def test_direct_nuclide_keeps_offset_and_explicit_event_seed(
+    collimator_unit, monkeypatch
+) -> None:
+    module, g4b, _ = collimator_unit
+    nuclide = sys.modules[module.NuclideGeneratorAction.__module__]
+    calls: list[int] = []
+    monkeypatch.setattr(nuclide, "reseed_clhep", calls.append)
+    g4b.G4GeneralParticleSource = lambda: SimpleNamespace(
+        GeneratePrimaryVertex=lambda event: calls.append(event.GetEventID())
+    )
+    action = module.NuclideGeneratorAction(
+        [[38, 90]], (0, 0, -1), (0, 0, 0), 0, seed=7, start_event=3
+    )
+    action.ready = True
+    event = SimpleNamespace(id=2)
+    event.GetEventID = lambda: event.id
+    event.SetEventID = lambda i: setattr(event, "id", i)
+    action.GeneratePrimaries(event)
+    assert calls == [subprocess_seed(event_seed(7, 5), "geant4_primary"), 5]
+    action.event_seed = 11
+    action.GeneratePrimaries(event)
+    assert calls[2:] == [subprocess_seed(11, "geant4_primary"), 8]
 
 
 def _vec(x: float, y: float, z: float):
