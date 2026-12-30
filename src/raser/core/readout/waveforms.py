@@ -35,8 +35,8 @@ Datasets of the noise, there when the waveforms have noise:
                 [V/sqrt(Hz)] of the noise of each electrode, cable included
 Datasets of the equivalent noise charge, there when the waveforms have noise
 and every electrode of the file is one of the currents:
-    enc         per event, that of the electrode with the most charge, for
-                its current [electrons]; NaN when the event has none
+    enc         per event, that of the electrode with the most net charge, for
+                the currents of the event [electrons]; NaN when it has none
     enc_index   per event, the place of that electrode, from 0; -1 for none
     enc_injection  per electrode, for a charge put on it within one time bin
                 [electrons]

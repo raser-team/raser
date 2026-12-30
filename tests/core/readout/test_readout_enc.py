@@ -1,5 +1,6 @@
 """The equivalent noise charge the readout writes, against closed forms."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -7,7 +8,8 @@ import pytest
 
 from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.field.device_circuit import planar_circuit, row_of_electrodes
-from raser.core.readout.circuit import read_chain_texts
+from raser.core.readout.cable import Cable, read_cable
+from raser.core.readout.circuit import named_chain, read_chain_texts
 from raser.core.readout.job import write_waveforms
 from raser.core.readout.waveforms import read_enc
 
@@ -69,7 +71,7 @@ def _closed_form(order, capacitance_f, neighbours_f=0.0):
     )
 
 
-def _written(tmp_path, chain, circuit, currents, **options):
+def _written(tmp_path, chain, circuit, currents, cable=None, **options):
     source, target = tmp_path / "current.h5", tmp_path / "readout.h5"
     for number, current in enumerate(currents):
         append_currents(
@@ -84,7 +86,7 @@ def _written(tmp_path, chain, circuit, currents, **options):
         chain,
         circuit,
         7,
-        None,
+        cable,
         pre_window_s=0.0,
         post_window_s=8 * PEAKING_S,
         **options,
@@ -169,3 +171,66 @@ def test_event_without_current_has_no_enc(tmp_path):
 
     assert np.isnan(enc).all() and index.tolist() == [-1]
     assert np.isfinite(injection).all()
+
+
+def test_enc_of_an_output_still_rising_at_the_end_of_the_record(tmp_path):
+    # peaks at 100 us, the record is 0.25 us long
+    enc, _, injection = _written(
+        tmp_path,
+        _chain(2, peaking_s=1e-4),
+        planar_circuit("top", 1e-12),
+        [_rectangle(DT_S, 1e-15, 4)],
+    )
+
+    assert np.isfinite(injection).all()
+    assert enc[0] == pytest.approx(injection[0], rel=1e-3)
+
+
+def test_alike_strips_take_signal_and_noise_from_the_same_one(tmp_path):
+    chain = named_chain("BroadBandCividec+Termination50")
+    row = row_of_electrodes([planar_circuit(name, 5e-12) for name in "abc"], [2e-12])
+    grouped = dataclasses.replace(row, alike=(("a", "b", "c"),))
+    injections = []
+    for name, circuit in (("each", row), ("grouped", grouped)):
+        (tmp_path / name).mkdir()
+        injections.append(
+            _written(tmp_path / name, chain, circuit, [np.zeros((3, 4))])[2]
+        )
+
+    each, shared = injections
+    assert each[0] != pytest.approx(each[1], rel=0.01)
+    assert shared == pytest.approx([each[1]] * 3, rel=1e-9)
+
+
+def test_alike_outputs_behind_unequal_cables_each_have_their_own_enc(tmp_path):
+    row = row_of_electrodes([planar_circuit(name, 5e-12) for name in "ab"], [1e-12])
+    currents = np.zeros((2, 2, 4))
+    currents[[0, 1], [0, 1], 0] = 1e-15 / DT_S
+
+    enc, index, injection = _written(
+        tmp_path,
+        named_chain("BroadBandCividec+Termination50"),
+        dataclasses.replace(row, alike=(("a", "b"),)),
+        currents,
+        cable=Cable(read_cable("Belden8259"), {"a": 30.0, "b": 0.1}),
+    )
+
+    assert index.tolist() == [0, 1]
+    assert injection[0] != pytest.approx(injection[1], rel=0.05)
+    assert enc == pytest.approx(injection, rel=1e-3)
+
+
+def test_output_that_no_charge_moves_has_no_enc(tmp_path):
+    # no gain, and an output with noise of its own
+    dead = (
+        "* dead\n.subckt Dead in out\nR1 in 0 50\nE1 a 0 in 0 0\n"
+        "R2 a out 50\n.ends Dead\n"
+    )
+    chain = read_chain_texts([("Dead", dead, "Dead.cir"), ("Load", LOAD, "Load.cir")])
+
+    enc, index, injection = _written(
+        tmp_path, chain, planar_circuit("top", 1e-12), [_rectangle(DT_S, 1e-15, 4)]
+    )
+
+    assert np.isnan(enc).all() and index.tolist() == [-1]
+    assert np.isnan(injection).all()

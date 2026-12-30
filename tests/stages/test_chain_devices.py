@@ -1544,7 +1544,7 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert "trigger" in names and "trigger.ref" not in names and "trigger.dut" not in names
     versions = {piece.name: piece.version for piece in flow.slices}
     assert versions["current.ref"] == versions["current.dut"] == 3
-    assert versions["readout.ref"] == versions["readout.dut"] == 7
+    assert versions["readout.ref"] == versions["readout.dut"] == 8
     assert versions["digitizer.ref"] == versions["digitizer.dut"] == 7
     assert versions["trigger"] == 2
     needs = {piece.name: piece.needs for piece in flow.slices}
@@ -1637,8 +1637,8 @@ def test_digitizer_v7_invalidates_old_node_and_preserves_upstream_reuse(
     )
 
 
-@pytest.mark.parametrize("old_version", [4, 5, 6])
-def test_readout_v7_invalidates_old_node_preserves_upstream_and_cascades_downstream(
+@pytest.mark.parametrize("old_version", [4, 5, 6, 7])
+def test_readout_v8_invalidates_old_node_preserves_upstream_and_cascades_downstream(
     tmp_path: Path,
     old_version: int,
 ) -> None:
@@ -1689,7 +1689,7 @@ def test_readout_v7_invalidates_old_node_preserves_upstream_and_cascades_downstr
 
     rdo_old_in, rdo_old_id = jn_old["readout"]
     rdo_new_in, rdo_new_id = jn_new["readout"]
-    assert rdo_new_in["version"] == 7
+    assert rdo_new_in["version"] == 8
     assert jn_new["trigger"][0]["version"] == 2
     assert rdo_new_id != rdo_old_id
     assert (

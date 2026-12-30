@@ -23,6 +23,7 @@ from .spectral_noise import (
     noise_from_bin_power,
     power_spectrum,
     prepare_noise_plan,
+    total_noise,
 )
 from .spice import output_noise_spectrum
 from .spice import solve
@@ -32,7 +33,7 @@ from .waveforms import _create_waveforms_in_file
 from .waveforms import _validated_traces
 from .waveforms import _write_enc_to_file
 from .waveforms import _write_noise_spectra_to_file
-from .window import FIRST_WINDOW_S, PROBE_CHARGE_C, SETTLED
+from .window import PROBE_CHARGE_C
 
 # the noise of the circuit is taken from here up to half the sampling
 # frequency of the waveforms; what is slower is not in them
@@ -236,41 +237,29 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     )
 
 
-def _output_noise(frequencies, density):
-    """Noise at an output [V rms], of its amplitude spectral density."""
-    return math.sqrt(np.trapezoid(power_spectrum(frequencies, density)[1], frequencies))
+def _enc(charge_c, noise_v, peak_v):
+    """Equivalent noise charge [electrons]; NaN where the charge moves nothing."""
+    return charge_c * noise_v / peak_v / ELEMENTARY_CHARGE_C if peak_v > 0 else math.nan
 
 
-def _injected(chain, currents, circuit, part_of, cable, name):
-    """The rest [V] of an output and its largest deviation from it [V/C] for a
-    charge put on its electrode within one bin. The window doubles until
-    that changes the deviation by less than SETTLED of it."""
-    window = FIRST_WINDOW_S + (0.0 if cable is None else cable.delay_s(name))
-    longest, before = 1e3 * window, 0.0
-    while True:
-        bins = math.ceil(window / currents.dt)
-        # untouched rows of zeros take no memory
-        current = np.zeros((len(currents.electrodes), bins + 1))
-        current[currents.electrodes.index(name), 1] = PROBE_CHARGE_C / currents.dt
-        event = EventCurrents(0, 0.0, current, np.zeros(len(current)), 0.0)
-        if part_of is None:
-            voltage = _solve(chain, currents, event, circuit, cable)[name]
-        else:
-            voltage = _solve_part(chain, currents, event, part_of, [name], cable)[name]
-        rest = voltage[0]
-        if cable is not None:
-            voltage = through_cable(
-                cable.component, cable.length_m[name], voltage, currents.dt
-            )
-        largest = np.abs(voltage - rest).max()
-        if 0 < largest <= before * (1 + SETTLED):
-            return rest, largest / PROBE_CHARGE_C
-        if window > longest:
-            raise ValueError(
-                f"The output {name} has no largest answer to a charge on its "
-                f"electrode within {window:.3g} s: it has no equivalent noise charge"
-            )
-        window, before = 2 * window, largest
+def _injected(chain, currents, circuit, part_of, cable, name, before, count):
+    """The rest [V] of an output and its largest deviation from it [V] for
+    PROBE_CHARGE_C put on its electrode within one bin, on the record of the
+    events: where their currents begin, and as long."""
+    start = max(before, 1)
+    current = np.zeros((len(currents.electrodes), max(count, start + 1)))
+    current[currents.electrodes.index(name), start] = PROBE_CHARGE_C / currents.dt
+    event = EventCurrents(0, 0.0, current, np.zeros(len(current)), 0.0)
+    if part_of is None:
+        voltage = _solve(chain, currents, event, circuit, cable)[name]
+    else:
+        voltage = _solve_part(chain, currents, event, part_of, [name], cable)[name]
+    rest = voltage[0]
+    if cable is not None:
+        voltage = through_cable(
+            cable.component, cable.length_m[name], voltage, currents.dt
+        )
+    return rest, np.abs(voltage - rest).max()
 
 
 def write_waveforms(
@@ -428,31 +417,37 @@ def write_waveforms(
     with_enc = noise_seed is not None and set(outputs) <= set(currents.electrodes)
     if with_enc:
         noise_v = {
-            name: _output_noise(frequencies, spectra[place[name]]) for name in outputs
+            name: total_noise(frequencies, spectra[place[name]]) for name in outputs
         }
-        taken = _analysed(circuit)
-        injected = {}
-        answers: dict[tuple, tuple] = {}
-        for name in outputs:
-            # alike outputs answer alike, behind cables of one length
-            key = (taken[name], None if cable is None else cable.length_m[name])
-            if key not in answers:
-                answers[key] = _injected(chain, currents, circuit, part_of, cable, name)
-            injected[name] = answers[key]
+        # an output has the answer of the one its noise is taken from, unless
+        # their cables differ
+        stands = {
+            name: other
+            if cable is None or cable.length_m[other] == cable.length_m[name]
+            else name
+            for name, other in _analysed(circuit).items()
+        }
+        answers = {
+            name: _injected(
+                chain, currents, circuit, part_of, cable, name, before, count
+            )
+            for name in dict.fromkeys(stands.values())
+        }
+        injected = {name: answers[stands[name]] for name in outputs}
         enc_injection = [
-            noise_v[name] / injected[name][1] / ELEMENTARY_CHARGE_C for name in outputs
+            _enc(PROBE_CHARGE_C, noise_v[name], injected[name][1]) for name in outputs
         ]
 
     def event_enc(event, names, voltage):
-        """The ENC [electrons] of the electrode with the most charge, for the
-        current of the event, and its place among the outputs; NaN and -1
-        when that electrode has no stored output."""
+        """The ENC [electrons] of the electrode with the most net charge, for
+        the currents of the event, and its place among the outputs; NaN and
+        -1 without net charge or when that electrode has no stored output."""
         charges = np.abs(event.current.sum(axis=1)) * currents.dt
         name = currents.electrodes[int(charges.argmax())]
         if name not in names or charges.max() == 0:
             return math.nan, -1
         peak = np.abs(voltage[names.index(name)] - injected[name][0]).max()
-        return charges.max() * noise_v[name] / peak / ELEMENTARY_CHARGE_C, place[name]
+        return _enc(charges.max(), noise_v[name], peak), place[name]
 
     def calculate(event):
         bins = event.current.shape[1]
