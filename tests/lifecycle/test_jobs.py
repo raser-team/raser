@@ -33,7 +33,9 @@ def test_task_command_drops_the_listed_options_together_with_their_values() -> N
 
 
 @pytest.mark.parametrize("workers", [1, 4])
-def test_child_priority_and_blas_environment(monkeypatch: pytest.MonkeyPatch, workers: int) -> None:
+def test_child_priority_and_blas_environment(
+    monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
     def run(command, *, env, **kwargs):
         assert env["RASER_WORKER_NICE"] == "10"
         assert env["RASER_LOCAL_WORKERS"] == str(2 * workers)

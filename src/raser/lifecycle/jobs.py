@@ -89,9 +89,17 @@ def _run_local_job(
     if log is None:
         subprocess.run(words, shell=False, check=True, env=env)
         return
-    with open(log, "w") as file, subprocess.Popen(
-        words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env
-    ) as child:
+    with (
+        open(log, "w") as file,
+        subprocess.Popen(
+            words,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        ) as child,
+    ):
         assert child.stdout is not None
         for line in child.stdout:
             sys.stdout.write(line)
