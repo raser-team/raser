@@ -285,16 +285,21 @@ class Workflow:
         WORKFLOWS[self.name] = self
 
 
-def of_run(workflow, options):
+def of_run(workflow, options, files=None):
     """The slices a run already made has, from the options it was made with:
     a workflow whose stages a setting chooses takes the slices that setting
     gives, and the sections of the stages it leaves out are idle; the others
     keep their own. A workflow already resliced keeps the stages it left out
     idle while the new slices do not have them. A setting of the stages that
-    no new slice reads, though its section has slices, is idle too."""
+    no new slice reads, though its section has slices, is idle too.
+
+    When `files` (the component snapshots recorded in run.json) is given, it is
+    handed to `workflow.reslice` under `_files` so slice selection reads the
+    frozen component content instead of re-reading files from disk."""
     if workflow.reslice is None:
         return workflow
-    pieces = workflow.reslice(options)
+    reslice_options = {**options, "_files": files} if files is not None else options
+    pieces = workflow.reslice(reslice_options)
     if pieces is None:
         return workflow
     kept = {piece.name.split(".", 1)[0] for piece in pieces}
@@ -892,6 +897,39 @@ def _table(root, generation=None) -> dict:
     )
 
 
+def _generation_files_by_view(root: Path, generation: str | None) -> dict[str, dict]:
+    """Map view name to frozen component snapshot (`record["files"]`) recorded
+    by `generation`, scanning `runs/` once."""
+    if not generation:
+        return {}
+    by_view: dict[str, dict] = {}
+    for depth in ("*/run.json", "*/*/run.json"):
+        for path in sorted((root / RUNS).glob(depth)):
+            record = _read(path)
+            if record.get("generation") != generation:
+                continue
+            view = record.get("view")
+            files = record.get("files")
+            if isinstance(view, str) and isinstance(files, dict) and view not in by_view:
+                by_view[view] = files
+    return by_view
+
+
+def _generation_files(root: Path, generation: str | None) -> dict | None:
+    """First frozen component snapshot (`record["files"]`) recorded by `generation`."""
+    if not generation:
+        return None
+    for depth in ("*/run.json", "*/*/run.json"):
+        for path in sorted((root / RUNS).glob(depth)):
+            record = _read(path)
+            if record.get("generation") != generation:
+                continue
+            files = record.get("files")
+            if isinstance(files, dict):
+                return files
+    return None
+
+
 def complete_points(root, generation=None, pieces=None) -> list[str]:
     """The points of points.json of `generation` (_table) whose jobs are all
     finished (_finished), by the nodes the table lists for them. `pieces`,
@@ -903,12 +941,24 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
         return []  # no command ran yet
     base = WORKFLOWS[_read(root / "config.json")["workflow"]] if pieces is None else None
     settings = read_config(base, root).get("set", {}) if base else {}
+    reslices = base is not None and base.reslice is not None
+    files_by_view = _generation_files_by_view(root, generation) if reslices else {}
     done = []
     for name, row in table.items():
-        if base:
-            mine = of_run(base, {**settings, **row["values"]}).slices
-        else:
+        if base is None:
             mine = pieces
+        elif reslices:
+            with (
+                project_root_context(active_project_root(base, root)),
+                component_directory(root),
+            ):
+                mine = of_run(
+                    base,
+                    {**settings, **row["values"]},
+                    files_by_view.get(name),
+                ).slices
+        else:
+            mine = base.slices
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
         # a point of shared slices only, as of an app of a field, has no job: it is whole once they are;
@@ -1357,25 +1407,28 @@ def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, i
     if workflow.application and not kwargs.get("_application"):
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
-    workflow = of_run(workflow, config.get("set", {}))
-    with component_directory(root):
+    with (
+        project_root_context(active_project_root(workflow, root, kwargs)),
+        component_directory(root),
+    ):
+        workflow = of_run(workflow, config.get("set", {}))
         _, points, asked = _points(workflow, kwargs, config, {})
-    result = []
-    for name in asked:
-        options, files = points[name][:2]
-        now = json.loads(json.dumps({"options": options, "files": files}))
-        done = []
-        for path in sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json")):
-            old, label = _read(path), path.parent.name
-            # Each run folder is read with the stages its own run.json chose.
-            run = of_run(workflow, options_of_run(workflow, path.parent))
-            # A seed folder kept aside by a rerun is named seed_<n>_<time>.
-            kept = workflow.seeds and label.startswith("seed_") and label != f"seed_{old['seed']}"
-            any_code = {**old, "commit": ""}  # a finished run counts whatever its commit
-            if not kept and _outdated(run, any_code, {**any_code, **now}) is None:
-                marks = sorted((path.parent / "batch").glob("job_*.done"))
-                done += [(path.parent, int(mark.stem.split("_")[1])) for mark in marks]
-        result.append((name, options, done))
+        result = []
+        for name in asked:
+            options, files = points[name][:2]
+            now = json.loads(json.dumps({"options": options, "files": files}))
+            done = []
+            for path in sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json")):
+                old, label = _read(path), path.parent.name
+                # Each run folder is read with the stages its own run.json chose.
+                run = of_run(workflow, options_of_run(workflow, path.parent), old.get("files"))
+                # A seed folder kept aside by a rerun is named seed_<n>_<time>.
+                kept = workflow.seeds and label.startswith("seed_") and label != f"seed_{old['seed']}"
+                any_code = {**old, "commit": ""}  # a finished run counts whatever its commit
+                if not kept and _outdated(run, any_code, {**any_code, **now}) is None:
+                    marks = sorted((path.parent / "batch").glob("job_*.done"))
+                    done += [(path.parent, int(mark.stem.split("_")[1])) for mark in marks]
+            result.append((name, options, done))
     return result
 
 
@@ -1451,9 +1504,14 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
         raise ValueError(f"{root}: no points.json; run the experiment first")
     config = _read(root / "config.json")
     workflow = WORKFLOWS[config["workflow"]]
-    # The stages config.json asks now.
-    asked = read_config(workflow, root).get("set", {})
-    workflow = of_run(workflow, asked)
+    # The stages config.json asks now (or the frozen snapshot of `generation`).
+    with (
+        project_root_context(active_project_root(workflow, root)),
+        component_directory(root),
+    ):
+        asked = read_config(workflow, root).get("set", {})
+        if workflow.reslice is not None:
+            workflow = of_run(workflow, asked, _generation_files(root, generation))
 
     def own_of(flow) -> list:
         """The slices a run of `flow` runs itself."""
@@ -1482,13 +1540,17 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
     # The run folders of the experiment, each with the slices its run.json
     # chose: runs/<point>/<label>, or runs/<point> without seeds.
     runs = []
-    for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
-        record = _read(folder / "run.json")
-        if not record or (workflow.seeds and "seed" not in record):
-            continue
-        options = record.get("options", {})
-        flow = of_run(workflow, options)
-        runs.append((folder, record, options, flow, sign_of(flow)))
+    with (
+        project_root_context(active_project_root(workflow, root)),
+        component_directory(root),
+    ):
+        for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
+            record = _read(folder / "run.json")
+            if not record or (workflow.seeds and "seed" not in record):
+                continue
+            options = record.get("options", {})
+            flow = of_run(workflow, options, record.get("files"))
+            runs.append((folder, record, options, flow, sign_of(flow)))
 
     for run in runs:
         names += [piece.name for piece in own_of(run[3]) if piece.name not in names]
@@ -2393,9 +2455,7 @@ def _run_one_job(workflow, kwargs, folder, index):
     current = _read(folder / "run.json")
     root = experiment_of(folder, workflow.seeds)
     belongs = bool(record) and _same_run(current, record)
-    if belongs:
-        workflow = of_run(workflow, record["options"])
-    if not belongs or not _of_generation(current, root, index, given, workflow.slices):
+    if not belongs:
         print(
             f"job {index} of {folder} was started for {given or run_id} and is no job of it there now "
             f"(run.json is of {current.get('generation') or current.get('run_id')}): "
@@ -2409,6 +2469,14 @@ def _run_one_job(workflow, kwargs, folder, index):
         component_directory(root),
         _device_of_run(workflow, kwargs, root),
     ):
+        workflow = of_run(workflow, record["options"], record.get("files"))
+        if not _of_generation(current, root, index, given, workflow.slices):
+            print(
+                f"job {index} of {folder} was started for {given or run_id} and is no job of it there now "
+                f"(run.json is of {current.get('generation') or current.get('run_id')}): "
+                "another command of the seed label took it over; the job does nothing"
+            )
+            return
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 

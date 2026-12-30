@@ -59,6 +59,7 @@ from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.supports import paths
+from raser.supports.components import component_directory
 from raser.supports.components import load_component
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
@@ -1437,10 +1438,13 @@ def run(kwargs):
     _refuse_experiment_import(kwargs, folder, WORKFLOWS.get(config["workflow"]))
     experiment = WORKFLOWS[config["workflow"]]
     # The stages this command runs: those the experiment's config.json chooses.
-    settings = read_config(experiment, folder)
-    experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
-    with project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]):
+    with (
+        project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]),
+        component_directory(folder),
+    ):
+        settings = read_config(experiment, folder)
+        experiment = of_run(experiment, settings.get("set", {}))
         make_shared(
             experiment,
             {

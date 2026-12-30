@@ -10,6 +10,7 @@ from raser.core.trigger.conditions import TriggerCondition
 from raser.core.trigger.conditions import TriggerConditions
 from raser.core.trigger.job import edge_from_digitized_files
 from raser.core.trigger.job import read_triggered
+from raser.core.trigger.job import slot_hit_events
 from raser.core.trigger.job import write_coincidence
 from raser.core.trigger.job import write_triggered
 from raser.stages.files import output
@@ -235,3 +236,39 @@ def coincident(kwargs, positions):
                 "events: the coincidence of trigger.device"
             )
     return {"events": int(record.event.size)}
+
+
+def screened_events(
+    kwargs: dict[str, Any],
+    screen_by: str,
+    *,
+    coincidence_positions: tuple[str, ...] | None = None,
+) -> set[int]:
+    """Event numbers that passed the trigger on ``screen_by`` for lazy pre-screening.
+
+    In oscilloscope trigger mode (``coincidence_positions is None``), reads the
+    already-written ``trigger.<screen_by>.h5``. In standalone coincidence device
+    mode, evaluates ``screen_by`` directly on ``digitizer.<screen_by>.h5`` using
+    the exact same slot edge/crossing logic as ``write_coincidence``.
+    """
+    job_cache = kwargs.get("_job_cache")
+    cache_key = ("trigger.screened_events", screen_by, coincidence_positions)
+    if isinstance(job_cache, dict) and cache_key in job_cache:
+        return set(job_cache[cache_key])
+    if coincidence_positions is None:
+        trigger_path = output(kwargs, f"trigger.{screen_by}")
+        if not os.path.exists(trigger_path):
+            kept: set[int] = set()
+        else:
+            kept = {int(ev) for ev in read_triggered(trigger_path).event.tolist()}
+    else:
+        values = _component(kwargs, "trigger", "trigger.device")
+        settings = CoincidenceSettings.from_component(values, coincidence_positions)
+        dig_path = output(kwargs, f"digitizer.{screen_by}")
+        if not os.path.exists(dig_path):
+            kept = set()
+        else:
+            kept = slot_hit_events(dig_path, settings, screen_by)
+    if isinstance(job_cache, dict):
+        job_cache[cache_key] = frozenset(kept)
+    return kept
