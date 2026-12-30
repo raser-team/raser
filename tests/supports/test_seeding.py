@@ -136,6 +136,60 @@ def test_deriving_needs_parts_and_a_positive_event() -> None:
         seeding.subprocess_seed(9)
 
 
+def test_batch_preserves_signed_parts_limb_counts_and_utf8_tags() -> None:
+    ids = np.array(
+        [2**32, 0, -1, 1, 2**32 - 1, -(2**32), seeding.MAX_INT64, -(2**63), 0]
+    )
+    for seed in (1, 2**32, seeding.MAX_INT64):
+        np.testing.assert_array_equal(
+            seeding._event_seeds(seed, ids),
+            [seeding.derive_seed(seed, "event", i) for i in ids],
+        )
+    seeds = np.array(
+        [2**64 - 1, 1, 2**32, 2**32 - 1, seeding.MAX_INT64], dtype=np.uint64
+    )
+    tags = ("电子", -3, "", 0, 2**65)
+    np.testing.assert_array_equal(
+        seeding._subprocess_seeds(seeds, *tags),
+        [seeding.derive_seed(seed, *tags) for seed in seeds],
+    )
+
+
+def test_batch_matches_each_collimator_seed() -> None:
+    seed = 1919443568
+    ids = np.arange(10_000)
+    expected = [seeding.event_seed(seed, i) for i in ids]
+    events = seeding._event_seeds(seed, ids)
+    assert events.dtype == np.int64
+    np.testing.assert_array_equal(events, expected)
+    for tag in ("geant4_primary", "geant4_transport"):
+        actual = seeding._subprocess_seeds(events, tag)
+        assert actual.dtype == np.int64
+        np.testing.assert_array_equal(
+            actual, [seeding.subprocess_seed(ev, tag) for ev in expected]
+        )
+
+
+def test_batch_validates_seeds_ids_and_tags_even_for_empty_arrays() -> None:
+    empty = np.array([], dtype=np.int64)
+    assert seeding._event_seeds(1, empty).shape == (0,)
+    assert seeding._subprocess_seeds(empty, "tag").shape == (0,)
+    for values in (np.array([True]), np.array([1.5]), np.array(["1"]), np.array([[1]])):
+        with pytest.raises(ValueError, match="event_ids"):
+            seeding._event_seeds(1, values)
+        with pytest.raises(ValueError, match="positive integer"):
+            seeding._subprocess_seeds(values, "tag")
+    for seed in (True, 0, -1):
+        with pytest.raises(ValueError, match="positive integer"):
+            seeding._event_seeds(seed, empty)
+        with pytest.raises(ValueError, match="positive integer"):
+            seeding._subprocess_seeds(np.array([seed]), "tag")
+    with pytest.raises(ValueError, match="tag"):
+        seeding._subprocess_seeds(empty)
+    with pytest.raises(ValueError, match="integer or string"):
+        seeding._subprocess_seeds(empty, True)
+
+
 def test_a_generator_is_seeded_by_a_positive_integer() -> None:
     assert seeding.current_seed() is None
     seeding.seed_generators(17)
