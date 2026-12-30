@@ -100,7 +100,7 @@ $s_y$ 为 $y_m$ 的样本标准差（$M = 1$ 时为 NaN）。入口按 $S$ 乘�
 - `coincidence.py`：逻辑式的解析和求值、式 (3)，以及支持 `null` 和按槽位字典的 `slope`、`level_V` 解析。
 - `crossing.py`：式 (1) 与按电平分段。
 - `conditional.py`：式 (5)、(6)：`code_level`、抽样分界 `_quantized_analog_threshold`、`weighted_mean_and_se`、`weighted_conditional_mean` 与显式开关入口 `sample_conditional_triggered_noise`（返回冻结的 `ConditionalTriggerBatch`：`level_V`、`slope`、`analog_threshold_V`（$u_q$）、`expected_exceedances`（$S$）、`codes`、`exceedance_counts`、`envelope_weights`、`triggered`、`trigger_times_s`（未触发为 NaN）、`trigger_weights`、`trigger_probability`、`trigger_probability_se`）；默认不被触发环节调用。
-- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）和 `write_coincidence`（独立触发设备：按槽位解析留空或字典形式的 `slope` 与 `level_V`，再按式 (3) 一次判读所有槽位的文件），一个作业从数字波形文件到 `trigger.h5`。
+- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）、`write_coincidence`（独立触发设备：按槽位解析留空或字典形式的 `slope` 与 `level_V`，再按式 (3) 一次判读所有槽位的文件）与 `slot_hit_events(digitizer_path, settings, slot)`（与 `write_coincidence` 共享同一套单槽位解析与过阈判定，直接从单个槽位的 `digitizer.<slot>.h5` 返回过阈事例号集合，供独立符合触发设备下的惰性预筛使用），一个作业从数字波形文件到 `trigger.h5`。
 - `draw.py`：本环节的图。
 
 ## 接口

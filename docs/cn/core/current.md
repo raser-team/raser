@@ -21,7 +21,7 @@ $$\mathbf{v}(\mathbf{r}) = \pm \mu\bigl(T,\, N_{\text{eff}}(\mathbf{r}),\, E(\ma
 - $N_{\text{eff}}(\mathbf{r})$：位置 $\mathbf{r}$ 处的有效净掺杂浓度，$\text{cm}^{-3}$；
 - $\mu$：载流子迁移率，$\text{cm}^2/(\text{V}\cdot\text{s})$。
 
-迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 中的漂移（`drift_all`）与超时估算（`max_drift_time_of`）均按器件选用的模型求迁移率（未指定时回退材料缺省模型）。半导体载流子漂移输运见文献 [1]。
+迁移率由 `Material(material, mobility_model=mobility_model).cal_mobility` 计算，具体参数化见 [model.md](model.md)，与场求解是同一个式子。迁移率模型按名字注册，器件文件用可选键 `mobility_model` 选用；每种材料有缺省选用的模型：Si 为 `"Selberherr"`，SiC（4H-SiC）为 `"Das"`，Diamond 为 `"Pernegger"`。`core/current` 中的漂移（`drift_all`）、超时估算（`max_drift_time_of`）与惰性预筛窗长余量估算（`drift_window_margin_of`，器件给出 `max_drift_time_ns` 时直接取该值，否则共用同一零扩散厚度穿越时间积分 $(t_e, t_h)$，雪崩器件取 $2(t_e + t_h)$、非雪崩器件取 $2\max(t_e, t_h)$）均按器件选用的模型求迁移率（未指定时回退材料缺省模型）。半导体载流子漂移输运见文献 [1]。
 
 ### 扩散
 
@@ -478,7 +478,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`；两者都先在 `currents_path` 同目录的临时文件夹里写出、在 `plot_path` 里的空临时文件夹里画图，核实每张图的 PNG、PDF 均为非空文件并移入 `plot_path` 后才替换 `currents_path`，增益超限、写出、画图、图缺失、目标冲突或移动任一步失败时原有目标文件逐字节不变。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None, record_steps=False, extra_attrs=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；可选的 `extra_attrs` 映射在临时文件原子替换 `currents_path` 之前一并写入 HDF5 根属性（供惰性预筛记录 `pre_screened_by` 与 `pre_screened_skipped`）；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`；两者都先在 `currents_path` 同目录的临时文件夹里写出、在 `plot_path` 里的空临时文件夹里画图，核实每张图的 PNG、PDF 均为非空文件并移入 `plot_path` 后才替换 `currents_path`，增益超限、写出、画图、图缺失、目标冲突或移动任一步失败时原有目标文件逐字节不变。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |

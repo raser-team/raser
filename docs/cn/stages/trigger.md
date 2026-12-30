@@ -105,7 +105,7 @@ raser trig [路径]
 
 通道写成 `CH1`、`CH2`……，第 $n$ 通道是 `readout.h5` 属性 `electrodes` 里下标为 $n-1$ 的电极；电极多于一台设备的 `channels` 时，编号接着排到下一台。缺了必写的键时报错，指出缺的 `trigger.<键>`；这种触发不用的键写 `null` 与不写等价，写了值就报错。`device` 不为 `null` 时 `mode`、`source`、`slope`、`level_V`、`channels` 都不写，写了就报错：两种触发只能选一种。数字化器组件文件里仍写 `trigger` 时 `digitizer` 环节报错（见[数字化器组件](../components/digitizer.md#键的含义)）。
 
-本环节自身的设置写在 `config.json` 的 `trigger` 段里。它们是分析参数，修改配置后重新运行时，已测到的事例可以复用，只重做 `trigger` 及之后的环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，组件内的参数写在该槽位对象中。换设备时，将槽位改成新组件的名字或带新 `name` 的对象，并一并移除原来的覆盖键。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+本环节自身的设置写在 `config.json` 的 `trigger` 段里。它们是分析参数，常规情况下修改配置后重新运行时，已测到的事例可以复用，只重做 `trigger` 及之后的环节；例外是启用[惰性预筛](../bench/timeres.md#惰性预筛)的 `timeres`（需要 `dut` 触发成符合时），`current.ref`、`readout.ref` 与 `digitizer.ref` 排在 `dut` 触发之后，因此修改 `trigger` 设置会同时重算这三个 `ref` 环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，组件内的参数写在该槽位对象中。换设备时，将槽位改成新组件的名字或带新 `name` 的对象，并一并移除原来的覆盖键。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 
