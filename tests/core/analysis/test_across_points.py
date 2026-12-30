@@ -49,6 +49,84 @@ def test_points_hold_both_resolutions_of_each_quantity_that_has_one(tmp_path) ->
     assert (tmp_path / "plots" / "energy_resolution.pdf").exists()
 
 
+# Deliberate changes, each red: every electrode a line of its own; electrodes
+# alike at one point only in one line; the rows left in the order of the
+# folders; the point without noise drawn at 0.
+def test_the_noise_charge_of_each_electrode_is_in_the_rows_and_drawn_against_the_scan(tmp_path, monkeypatch) -> None:
+    rng = np.random.default_rng(5)
+    charges = {
+        300: {"s1": 610.0, "s2": 700.0, "s3": 700.1, "s4": 699.9, "s5": 700.0, "s6": 612.0, "off": None},
+        100: {"s1": 800.0, "s2": 900.0, "s3": 900.2, "s4": 900.0, "s5": 900.1, "s6": 800.0, "off": None},
+    }
+    points = [(f"voltage_{voltage}", {"field.voltage": voltage}) for voltage in (300, 100, 200)]
+    results = [_result(rng, 2.0) for _ in points]
+    for (_, options), result in zip(points, results):
+        if options["field.voltage"] in charges:
+            result["equivalent_noise_charge"] = charges[options["field.voltage"]]
+    drawn: dict = {}
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        if name == "equivalent_noise_charge":
+            (axis,) = figure.axes
+            drawn["labels"] = (axis.get_xlabel(), axis.get_ylabel())
+            drawn["bottom"] = axis.get_ylim()[0]
+            drawn["lines"] = {line.get_label(): np.column_stack(line.get_data()).tolist() for line in axis.lines}
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    write_points(points, results, tmp_path)
+
+    rows = json.loads((tmp_path / "points.json").read_text())
+    assert [row.get("equivalent_noise_charge") for row in rows] == [charges[300], charges[100], None]
+    assert "equivalent_noise_charge" not in rows[2]
+    assert drawn["labels"] == ("Reverse bias [V]", "Equivalent noise charge [electrons]")
+    assert drawn["bottom"] == 0
+    dead = drawn["lines"].pop("off")
+    assert drawn["lines"] == {
+        "s1": [[100.0, 800.0], [300.0, 610.0]],
+        "s2 and 3 alike": [[100.0, 900.0], [300.0, 700.0]],
+        "s6": [[100.0, 800.0], [300.0, 612.0]],
+    }
+    assert all(math.isnan(value) for _, value in dead)
+    assert (tmp_path / "plots" / "equivalent_noise_charge.pdf").exists()
+
+
+# Deliberate change: the legend always drawn; that of 64 lines leaves no room for the axes.
+@pytest.mark.filterwarnings("error:constrained_layout not applied:UserWarning")
+@pytest.mark.parametrize("electrodes, legend", [(8, True), (9, False), (64, False)])
+def test_more_different_electrodes_than_colours_are_drawn_without_a_legend(tmp_path, monkeypatch, electrodes, legend) -> None:
+    rng = np.random.default_rng(5)
+    points = [("voltage_100", {"field.voltage": 100}), ("voltage_200", {"field.voltage": 200})]
+    results = [_result(rng, 2.0), _result(rng, 4.0)]
+    for result in results:
+        result["equivalent_noise_charge"] = {f"s{number}": 500.0 + 10.0 * number for number in range(electrodes)}
+    drawn: dict = {}
+    real_save = figures.save
+
+    def spy_save(figure, folder, name, *suffixes):
+        if name == "equivalent_noise_charge":
+            drawn["lines"], drawn["legend"] = len(figure.axes[0].lines), figure.axes[0].get_legend() is not None
+        return real_save(figure, folder, name, *suffixes)
+
+    monkeypatch.setattr(figures, "save", spy_save)
+
+    write_points(points, results, tmp_path)
+
+    assert drawn == {"lines": electrodes, "legend": legend}
+
+
+def test_points_without_noise_have_no_figure_of_the_noise_charge(tmp_path) -> None:
+    rng = np.random.default_rng(5)
+    points = [("voltage_100", {"field.voltage": 100}), ("voltage_200", {"field.voltage": 200})]
+
+    write_points(points, [_result(rng, 2.0), _result(rng, 4.0)], tmp_path)
+
+    assert (tmp_path / "plots" / "trend.png").exists()
+    assert not (tmp_path / "plots" / "equivalent_noise_charge.png").exists()
+
+
 def test_scan_axis_label_and_gain_collection_label() -> None:
     assert scan_axis_label("field.voltage") == "Reverse bias [V]"
     assert scan_axis_label("readout.sheet_resistance") == "Sheet resistance [Ω]"

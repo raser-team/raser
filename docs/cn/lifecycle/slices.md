@@ -17,7 +17,7 @@
 | `digitizer` | `readout` |
 | `trigger` | `digitizer` |
 | `reconstruction` | `trigger` |
-| `analysis` | `deposit`、`current`、`reconstruction` |
+| `analysis` | `deposit`、`current`、`readout`、`reconstruction` |
 
 `field` 和 `deposit` 各自独立，是链的两个根。器件的场是这块器件的资产，放在 `./<器件>/field/`，被这块器件的各个实验共用。
 

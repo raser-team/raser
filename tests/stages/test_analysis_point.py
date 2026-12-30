@@ -24,7 +24,9 @@ from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import read_event_table
 from raser.core.reconstruction.event_table import write_event_table
 from raser.core.readout.waveforms import EventWaveforms
+from raser.core.readout.waveforms import _write_enc_to_file
 from raser.core.readout.waveforms import append_waveforms
+from raser.core.readout.waveforms import create_waveforms
 from raser.cli.raser import build_parser
 from raser.supports import figures
 from raser.core.deposit.deposits import Deposits
@@ -151,7 +153,7 @@ def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None
     _job(seed, 1, 0.4, 300, seed=5)  # 4 mV, below the amplitude threshold
     # the waveforms are not read again: only the tables hold the times
     for index in (0, 1):
-        _slice(seed, index, "readout").unlink()
+        create_waveforms(_slice(seed, index, "readout"), ["top"], DT, BEFORE * DT)
 
     error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
 
@@ -226,11 +228,15 @@ def test_point_whose_tables_hold_no_row_writes_no_timing(tmp_path) -> None:
             threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]
         ),
     )
+    with h5py.File(_slice(seed, 0, "readout"), "a") as file:
+        _write_enc_to_file(file, [(np.nan, -1)] * 30, [812.5])
 
     error = write_point([_of(seed, 0)], tmp_path / "out")
 
     assert "no time resolution: the jobs recorded no event" in error
     result = json.loads((tmp_path / "out" / "result.json").read_text())
+    # the noise charge is that of the circuit and needs no recorded event
+    assert result["equivalent_noise_charge"] == {"top": 812.5}
     assert result["timing"] == {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
     assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
     assert "amplitude" not in result["energy_resolution"]
@@ -402,6 +408,9 @@ def _position(folder, nodes, position, scale, count, seed, noise=(), untriggered
     truths = rng.normal(0.0, 1.0e-9, count)
     starts = truths + rng.normal(0.0, 3.0e-11, count)
     traces = []
+    create_waveforms(
+        _positioned_slice(folder, nodes, f"readout.{position}"), ["top"], DT, BEFORE * DT, pulse_edge=["falling"]
+    )
     for number in range(count):
         samples = np.concatenate([np.zeros(BEFORE), scale * (0.2 if number in small else 1.0) * TRIANGLE])
         traces.append(samples)
@@ -583,9 +592,13 @@ def test_a_position_that_recorded_no_window_keeps_its_windows_and_the_timing_of_
         _positioned_slice(seed, nodes, "reconstruction.b"),
         empty_signal_event_table(threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]),
     )
+    with h5py.File(_positioned_slice(seed, nodes, "readout.b"), "a") as file:
+        _write_enc_to_file(file, [], [812.5])
     write_point([(seed, nodes)], tmp_path / "out")
 
     result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["positions"]["b"]["equivalent_noise_charge"] == {"top": 812.5}
+    assert "equivalent_noise_charge" not in result["positions"]["a"]
     assert result["positions"]["b"]["timing"]["windows"] == {
         "S": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
         "B": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
@@ -786,7 +799,7 @@ def test_jobs_triggered_with_other_windows_are_an_error(tmp_path) -> None:
 
 # Deliberate change: RESULT_FORM stays 7 (reusing stale form-7 analysis without trigger_stages).
 def test_analysis_node_of_form_7_is_invalidated_by_the_form_of_now(tmp_path, monkeypatch) -> None:
-    assert ana.RESULT_FORM == 14
+    assert ana.RESULT_FORM == 15
     root = tmp_path / "work" / "device" / "timeres"
     job = _coincidence_point(root)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
@@ -1313,9 +1326,9 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     assert workflow.publish_latest(root, generation, analysed=True)
 
 
-@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypatch, old_form: int) -> None:
-    assert ana.RESULT_FORM == 14
+@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+def test_the_form_of_now_reanalyses_nodes_written_with_earlier_forms(tmp_path, monkeypatch, old_form: int) -> None:
+    assert ana.RESULT_FORM == 15
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 10, seed=4)
     jobs = [_of(root, "seed_1/0")]
@@ -1336,7 +1349,7 @@ def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypat
 
     view = (_generation(root, view=True) / "analysis").resolve()
     assert view != old_dir.resolve()
-    assert nodes.read(view)["inputs"]["form"] == 14
+    assert nodes.read(view)["inputs"]["form"] == 15
     landau = json.loads((view / "result.json").read_text())["landau"]
     for quantity in ("charge", "area", "amplitude", "ToT"):
         assert "converged" in landau[quantity] and "credible" not in landau[quantity]
