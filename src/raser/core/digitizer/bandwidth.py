@@ -114,6 +114,13 @@ def _grid_difference(values, step):
     return (values - index * high) - index * low
 
 
+def _two_sum(a, b):
+    """Return a rounded sum and its signed rounding error (TwoSum)."""
+    total = a + b
+    part = total - a
+    return total, (a - (total - part)) + (b - part)
+
+
 def _fft_grid(times, duration, frequencies, first_centre):
     """Find a commensurate grid and the residual phase at the highest tone."""
     if times.size < 16 or frequencies.size < 2:
@@ -126,23 +133,24 @@ def _fft_grid(times, duration, frequencies, first_centre):
     if not 1.5 <= ratio <= 4 * times.size:
         return None
     size = round(ratio)
-    index = np.arange(times.size)
-    rounding = 2 * np.spacing(max(abs(times[0]), abs(times[-1])))
     if abs(size * step - duration) > 1e-12 * duration:
         # A uniform but incommensurate clock is not aperture jitter. For
         # jittered clocks the endpoints alone cannot measure the period.
-        if np.max(np.abs(times - (times[0] + index * step))) <= rounding:
+        rounding = 2 * np.spacing(max(abs(times[0]), abs(times[-1])))
+        linear = times[0] + np.arange(times.size) * step
+        if np.max(np.abs(times - linear)) <= rounding:
             return None
 
-    if np.max(np.abs(times - (times[0] + index * (duration / size)))) <= rounding:
-        return size, times[0] - first_centre, np.zeros_like(times)
-
-    # Use the same frequency spacing and time origin as the direct sum.
-    # Centre the residuals to minimise the largest Taylor argument.
+    # Even a clock without jitter has rounded time stamps. Remove the
+    # common offset before subtracting the grid, retaining both sum errors.
     period = 1 / (size * Fraction(float(frequencies[1])))
-    delta = _grid_difference(times - first_centre, period)
-    origin = (delta.max() + delta.min()) / 2
-    phase = (delta - origin) * (2 * np.pi * frequencies[-1])
+    offsets = times - first_centre
+    start = float(offsets[0])
+    relative, tail = _two_sum(offsets, -start)
+    delta = _grid_difference(relative, period) + tail
+    mid = (delta.max() + delta.min()) / 2
+    origin, tail = _two_sum(start, mid)
+    phase = (delta - mid + tail) * (2 * np.pi * frequencies[-1])
     if not np.max(np.abs(phase)) <= 0.25:
         return None
     return size, origin, phase
@@ -159,7 +167,7 @@ def _folded_ifft(coefficients, size):
     return np.fft.ifft(coefficients, n=size, axis=1, norm="forward").real
 
 
-def _fft_interpolate(spectrum, frequencies, weights, values, times, grid):
+def _fft_interpolate(spectrum, frequencies, weights, values, extent, grid):
     size, origin, phase = grid
     omega = 2 * np.pi * frequencies
     coefficients = spectrum * (weights / values.shape[1])
@@ -167,21 +175,18 @@ def _fft_interpolate(spectrum, frequencies, weights, values, times, grid):
     # On long, broadband records the direct sum itself loses phase bits.
     # Keep its rounding when a one-ulp phase perturbation has appreciable
     # spectral energy relative to the input peak.
-    extent = np.max(np.abs(times))
-    ulps = np.spacing(omega * extent)
-    if theta == 0:
-        # Include the two time ulps treated as a uniform grid above.
-        ulps += 2 * np.spacing(extent) * omega
-    sensitivity = np.linalg.norm(coefficients * ulps, axis=1)
+    ulps = np.hypot(np.spacing(omega * extent), np.spacing(omega * abs(origin)))
+    errors = np.abs(coefficients) * ulps
+    if frequencies.size > size // 2 + 1:
+        # Aliases, including opposite frequencies in the real part, can
+        # add coherently. Combine them before taking the spectral norm.
+        index = np.arange(frequencies.size) % size
+        folded = np.zeros((len(values), size // 2 + 1))
+        np.add.at(folded.T, np.minimum(index, size - index), errors.T)
+        errors = folded
+    sensitivity = np.linalg.norm(errors, axis=1)
     if np.any(sensitivity > 1e-13 * np.max(np.abs(values), axis=1)):
         return None
-
-    coefficients *= np.exp(1j * omega * origin)
-    indices = np.arange(phase.size) % size if phase.size > size else slice(phase.size)
-    result = _folded_ifft(coefficients, size)[:, indices]
-
-    if theta == 0:
-        return result
 
     # omega_k is rounded independently in (7). Its tiny departure from
     # k * 2 pi * df accumulates over the record. Correct it to first order.
@@ -191,6 +196,12 @@ def _fft_interpolate(spectrum, frequencies, weights, values, times, grid):
     drift_bound = np.max(np.abs(drift)) * elapsed[-1]
     if drift_bound**2 / 2 > _PHASE_TOL:
         return None
+
+    coefficients *= np.exp(1j * omega * origin)
+    indices = np.arange(phase.size) % size if phase.size > size else slice(phase.size)
+    result = _folded_ifft(coefficients, size)[:, indices]
+    if theta <= _PHASE_TOL and drift_bound <= _PHASE_TOL:
+        return result
 
     # Split (i omega_k delta)^p / p! into bounded frequency and time
     # factors. Differentiate *before* folding: aliases have different k.
@@ -244,7 +255,13 @@ def bandlimited_interpolate(
     block = min(int(chunk_size), max(1, 5_000_000 // frequencies.size))
     grid = _fft_grid(times, bins * dt, frequencies, first_centre)
     if grid is not None and block > 0:
-        filtered = _fft_interpolate(spectrum, frequencies, weights, values, times, grid)
+        extent = max(
+            float(np.max(np.abs(times - first_centre))),
+            float(times[-1]) - float(times[0]),
+        )
+        filtered = _fft_interpolate(
+            spectrum, frequencies, weights, values, extent, grid
+        )
         if filtered is not None:
             trend = first[:, None] + slopes[:, None] * (times - first_centre)
             return filtered + trend

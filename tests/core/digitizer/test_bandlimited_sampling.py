@@ -1,11 +1,12 @@
 import json
+from fractions import Fraction
 from importlib.resources import files
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 
-from raser.core.digitizer import sampling
+from raser.core.digitizer import bandwidth, sampling
 from raser.core.digitizer.bandwidth import bandlimited_interpolate, filter_waveform
 from raser.core.digitizer.quantize import quantize
 from raser.core.digitizer.settings import DigitizerSettings
@@ -162,12 +163,150 @@ def test_aliases_and_trend_across_record_boundary(bins, response, jitter_ps):
     with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
         actual = bandlimited_interpolate(voltage, dt, response, cutoff, times)
     assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
-    if jitter_ps == 0:
-        assert transform.call_count == 1
-    elif jitter_ps == 0.15:
+    if jitter_ps in (0, 0.15):
+        # A rounded grid can need phase corrections even without jitter.
         assert transform.call_count > 1
     else:
         assert transform.call_count == 0
+
+
+@pytest.mark.parametrize("last_mode", [1, 21])
+def test_exact_binary_grid_only_needs_one_transform_for_negligible_drift(last_mode):
+    dt = 2.0**-38
+    times = (np.arange(64) + 0.5) * dt
+    voltage = np.random.default_rng(42).normal(size=(1, 64))
+    cutoff = last_mode / (64 * dt)
+    expected = _direct(voltage, dt, "brickwall", cutoff, times)
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, "brickwall", cutoff, times)
+    # theta is exactly zero. With only k=1 besides DC the accumulated
+    # angular drift is at most half an ulp of 2 pi over the whole record.
+    if last_mode == 1:
+        assert np.spacing(2 * np.pi) / 2 <= bandwidth._PHASE_TOL
+        assert transform.call_count == 1
+    else:
+        assert transform.call_count > 1
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+
+
+@pytest.mark.parametrize("clock", ["toy", "ideal"])
+@pytest.mark.parametrize("sigma_ps", [15, 50, None], ids=["15ps", "50ps", "step"])
+def test_zero_jitter_long_record(clock, sigma_ps):
+    dt = 5e-12
+    bins = 20_000
+    period = 1e-9 / 20
+    distance = (np.arange(bins) + 0.5) * dt - 0.7 * (bins * dt)
+    if sigma_ps is None:
+        voltage = (distance >= 0).astype(float)[None, :]
+    else:
+        voltage = np.exp(-0.5 * (distance / (sigma_ps * 1e-12)) ** 2)[None, :]
+    if clock == "toy":
+        times = np.random.default_rng(7).uniform(0, period) + np.arange(2000) * period
+    else:
+        times = (np.arange(2000) + 0.5) * period
+    # Bound the memory used by the independent full-band reference.
+    expected = np.concatenate(
+        [_direct(voltage, dt, "none", None, t) for t in np.array_split(times, 10)],
+        axis=1,
+    )
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, "none", None, times)
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+    if sigma_ps is not None:
+        assert transform.call_count > 1
+
+
+def test_zero_jitter_scope_resolves_a_step_late_in_a_microsecond_record():
+    dt = 5e-12
+    voltage = (np.arange(200_000) >= 140_000).astype(float)[None, :]
+    times = (np.arange(16_000) + 0.37) * (1e-9 / 16)
+    edge = slice(11_190, 11_211)
+    expected = _direct(voltage, dt, "brickwall", 6e9, times[edge])
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, "brickwall", 6e9, times)
+    assert transform.call_count > 1
+    assert np.max(np.abs(actual[:, edge] - expected)) < 1e-13
+
+
+@pytest.mark.parametrize(
+    "shift", [5, -5, -10, None], ids=["+5T", "-5T", "-10T", "symmetric"]
+)
+def test_shifted_grid_preserves_the_residual_phase(shift):
+    bins, dt = 20_000, 5e-12
+    duration = bins * dt
+    rng = np.random.default_rng(20261230)
+    centres = (np.arange(bins) + 0.5) * dt
+    voltage = np.exp(-0.5 * ((centres - 0.7 * duration) / 50e-12) ** 2)[None, :]
+    voltage += rng.normal(0, 0.001, voltage.shape)
+    if shift is None:
+        times = np.linspace(-duration, duration, 3201)
+    else:
+        times = (np.arange(1600) + 0.37) * (1e-9 / 16)
+        times += rng.normal(0, 0.15e-12, times.size)
+        times += shift * duration
+    frequencies = np.fft.rfftfreq(bins, dt)
+    frequencies = frequencies[frequencies <= 6e9]
+    size, origin, phase = bandwidth._fft_grid(times, duration, frequencies, dt / 2)
+    assert size == 1600
+    period = 1 / (size * Fraction(float(frequencies[1])))
+    base = Fraction(float(origin))
+    residual = np.array(
+        [
+            float(Fraction(float(t)) - base - i * period)
+            for i, t in enumerate(times - dt / 2)
+        ]
+    )
+    assert np.max(np.abs(phase - residual * (2 * np.pi * frequencies[-1]))) < 1e-17
+    expected = _direct(voltage, dt, "brickwall", 6e9, times)
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, "brickwall", 6e9, times)
+    if shift != -10:
+        assert transform.call_count > 1
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+
+
+@pytest.mark.parametrize("order", ["descending", "shuffled", "nonuniform"])
+def test_irregular_or_reversed_times_use_direct_sum(order):
+    rng = np.random.default_rng(42)
+    voltage = rng.normal(size=(2, 64))
+    times = np.arange(32) * (2 * DT)
+    if order == "descending":
+        times = times[::-1]
+    elif order == "shuffled":
+        rng.shuffle(times)
+    else:
+        times[10] += DT
+    expected = _direct(voltage, DT, "none", None, times)
+    np.testing.assert_array_equal(
+        bandlimited_interpolate(voltage, DT, "none", None, times), expected
+    )
+
+
+@pytest.mark.parametrize("size", [2, 3])
+def test_high_frequency_modes_fold_many_times(size):
+    voltage = np.random.default_rng(42).normal(size=(2, 16))
+    times = (np.arange(16) + 0.29) * (16 * DT / size)
+    expected = _direct(voltage, DT, "none", None, times)
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, DT, "none", None, times)
+    assert transform.call_count > 0
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+
+
+@pytest.mark.parametrize("electrodes", [0, 2])
+def test_zero_signal_or_no_electrodes(electrodes):
+    voltage = np.zeros((electrodes, 64))
+    times = np.arange(32) * (2 * DT)
+    actual = bandlimited_interpolate(voltage, DT, "none", None, times)
+    np.testing.assert_array_equal(actual, np.zeros((electrodes, times.size)))
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+def test_nonfinite_times_are_rejected_before_interpolation(invalid):
+    times = np.arange(32) * DT
+    times[17] = invalid
+    with pytest.raises(ValueError, match="times must be finite"):
+        bandlimited_interpolate(np.ones((1, 32)), DT, "none", None, times)
 
 
 @pytest.mark.parametrize("periods", [31.01, 1_000_000])
