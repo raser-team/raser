@@ -325,6 +325,7 @@ def _fake_currents_writer(
         events=None,
         record_steps=False,
         extra_attrs=None,
+        field_loader=None,
     ):
         from raser.core.current.currents import CurrentsWriter
 
