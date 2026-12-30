@@ -349,6 +349,85 @@ def _mean_by_count(table, counts) -> float:
     return sum(table[n] * count for n, count in tally.items()) / len(counts)
 
 
+def _reconstructed_job_counts(
+    position: str,
+    place: int,
+    by_job_written: dict[str, dict[int, list[int]]],
+    noise: dict[str, dict],
+    probabilities: dict[str, dict],
+    pre_screened: dict[str, tuple[str, int]],
+    deposit_hits: dict[str, set],
+) -> list[int]:
+    """Full per-event sample counts of ``position`` in job ``place``, restoring
+    skipped windows for lazily pre-screened slots so analytical noise rates
+    weight each window length identically to an unscreened run."""
+    written = list(by_job_written[position].get(place, []))
+    if position not in pre_screened or place not in probabilities.get(position, {}):
+        return written
+    by_pos, skipped_total = pre_screened[position]
+    valid_counts = probabilities[position][place][0]
+    period_pos = probabilities[position][place][2]
+    hit_counts = [
+        n
+        for (job, _), (only, n) in noise[position].items()
+        if job == place and not only
+    ]
+    own_count: int | None = (
+        Counter(hit_counts).most_common(1)[0][0] if hit_counts else None
+    )
+    if own_count is None and by_pos in noise:
+        period_by = (
+            probabilities[by_pos][place][2]
+            if by_pos in probabilities and place in probabilities[by_pos]
+            else period_pos
+        )
+        hits_of_pos = deposit_hits.get(position, ())
+        donor_counts = [
+            n if period_by == period_pos else round(n * period_by / period_pos)
+            for key, (only, n) in noise[by_pos].items()
+            if key[0] == place and only and (not hits_of_pos or key in hits_of_pos)
+        ]
+        if donor_counts:
+            own_count = Counter(donor_counts).most_common(1)[0][0]
+    if own_count is None and written:
+        own_count = Counter(written).most_common(1)[0][0]
+    if by_pos in noise:
+        period_by = (
+            probabilities[by_pos][place][2]
+            if by_pos in probabilities and place in probabilities[by_pos]
+            else period_pos
+        )
+        hits_of_pos = deposit_hits.get(position, ())
+        missing_keys = [
+            key
+            for key in noise[by_pos]
+            if key[0] == place and key not in noise[position]
+        ]
+        for key in missing_keys:
+            if not hits_of_pos or key in hits_of_pos:
+                if own_count is not None and own_count in valid_counts:
+                    written.append(own_count)
+            else:
+                other_n = noise[by_pos][key][1]
+                scaled_n = (
+                    other_n
+                    if period_by == period_pos
+                    else round(other_n * period_by / period_pos)
+                )
+                if scaled_n in valid_counts:
+                    written.append(scaled_n)
+                elif own_count is not None and own_count in valid_counts:
+                    written.append(own_count)
+    elif (
+        len(probabilities[position]) == 1
+        and skipped_total > 0
+        and own_count is not None
+        and own_count in valid_counts
+    ):
+        written.extend([own_count] * skipped_total)
+    return written
+
+
 def _widths(values):
     """What `core_width` gives of the finite values; for too few of them, or
     for values whose median absolute deviation is 0 (more than half of them
@@ -449,12 +528,33 @@ def pair_timing(
 
     pre_screened = dict(pre_screened or {})
     deposit_hits = dict(deposit_hits or {})
+    by_job_written: dict[str, dict[int, list[int]]] = {
+        position: {} for position in probabilities
+    }
+    for position in probabilities:
+        for (job, _), (_, count) in noise[position].items():
+            by_job_written[position].setdefault(job, []).append(count)
+
     false_hits = {}
     for position, jobs in probabilities.items():
         if not jobs:
             continue
         others = [other for other in found if other != position]
-        drawn = [(place, count) for (place, _), (_, count) in noise[position].items() if place in jobs]
+        drawn = [
+            (place, count)
+            for place in sorted(jobs)
+            for count in _reconstructed_job_counts(
+                position,
+                place,
+                by_job_written,
+                noise,
+                probabilities,
+                pre_screened,
+                deposit_hits,
+            )
+        ]
+        if not drawn:
+            continue
         screened_others = [other for other in others if other in pre_screened]
         if screened_others:
             observed = sum(
@@ -529,12 +629,19 @@ def pair_timing(
     job_terms: list[tuple[int, float]] = []
     if trigger is not None and probabilities and all(probabilities.values()):
         require, window_s = trigger
-        by_job: dict[str, dict[int, list[int]]] = {position: {} for position in probabilities}
-        for position in probabilities:
-            for (job, _), (_, count) in noise[position].items():
-                by_job[position].setdefault(job, []).append(count)
         for place in sorted(set.intersection(*(set(jobs) for jobs in probabilities.values()))):
-            counts = {position: by_job[position].get(place, []) for position in probabilities}
+            counts = {
+                position: _reconstructed_job_counts(
+                    position,
+                    place,
+                    by_job_written,
+                    noise,
+                    probabilities,
+                    pre_screened,
+                    deposit_hits,
+                )
+                for position in probabilities
+            }
             if not all(counts.values()):
                 continue
             values = {position: jobs[place] for position, jobs in probabilities.items()}

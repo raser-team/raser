@@ -432,6 +432,7 @@ def write_digitized(
     *,
     _spool: dict[str, IO[bytes]] | None = None,
     force_noise_stats: bool = False,
+    extra_noise_counts: tuple[int, ...] = (),
 ):
     """Write all readout events to a new sparse digitizer file.
 
@@ -447,13 +448,14 @@ def write_digitized(
     not is written too, in event order, with every electrode pure noise and
     the window it has at the first of ``others`` that holds it. The file gets
     the attributes noise_rms_V of ``noise_statistics``, one per electrode,
-    noise_count, the window lengths [samples] of the file, and
+    noise_count, the window lengths [samples] of the file (augmented with any
+    ``extra_noise_counts`` from pre-screened donor windows), and
     noise_correlation, one row per length and one column per electrode, and
     noise_baseline_rms_V of ``baseline_rms``, the same shape, over the
-    baseline of the reconstruction (the samples of pre_window). The spectra are read only where noise is drawn: for
-    an event of ``others`` this file does not hold, or for an electrode an
-    event did not store; a file whose events stored every electrode and
-    hold every event of ``others``, as one without noise, is written
+    baseline of the reconstruction (the samples of pre_window). The spectra are
+    read only where noise is drawn, or when ``force_noise_stats`` is true and
+    at least one event is written; a file whose events stored every electrode
+    and hold every event of ``others``, as one without noise, is written
     without them and without those attributes.
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
@@ -482,6 +484,12 @@ def write_digitized(
     period = readout.dt if settings.ideal and settings.sampling_rate_GSps is None else settings.period_s
     with h5py.File(digitizer_path, "a") as file:
         counts = np.unique(file["count"][()])
+        if extra_noise_counts:
+            counts = np.unique(
+                np.concatenate(
+                    [counts, np.asarray(tuple(extra_noise_counts), dtype=np.int64)]
+                )
+            )
         sigma, correlation = noise_statistics(spectra[0], spectra[1], settings, period, counts)
         file.attrs["noise_rms_V"] = sigma
         file.attrs["noise_count"] = counts

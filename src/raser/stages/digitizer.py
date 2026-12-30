@@ -14,6 +14,7 @@ from raser.core.digitizer.job import DonorWindows
 from raser.core.digitizer.job import _close_spool
 from raser.core.digitizer.job import range_from_readout_files
 from raser.core.digitizer.job import write_digitized
+from raser.core.digitizer.sampling import sample_count
 from raser.core.digitizer.settings import DigitizerSettings
 from raser.core.digitizer.settings import number
 from raser.core.readout.waveforms import read_windows
@@ -200,6 +201,7 @@ def digitized(
     name = "digitizer" if position is None else f"digitizer.{position}"
     others: list[object] = []
     force_noise_stats = False
+    extra_noise_counts: set[int] = set()
     if position is not None:
         upstream_path = output(kwargs, upstream)
         if not os.path.exists(upstream_path):
@@ -229,12 +231,23 @@ def digitized(
                     record.event for record in drifted(read_deposits(deposit_path), position)
                 }
             had_missed_in_other = False
+            period = (
+                read_windows(upstream_path)[0]
+                if settings.ideal and settings.sampling_rate_GSps is None
+                else settings.period_s
+            )
             for other_path in _readout_others(kwargs, upstream):
                 other_dt, numbers, starts, counts = read_windows(other_path)
-                if eligible_ids is not None and any(
-                    int(ev) not in eligible_ids for ev in numbers
-                ):
-                    had_missed_in_other = True
+                if eligible_ids is not None and numbers.size:
+                    missed_mask = np.array(
+                        [int(ev) not in eligible_ids for ev in numbers], dtype=bool
+                    )
+                    if np.any(missed_mask):
+                        had_missed_in_other = True
+                        for bins in np.unique(counts[missed_mask]):
+                            extra_noise_counts.add(
+                                sample_count(int(bins), other_dt, period)
+                            )
                 if kept_arr.size and numbers.size:
                     mask = np.isin(numbers, kept_arr)
                     if np.any(mask):
@@ -276,6 +289,7 @@ def digitized(
             others=others,
             _spool=spool,
             force_noise_stats=force_noise_stats,
+            extra_noise_counts=tuple(sorted(extra_noise_counts)),
         )
     except BaseException:
         _close_spool(spool)

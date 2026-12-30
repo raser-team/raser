@@ -106,6 +106,13 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 # POSITIONS_FORM (= RESULT_FORM + 1 = 15): multi-position points written by `write_point`
 #     additionally sum each position's own deposited energy and index `trigger_stages.trigger.level_V`
 #     by job (invalidating both historical form 12 and form 13 multi-position nodes).
+#     Lazily pre-screened timeres runs keep the same form because their upstream current/readout/digitizer
+#     node IDs already differ from unscreened runs; their result.json additionally records top-level
+#     `pre_screened`, per-slot `pre_screened_by` / `pre_screened_skipped` on `positions.<slot>`,
+#     `trigger_stages.single_trigger.<slot>`, `timing.false_hits.<other>`, and
+#     `timing.event_rates.positions.<slot>`, with `null` for unmeasured single-channel fields
+#     (`false_hits.<other>.candidates` / `expected` plus upper bounds, and
+#     `event_rates.positions.<slot>.S_hz` / `noise_share`).
 RESULT_FORM = 14
 POSITIONS_FORM = RESULT_FORM + 1
 
