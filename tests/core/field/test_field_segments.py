@@ -238,6 +238,7 @@ def test_the_strips_of_a_mirrored_section_are_moved_from_where_it_holds_one(
     field.read_out_contact = [{"name": "top"}]
     field.cells_either_side = 0
     field.placement = Placement(("x", "z"), reference_um=(20.0, 0.0, 0.0), mirrored=("x",))
+    field.axes = ("x", "z")
     field._weighting_ranges_list = [[(0.0, 10e-4), (0.0, 10e-4)]]
     field.WeightingPotential = [lambda u, z: 1.0 - z / 10e-4]
     current = object.__new__(CalCurrent)

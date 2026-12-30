@@ -11,7 +11,7 @@ from raser.supports.process import LOCAL_WORKERS_ENV, available_cpus, positive_e
 
 from . import small_signal, terminals
 from .assets import bias_file_name
-from .loop_section import check_balance
+from .loop_section import check_balance, solve_uncut
 from .physics_drift_diffusion import GetContactBiasName
 from .physics_irradiation import HURKX_FIELD_SQUARED, register_hurkx_assembly
 
@@ -163,12 +163,13 @@ def capacitance(my_d, folder, voltage, solver, *, threads: int | None = None):
             name=GetContactBiasName(contact),
             value=float(voltage) if contact == bias else 0.0,
         )
-    devsim.solve(
-        type="dc",
-        absolute_error=float(step["absolute_error"]),
-        relative_error=float(step["relative_error"]),
-        maximum_iterations=int(step["maximum_iterations"]),
-    )
+    tolerances = {
+        "absolute_error": float(step["absolute_error"]),
+        "relative_error": float(step["relative_error"]),
+        "maximum_iterations": int(step["maximum_iterations"]),
+    }
+    devsim.solve(type="dc", **tolerances)
+    solve_uncut(my_d.device, **tolerances)
     check_balance(my_d.device, float(voltage), floating)
     devsim.circuit_alter(name="V1", value=float(voltage))
     devsim.solve(type="ac", frequency=frequency)

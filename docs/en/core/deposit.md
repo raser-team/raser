@@ -146,19 +146,21 @@ With `collimator`, nuclides are uniform on a disk of radius `par_radius` at the 
 
 `DecayStackingAction` identifies decays by creator process subtype `RADIOACTIVE_DECAY = 210`. Direct products start at time zero. Ground-state recoils stop permanently. Excited daughters de-excite in place and their products retain the relative delays. Alpha particles continue in transport.
 
+Collimated source runs use `CollimatorStackingAction` (subclassing `DecayStackingAction`), which keeps those rules and kills tracks on stacking with `fKill` when they cannot produce an exit record: first, neutrinos (PDG $\pm 12, \pm 14, \pm 16$) are killed in every world material; second, only when the world material is strictly `"G4_Galactic"` (`SourceWorld` has no magnetic field and no solid upstream of $z = -L$), non-generic-nucleus decay and de-excitation products born at $z \le -L$ with strictly backward direction ($d_z < 0$) are killed (tracks with $d_z = 0$, excited daughters, and backward tracks in non-vacuum worlds such as `"G4_AIR"` are kept). For nuclides that emit multiple transported products per decay (such as `Am-241`), killing a backward track avoids its initial vacuum step's CLHEP random draws and shifts the remaining tracks' draws within that event; the exit distribution remains unbiased, though per-event outcomes are not required to be bit-identical, whereas single-transported-product decays (such as the main `Sr-90`/`Y-90` branches) stay bit-identical.
+
 For a point source on the axis ($R = 0$) with bore radius $r$ and length $L$, the fraction whose straight line stays entirely inside the bore is:
 
 $$f_{\text{hole}} = \frac{1 - \cos\theta_c}{2}, \qquad \theta_c = \arctan\frac{r}{L} \tag{22}$$
 
 The built-in `decay/Sr90` uses an axial point source at the entrance to a copper collimator of bore radius $r=500$ µm, length $L=3000$ µm and square width $W=8000$ µm. Eq. (22) gives a half-angle of $9.46^\circ$ and a direct geometric acceptance of about $0.68\%$. Electrons backscattered from the bore wall and bremsstrahlung photons can also emerge.
 
-Only for electrons (`pdg == 11`) inside the collimator material, at the end of a non-boundary step, `G4EmCalculator.GetCSDARange` gives the mean CSDA range in µm at the current kinetic energy $E$ in MeV. If it is strictly shorter than the minimum distance to the bore wall, exit or four outer sides, `AddTotalEnergyDeposit` deposits the remaining kinetic energy locally and `fStopAndKill` ends the track. Equality continues transport.
+Only for electrons (`pdg == 11`) inside the collimator material, at the end of a non-boundary step, the minimum distance $d_{\min}(\mathbf{r})$ to the bore wall, exit or four outer sides is evaluated first by Eq. (23); only when $d_{\min}(\mathbf{r}) > 0$ does `G4EmCalculator.GetCSDARange` query the mean CSDA range in µm at the current kinetic energy $E$ in MeV, skipping the range lookup and continuing transport when $d_{\min} = 0$. If the range is strictly shorter than $d_{\min}(\mathbf{r})$, `AddTotalEnergyDeposit` deposits the remaining kinetic energy locally and `fStopAndKill` ends the track. Equality continues transport.
 
 $$R_{\text{CSDA}}(E) < d_{\min}(\mathbf{r}) = \min(\rho-r,-z,W/2-|x|,W/2-|y|) \tag{23}$$
 
 $(x,y,z)$ is the local position in µm and $\rho=\sqrt{x^2+y^2}$. To accommodate Geant4 boundary tolerance `kCarTolerance` and roundoff, points outside the analytic boundary by at most `GEOMETRY_TOLERANCE_UM = 1e-5` µm give $d_{\min}=0$. Larger excursions raise `ValueError`. Eq. (23) uses a mean range and neglects straggling, so some electrons can stop early. Bremsstrahlung photons and all other particles are unaffected by this cut.
 
-Each block simulates `EMISSION_BLOCK_DECAYS` decays, default `1_000_000`. `emission.h5` stores `generated_fraction = 1.0` and `decays = float(EMISSION_BLOCK_DECAYS)`. `emitted` counts decays with at least one non-neutrino particle crossing the exit plane $z=0$ downstream. Summing over whole blocks used by the job gives the emission probability `emission_probability` and the exit rate per second, with $n_{\text{nuclides}}$ nuclides.
+Each block simulates `EMISSION_BLOCK_DECAYS` decays, default `200_000`. `emission.h5` stores `generated_fraction = 1.0` and `decays = float(EMISSION_BLOCK_DECAYS)`. `emitted` counts decays with at least one non-neutrino particle crossing the exit plane $z=0$ downstream. Summing over whole blocks used by the job gives the emission probability `emission_probability` and the exit rate per second, with $n_{\text{nuclides}}$ nuclides.
 
 $$\varepsilon = \frac{\sum_b \texttt{emitted}_b}{\sum_b \texttt{decays}_b}, \qquad \dot{N}_{\text{emit}} = n_{\text{nuclides}} \cdot \texttt{activity} \cdot \varepsilon \tag{24}$$
 
@@ -221,7 +223,7 @@ For a single slot, the condition reduces to total deposited energy in the device
 | `FANO_FACTOR` | Si `0.115`, SiC `0.128`, Diamond `0.382` | dimensionless | `ionization.py`, $F$ in Eq. (2) | none (the switch `deposit.fano` is a stage setting) |
 | `PAIRS_PER_UM` | Si `80.0`, SiC `55.0` | $\mu\text{m}^{-1}$ | `mip_track.py`, $n_{\text{MIP}}$ in Eq. (4) | none |
 | `LANDAU_WIDTH_MEV_PER_UM` | Si `1.78e-5`, SiC `2.46e-5` | $\text{MeV}/\mu\text{m}$ | `mip_track.py`, $w$ in Eq. (5) | none |
-| `EMISSION_BLOCK_DECAYS` | `1_000_000` | decays | Full-space Geant4 decays per block | none |
+| `EMISSION_BLOCK_DECAYS` | `200_000` | decays | Full-space Geant4 decays per block | none |
 | `DEVICE_ALONE` | see "Setup" below | — | `simulate_deposits.py`, setup used when none is given | replaced as a whole by `deposit.g4setup` |
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | `simulate_deposits.py`, default half-side length of the world cube | `world_half_size_um` under `gdml_import` |
 | `BACKGROUND_RGB` | `(1, 1, 1)` | none | `vis_focus.py`, white background of the off-screen view | none |
@@ -272,10 +274,10 @@ In GDML import mode, the device logical volume `"Device"` is built according to 
 
 Nuclide decay sources carrying `collimator` generate and cache emission distribution assets block by block; sources without `collimator` and `beam` sources do not generate emission distributions:
 
-1. Each block lives in `./<source>/emission/<node_id>/`. The source world is centered at the origin with half-side $\max(25000,2L,W,2R)$ µm for disk radius $R$. It uses the same world material as downstream. Each block runs one source process. Downstream transport runs separately.
-2. Build the square collimator with a cylindrical bore at $-L\le z\le 0$. Stationary nuclides on the entrance disk undergo native $4\pi$ decay.
+1. Each block lives under the emission cache root at `<source>/emission/<node_id>/` (defaulting to `./<source>/emission/<node_id>/` in the calling folder; see [Energy Deposition Stage](../stages/deposit.md) for configuring the cache root). The source world is centered at the origin with half-side $\max(25000,2L,W,2R)$ µm for disk radius $R$. It uses the same world material as downstream. Each block runs one source process. Downstream transport runs separately.
+2. Build the square collimator with a cylindrical bore at $-L\le z\le 0$. Stationary nuclides on the entrance disk undergo native $4\pi$ decay; `CollimatorStackingAction` kills neutrinos on stacking and, in `"G4_Galactic"` vacuum, kills non-generic-nucleus decay products born at $z \le -L$ with $d_z < 0$.
 3. **Range rejection and exit-plane scoring**: electrons inside the collimator material satisfying Eq. (23) are immediately terminated and deposit their energy locally, while produced bremsstrahlung photons are unaffected and transported normally. Every non-neutrino particle crossing the exit plane $z = 0$ (spanning the entire world) has its species (PDG code), $(x, y)$, $(dx, dy, dz)$, kinetic energy `ekin`, and global time `t` recorded and is then terminated.
-4. The master seed and job index determine the seed of block zero. For the same calling directory, source, world material, version and block size, experiments with the same master seed and job index share blocks and have correlated fluctuations. Different job indices generate independent block sequences.
+4. The master seed and job index determine the seed of block zero. Under the same emission cache root, source, world material, version and block size, experiments with the same master seed and job index share blocks and have correlated fluctuations. Different job indices generate independent block sequences.
 
 ### Launching from Emission Distributions
 
@@ -283,7 +285,7 @@ The downstream `deposit` stage reads each `emission.h5` in sequence. A direct ca
 
 1. **Decay-by-decay replay**: each entry in `emission.h5` is one decay that crossed the exit plane; each Geant4 event in the downstream run corresponds to one such decay and launches all `count` recorded particles simultaneously from $(x, y, 0)$ along $(dx, dy, dz)$ with kinetic energy `ekin` and start time `t`; once a block is exhausted, the next block (`block = 0, 1, ...`) is used. Transform positions and directions using the setup’s source frame, translating only positions. Reject starts outside the world. Locate `start_event` by cumulative block emission counts and number events continuously across blocks. `event_seed` replays a single event.
 2. **Normalization**. `generated_events` counts replayed decays. Eq. (24) sums whole blocks consumed by the job, including empty blocks and a last block used for only one row. Unused prefetched blocks are excluded. For jobs with replay counts $N_i$ and exit probabilities $p_i$, the equivalent full-space exposure is $\sum_i N_i/p_i$ decays and the combined factor is $\sum_i N_i/\sum_i(N_i/p_i)$.
-3. `Replay.rows` raises `RuntimeError` after `MAX_CONSECUTIVE_EMPTY_BLOCKS = 16` consecutive empty blocks, including when locating `start_event`. Each nonempty block resets the count.
+3. `Replay.rows` raises `RuntimeError` after `MAX_CONSECUTIVE_EMPTY_BLOCKS = 80` consecutive empty blocks, including when locating `start_event`. Each nonempty block resets the count.
 4. **Sources without collimators and beam sources**: radioactive sources without `collimator` and `beam` sources do not produce emission distributions; every event emits directly, and current `deposit.h5` writes `generated_fraction = 1.0` for beams, toy MIPs, and uncollimated sources (or $(1 - \cos(\texttt{par\_cone})) / 2$ for nuclide sources with `par_cone`).
 
 ### Slicing Energy-Loss Tracks into Deposition Steps

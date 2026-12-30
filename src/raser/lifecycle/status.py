@@ -182,7 +182,7 @@ def _settled(workflow, folder: Path, record: dict, view) -> _Run:
     reads = 1
     while True:
         why, ready = view(record)
-        run = of_run(workflow, record.get("options") or {})
+        run = of_run(workflow, record.get("options") or {}, record.get("files"))
         # A run of an older raser, whose slices had other names, has no states.
         named = not run.slices or set(record.get("held_in", {})) == {piece.name for piece in run.slices}
         states = _states(run, folder, record, ready) if named else {}
@@ -350,8 +350,8 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
     config = read_config(workflow, root)
     # The points are read from what config.json asks now; each run folder is
     # read with the slices its own run.json chose.
-    workflow = of_run(workflow, config.get("set", {}))
     with component_directory(root):
+        workflow = of_run(workflow, config.get("set", {}))
         _, points, asked = _points(workflow, kwargs, config, {})
     lines: list[str] = []
     for name in asked:

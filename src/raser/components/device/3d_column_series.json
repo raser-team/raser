@@ -13,6 +13,7 @@
     "column_cell_x_um" : 50,
     "column_cell_y_um" : 50,
     "column_radius_um" : 3,
+    "column_diffusion_um" : 0.5,
     "readout_column_x_um" : 25,
     "readout_column_y_um" : 25,
     "ground_columns_um" : [[0, 0], [0, 50], [50, 0], [50, 50]],
@@ -23,8 +24,17 @@
     "y_ele_num" : 1,
 
     "doping": {
-        "Acceptors" : "1e19*step(1.225e-07-(pow(x-0.0025,2)+pow(y-0.0025,2)))",
-        "Donors" : "1e13+1e19*(step(1.225e-07-(pow(x-0,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0,2)+pow(y-0.005,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0,2)))+step(1.225e-07-(pow(x-0.005,2)+pow(y-0.005,2))))"
+        "define": {
+            "tolerance_um": 1e-4,
+
+            "x_um": "1e4*x",
+            "y_um": "1e4*y",
+            "from_readout_um": "((x_um - readout_column_x_um)^2 + (y_um - readout_column_y_um)^2)^0.5",
+            "from_nearest_ground_um": "(min(x_um, column_cell_x_um - x_um)^2 + min(y_um, column_cell_y_um - y_um)^2)^0.5",
+            "doped_radius_um": "column_radius_um + column_diffusion_um"
+        },
+        "Acceptors": "ifelse(from_readout_um <= doped_radius_um + tolerance_um, 1e19, 0)",
+        "Donors": "1e13 + ifelse(from_nearest_ground_um <= doped_radius_um + tolerance_um, 1e19, 0)"
     },
 
     "bias" : {

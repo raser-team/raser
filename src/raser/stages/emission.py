@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -31,8 +32,19 @@ from raser.supports.components import component_directory, config_path
 from raser.supports.paths import calling_folder, refuse_in_templates
 from raser.supports.seeding import MAX_INT64, as_positive_seed
 
-VERSION = 2
+VERSION = 3
 DEFAULT_DECAYS = emission.DEFAULT_EMISSION_BLOCK_DECAYS
+
+
+def emission_cache_root() -> Path:
+    """Shared root for emission blocks: RASER_EMISSION_CACHE, else calling_folder()."""
+    given = os.environ.get("RASER_EMISSION_CACHE", "").strip()
+    target = (
+        calling_folder() / Path(given).expanduser()
+        if given
+        else calling_folder().absolute()
+    )
+    return refuse_in_templates(target)
 
 
 def _size_setting(size):
@@ -238,7 +250,7 @@ def write_replayed_deposits(path, devices, source, setup, *args, **kwargs):
     """Run downstream transport in its own interpreter, even for in-process jobs."""
     request = dict(
         path=str(path),
-        root=str(calling_folder().absolute()),
+        root=str(emission_cache_root()),
         experiment=str(config_path(".").absolute()),
         devices={name: d.device_dict for name, d in devices.items()},
         source=source,

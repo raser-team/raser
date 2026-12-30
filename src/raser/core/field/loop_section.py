@@ -125,6 +125,33 @@ def check_balance(device, v, floating=()):
     return report
 
 
+def solve_uncut(device, **tolerances):
+    """One more Newton step from a converged solve, in which the densities may become negative.
+
+    A density that a step makes negative is cut by DEVSIM to a thousandth of its last value. Past breakdown
+    every step does so, and DEVSIM, which judges by the change alone, reports convergence once the densities
+    are close to zero. A solution stays where it is without the cut; anything else is a convergence failure."""
+    carriers = [
+        devsim.get_equation_command(device=device, region=region, name=name)
+        for region in devsim.get_region_list(device=device)
+        for name in devsim.get_equation_list(device=device, region=region)
+        if name in (physics_drift_diffusion.ece_name, physics_drift_diffusion.hce_name)
+    ]
+    try:
+        for equation in carriers:
+            devsim.equation(**{**equation, "variable_update": "default"})
+        devsim.solve(type="dc", **{**tolerances, "maximum_iterations": 1})
+    finally:
+        for equation in carriers:
+            devsim.equation(**equation)
+    for equation in carriers:
+        # DEVSIM does not start from a density below zero; a list from Python would round all of them to doubles
+        where, density = {"device": device, "region": equation["region"]}, equation["variable_name"]
+        devsim.node_model(**where, name="AboveZero", equation=f"max({density}, {np.finfo(float).tiny})")
+        devsim.set_node_values(**where, name=density, init_from="AboveZero")
+        devsim.delete_node_model(**where, name="AboveZero")
+
+
 def number(key, value):
     """`value` of the setting `key` as a float. A value that is not a real
     number (a bool, a string or bytes included, even one float would parse)
@@ -406,6 +433,8 @@ class loop_section:
             except devsim.error as transient_error:
                 raise error from transient_error
             devsim.solve(type="dc", **tolerances)
+        if self.solve_model != "wf":
+            solve_uncut(self.device, **tolerances)
 
     @memory_decorator
     def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True):

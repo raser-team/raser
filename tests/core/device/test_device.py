@@ -11,6 +11,7 @@ from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
 from raser.core.device.build_device import validate_device_keys
+from raser.core.device.draw import doping_at
 from raser.supports.paths import DEFAULT_COMPONENT_ROOT
 from raser.supports.paths import component_path
 
@@ -112,7 +113,9 @@ def test_every_device_file_gives_mesh_boxes_from_low_to_high_and_doping_the_fiel
                 for axis in "xyz":
                     if axis + "l" in box:
                         assert box[axis + "l"] <= box[axis + "h"], f"{path.name}: {box}"
-        assert set(device.get("doping", {})) <= {"Acceptors", "Donors", "Acceptors_ir", "Donors_ir", "by_region"}, path.name
+        assert set(device.get("doping", {})) <= {
+            "Acceptors", "Donors", "Acceptors_ir", "Donors_ir", "by_region", "define"
+        }, path.name
 
 
 def test_a_device_with_gain_takes_the_avalanche_model_of_its_material() -> None:
@@ -582,6 +585,90 @@ def test_hemt_doping_by_region_rejects_unknown_region_and_inner_key_at_load_time
     ok_path.write_text(json.dumps(commented), encoding="utf-8")
     assert device_json(ok_path)["doping"] == device_json("AlGaN_GaN_HEMT_TRANSPORT_V1")["doping"]
     assert Detector(ok_path).det_name == "AlGaN_GaN_HEMT_TRANSPORT_V1"
+
+
+def _doping_named(define: object, donors: str) -> Detector:
+    content = _content()
+    content["doping"] = {"define": define, "Donors": donors, "Acceptors": "l_z*1e10"}
+    return Detector("HPK-Si-PiN", content)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_doping_names_stand_for_their_definitions_in_any_order(turned: bool) -> None:
+    # The records of a run sort the keys of the json: the order they come in says nothing.
+    define = {
+        "depth_um": "1e4*x",
+        "junction_um": "l_z/10 - margin_um",
+        "margin_um": 0.5,
+        "in_junction": "depth_um <= junction_um",
+    }
+    if turned:
+        define = dict(reversed(define.items()))
+    device = _doping_named(define, "1e13 + ifelse(in_junction, 1e19, 0)")
+
+    # l_z is 50 um, so the junction is at 4.5 um
+    assert doping_at(device.doping["Donors"], [4.4e-4, 4.6e-4]).tolist() == [1e13 + 1e19, 1e13]
+    assert float(doping_at(device.doping["Acceptors"], 0.0)) == 50e10
+    assert set(device.doping) == {"Donors", "Acceptors"}
+
+
+@pytest.mark.parametrize(
+    "define, message",
+    [
+        ({"x": "1e4*y"}, "define.x must be a name"),
+        ({"l_z": 40}, "define.l_z must be a name"),
+        ({"2nd": 1}, "define.2nd must be a name"),
+        ({"\u03b1": 1}, "define.\u03b1 must be a name"),
+        ({"a": "2*b", "b": "a + 1"}, "is defined by itself"),
+        ({"a": 1, "b": "c", "c": "b"}, "is defined by itself"),  # reached by no expression
+        ([1, 2], "doping.define must be an object of names"),
+        ({"a": True}, "define.a must be an expression or a number"),
+        ({"a": [1, 2]}, "define.a must be an expression or a number"),
+    ],
+)
+def test_doping_names_without_one_meaning_are_refused(define: object, message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _doping_named(define, "1e13*a")
+
+
+def test_a_doping_name_is_not_taken_for_a_function_or_a_part_of_a_number() -> None:
+    device = _doping_named({"min": 2, "e": 4, "aa": 1e25, "a": -1e-22}, "1e13 + min(x, 3) + min*e*a + aa")
+    assert device.doping["Donors"] == "1e13 + min(x, 3) + (2)*(4)*(-1e-22) + (1e+25)"
+
+
+def test_doping_by_region_takes_no_names() -> None:
+    content = json.loads(device_file("AlGaN_GaN_HEMT_TRANSPORT_V1").read_text(encoding="utf-8"))
+    content["doping"]["define"] = {"margin_um": 1}
+    with pytest.raises(ValueError, match=r"doping: unknown key\(s\) define"):
+        validate_device_keys(content, "hemt.json")
+
+
+@pytest.mark.parametrize(
+    "name, term, key, value, point_um, before, after",
+    [
+        # (depth, x, y) in 3D-LGAD, whose column is at (17.5, 17.5)
+        ("3D-LGAD", "Donors", "column_depth_um", 20, (22, 17.5, 17.5), 2e20, 0),
+        ("3D-LGAD", "Donors", "column_width_um", 0.6, (10, 17.78, 17.5), 5e17, 2e20),
+        ("3D-LGAD", "Donors", "column_diffusion_um", 0.2, (10, 18.1, 17.5), 5e17, 0),
+        ("3D-LGAD", "Acceptors", "trench_width_um", 1.0, (10, 34.6, 17.5), 2e13, 2e13 + 2e19),
+        ("3D-LGAD", "Acceptors", "l_z", 29, (29.5, 10, 10), 2e13, 2e13 + 2e19),
+        # (x, y) in the cross-section of the columns, read out at (25, 25)
+        ("3d_column_series", "Acceptors", "column_radius_um", 5, (29.5, 25, 0), 0, 1e19),
+        ("3d_column_series", "Donors", "column_radius_um", 5, (50, 45.5, 0), 1e13, 1e13 + 1e19),
+        ("3d_column_series", "Donors", "column_diffusion_um", 0.1, (3.4, 0, 0), 1e13 + 1e19, 1e13),
+    ],
+)
+def test_the_doping_follows_a_dimension_that_a_run_sets(
+    name: str, term: str, key: str, value: float, point_um: tuple, before: float, after: float
+) -> None:
+    point = [coordinate * 1e-4 for coordinate in point_um]
+    content = device_json(name)
+    assert float(doping_at(Detector(name, content).doping[term], *point)) == before
+
+    # A run writes the value over what device_json returned, as for a scan.
+    content[key] = value
+    assert float(doping_at(Detector(name, content).doping[term], *point)) == after
+    assert "define" in content["doping"]
 
 
 def test_field_solver_rejects_misspelled_nested_key_and_allows_comment(tmp_path: Path) -> None:

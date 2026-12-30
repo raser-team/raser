@@ -21,6 +21,7 @@ from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.ionization import pair_energy_ev
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
+from raser.core.device.draw import doping_at
 from raser.core.device.geometry import OutsideSection
 from raser.core.device.geometry import Placement
 from raser.core.device.geometry import central_section_depth_um
@@ -216,6 +217,23 @@ def test_inherited_layout_requires_permission_before_assembly_or_solve(
     layout["inter_row_regions"][0]["evidence"] = None
     with pytest.raises(ValueError, match="evidence"):
         field_stage._solve_device(raw)
+
+
+@pytest.mark.parametrize("name", ["ATLAS18SS", "ATLAS18LS"])
+def test_the_doping_of_a_section_means_the_dimensions_of_the_file(name: str) -> None:
+    # The section is 305 um deep, the wafer of the file 320 um: a doping that
+    # names l_z is drawn and solved alike, and tells wafers apart.
+    raw = device_json(name)
+    raw["doping"]["Donors"] = "1e13 + ifelse(1e4*x >= 0.9*l_z, 1e19, 0)"
+    solved = field_stage._solve_device(raw)
+    assert (raw["l_z"], solved["l_z"]) == (320.0, 305.0)
+    for device in (Detector(name, raw), Detector(name, solved)):
+        donors = doping_at(device.doping["Donors"], [287e-4, 289e-4])
+        assert donors.tolist() == [1e13, 1e13 + 1e19]
+    assert "l_z" in raw["doping"]["Donors"]
+
+    raw["l_z"] = 310.0
+    assert field_stage._solve_device(raw)["doping"] != solved["doping"]
 
 
 @pytest.mark.parametrize("name", ["ATLAS18SS", "ATLAS18LS"])

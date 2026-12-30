@@ -17,10 +17,12 @@ from raser.supports.steps import ceil_step
 
 from .cable import through_cable
 from .spectral_noise import (
+    NoisePlan,
     band_power,
     fft_bin_edges,
     noise_from_bin_power,
     power_spectrum,
+    prepare_noise_plan,
 )
 from .spice import output_noise_spectrum
 from .spice import solve
@@ -285,6 +287,8 @@ def write_waveforms(
     pre_window_s,
     post_window_s,
     small_signal=False,
+    min_duration_s=0.0,
+    strict_min_duration=False,
 ):
     """Solve the chain for every event of the currents file and write the
     output voltages to the waveforms file, event by event.
@@ -345,6 +349,7 @@ def write_waveforms(
     for name, duration in (
         ("pre_window_s", pre_window_s),
         ("post_window_s", post_window_s),
+        ("min_duration_s", min_duration_s),
     ):
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
@@ -368,9 +373,22 @@ def write_waveforms(
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
-    needed = before + longest + after + math.ceil(round(delay / currents.dt, 9))
-    duration = ceil_step(needed * currents.dt) if needed else 0.0
+    delay_bins = math.ceil(round(delay / currents.dt, 9))
+    base_needed = before + after + delay_bins
+    needed = base_needed + longest
+    needed_s = needed * currents.dt
+    target_s = max(needed_s, min_duration_s)
+    duration = ceil_step(target_s) if target_s > 0 else 0.0
     count = max(needed, round(duration / currents.dt))
+    if strict_min_duration and min_duration_s > 0 and currents.events:
+        expected_duration = ceil_step(max(base_needed * currents.dt, min_duration_s))
+        expected_count = max(base_needed, round(expected_duration / currents.dt))
+        if count > expected_count:
+            raise ValueError(
+                f"{waveforms_path}: current drift requires {needed} bins "
+                f"({needed_s * 1e9:.6g} ns), exceeding the pre-screened window of "
+                f"{expected_count} bins ({expected_duration * 1e9:.6g} ns)"
+            )
 
     if noise_seed is not None:
         # the spectrum of every output as its noise is drawn, cable included:
@@ -383,20 +401,28 @@ def write_waveforms(
             ]
         )
 
-        # Equal spectra (including cable loss) share one integral, even when
-        # two events first request it concurrently. Never cache random draws.
-        powers: dict[bytes, np.ndarray] = {}
+        # Equal spectra (including cable loss) share one immutable noise plan,
+        # built at most once per distinct spectrum without retaining the large
+        # extended bin-power array or serializing distinct spectra across threads.
+        plans: dict[bytes, NoisePlan] = {}
+        key_locks: dict[bytes, Lock] = {}
         lock = Lock()
 
-        def bin_power(density):
+        def noise_plan(density):
             key = density.tobytes()
+            plan = plans.get(key)
+            if plan is not None:
+                return plan
             with lock:
-                if key not in powers:
+                key_lock = key_locks.setdefault(key, Lock())
+            with key_lock:
+                if key not in plans:
                     grid, psd = power_spectrum(frequencies, density)
-                    powers[key] = band_power(
+                    in_band = band_power(
                         grid, psd, fft_bin_edges(count, currents.dt)
                     )
-                return powers[key]
+                    plans[key] = prepare_noise_plan(in_band, count)
+                return plans[key]
 
     # an output that is not that of one electrode has no charge of its own
     with_enc = noise_seed is not None and set(outputs) <= set(currents.electrodes)
@@ -469,7 +495,7 @@ def write_waveforms(
             voltage = voltage + np.array(
                 [
                     noise_from_bin_power(
-                        bin_power(spectra[place[name]]),
+                        noise_plan(spectra[place[name]]),
                         count,
                         np.random.default_rng([noise_seed, event.event, place[name]]),
                     )

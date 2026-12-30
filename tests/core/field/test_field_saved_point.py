@@ -180,6 +180,35 @@ def test_a_saved_point_whose_electrons_underflowed_gives_its_capacitance(tmp_pat
     solver_section._forget_devices()
 
 
+def test_a_saved_point_that_moves_in_the_uncut_step_gives_no_capacitance(tmp_path, monkeypatch) -> None:
+    from raser.core.device.build_device import Detector
+    from raser.core.field import saved_point, solver_section
+
+    solver_section._forget_devices()  # a saved point holds one device
+    folder = tmp_path / "field"
+    kwargs = {"target": "HPK-Si-PiN", "cv": None, "wf": False}
+    solver_section.main({**kwargs, "irradiation_flux": None, "bias": 0.0, "_field_directory": str(folder)})
+    solver_section._forget_devices()
+    kinds, solve = [], devsim.solve
+
+    def recorded(**asked):
+        kinds.append(asked["type"])
+        return solve(**asked)
+
+    def refused(*_, **__):
+        raise devsim.error("Convergence failure!")
+
+    monkeypatch.setattr(devsim, "solve", recorded)
+    monkeypatch.setattr(saved_point, "solve_uncut", refused)
+    try:
+        with pytest.raises(devsim.error, match="Convergence failure"):
+            saved_point.capacitance(Detector("HPK-Si-PiN"), folder, 0.0, solver_section.SOLVER)
+    finally:
+        solver_section._forget_devices()
+
+    assert kinds == ["dc"]
+
+
 def test_a_saved_point_has_one_capacitance_under_any_excitation(tmp_path) -> None:
     from raser.core.device.build_device import Detector
     from raser.core.field import saved_point, solver_section

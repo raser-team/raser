@@ -169,3 +169,69 @@ def test_tdr_import_creates_devsim_device_and_writes_conversion(
         "CustomField",
     }
     assert calls[-1] == ("write_devices", {"file": str(output)})
+
+
+# Deliberate change: the pair taken for the electric field alone, as Sentaurus
+# writes the current densities twice too; or for any name, so that a density
+# stored twice is renamed and its region no longer looks like one with carriers.
+@pytest.mark.parametrize("quantity", ["ElectricField", "eCurrentDensity"])
+@pytest.mark.parametrize("vector_first", [True, False])
+def test_a_vector_and_its_modulus_survive_in_either_order(tmp_path, vector_first, quantity):
+    path = tmp_path / "sensor.tdr"
+    _write_tdr(path)
+    vector = np.array([[3.0, 4.0], [-5.0, 12.0], [0.0, 0.0]])
+    magnitude = np.linalg.norm(vector, axis=1, keepdims=True)
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        pair = (vector, magnitude) if vector_first else (magnitude, vector)
+        for i, values in enumerate(pair, 3):
+            ds = state.create_group(f"dataset_{i}")
+            ds.attrs["name"] = np.bytes_(quantity)
+            ds.attrs["region"] = ds.attrs["location type"] = 0
+            ds.attrs["structure type"] = values.shape[1] - 1
+            ds.attrs["number of rows"] = values.shape[1]
+            ds.attrs["unit:name"] = np.bytes_("V*cm^-1")
+            ds.create_dataset("values", data=values.ravel())
+    data = {d["name"]: d for d in read_tdr(path)["datasets"]}
+    meta = read_dataset_metadata(path)
+    for name, expected in [
+        (quantity, vector),
+        (f"{quantity}Magnitude", magnitude),
+    ]:
+        np.testing.assert_array_equal(data[name]["values"].T, expected)
+        assert meta["bulk", name]["dataset"] == data[name]["dataset"]
+        assert meta["bulk", name]["nrows"] == expected.shape[1]
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        for i in (3, 4):
+            state[f"dataset_{i}"].attrs["name"] = np.bytes_("eDensity")
+    for read in (read_tdr, read_dataset_metadata):
+        with pytest.raises(ValueError, match="dataset eDensity .* is repeated"):
+            read(path)
+    with h5py.File(path, "a") as f:
+        state = f["collection/geometry_0/state_0"]
+        for i in (3, 4):
+            state[f"dataset_{i}"].attrs["name"] = np.bytes_(quantity)
+    for conflict in (f"{quantity}Magnitude", f"{quantity}_0", quantity):
+        with h5py.File(path, "a") as f:
+            state = f["collection/geometry_0/state_0"]
+            state["dataset_2"].attrs["name"] = np.bytes_(conflict)
+        for read in (read_tdr, read_dataset_metadata):
+            with pytest.raises(ValueError, match=conflict):
+                read(path)
+
+
+# Deliberate change: a region index taken as Python indexes a list, -1 being
+# the last region; or an error that does not say where the dataset is.
+def test_a_negative_region_and_a_repeated_dataset_are_refused_by_both_readers(tmp_path: Path) -> None:
+    path = tmp_path / "sensor.tdr"
+    _write_tdr(path)
+    for name, region, said in [
+        ("ElectrostaticPotential", 0, r"in region bulk of .*sensor\.tdr is repeated: dataset_0, dataset_2"),
+        ("ElectricField_0", -1, "region must not be negative, got -1"),
+    ]:
+        with h5py.File(path, "a") as f:
+            f["collection/geometry_0/state_0/dataset_2"].attrs.update(name=np.bytes_(name), region=region)
+        for read in (read_tdr, read_dataset_metadata):
+            with pytest.raises(ValueError, match=said):
+                read(path)

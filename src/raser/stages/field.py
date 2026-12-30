@@ -59,6 +59,7 @@ from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.supports import paths
+from raser.supports.components import component_directory
 from raser.supports.components import load_component
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
@@ -604,7 +605,7 @@ def find(settings, device, files=None, device_name=None):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        if settings["imported"] is None and not _models_recorded(read):
+        if settings["imported"] is None and not _models_recorded(read, my_d):
             continue
         if (
             settings["imported"] is None
@@ -617,12 +618,15 @@ def find(settings, device, files=None, device_name=None):
     return None
 
 
-def _models_recorded(read):
+def _models_recorded(read, my_d):
     """Whether a solved node says which mobility and bandgap narrowing models
-    it was solved with: a node solved before the solve took them from the
-    device does not."""
-    attributes = read.get("attributes", {})
-    return "mobility_model" in attributes and "bandgap_narrowing" in attributes
+    it was solved with and, with gain in two or three dimensions, that its
+    avalanche generation was summed over the cells: a node solved before the
+    solve noted them does not."""
+    needed = {"mobility_model", "bandgap_narrowing"}
+    if my_d.has_avalanche and my_d.dimension != 1:
+        needed.add("impact_generation")
+    return needed <= read.get("attributes", {}).keys()
 
 
 def _raw_bgn_name(device):
@@ -1056,8 +1060,8 @@ def outdated(old, record):
     my_d = signal_device(solve_device, path or device["det_name"], files=files)
     if "read" not in old:
         return None  # nothing was solved yet
-    if not is_imported and not _models_recorded(old["read"]):
-        return "the field was solved before mobility_model or bandgap_narrowing was recorded"
+    if not is_imported and not _models_recorded(old["read"], my_d):
+        return "the field was solved before mobility_model, bandgap_narrowing or impact_generation was recorded"
     if not is_imported and "defect" in my_d.device_dict and "defect" not in old["read"]["keys"]:
         return "the field was solved without recording the defect block"
     differing = changed(old["read"], my_d)
@@ -1434,10 +1438,13 @@ def run(kwargs):
     _refuse_experiment_import(kwargs, folder, WORKFLOWS.get(config["workflow"]))
     experiment = WORKFLOWS[config["workflow"]]
     # The stages this command runs: those the experiment's config.json chooses.
-    settings = read_config(experiment, folder)
-    experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
-    with project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]):
+    with (
+        project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]),
+        component_directory(folder),
+    ):
+        settings = read_config(experiment, folder)
+        experiment = of_run(experiment, settings.get("set", {}))
         make_shared(
             experiment,
             {

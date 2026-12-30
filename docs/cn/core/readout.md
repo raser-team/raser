@@ -115,11 +115,13 @@ $$Y_{ij}(f) = \left.\frac{I_i}{V_j}\right|_{V_{k \ne j} = 0} \tag{8}$$
 
 ### 给定谱的频域热噪声与时域合成
 
-器件电路与前端放大器链中的有噪电阻及有源器件模型在工作温度下产生平稳高斯电子学噪声。代码先由小信号频域噪声分析求得离散频率点上的单边输出电压噪声幅度谱密度 $S_V(f)$。在长度为波形箱数 $M_{\text{rec}}$ 倍的扩展记录上，代码按频格直接积分功率谱密度，独立抽取复高斯傅里叶系数，再用 `np.fft.irfft` 变换到时域并取前 $n_{\text{bin}}$ 个点。
+器件电路与前端放大器链中的有噪电阻及有源器件模型在工作温度下产生平稳高斯电子学噪声。代码先由小信号频域噪声分析求得离散频率点上的单边输出电压噪声幅度谱密度 $S_V(f)$。在长度为波形箱数 $M_{\text{rec}}$ 倍的扩展记录上，代码按频格直接积分功率谱密度，由此唯一确定长度为 $n_{\text{bin}}$ 的零均值平稳多元高斯目标分布 $\mathcal{N}\bigl(0,\,T_{n_{\text{bin}}}(R)\bigr)$，其 Toeplitz 自协方差矩阵由下式定义（滞后 $\ell = 0, 1, \dots, n_{\text{bin}} - 1$）：
 
 $$Q(f) = \operatorname{interp}_{\mathrm{linear}}\!\left(f;\{f_l,S_V^2(f_l)\}_{l=0}^{L-1}\right) \quad (f_0\le f\le f_{L-1}), \qquad Q(f)=0 \quad (f\notin[f_0,f_{L-1}]) \tag{9}$$
 
-$$\Delta P_k = \int_{\max(0,f_k-\Delta f/2)}^{\min(1/(2\Delta t),f_k+\Delta f/2)} Q(f)\,\mathrm{d}f \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right) \tag{10}$$
+$$\Delta P_k = \int_{\max(0,f_k-\Delta f/2)}^{\min(1/(2\Delta t),f_k+\Delta f/2)} Q(f)\,\mathrm{d}f \quad \left(k = 0, 1, \dots, \left\lfloor \frac{N_{\text{rec}}}{2} \right\rfloor\right), \qquad R[\ell] = \sum_{k=0}^{N_{\text{rec}}/2} \Delta P_k \cos\!\left(\frac{2\pi k \ell}{N_{\text{rec}}}\right) \tag{10}$$
+
+定义该目标分布的扩展记录参考构造为在 $N_{\text{rec}}$ 点上独立抽取复高斯傅里叶系数并取逆变换前 $n_{\text{bin}}$ 个点：
 
 $$\sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{11}$$
 
@@ -135,11 +137,17 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - $N_{\text{rec}} = M_{\text{rec}}\,n_{\text{bin}}$：扩展时域记录点数（代码变量 `record`），其中扩展倍数 $M_{\text{rec}} = 256$（代码常量 `RECORD`，无量纲）；
 - $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$：扩展记录的傅里叶频率步长，$\text{Hz}$；$f_k = k\,\Delta f$ 为实傅里叶变换频格中心，$\text{Hz}$；
 - $\Delta P_k$：频格内的噪声功率（代码变量 `in_band`），$\text{V}^2$。直流格承接低于 $\Delta f / 2$ 的全部功率，使低频噪声表现为逐事例变化的基线偏移。最后一格止于精确的奈奎斯特频率，频率更高的谱不贡献功率；
-- $\sigma_k$：内部频率点复谱实部与虚部各自独立抽取零均值高斯分布的标准差（代码变量 `sigma`），$\text{V}$；在 `np.fft.irfft` 的 $1/N_{\text{rec}}$ 归一化约定下，内部频率点对时域方差的贡献为 $4\langle(\operatorname{Re} X_k)^2\rangle / N_{\text{rec}}^2 = \Delta P_k$，直流与奈奎斯特实分量的贡献为 $\langle X_k^2\rangle / N_{\text{rec}}^2 = \Delta P_k$；
+- $R[\ell]$：目标平稳高斯序列在滞后 $\ell$ 处的精确自协方差，$\text{V}^2$；
+- $\sigma_k$：参考构造中内部频率点复谱实部与虚部各自独立抽取零均值高斯分布的标准差（代码变量 `sigma`），$\text{V}$；在 `irfft` 的 $1/N_{\text{rec}}$ 归一化约定下，内部频率点对时域方差的贡献为 $4\langle(\operatorname{Re} X_k)^2\rangle / N_{\text{rec}}^2 = \Delta P_k$，直流与奈奎斯特实分量的贡献为 $\langle X_k^2\rangle / N_{\text{rec}}^2 = \Delta P_k$；
 - $X_k$：单边复傅里叶谱系数（代码变量 `spectrum`），$\text{V}$；$\widetilde{X}_n$ 为按共轭对称展开的双边频谱；
 - $v_{\text{noise}}[m]$：第 $m$ 个时间箱中心合成的时域高斯噪声电压，$\text{V}$。
 
-频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（热噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
+实现中，`prepare_noise_plan` 从 $\Delta P_k$ 构建与式 (10)–(13) 分布数学上精确等价的不可变抽样计划：全零谱或纯直流谱直接走端点快路径（保证纯直流窗严格常值）；短窗（$n_{\text{bin}} \le 32$）直接按最大功率归一化后的式 (11)–(13) 在 $N_{\text{rec}}$ 点上抽样；其余情形（$n_{\text{bin}} > 32$）先分离直流（$k=0$）与奈奎斯特（$k = N_{\text{rec}}/2$）实分量独立叠加，避免大直流拖垮内谱动态范围，再对按最大值归一化的内部频格（$1 \le k < N_{\text{rec}}/2$）按以下两条等价路径之一合成：
+
+- **Wood–Chan 循环嵌入**：当非零内频格占比不低于 $95\%$ 时，一次性以 $N_{\text{rec}}$ 点 `irfft` 求出归一化精确自协方差 $R_{\text{int}}$，依次尝试不小于 $2 n_{\text{bin}}, 4 n_{\text{bin}}, 8 n_{\text{bin}}$ 的偶数快速 FFT 长度 $M$（$M < N_{\text{rec}}/2$）的对称循环延拓。当循环特征值 $\lambda \ge 0$（或极微小浮点舍入负值 $\ge -10^{-14}\lambda_{\max}$ 且截零后重构的前 $n_{\text{bin}}$ 个滞后误差不超过 $10^{-13} R_{\text{int}}[0]$）时采用，每次抽样仅需一次 $M$ 点 `irfft`；
+- **切比雪夫频域分组展开**：对含阻带（如砖墙滤波）、长电缆高频截断、窄带谱线或循环嵌入出现负特征值的任意非负谱，将非零内频格归入粗 FFT 网格 $q \in \{0, \dots, M/2\}$（取满足快速长度的偶数 $M$），将中心化后的相位余量 $\mathrm{e}^{\mathrm{i}\theta_k u_m}$ 按 Jacobi–Anger 切比雪夫级数展开至截断误差 $2|J_D(\Theta)| < 10^{-15}$，在各活跃粗格上由归一化切比雪夫矩构造必为半正定的实对称协方差矩阵 $C^{(q)} = G H^{(q)} G^{\mathsf{T}}$ 并取其唯一对称半正定平方根 $C^{(q)1/2} = V \Lambda_+^{1/2} V^{\mathsf{T}}$（消除不同 LAPACK 实现间特征向量符号与简并子空间取向差异），抽样时对每个活跃粗格抽取 $D$ 组复标准正态并经批处理 $M$ 点 `irfft` 与切比雪夫基加权求和还原时域波形。
+
+频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power`、`prepare_noise_plan`、`noise_from_bin_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（热噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
 ### 等效噪声电荷
 
@@ -359,11 +367,10 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - `wrdata <raw_k> onoise_spectrum`。
    - 调用 `ngspice -b` 执行噪声网表，读取各通道的频率列（$\text{Hz}$）与单边输出电压噪声幅度谱密度列（$\text{V}/\sqrt{\text{Hz}}$），按对称映射还原为形状 `(len(circuit.outputs), frequencies)` 的谱密度数组 `densities`。每张表必须恰有两列，所有值都必须有限，各通道的频率列必须相同。数值表为空或不符合要求时抛出 `RuntimeError`。
    - 两种求解器的频域噪声分析采用上述电阻温度，噪声谱覆盖 `LOWEST_NOISE_HZ = 1e3` $\text{Hz}$ 至 $0.5 / \Delta t$；每个输出通道给出其自身的总输出噪声谱。接有读出线缆时，每个通道的输出噪声幅度谱密度先乘以对应线缆传递因子的模 $|H_r(f)|$，再按补长后的总箱数 $n_{\text{tot}}$ 调用 `noise_from_bin_power` 合成时域噪声；各通道线长不同时各自使用自己的 $|H_r(f)|$ 加权谱。
-2. **频带功率积分与复高斯谱逆变换（`band_power`、`noise_from_spectrum`）**：
+2. **频带功率积分与精确平稳高斯抽样（`band_power`、`prepare_noise_plan`、`noise_from_bin_power`、`noise_from_spectrum`）**：
    - `band_power(frequencies_hz, power_density, edges_hz)` 在谱的采样点处切分频格，对重叠的各段求梯形面积并在格内相加。
-   - `noise_from_spectrum(frequencies_hz, density, bins, dt, generator)` 在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 上生成频格边界，按式 (10)、(11) 求 `in_band` 与 `sigma`。
-   - 按式 (12) 用传入的 `generator` 先对全部频率点抽取实部 `generator.normal(0.0, sigma)` 与虚部 `generator.normal(0.0, sigma)`，再用 `generator.normal(0.0, record * np.sqrt(in_band[0]))` 覆写直流项 `spectrum[0]`，且当 `record % 2 == 0` 时用 `generator.normal(0.0, record * np.sqrt(in_band[-1]))` 覆写奈奎斯特项 `spectrum[-1]`。
-   - 按式 (13) 返回 `np.fft.irfft(spectrum, n=record)[:bins].copy()`。复制这段波形后，程序就能释放扩展记录占用的内存。
+   - `prepare_noise_plan(in_band, bins)` 校验一维有限非负格功率并构建不可变只读抽样计划（内部数组均设为只读，可安全跨线程共享，不保留 `in_band` 原数组）：按上一节规则选择端点快路径、短窗归一化扩展记录 FFT（$n_{\text{bin}} \le 32$）、Wood–Chan 循环嵌入或对称平方根切比雪夫频域分组展开，返回提供 `draw(generator)` 的计划对象。
+   - `noise_from_bin_power(in_band, bins, generator)` 接受原始格功率数组或已构建的抽样计划（前者每次即时校验并构建计划，无模块级全局缓存），返回独立拥有内存的 `float64` 波形数组。`noise_from_spectrum` 先按长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$ 计算 `in_band`，再调用 `noise_from_bin_power`。
 3. **每事例每通道独立随机流（`write_waveforms`）**：
    - 对事例 `event` 中被保留的第 `name` 号输出通道，使用三维整数种子列表构造独立的 NumPy 随机数生成器：
      $$\text{generator} = \text{np.random.default\_rng}\bigl([\text{noise\_seed},\, \text{event.event},\, \text{place}[\text{name}]]\bigr)$$
@@ -384,7 +391,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - 调用 `read_currents(currents_path)` 读取整批感应电流。进入事例循环前，程序先按设置计算噪声谱、检查各通道的线缆长度并计算时间窗箱数。换算箱数前，`write_waveforms` 会检查 `pre_window_s` 和 `post_window_s`，任一时长为负或非有限值时抛出 `ValueError`，即使所有事例都没有信号。检查通过后，`write_waveforms` 打开 `waveforms_path`，替换原文件并写入文件头和空数据集。主线程在整个作业中复用同一个 HDF5 文件句柄，即使没有事例也会创建文件。
    - 对本作业的放大器链算一次回落时间 $T_{\text{settle}}$，按式 (20)、(21) 得后段长度 $T_{\text{post}}$ 与时间箱数 $n_{\text{pre}}$、$n_{\text{post}}$（见“读出的时间窗”）；链对 $1\ \text{fC}$ 没有响应时沿用 `chain_sign` 的报错，后段被 `readout.max_post_window_ns` 截断时打印 INFO。
    - 令 `events = currents.events`。每个作业进程最多同时计算 `min(len(events), available_cpus() // RASER_LOCAL_WORKERS, 4)` 个事例。这里的 `RASER_LOCAL_WORKERS` 是[本地作业](../lifecycle/jobs.md)的并发进程数，未设置或不是正整数时按 1 计算，超过可用核数时按可用核数计算。并发上限不超过 1 时直接串行执行，无需创建线程池。
-   - 默认模式下，不同事例可以并发求解瞬态并合成噪声。线性电路在进程内计算，需要 `ngspice` 的电路为每次求解启动独立进程。小信号模式下，主线程按电路分组计算响应和卷积，每批最多 32 个事例。工作线程在上述并发限制内完成通道筛选、线缆损耗和噪声合成。以约 95 ns 的时间窗和 5 ps 的采样间隔为例，噪声 FFT 每个并发事例可能需要约 1 GiB 内存。安排多个作业时，应考虑所有作业同时计算的事例总数。
+   - 默认模式下，不同事例可以并发求解瞬态并合成噪声。线性电路在进程内计算，需要 `ngspice` 的电路为每次求解启动独立进程。小信号模式下，主线程按电路分组计算响应和卷积，每批最多 32 个事例。工作线程在上述并发限制内完成通道筛选、线缆损耗和噪声合成。单条去重频谱在作业内只构建一次不可变抽样计划（构建期间临时占用扩展记录长度的工作数组，抽样阶段只占用约 $2 n_{\text{bin}}$ 级复频谱数组）；不同频谱按各自键锁可并发构建。安排多个作业时，仍应考虑所有作业同时计算的事例总数。
    - 主线程严格按 `currents.events` 的原始顺序写入结果。探针求解或卷积失败时，当前批次不写入。单个事例计算失败时，主线程保留此前写入的事例并抛出异常，失败事例及后续事例均不写入。
    - 每个事例 `event` 的处理步骤如下。
      - 找出存在非零电流的电极列表 `hit = [name for name, current in zip(currents.electrodes, event.current, strict=True) if np.any(current)]`；
@@ -393,7 +400,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
      - 计算已求解通道的最大绝对电压摆幅 `swing = {name: np.abs(voltage).max() for name, voltage in solved.items()}` 与最大值 `largest = max(swing.values(), default=0.0)`；
      - 按 `circuit.outputs` 的顺序筛选满足 `name in solved and largest > 0 and swing[name] >= PART_EDGE * largest` 的通道列表 `names`，组装电压矩阵 `voltage`。所有事例的列数均为式 (22) 的 $n_{\text{tot}}$，矩阵形状为 `(len(names), n_tot)`。无信号事例的 `names = []`，矩阵形状为 `(0, n_tot)`。
      - 若配置了读出线缆且 `names` 非空，对每个存储通道以第一个时间箱的电压 $V_{r,0}$ 为参照，将 $V_r - V_{r,0}$ 在两倍长度上补零后做实傅里叶变换，乘以式 (15) 的传递因子 $H_r(f)$，逆变换回时域取前 $n_{\text{tot}}$ 个点，再加回 $V_{r,0}$（因 $H_r(0) = 1$，参照电平不变；补零到两倍长度使色散不绕回窗口开头）；
-     - 若 `noise_seed is not None` 且 `names` 非空，程序按线缆损耗加权后的频谱在作业内缓存 `band_power` 的积分结果。相同频谱只积分一次，`noise_from_bin_power` 仍按事例和通道独立抽取噪声并加到 `voltage` 上。
+     - 若 `noise_seed is not None` 且 `names` 非空，程序按线缆损耗加权后的唯一频谱在作业内缓存 `prepare_noise_plan` 生成的不可变抽样计划。相同频谱只积分与构建一次，`noise_from_bin_power` 仍按事例和通道独立抽取噪声并加到 `voltage` 上。
      - 主线程将该事例追加到 HDF5 文件。`t0` 为 `current` 的 `t0` 减 $n_{\text{pre}}\,\Delta t$，`count` 为 $n_{\text{tot}}$（式 (22)），`readout.h5` 写入属性 `pre_window`（$n_{\text{pre}}\Delta t$，式 (21)）。
 3. **波形文件校验与追加写入（`append_waveforms`、`read_waveforms`、`read_circuit_values`；其中 `read_circuit_values` 命令行不回读，供脚本与测试读取器件电路取值）**：
    - **输入参数校验**：`append_waveforms` 取 `names = electrodes if record.electrodes is None else list(record.electrodes)`。若 `names` 含有不在 `electrodes` 中的名字或存在重复名字，抛出 `ValueError("the event <event> has traces of <names>, not each once of the electrodes <electrodes>")`。将 `record.voltage` 转为 `float64` 数组：若 `voltage.ndim != 2 or voltage.shape[0] != len(names)`，抛出 `ValueError("voltage has shape <shape>, expected (<len(names)>, bins)")`。若 `pulse_edge is not None` 且（`len(pulse_edge) != len(electrodes)` 或元素不全属于 `{"rising", "falling"}`），抛出 `ValueError("pulse_edge <pulse_edge> is not one of rising and falling for each of the electrodes <electrodes>")`。
@@ -428,9 +435,9 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 - `circuit.py`：负责前端放大器 SPICE 子电路文件的解析、元件数值覆写与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`afe_element_value` 与 `set_afe_element_value` 按 `<级名>.<元件名>`（末级负载可用其 `.cir` 文件名词干或 `"load"`）读写快照中对应元件唯一的国际单位制数值；`finite` 与 `amplifier_overrides` 校验有限数值并按 `readout.amplifier.<级>.<元件>` 经 `set_afe_element_value` 覆盖子电路元件值（元件值为 `None`/JSON `null` 时经 `afe_element_value` 校验地址后保留组件默认值）；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `linear_mna.py` 负责线性电路的矩阵装配、瞬态卷积、端口导纳与电阻热噪声计算。
 - `spice.py`：负责拼接完整网表、选择求解器并按需驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
-- `spectral_noise.py`：`fft_bin_edges` 生成频格边界，`band_power` 直接积分各格功率，`noise_from_spectrum` 抽取复高斯频谱并经 `irfft` 生成时域噪声波形。
+- `spectral_noise.py`：`fft_bin_edges` 生成扩展记录频格边界，`power_spectrum` 校验并平方单边幅度谱，`band_power` 直接积分各格功率，`prepare_noise_plan` 构建端点快路径、Wood–Chan 循环嵌入或对称平方根切比雪夫频域分组的不可变抽样计划，`noise_from_bin_power` 与 `noise_from_spectrum` 生成与式 (10)–(13) 分布等价的时域平稳高斯噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
-- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`_small_signals` 分批计算小信号卷积，`write_waveforms` 选择求解方式并完成通道筛选、独立随机流噪声叠加与写出。
+- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`_small_signals` 分批计算小信号卷积，`write_waveforms` 选择求解方式并完成通道筛选、独立随机流噪声叠加与写出；可选参数 `min_duration_s`（默认 `0.0`，单位 $\text{s}$）为 `ceil_step` 设定最低标准窗长，配合 `strict_min_duration=True` 时若本作业实际最长漂移所需窗长超出该预设档位则抛出 `ValueError`（绝不静默截断）。
 - `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`create_waveforms`（写文件头和空数据集，`write_waveforms` 一开始就调用，电流文件不含事例时文件也在）、`append_waveforms`、`read_waveforms`、`read_windows`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取（其中 `read_circuit_values` 命令行不回读，留作脚本与测试读取器件电路取值），以及 `write_noise_spectra`、`read_noise_spectra`：写入与读回各输出在电缆之后的噪声幅度谱密度（数据集 `noise_frequency`、`noise_density`），供数字化给未命中的事例抽纯噪声。`create_waveforms`、`append_waveforms` 和 `write_noise_spectra` 的 `path` 参数只接受文件路径。
 - `schematic.py`：提供 `read_hints_text`、`read_hints`、`validate_stage`、`arrange`、`layout`、`value_text` 与 `draw`，支持直接基于内存 `.cir` 文本与预解析 `stage`/`hints` 校验排布并绘制原理图，不二次读盘；`draw` 可选 `ports` 参数用真实端口名映射节点替代原理图通用的 `in`/`out` 标签。
 - `network.py`：计算阻性层网络对点冲击的响应，并将结果写入文件。`NETWORK_DT_S`、`NETWORK_BINS` 与 `NETWORK_CHARGE_C` 给出默认时间箱宽度、箱数与注入电荷量；`impulse_point` 与 `scan_points` 解析 `--at` 单点坐标并生成中线扫描点数组；`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`write_network_file` 将冲击点、输出电压与电路参数写出 `network.h5`；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）；命令行噪声谱不调 `admittance`，噪声按各通道自身谱独立抽取，该函数留作脚本与测试接口。

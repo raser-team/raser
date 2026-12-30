@@ -143,7 +143,7 @@ Drawn by `raser signal my-PiN -s 2 --seed 1` (`my-PiN` copied with `raser new --
 
 ### Source File Responsibilities
 
-- `src/raser/stages/current.py`: `solved(my_d, kwargs)` takes the field folder with `folder_of` and constructs `DevsimField`; `currents(kwargs, position=None)` reuses `core/deposit/deposits.py:hits_slot` for slot energy-window selection, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`.
+- `src/raser/stages/current.py`: `solved(my_d, kwargs)` takes the field folder with `folder_of` and constructs `DevsimField`; `currents(kwargs, position=None, *, detector=None, screen_by=None, coincidence_positions=None)` reuses `core/deposit/deposits.py:hits_slot` for slot energy-window selection, constructs `Detector`, assembles output and plot paths, and calls `write_induced_currents`. When a multi-position experiment (such as `timeres`) passes `screen_by`, it first obtains the triggered event set via `stages/trigger.py:screened_events` and drifts only eligible events in that set, recording `pre_screened_by` and `pre_screened_skipped` in both `current.<position>.h5` attributes and `node.json` `notes`; when no event remains after screening, it likewise writes a version `3` empty-event current file without loading the field.
 - `src/raser/stages/chain.py`: Defines the lazy-import entry point `_currents` for the `current` module and `_field` for verifying field readiness at job startup.
 - `src/raser/stages/stage_commands.py`: Registers stage commands; resolves the target experiment, verifies it includes the target stage, sets the cutoff stage, and switches into the experiment folder to run.
 - `src/raser/stages/files.py`: Provides the output file paths for this stage in the current job.
