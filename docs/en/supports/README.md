@@ -42,7 +42,13 @@ When an external program or Python package required by a subcommand is not insta
 raser: ROOT's Python bindings are not available in this Python. Install them with conda install -c conda-forge root_base
 ```
 
-### Process-Exit Cleanup Callbacks (`process`)
+### Worker resources and process-exit callbacks (`process`)
+
+`worker_budget` divides the CPU count from `available_cpus` by the inherited concurrency in `RASER_LOCAL_WORKERS`, rounding down. The task count, an optional caller limit and the memory budget also cap concurrency. Zero tasks use no workers. Any positive count gets at least one. Without a batch allocation or a `PYTHON_CPU_COUNT` limit, one job can use all available CPUs.
+
+When the caller estimates bytes per worker, outer jobs share 80% of available memory equally. `available_memory_bytes` takes the smallest available bound from Slurm (`SLURM_MEM_PER_NODE` or `SLURM_MEM_PER_CPU` times allocated CPUs, in MiB), Linux cgroup v1/v2 limits minus usage, and `MemAvailable` in `/proc/meminfo`. On macOS it estimates 75% of physical memory. If no bound is available it returns `None`, leaving only the CPU, task and caller limits.
+
+`worker_env` copies the environment and multiplies concurrency across levels. For multiple workers it sets `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS` and `VECLIB_MAXIMUM_THREADS` to 1 in the children. On its first import of `process` a worker consumes the internal marker `RASER_WORKER_NICE=10`. The helper `lower_worker_priority` calls `os.nice(10)` and allows execution to continue if the system does not support or permit the adjustment.
 
 Modules that need to release external resources or finalize runtime state before process exit register zero-argument cleanup functions via `raser.supports.process.at_process_end()` during execution. The command calls `process.close()` in the `finally` block of `main()`, popping and executing registered callbacks in last-in, first-out (LIFO) order so that each callback runs only once:
 

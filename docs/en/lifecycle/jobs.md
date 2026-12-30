@@ -43,6 +43,8 @@ As an example running jobs `0` and `1` in parallel at each scan point (with `--s
 raser signal HPK-Si-PiN -s 2 --seed 1
 ```
 
+Independent local subprocesses and pooled jobs both use [`worker_env`](../supports/README.md). Each child tries to increase its nice value by 10 so normal-priority tasks get preference. When several jobs run concurrently, each child uses one thread for BLAS and OpenMP. The main command keeps its environment and priority.
+
 ### Job Logs and Failure Summaries
 
 Every locally executed job writes a job log.

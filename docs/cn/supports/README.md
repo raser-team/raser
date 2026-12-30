@@ -42,7 +42,13 @@ output(__file__, "../out")            -> ValueError: Output label must remain in
 raser: ROOT's Python bindings are not available in this Python. Install them with conda install -c conda-forge root_base
 ```
 
-### 进程退出清理回调（`process`）
+### 工作进程的资源分配与退出清理（`process`）
+
+`worker_budget` 将 `available_cpus` 给出的可用核数除以上层并发数 `RASER_LOCAL_WORKERS`，向下取整，再按任务数、调用方给出的上限和内存预算限制并发数。没有任务时返回 0，有任务时至少运行一个。没有批作业分配或 `PYTHON_CPU_COUNT` 限制时，单作业可以使用全部可用核。
+
+调用方提供每个工作进程的内存估算（字节）时，各上层作业均分可用内存的 80%。`available_memory_bytes` 取可读上限中的最小值，包括 Slurm 的 `SLURM_MEM_PER_NODE` 和 `SLURM_MEM_PER_CPU` 乘以分配核数（两者均按 MiB 换算）、Linux cgroup v1/v2 限额减去已用量、`/proc/meminfo` 的 `MemAvailable`。macOS 按物理内存的 75% 估算。无法取得任何上限时返回 `None`，仅按核数、任务数和调用方上限分配。
+
+`worker_env` 复制环境，将各层并发数相乘。并发数大于 1 时，子进程的 `OMP_NUM_THREADS`、`OPENBLAS_NUM_THREADS`、`MKL_NUM_THREADS`、`NUMEXPR_NUM_THREADS`、`VECLIB_MAXIMUM_THREADS` 均为 1。工作子进程首次加载 `process` 时读取并移除内部标记 `RASER_WORKER_NICE=10`，通过 `lower_worker_priority` 调用 `os.nice(10)` 降低调度优先级。系统不支持或拒绝调整时，子进程继续运行。
 
 需要在进程结束前释放外部资源或收尾运行状态的模块，在运行期间调用 `raser.supports.process.at_process_end()` 注册无参清理函数。命令在 `main()` 的 `finally` 块中调用 `process.close()`，按后进先出（LIFO）顺序逐个弹出并执行已注册的回调，每个回调只运行一次：
 
