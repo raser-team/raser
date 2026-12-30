@@ -1,5 +1,6 @@
 """Time-resolution experiment application."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 
@@ -18,17 +19,19 @@ def _dut_required(options) -> bool:
         return True
     require_text = options.get("trigger.device.require")
     if require_text is None:
-        try:
+        files = options.get("_files")
+        trigger_file = files.get("trigger") if isinstance(files, Mapping) else None
+        if isinstance(trigger_file, Mapping):
+            require_text = trigger_file.get("require")
+        else:
             _, component = load_component("trigger", device)
-        except (FileNotFoundError, ValueError):
-            return False
-        require_text = component.get("require")
+            require_text = component.get("require")
     if not isinstance(require_text, str):
-        return False
-    try:
-        expression = parse_require(require_text, _SLOTS)
-    except ValueError:
-        return False
+        raise ValueError(
+            f"trigger.device {device!r}: trigger component must define a string "
+            f"'require' expression, got {require_text!r}"
+        )
+    expression = parse_require(require_text, _SLOTS)
     return not expression.value(set(_SLOTS) - {"dut"})
 
 

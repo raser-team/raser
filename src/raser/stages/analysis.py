@@ -60,6 +60,8 @@ from raser.lifecycle.workflow import batches
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
+from raser.supports.components import component_directory
+from raser.supports.paths import project_root_context
 
 
 def components_of(jobs, name: str) -> dict[str, Any]:
@@ -119,9 +121,18 @@ def positions(jobs):
     """
     names = {name for _, job_nodes in jobs for name in job_nodes}
     if not any(name.split(".")[0] == "current" for name in names):
-        root = jobs[0][0]
-        flow = workflow.WORKFLOWS[json.loads((Path(root) / "config.json").read_text())["workflow"]]
-        names = {piece.name for piece in workflow.of_run(flow, workflow.read_config(flow, root).get("set", {})).slices}
+        root = Path(jobs[0][0])
+        flow = workflow.WORKFLOWS[json.loads((root / "config.json").read_text())["workflow"]]
+        with (
+            project_root_context(workflow.active_project_root(flow, root)),
+            component_directory(root),
+        ):
+            names = {
+                piece.name
+                for piece in workflow.of_run(
+                    flow, workflow.read_config(flow, root).get("set", {})
+                ).slices
+            }
     return sorted(name.split(".", 1)[1] for name in names if name.startswith("current."))
 
 
