@@ -1,4 +1,4 @@
-"""Zero-bias lazy pre-screening (plan A) for timeres."""
+"""Lazy pre-screening (plan A) for timeres."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def test_timeres_enables_prescreening_for_oscilloscope_modes(
     assert names.index("digitizer.dut") < names.index("trigger.dut")
     assert needs["digitizer.dut"] == ("readout.dut", "deposit", "field.ref")
     assert needs["current.ref"] == ("deposit", "field.ref", "trigger.dut")
-    assert needs["readout.ref"] == ("current.ref", "field.ref", "readout.dut")
+    assert needs["readout.ref"] == ("current.ref", "field.ref")
     assert needs["digitizer.ref"] == ("readout.ref", "readout.dut", "trigger.dut")
     # Every slice's upstream is acyclic and strictly earlier in tuple order.
     for k, piece in enumerate(flow.slices):
@@ -115,7 +115,7 @@ def test_timeres_enables_prescreening_when_coincidence_requires_dut(
     assert needs["current.ref"] == ("deposit", "field.ref", "digitizer.dut")
     assert "trigger.device" in by_name["current.ref"].keys
     assert "trigger.device" in by_name["current.ref"].kinds
-    assert needs["readout.ref"] == ("current.ref", "field.ref", "readout.dut")
+    assert needs["readout.ref"] == ("current.ref", "field.ref")
     assert needs["digitizer.ref"] == ("readout.ref", "readout.dut", "digitizer.dut")
     assert needs["trigger"] == ("digitizer.ref", "digitizer.dut")
     for k in range(len(flow.slices)):
@@ -159,9 +159,12 @@ def _synthetic_job(
     *,
     coincidence: bool,
     seed: int = 17,
+    dut_device_name: str = "HPK-Si-PiN",
+    pre_window_ns: float = 10.0,
+    max_post_window_ns: float = 20.0,
     full_scale_V: float | None = 0.08,
     offset_V: float | None = 0.0,
-    level_V: float | None = -0.0025,
+    level_V: float | dict[str, float] | None = -0.0025,
     trigger_mode: str = "edge",
     trigger_channels: dict[str, dict[str, Any]] | None = None,
     amplitude_threshold_mV: float = 2.0,
@@ -202,7 +205,7 @@ def _synthetic_job(
         Deposits(max(len(events) * 5, 10), {}, "any", None, deposits),
     )
 
-    device = device_json("HPK-Si-PiN")
+    device = device_json(dut_device_name)
     ref_device = device_json("HPK-Si-LGAD")
     source = {
         "name": "Sr90",
@@ -247,7 +250,7 @@ def _synthetic_job(
         "_node_paths": {k: str(v) for k, v in paths.items()},
         "_files": files,
         "_job_cache": {},
-        "det_name": "HPK-Si-PiN",
+        "det_name": dut_device_name,
         "seed": seed,
         "plots": 0,
         "field.mode": "full",
@@ -257,12 +260,12 @@ def _synthetic_job(
         "field.dut.irradiation_flux": None,
         "readout.amplifier": "Termination50",
         "readout.sheet_resistance": None,
-        "readout.pre_window_ns": 5.0,
-        "readout.max_post_window_ns": 20.0,
+        "readout.pre_window_ns": pre_window_ns,
+        "readout.max_post_window_ns": max_post_window_ns,
         "readout.cable": None,
         "amplifier": "Termination50",
-        "pre_window_ns": 5.0,
-        "max_post_window_ns": 20.0,
+        "pre_window_ns": pre_window_ns,
+        "max_post_window_ns": max_post_window_ns,
         "cable": None,
         "device": "toy",
         "sampling_rate_GSps": 10.0,
@@ -271,7 +274,11 @@ def _synthetic_job(
         "mode": trigger_mode,
         "source": "CH1" if trigger_mode == "edge" else None,
         "slope": None,
-        "level_V": level_V if trigger_mode == "edge" else None,
+        "level_V": (
+            level_V
+            if trigger_mode == "edge" and not isinstance(level_V, dict)
+            else None
+        ),
         "channels": trigger_channels if trigger_mode == "pattern" else None,
         "threshold": amplitude_threshold_mV,
         "amplitude_threshold": amplitude_threshold_mV,
@@ -281,10 +288,27 @@ def _synthetic_job(
     return (folder, node_map), kwargs
 
 
+class _StubField:
+    """Minimal uniform-field stub compatible with drift_window_margin_of."""
+
+    axes = ("z",)
+
+    def __init__(self, ez_v_per_cm: float = 4.0e4, doping: float = 5.0e12) -> None:
+        self._ez = float(ez_v_per_cm)
+        self._doping = float(doping)
+
+    def get_e_field(self, x: float, y: float, z: float) -> tuple[float, float, float]:
+        return (0.0, 0.0, self._ez)
+
+    def get_doping(self, x: float, y: float, z: float) -> float:
+        return self._doping
+
+
 def _fake_currents_writer(
     pulses_by_slot: dict[str, dict[int, float]],
     *,
-    drift_bins: int = 200,
+    drift_bins: int | dict[str, int] = 200,
+    sign_by_slot: dict[str, float] | None = None,
 ):
     """Patch write_induced_currents so tests run fast with deterministic pulses and real screening."""
 
@@ -306,7 +330,9 @@ def _fake_currents_writer(
 
         slot = str(detector)
         amplitudes = pulses_by_slot.get(slot, {})
-        triangle = np.maximum(0.0, 1.0 - np.abs(np.arange(drift_bins) - 40) / 20.0)
+        sign = (sign_by_slot or {}).get(slot, -1.0)
+        n_bins = drift_bins[slot] if isinstance(drift_bins, dict) else int(drift_bins)
+        triangle = np.maximum(0.0, 1.0 - np.abs(np.arange(n_bins) - 40) / 20.0)
         with CurrentsWriter(currents_path, ["top"], DT) as writer:
             writer.create()
             for rec in events or ():
@@ -318,7 +344,7 @@ def _fake_currents_writer(
                     if det == slot
                 )
                 peak_a = amplitudes.get(rec.event, 0.0)
-                amps = -peak_a * triangle
+                amps = sign * peak_a * triangle
                 charge = float(np.sum(amps) * DT)
                 # Ensure nonzero positive pairs for collection efficiency
                 pairs = max(abs(charge) / ELEMENTARY_CHARGE_C, 10000.0)
@@ -345,13 +371,19 @@ def _patch_field_and_currents(
     tmp_path: Path,
     pulses_by_slot,
     *,
-    drift_bins: int = 200,
+    drift_bins: int | dict[str, int] = 200,
+    field_ez: float = 4.0e4,
+    sign_by_slot: dict[str, float] | None = None,
 ):
-    monkeypatch.setattr(current, "solved", lambda my_d, kwargs: object())
+    monkeypatch.setattr(
+        current, "solved", lambda my_d, kwargs: _StubField(ez_v_per_cm=field_ez)
+    )
     monkeypatch.setattr(
         current,
         "write_induced_currents",
-        _fake_currents_writer(pulses_by_slot, drift_bins=drift_bins),
+        _fake_currents_writer(
+            pulses_by_slot, drift_bins=drift_bins, sign_by_slot=sign_by_slot
+        ),
     )
     monkeypatch.setattr(readout, "folder_of", lambda kwargs: tmp_path)
     monkeypatch.setattr(
@@ -393,20 +425,36 @@ def _run_pipeline(
     prescreened: bool,
     coincidence: bool,
     seed: int = 17,
+    dut_device_name: str = "HPK-Si-PiN",
+    pre_window_ns: float = 10.0,
+    max_post_window_ns: float = 20.0,
+    drift_bins: int | dict[str, int] = 200,
+    field_ez: float = 4.0e4,
+    sign_by_slot: dict[str, float] | None = None,
     full_scale_V: float | None = 0.08,
     offset_V: float | None = 0.0,
-    level_V: float | None = -0.0025,
+    level_V: float | dict[str, float] | None = -0.0025,
     trigger_mode: str = "edge",
     trigger_channels: dict[str, dict[str, Any]] | None = None,
     amplitude_threshold_mV: float = 2.0,
     run_analysis: bool = True,
 ) -> tuple[Path, dict[str, str], dict[str, Any], dict[str, Any] | None]:
-    _patch_field_and_currents(monkeypatch, folder, pulses_by_slot)
+    _patch_field_and_currents(
+        monkeypatch,
+        folder,
+        pulses_by_slot,
+        drift_bins=drift_bins,
+        field_ez=field_ez,
+        sign_by_slot=sign_by_slot,
+    )
     (exp, node_map), kwargs = _synthetic_job(
         folder,
         events,
         coincidence=coincidence,
         seed=seed,
+        dut_device_name=dut_device_name,
+        pre_window_ns=pre_window_ns,
+        max_post_window_ns=max_post_window_ns,
         full_scale_V=full_scale_V,
         offset_V=offset_V,
         level_V=level_V,
@@ -414,15 +462,19 @@ def _run_pipeline(
         trigger_channels=trigger_channels,
         amplitude_threshold_mV=amplitude_threshold_mV,
     )
+    dut_level = level_V["dut"] if isinstance(level_V, dict) else kwargs["level_V"]
+    ref_level = level_V["ref"] if isinstance(level_V, dict) else kwargs["level_V"]
     dut_kwargs = {
         **kwargs,
         "_files": {**kwargs["_files"], "device": kwargs["_files"]["dut"]["device"]},
-        "det_name": "HPK-Si-PiN",
+        "det_name": dut_device_name,
+        "level_V": dut_level if trigger_mode == "edge" else None,
     }
     ref_kwargs = {
         **kwargs,
         "_files": {**kwargs["_files"], "device": kwargs["_files"]["ref"]["device"]},
         "det_name": "HPK-Si-LGAD",
+        "level_V": ref_level if trigger_mode == "edge" else None,
     }
 
     if not prescreened:
@@ -475,7 +527,7 @@ def _run_pipeline(
                 },
                 notes=ref_cur_note,
             )
-            readout.waveforms(ref_kwargs, "ref", min_duration_from="dut")
+            readout.waveforms(ref_kwargs, "ref", pre_screened_window=True)
             digitizer.digitized(ref_kwargs, "ref", slot="ref", screen_by="dut")
             trigger.triggered(ref_kwargs, "ref")
         else:
@@ -494,7 +546,7 @@ def _run_pipeline(
                 },
                 notes=ref_cur_note,
             )
-            readout.waveforms(ref_kwargs, "ref", min_duration_from="dut")
+            readout.waveforms(ref_kwargs, "ref", pre_screened_window=True)
             digitizer.digitized(
                 ref_kwargs,
                 "ref",
@@ -1045,7 +1097,7 @@ def test_readout_ref_refuses_extreme_drift_exceeding_prescreened_window(
     )
     current.currents(ref_kw, "ref", screen_by="dut")
     with pytest.raises(ValueError, match="exceeding the pre-screened window"):
-        readout.waveforms(ref_kw, "ref", min_duration_from="dut")
+        readout.waveforms(ref_kw, "ref", pre_screened_window=True)
 
 
 def test_analysis_refuses_mixing_prescreened_and_unscreened_jobs(
@@ -1213,18 +1265,26 @@ def test_noise_and_noise_rate_invariant_to_prescreened_window_count() -> None:
 def test_readout_post_window_cache_only_written_by_donor_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Direct waveforms() does not add readout.post_window to _job_cache, while
-    donor_windows_from_deposits populates it and subsequent waveforms() reuses it."""
+    """Direct waveforms() does not add readout cache keys to _job_cache, while
+    donor_windows_from_deposits populates both post_window and drift_margin and
+    subsequent waveforms(..., pre_screened_window=True) reuses them."""
     events, pulses = _rich_dataset()
     _patch_field_and_currents(monkeypatch, tmp_path, pulses)
     post_calls = 0
+    solved_calls = 0
 
     def spy_post_window(*args, **kwargs):
         nonlocal post_calls
         post_calls += 1
         return 5e-9
 
+    def spy_solved(my_d, kwargs):
+        nonlocal solved_calls
+        solved_calls += 1
+        return _StubField()
+
     monkeypatch.setattr(readout, "post_window", spy_post_window)
+    monkeypatch.setattr(current, "solved", spy_solved)
 
     (_, _), kw = _synthetic_job(tmp_path / "exp", events, coincidence=False, seed=11)
     dut_kw = {
@@ -1235,22 +1295,636 @@ def test_readout_post_window_cache_only_written_by_donor_windows(
     current.currents(dut_kw, "dut")
     readout.waveforms(dut_kw, "dut")
     assert post_calls == 1
+    assert solved_calls == 1  # current.dut only
     assert dut_kw["_job_cache"] == {}
 
     ref_kw = {
         **kw,
         "_job_cache": dut_kw["_job_cache"],
         "_files": {**kw["_files"], "device": kw["_files"]["ref"]["device"]},
+        "det_name": "HPK-Si-LGAD",
     }
-    donor = readout.donor_windows_from_deposits(
-        ref_kw, "ref", output(kw, "deposit"), output(kw, "readout.dut")
-    )
+    donor = readout.donor_windows_from_deposits(ref_kw, "ref", output(kw, "deposit"))
     assert donor is not None
     assert post_calls == 2
+    assert solved_calls == 2  # drift_margin computed once from field.ref
     assert any(
         isinstance(k, tuple) and k[0] == "readout.post_window"
         for k in ref_kw["_job_cache"]
     )
+    assert any(
+        isinstance(k, tuple) and k[0] == "readout.drift_margin"
+        for k in ref_kw["_job_cache"]
+    )
     current.currents(ref_kw, "ref")
-    readout.waveforms(ref_kw, "ref", min_duration_from="dut")
-    assert post_calls == 2  # reused cached post_window from donor_windows_from_deposits
+    assert solved_calls == 3  # current.ref
+    readout.waveforms(ref_kw, "ref", pre_screened_window=True)
+    assert post_calls == 2  # reused cached post_window
+    assert solved_calls == 3  # reused cached drift_margin
+
+
+def test_b1_near_boundary_pre_window_bumps_tier_and_default_lgad_stays_100ns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1 regression: pre_window_ns near a ceil_step tier (18 ns + Termination50
+    + 1.5 ns drift) automatically bumps to the 40 ns tier instead of failing
+    strict_min_duration, while default HPK-Si-LGAD (93.705 ns base) stays at 100 ns."""
+    from raser.core.current.drift import drift_window_margin_of
+    from raser.core.model.material import Material
+
+    # 1. Default HPK-Si-LGAD 200 V (~40 kV/cm, 50 um): 93.705 ns + margin <= 100 ns
+    lgad = readout.signal_device(device_json("HPK-Si-LGAD"), "HPK-Si-LGAD")
+    mobility = Material(lgad.material).cal_mobility
+    margin_s = drift_window_margin_of(lgad, _StubField(ez_v_per_cm=4.0e4), mobility)
+    assert 2.0e-9 < margin_s < 5.0e-9
+    dur_lgad, bins_lgad = readout.donor_duration(
+        DT, 10.0, 83.705e-9, None, ["v(out)"], drift_margin_s=margin_s
+    )
+    assert dur_lgad == pytest.approx(100.0e-9, rel=0, abs=1e-15)
+    assert bins_lgad == 20000
+
+    # 2. Near-boundary 18 ns pre_window + Termination50 (~1.24 ns post) + 1.5 ns drift
+    #    (300 bins): without drift margin, donor_duration would pick 20 ns and fail
+    #    strict_min_duration because 18 + 1.5 + 1.24 = 20.74 ns > 20 ns.
+    events = [
+        (1, ["ref", "dut"], {"ref": 1e-9, "dut": 1e-9}),
+        (2, ["ref", "dut"], {"ref": 1.1e-9, "dut": 1.1e-9}),
+        (3, ["ref"], {"ref": 1.2e-9}),
+        (4, ["ref"], {"ref": 1.3e-9}),
+    ]
+    pulses = {
+        "ref": {1: 4e-4, 2: 4e-4, 3: 4e-4, 4: 4e-4},
+        "dut": {1: 3e-4, 2: 3e-4},
+    }
+    full_exp, full_nodes, full_res, _ = _run_pipeline(
+        tmp_path / "full",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=False,
+        coincidence=False,
+        pre_window_ns=18.0,
+        drift_bins=300,
+    )
+    pre_exp, pre_nodes, pre_res, ref_note = _run_pipeline(
+        tmp_path / "pre",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=True,
+        coincidence=False,
+        pre_window_ns=18.0,
+        drift_bins=300,
+    )
+    assert ref_note == {"pre_screened_by": "dut", "pre_screened_skipped": 2}
+    _, _, _, full_cnt = read_windows(
+        node_dir(full_exp, "readout", full_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    _, _, _, pre_cnt = read_windows(
+        node_dir(pre_exp, "readout", pre_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    assert int(full_cnt[0]) == 5000  # 25 ns at 5 ps
+    assert int(pre_cnt[0]) == 5000
+    assert pre_res["timing"]["differences"] == full_res["timing"]["differences"]
+
+
+def test_b2_long_dut_window_does_not_stretch_ref_or_donor_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B2 + suggestion 2 regression: when dut has a much longer window than ref
+    (NJU-PiN + long drift -> 200 ns vs HPK-Si-LGAD -> 20 ns), ref and dut's
+    ref-only donor noise windows stay at ref's 20 ns tier and match full mode
+    sample-for-sample under fixed range and trigger level."""
+    events, pulses = _rich_dataset()
+    # NJU-PiN is biased negatively on top -> positive induced pulse (pulse_edge="rising").
+    signs = {"dut": +1.0, "ref": -1.0}
+    _patch_field_and_currents(
+        monkeypatch,
+        tmp_path / "probe",
+        pulses,
+        drift_bins={"dut": 24000, "ref": 200},
+        sign_by_slot=signs,
+    )
+    (_, _), probe_kw = _synthetic_job(
+        tmp_path / "probe",
+        events,
+        coincidence=False,
+        seed=17,
+        dut_device_name="NJU-PiN",
+        pre_window_ns=15.0,
+        max_post_window_ns=50.0,
+    )
+    dut_probe_kw = {
+        **probe_kw,
+        "_files": {**probe_kw["_files"], "device": probe_kw["_files"]["dut"]["device"]},
+        "det_name": "NJU-PiN",
+    }
+    current.currents(dut_probe_kw, "dut")
+    readout.waveforms(dut_probe_kw, "dut")
+    digitizer.digitized(
+        dut_probe_kw, "dut", slot="dut", donor_windows_of=(("ref", "HPK-Si-LGAD"),)
+    )
+    dig_probe = read_digitized(output(dut_probe_kw, "digitizer.dut"), "digitizer.dut")
+    maxima = sorted(
+        (
+            float(
+                (
+                    (ev.code[0] - (1 << (dig_probe.bits - 1)) + 0.5) * dig_probe.lsb_V
+                    + dig_probe.offset_V
+                ).max()
+            )
+            for ev in dig_probe.events
+            if 36 <= ev.event <= 135
+        ),
+        reverse=True,
+    )
+    dut_level_V = 0.5 * (maxima[3] + maxima[4])
+    assert dut_level_V > 0
+    level_V = {"dut": dut_level_V, "ref": -0.0025}
+    amp_mV = abs(dut_level_V) * 1e3 * 0.8
+
+    full_exp, full_nodes, full_res, _ = _run_pipeline(
+        tmp_path / "full",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=False,
+        coincidence=False,
+        dut_device_name="NJU-PiN",
+        pre_window_ns=15.0,
+        max_post_window_ns=50.0,
+        drift_bins={"dut": 24000, "ref": 200},
+        sign_by_slot=signs,
+        level_V=level_V,
+        amplitude_threshold_mV=amp_mV,
+    )
+    pre_exp, pre_nodes, pre_res, ref_note = _run_pipeline(
+        tmp_path / "pre",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=True,
+        coincidence=False,
+        dut_device_name="NJU-PiN",
+        pre_window_ns=15.0,
+        max_post_window_ns=50.0,
+        drift_bins={"dut": 24000, "ref": 200},
+        sign_by_slot=signs,
+        level_V=level_V,
+        amplitude_threshold_mV=amp_mV,
+    )
+
+    _, _, _, dut_cnt_full = read_windows(
+        node_dir(full_exp, "readout", full_nodes["readout.dut"]) / "readout.dut.h5"
+    )
+    _, _, _, ref_cnt_full = read_windows(
+        node_dir(full_exp, "readout", full_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    _, _, _, ref_cnt_pre = read_windows(
+        node_dir(pre_exp, "readout", pre_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    # dut is 200 ns (40000 bins), ref stays 20 ns (4000 bins) — NOT stretched to 40000!
+    assert int(dut_cnt_full[0]) == 40000
+    assert int(ref_cnt_full[0]) == 4000
+    assert int(ref_cnt_pre[0]) == 4000
+
+    # Sample-for-sample identity on digitizer.dut (including ref-only donor noise windows)
+    # and on digitizer.ref for all K_dut events!
+    dig_dut_full = read_digitized(
+        node_dir(full_exp, "digitizer", full_nodes["digitizer.dut"])
+        / "digitizer.dut.h5",
+        "digitizer.dut",
+    )
+    dig_dut_pre = read_digitized(
+        node_dir(pre_exp, "digitizer", pre_nodes["digitizer.dut"]) / "digitizer.dut.h5",
+        "digitizer.dut",
+    )
+    assert [ev.event for ev in dig_dut_pre.events] == [
+        ev.event for ev in dig_dut_full.events
+    ]
+    for ev_pre, ev_full in zip(dig_dut_pre.events, dig_dut_full.events, strict=True):
+        assert np.array_equal(ev_pre.code, ev_full.code)
+        if 36 <= ev_pre.event <= 135:
+            # ref-only donor noise window on dut has ref's 20 ns = 200 samples, not 2000!
+            assert ev_pre.code.shape[-1] == 200
+
+    dig_ref_full = {
+        ev.event: ev
+        for ev in read_digitized(
+            node_dir(full_exp, "digitizer", full_nodes["digitizer.ref"])
+            / "digitizer.ref.h5",
+            "digitizer.ref",
+        ).events
+    }
+    dig_ref_pre = read_digitized(
+        node_dir(pre_exp, "digitizer", pre_nodes["digitizer.ref"]) / "digitizer.ref.h5",
+        "digitizer.ref",
+    )
+    assert ref_note is not None and ref_note["pre_screened_skipped"] > 90
+    for ev_pre in dig_ref_pre.events:
+        assert np.array_equal(ev_pre.code, dig_ref_full[ev_pre.event].code)
+
+    assert pre_res["timing"]["differences"] == full_res["timing"]["differences"]
+    assert pre_res["timing"]["event_rates"]["coincidence"] == pytest.approx(
+        full_res["timing"]["event_rates"]["coincidence"], rel=1e-12, abs=0.0
+    )
+
+
+def test_b3_relative_trigger_device_multijob_and_frozen_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3 regression: relative trigger.device='./mytrig.json' with -s 2 from an
+    unrelated cwd uses pre-screened slices identically across planner, workers,
+    complete_points, jobs_of_points, and status — even if ./mytrig.json is edited
+    or deleted after planning."""
+    from dataclasses import replace
+
+    from raser.lifecycle import jobs as job_pool
+    from raser.lifecycle import status as lifecycle_status
+    from raser.lifecycle.slices import Shared
+    from raser.supports.paths import project_root_context
+    from raser_bench.timeres import Timeres
+
+    proj = tmp_path / "HPK-Si-PiN"
+    root = proj / "timeres"
+    root.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    trig_file = root / "mytrig.json"
+    trig_file.write_text(
+        json.dumps(
+            {
+                "name": "mytrig",
+                "require": "all",
+                "slope": None,
+                "level_V": None,
+                "window_ns": 20.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = json.loads(
+        (EXAMPLE_DIR / "timeres-coincidence" / "config.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    cfg["trigger"] = {"device": "./mytrig.json"}
+    (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(proj))
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
+
+    field_node = tmp_path / "shared_field" / "nodes" / "aaaaaaaaaaaa"
+    field_node.mkdir(parents=True)
+    ready_shared = Shared(
+        ready=lambda options, files: field_node,
+        start=lambda kwargs, options, files: None,
+    )
+    ran_by_job: dict[int, list[str]] = {}
+    analysed_gens: list[tuple[Path, str | None]] = []
+
+    def stub_pieces(pieces):
+        return tuple(
+            replace(
+                piece,
+                run=(
+                    lambda options, name=piece.name: ran_by_job.setdefault(
+                        int(options.get("job_index") or 0), []
+                    ).append(name)
+                ),
+                shared=ready_shared if piece.shared else None,
+            )
+            for piece in pieces
+        )
+
+    orig_reslice = TIMERES.reslice
+    assert orig_reslice is not None
+
+    def stub_reslice(options):
+        base = orig_reslice(options)
+        return stub_pieces(base) if base is not None else None
+
+    toy_timeres = replace(
+        TIMERES,
+        slices=stub_pieces(TIMERES.slices),
+        reslice=stub_reslice,
+        analysis=lambda exp_root, gen=None: analysed_gens.append((Path(exp_root), gen)),
+    )
+    monkeypatch.setitem(workflow.WORKFLOWS, TIMERES.name, toy_timeres)
+
+    def run_indexed_jobs(prefix, tail, count, *, indices, **options):
+        gen = tail[tail.index("--generation") + 1]
+        job_dir = tail[-1]
+        for idx in indices:
+            workflow._run_job(
+                toy_timeres,
+                {
+                    "det_name": "HPK-Si-PiN",
+                    "jobs": count,
+                    "batch": False,
+                    "mem": 1,
+                    "seed": 7,
+                    "dry_run": False,
+                    "job_dir": job_dir,
+                    "job_index": idx,
+                    "generation": gen,
+                    "_entry_command_prefix": prefix,
+                },
+            )
+
+    monkeypatch.setattr(job_pool, "run_indexed_jobs", run_indexed_jobs)
+
+    with project_root_context(proj, Timeres.components):
+        workflow.execute(
+            toy_timeres,
+            {
+                "det_name": "HPK-Si-PiN",
+                "jobs": 2,
+                "batch": False,
+                "mem": 1,
+                "seed": 7,
+                "dry_run": False,
+                "_entry_command_prefix": ("timeres",),
+            },
+        )
+
+    assert len(analysed_gens) == 1
+    gen = analysed_gens[0][1]
+    assert gen is not None
+    # Both jobs ran the pre-screened order (digitizer.dut before current.ref before trigger)
+    assert set(ran_by_job) == {0, 1}
+    for idx in (0, 1):
+        order = ran_by_job[idx]
+        assert (
+            order.index("digitizer.dut")
+            < order.index("current.ref")
+            < order.index("trigger")
+        )
+
+    assert workflow.complete_points(root, gen) == ["default"]
+    collected = workflow.jobs_of_points(root, gen)
+    assert len(collected) == 1 and len(collected[0][2]) == 2
+
+    # Mutate ./mytrig.json to require="ref" and then delete it altogether:
+    # the recorded snapshot in run.json keeps slice selection & generation queries intact!
+    seed_folder = root / "runs" / "default" / "seed_7"
+    record = json.loads((seed_folder / "run.json").read_text(encoding="utf-8"))
+    assert record["files"]["trigger"]["require"] == "all"
+
+    trig_file.write_text(
+        json.dumps(
+            {"name": "mytrig", "require": "ref", "slope": None, "level_V": None}
+        ),
+        encoding="utf-8",
+    )
+    frozen_flow = workflow.of_run(TIMERES, record["options"], record["files"])
+    frozen_needs = {p.name: p.needs for p in frozen_flow.slices}
+    assert frozen_needs["current.ref"] == ("deposit", "field.ref", "digitizer.dut")
+    assert workflow.complete_points(root, gen) == ["default"]
+    assert len(workflow.jobs_of_points(root, gen)[0][2]) == 2
+
+    trig_file.unlink()
+    frozen_flow_after_del = workflow.of_run(TIMERES, record["options"], record["files"])
+    assert {p.name: p.needs for p in frozen_flow_after_del.slices} == frozen_needs
+    assert workflow.complete_points(root, gen) == ["default"]
+    assert len(workflow.jobs_of_points(root, gen)[0][2]) == 2
+    states = lifecycle_status.folder_states(toy_timeres, seed_folder, record)
+    assert set(states) >= {"digitizer.dut", "current.ref", "trigger"}
+
+
+def test_b3_missing_or_invalid_trigger_component_raises(tmp_path: Path) -> None:
+    """B3 regression: missing trigger file or malformed require expression raises
+    explicitly instead of silently falling back to unscreened slices."""
+    from raser.supports.components import component_directory
+
+    base_opts = _timeres_options(tmp_path / "base", "timeres-coincidence")
+    with component_directory(tmp_path):
+        with pytest.raises(FileNotFoundError):
+            workflow.of_run(
+                TIMERES,
+                {
+                    **base_opts,
+                    "trigger.device": "./does_not_exist.json",
+                    "trigger.device.require": None,
+                },
+            )
+        with pytest.raises(ValueError):
+            workflow.of_run(
+                TIMERES,
+                {
+                    **base_opts,
+                    "trigger.device": "coincidence",
+                    "trigger.device.require": "nonexistent_slot",
+                },
+            )
+        bad_trig = tmp_path / "bad_trig.json"
+        bad_trig.write_text(
+            json.dumps({"name": "bad_trig", "require": 123}), encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="string 'require'"):
+            workflow.of_run(
+                TIMERES,
+                {
+                    **base_opts,
+                    "trigger.device": "./bad_trig.json",
+                    "trigger.device.require": None,
+                },
+            )
+
+
+@pytest.mark.parametrize(
+    "dut_only_triggers", [True, False], ids=["some_dut_only_trig", "zero_dut_only_trig"]
+)
+def test_b4_unequal_window_lengths_prescreened_noise_and_noise_hz_matches_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dut_only_triggers: bool
+) -> None:
+    """B4 regression: when dut (SICAR-1.4-PiN, 20 ns = 200 samples) and ref
+    (HPK-Si-LGAD, 40 ns = 400 samples) have unequal window lengths under fixed
+    digitizer range and trigger level, pre-screened noise_and_noise_hz,
+    positions.ref.B_hz, and coincidence.B_hz match full mode strictly."""
+    events: list[tuple[int, list[str], dict[str, float]]] = []
+    ref_pulses: dict[int, float] = {}
+    dut_pulses: dict[int, float] = {}
+    # 1..20: both hit, strong S pulses
+    for i in range(1, 21):
+        events.append((i, ["ref", "dut"], {"ref": 1e-9, "dut": 1e-9}))
+        ref_pulses[i] = 4.0e-4
+        dut_pulses[i] = 3.0e-4
+    # 21..100: 80 ref-only events (skipped by pre-screening if dut does not false-trigger)
+    for i in range(21, 101):
+        events.append((i, ["ref"], {"ref": 1.1e-9}))
+        ref_pulses[i] = 4.0e-4
+    # 101..120: 20 dut-only (ref-miss) events -> ref gets 200-sample donor windows
+    for i in range(101, 121):
+        events.append((i, ["dut"], {"dut": 1.1e-9}))
+        dut_pulses[i] = 3.0e-4 if (dut_only_triggers and i <= 105) else 1.0e-6
+
+    pulses = {"ref": ref_pulses, "dut": dut_pulses}
+    # SICAR-1.4-PiN is biased negatively on top -> positive induced pulse (pulse_edge="rising").
+    signs = {"dut": +1.0, "ref": -1.0}
+    level_V = {"dut": +0.0025, "ref": -0.0025}
+    # pre_window_ns=17.0, drift=2.0 ns (400 bins):
+    # - SICAR-1.4-PiN post=0.462 ns -> 19.46 ns -> 20 ns (4000 bins -> 200 samples)
+    # - HPK-Si-LGAD post=1.237 ns -> 20.24 ns (full) / 20.94 ns (donor) -> 25 ns (5000 bins -> 250 samples)
+    full_exp, full_nodes, full_res, _ = _run_pipeline(
+        tmp_path / "full",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=False,
+        coincidence=False,
+        dut_device_name="SICAR-1.4-PiN",
+        pre_window_ns=17.0,
+        drift_bins=400,
+        sign_by_slot=signs,
+        level_V=level_V,
+    )
+    pre_exp, pre_nodes, pre_res, ref_note = _run_pipeline(
+        tmp_path / "pre",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=True,
+        coincidence=False,
+        dut_device_name="SICAR-1.4-PiN",
+        pre_window_ns=17.0,
+        drift_bins=400,
+        sign_by_slot=signs,
+        level_V=level_V,
+    )
+    assert ref_note is not None and ref_note["pre_screened_skipped"] >= 75
+
+    _, _, _, dut_cnt = read_windows(
+        node_dir(full_exp, "readout", full_nodes["readout.dut"]) / "readout.dut.h5"
+    )
+    _, _, _, ref_cnt_full = read_windows(
+        node_dir(full_exp, "readout", full_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    _, _, _, ref_cnt_pre = read_windows(
+        node_dir(pre_exp, "readout", pre_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    assert int(dut_cnt[0]) == 4000  # 20 ns -> 200 samples
+    assert int(ref_cnt_full[0]) == 5000  # 25 ns -> 250 samples
+    assert int(ref_cnt_pre[0]) == 5000  # 25 ns -> 250 samples
+
+    # Even when 0 dut-only events triggered dut, digitizer.ref.h5 must carry both
+    # window lengths [200, 250] in noise_count so analytical weighting matches full mode.
+    dig_ref_pre_path = (
+        node_dir(pre_exp, "digitizer", pre_nodes["digitizer.ref"]) / "digitizer.ref.h5"
+    )
+    with h5py.File(str(dig_ref_pre_path), "r") as dig_ref_file:
+        assert sorted(np.asarray(dig_ref_file.attrs["noise_count"]).tolist()) == [
+            200,
+            250,
+        ]
+
+    assert pre_res["timing"]["event_rates"]["coincidence"][
+        "noise_and_noise_hz"
+    ] == pytest.approx(
+        full_res["timing"]["event_rates"]["coincidence"]["noise_and_noise_hz"],
+        rel=1e-12,
+        abs=0.0,
+    )
+    assert pre_res["timing"]["false_hits"]["ref"]["rate_hz"] == pytest.approx(
+        full_res["timing"]["false_hits"]["ref"]["rate_hz"], rel=1e-12, abs=0.0
+    )
+    assert pre_res["timing"]["event_rates"]["coincidence"]["B_hz"] == pytest.approx(
+        full_res["timing"]["event_rates"]["coincidence"]["B_hz"], rel=1e-12, abs=0.0
+    )
+
+
+def test_suggestion1_force_noise_stats_writes_ref_noise_attrs_when_all_k_dut_hit_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Suggestion 1 regression: when every K_dut event hits ref (0 dut-only
+    events written into digitizer.ref.h5) while deposit.h5 contains ref-miss
+    events, force_noise_stats=True still writes noise_rms_V / noise_count /
+    noise_correlation / noise_baseline_rms_V; setting force_noise_stats=False
+    on the same inputs omits noise_rms_V."""
+    from raser.core.digitizer.job import write_digitized
+    from raser.core.digitizer.settings import DigitizerSettings
+
+    events: list[tuple[int, list[str], dict[str, float]]] = []
+    ref_pulses: dict[int, float] = {}
+    dut_pulses: dict[int, float] = {}
+    for i in range(1, 16):
+        events.append((i, ["ref", "dut"], {"ref": 1e-9, "dut": 1e-9}))
+        ref_pulses[i] = 4.0e-4
+        dut_pulses[i] = 3.0e-4
+    for i in range(16, 56):
+        events.append((i, ["ref"], {"ref": 1.1e-9}))
+        ref_pulses[i] = 4.0e-4
+    # 15 dut-only (ref-miss) events that are strictly sub-threshold so NONE trigger dut
+    for i in range(56, 71):
+        events.append((i, ["dut"], {"dut": 1.1e-9}))
+        dut_pulses[i] = 1.0e-6
+
+    pulses = {"ref": ref_pulses, "dut": dut_pulses}
+    full_exp, _, full_res, _ = _run_pipeline(
+        tmp_path / "full",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=False,
+        coincidence=False,
+        level_V=-0.004,
+    )
+    pre_exp, pre_nodes, pre_res, _ = _run_pipeline(
+        tmp_path / "pre",
+        events,
+        pulses,
+        monkeypatch,
+        prescreened=True,
+        coincidence=False,
+        level_V=-0.004,
+    )
+    dig_ref_path = (
+        node_dir(pre_exp, "digitizer", pre_nodes["digitizer.ref"]) / "digitizer.ref.h5"
+    )
+    dig_ref = read_digitized(dig_ref_path, "digitizer.ref")
+    # Every written event in digitizer.ref.h5 hit ref (zero noise_only events written).
+    assert dig_ref.events
+    assert all(not bool(np.any(ev.noise_only)) for ev in dig_ref.events)
+    # Yet noise stats MUST be populated because deposit.h5 had ref-miss events.
+    with h5py.File(str(dig_ref_path), "r") as dig_file:
+        assert "noise_rms_V" in dig_file.attrs
+        assert "noise_count" in dig_file.attrs
+        assert np.asarray(dig_file.attrs["noise_count"]).size >= 1
+        assert "noise_correlation" in dig_file.attrs
+        assert "noise_baseline_rms_V" in dig_file.attrs
+    assert pre_res["timing"]["event_rates"]["coincidence"][
+        "noise_and_noise_hz"
+    ] == pytest.approx(
+        full_res["timing"]["event_rates"]["coincidence"]["noise_and_noise_hz"],
+        rel=1e-12,
+        abs=0.0,
+    )
+
+    # Guard: flipping force_noise_stats to False on the exact same readout.ref.h5
+    # (with no others) omits noise_rms_V, proving this test catches regressions.
+    readout_ref_path = (
+        node_dir(pre_exp, "readout", pre_nodes["readout.ref"]) / "readout.ref.h5"
+    )
+    toy_json = json.loads(
+        component_path("digitizer", "toy.json").read_text(encoding="utf-8")
+    )
+    settings = DigitizerSettings.from_component(
+        "toy", toy_json, 10.0, 0.08, 0.0, "full_scale_V", "offset_V"
+    )
+    no_force_out = tmp_path / "no_force.h5"
+    write_digitized(
+        readout_ref_path,
+        no_force_out,
+        settings,
+        "toy",
+        17,
+        0,
+        tmp_path / "no_force_plots",
+        others=(),
+        force_noise_stats=False,
+    )
+    with h5py.File(str(no_force_out), "r") as no_force_file:
+        assert "noise_rms_V" not in no_force_file.attrs
