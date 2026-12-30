@@ -85,13 +85,13 @@ def test_parallel_sampling_is_bitwise_and_writes_in_order(
     settings = _settings(mode)
     main = threading.get_ident()
     sample = job.noise_volts
-    append = job.append_digitized
+    append = job.DigitizedWriter.append
 
-    def write(*args):
+    def write(writer, record):
         assert threading.get_ident() == main
-        append(*args)
+        append(writer, record)
 
-    monkeypatch.setattr(job, "append_digitized", write)
+    monkeypatch.setattr(job.DigitizedWriter, "append", write)
     donor = job.DonorWindows(50e-12, np.array([64]), np.array([0.0]), np.array([100]))
     for cpus in (1, 4):
         monkeypatch.setenv("PYTHON_CPU_COUNT", str(cpus))
