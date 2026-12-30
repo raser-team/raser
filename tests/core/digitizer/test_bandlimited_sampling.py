@@ -1,7 +1,14 @@
+import json
+from importlib.resources import files
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
+from raser.core.digitizer import sampling
 from raser.core.digitizer.bandwidth import bandlimited_interpolate, filter_waveform
+from raser.core.digitizer.quantize import quantize
+from raser.core.digitizer.settings import DigitizerSettings
 
 
 BINS = 1000
@@ -112,3 +119,130 @@ def test_nyquist_component_is_present_exactly_once(response):
     cutoff = 0.5 / dt if response == "brickwall" else None
     actual = bandlimited_interpolate(voltage, dt, response, cutoff, centres)
     np.testing.assert_allclose(actual, voltage, rtol=0, atol=1e-12)
+
+
+def _direct(voltage, dt, response, bandwidth_hz, times):
+    """Equation (7) evaluated one frequency by one time, without folding."""
+    bins = voltage.shape[1]
+    centres = (np.arange(bins) + 0.5) * dt
+    slope = (voltage[:, -1:] - voltage[:, :1]) / ((bins - 1) * dt)
+
+    def trend(t):
+        return voltage[:, :1] + slope * (t - centres[0])
+
+    spectrum = np.fft.rfft(voltage - trend(centres), axis=1)
+    frequencies = np.fft.rfftfreq(bins, dt)
+    weights = np.full(frequencies.size, 2.0)
+    weights[0] = 1.0
+    if bins % 2 == 0:
+        weights[-1] = 1.0
+    if response == "brickwall":
+        keep = frequencies <= bandwidth_hz
+        frequencies, weights, spectrum = (
+            frequencies[keep],
+            weights[keep],
+            spectrum[:, keep],
+        )
+    phase = np.exp(2j * np.pi * frequencies[:, None] * (times - centres[0]))
+    return trend(times) + np.einsum("ek,kj->ej", spectrum * weights, phase).real / bins
+
+
+@pytest.mark.parametrize("bins", [95, 96])
+@pytest.mark.parametrize("response", ["none", "brickwall"])
+@pytest.mark.parametrize("jitter_ps", [0.0, 0.15, 20.0])
+def test_aliases_and_trend_across_record_boundary(bins, response, jitter_ps):
+    dt = 10e-12
+    rng = np.random.default_rng(42)
+    voltage = rng.normal(size=(3, bins))
+    # Continue past one period. The residual repeats, the linear trend does not.
+    times = (np.arange(41) + 0.37) * (bins * dt / 23)
+    times += rng.normal(0.0, jitter_ps * 1e-12, times.size)
+    cutoff = 31.25 / (bins * dt) if response == "brickwall" else None
+    expected = _direct(voltage, dt, response, cutoff, times)
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, response, cutoff, times)
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+    if jitter_ps == 0:
+        assert transform.call_count == 1
+    elif jitter_ps == 0.15:
+        assert transform.call_count > 1
+    else:
+        assert transform.call_count == 0
+
+
+@pytest.mark.parametrize("periods", [31.01, 1_000_000])
+def test_incommensurate_or_short_excerpt_uses_direct_sum(periods):
+    voltage = np.random.default_rng(42).normal(size=(2, 128))
+    times = (np.arange(30) + 0.37) * (128 * DT / periods)
+    expected = _direct(voltage, DT, "none", None, times)
+    actual = bandlimited_interpolate(voltage, DT, "none", None, times, chunk_size=7)
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_broadband_record_preserves_large_phase_rounding():
+    # Thousands of radians at the last sample: an ulp of phase at the
+    # highest frequencies is already larger than the voltage error budget.
+    voltage = np.random.default_rng(42).normal(size=(1, 2000))
+    times = (np.arange(200) + 0.37) * (10 * DT)
+    expected = _direct(voltage, DT, "none", None, times)
+    actual = bandlimited_interpolate(voltage, DT, "none", None, times)
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_jittered_scope_retains_sub_bin_offsets_at_end_of_record():
+    dt = 5e-12
+    rng = np.random.default_rng(42)
+    voltage = filter_waveform(rng.normal(size=(1, 20000)), dt, "brickwall", 3.5e9)
+    times = 30e-12 + np.arange(1600) / 16e9 + rng.normal(0.0, 0.15e-12, 1600)
+    expected = _direct(voltage, dt, "brickwall", 6e9, times)
+    with patch.object(np.fft, "ifft", wraps=np.fft.ifft) as transform:
+        actual = bandlimited_interpolate(voltage, dt, "brickwall", 6e9, times)
+    assert transform.call_count > 1
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+
+
+def test_empty_inputs_and_single_bin():
+    times = np.arange(20) * DT
+    assert bandlimited_interpolate(np.empty((2, 0)), DT, "none", None, times).shape == (
+        2,
+        20,
+    )
+    voltage = np.array([[0.5], [-0.75]])
+    for t in (times[:0], times[:1], times):
+        actual = bandlimited_interpolate(voltage, DT, "none", None, t)
+        np.testing.assert_array_equal(actual, np.repeat(voltage, t.size, axis=1))
+
+
+@pytest.mark.parametrize(
+    ("name", "rate", "bandwidth"),
+    [("MXR608A", 16, 6), ("MXR608A", 10, 2.5), ("toy", 20, None)],
+)
+def test_sampling_and_adc_match_direct_sum(monkeypatch, name, rate, bandwidth):
+    component = files("raser.components") / "digitizer" / f"{name}.json"
+    values = json.loads(component.read_text(encoding="utf-8"))
+    if bandwidth is not None:
+        values["bandwidth_GHz"] = bandwidth
+    settings = DigitizerSettings.from_component(name, values, rate, 0.2, -0.08)
+    dt = 5e-12
+    bins = 20000 if name == "MXR608A" else 2000
+    t = (np.arange(bins) + 0.5) * dt
+    voltage = np.random.default_rng(7).normal(0, 0.001, size=(2, bins))
+    voltage -= np.array([[0.05], [0.2]]) * np.exp(-0.5 * ((t - 4e-9) / 0.3e-9) ** 2)
+
+    def sample_and_quantize():
+        _, samples = sampling.sample(
+            voltage,
+            dt,
+            [0, 1],
+            settings,
+            lambda device: np.random.default_rng([7, 0, device]),
+            lambda place: np.random.default_rng([7, 1, place]),
+        )
+        return samples, *quantize(samples, settings)
+
+    actual, codes, clipped = sample_and_quantize()
+    monkeypatch.setattr(sampling, "bandlimited_interpolate", _direct)
+    expected, expected_codes, expected_clipped = sample_and_quantize()
+    assert np.max(np.abs(actual - expected)) < 1e-13 * np.max(np.abs(voltage))
+    np.testing.assert_array_equal(codes, expected_codes)
+    np.testing.assert_array_equal(clipped, expected_clipped)
