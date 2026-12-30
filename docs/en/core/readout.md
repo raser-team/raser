@@ -53,7 +53,7 @@ Cascaded netlist construction and transient solving are implemented by `_chain`,
 
 ### Optional small-signal convolution
 
-By default, `write_waveforms(..., small_signal=False)` solves a transient for each event with current. Both modes use `solve` to select the solver automatically. Within the limits above, SciPy MNA computes transients and probes for linear circuits. Circuits with nonlinear components such as `SantaCruz` use `ngspice` for both. Enabling `readout.small_signal` assumes the entire circuit is linear and time invariant (LTI) around its DC operating point. For a linear device network with the four LTI components `BroadBandCividec`, `ChargeSensitiveCremat`, `Gali52` and `Termination50`, convolution is mathematically exact up to numerical integration, interpolation and floating-point errors. The BJT and ESD diodes in `SantaCruz` make this a small-signal approximation around the operating point. Large pulses may have amplitude and timing errors. The solver never switches modes automatically.
+By default, `write_waveforms(..., small_signal=False)` solves a transient for each event with current. Both modes use `solve` to select the solver automatically. Within the limits above, SciPy MNA computes transients and probes for linear circuits. Circuits with nonlinear components such as `SantaCruz` use `ngspice` for both. Enabling `readout.small_signal` assumes the entire circuit is linear and time invariant (LTI) around its DC operating point. For a linear device network with the five LTI components `ABCStar`, `BroadBandCividec`, `ChargeSensitiveCremat`, `Gali52` and `Termination50`, convolution is mathematically exact up to numerical integration, interpolation and floating-point errors. The BJT and ESD diodes in `SantaCruz` make this a small-signal approximation around the operating point. Large pulses may have amplitude and timing errors. The solver never switches modes automatically.
 
 For each active source $k$, measure each output's rest voltage $V_{r,\mathrm{rest}}$ in a preceding zero-current bin and inject $q=1\,\mathrm{fC}$ in one bin as $q/\Delta t$ amperes. Between bin centres the same piecewise linear interpolation as in Eqs. (1) and (2) applies. The response per ampere $h_{r,k}$ (V/A) gives the event voltage (V)
 
@@ -501,10 +501,11 @@ Element values support scientific notation and case-insensitive SPICE prefixes: 
 
 #### Built-in Components
 
-`raser/components/afe/` (see [../components/readout.md](../components/readout.md) for details) contains the following 5 SPICE components:
+`raser/components/afe/` (see [../components/readout.md](../components/readout.md) for details) contains the following 6 SPICE components:
 
 | Component Name | Ports | Circuit Description |
 | --- | --- | --- |
+| `ABCStar` | 2 (amplifier stage: `in`, `out`) | One channel of the readout chip of the ATLAS ITk strips, each stage written as an ideal source, peaking time `22 ns`, gain `85 mV/fC` |
 | `BroadBandCividec` | 2 (amplifier stage: `in`, `out`) | CIVIDEC C2 broadband non-inverting current amplifier, bandwidth `1 MHz - 2 GHz`, gain `40 dB` |
 | `ChargeSensitiveCremat` | 2 (amplifier stage: `in`, `out`) | Cremat CR-110-R2.2 charge-sensitive preamplifier, unloaded gain `1.4 V/pC`, decay time `140 us` |
 | `Gali52` | 2 (amplifier stage: `in`, `out`) | Mini-Circuits GALI-52+ inverting gain block, low-frequency gain `22.66 dB`, pole `1.41 GHz` |

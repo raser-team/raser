@@ -53,7 +53,7 @@ $$V_{r,m} = V_r(t_j) + \frac{t_m - t_j}{t_{j+1} - t_j}\bigl[V_r(t_{j+1}) - V_r(t
 
 ### 可选的小信号卷积
 
-`write_waveforms(..., small_signal=False)` 默认对有电流的事例逐个求解瞬态。两种模式均通过 `solve` 自动选择求解器。在上述范围内，线性电路的瞬态和探针响应由 SciPy MNA 计算，`SantaCruz` 等非线性电路的瞬态和探针响应由 `ngspice` 计算。显式启用 `readout.small_signal` 后，程序假设整个电路在静态工作点附近线性且时不变（LTI）。只含线性器件和 `BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52`、`Termination50` 这四种 LTI 组件的电路满足该假设，卷积在数学上精确，数值结果仍受瞬态积分、插值和浮点精度影响。`SantaCruz` 内的 BJT 和 ESD 二极管具有非线性，此时卷积只是工作点附近的小信号近似。大脉冲可能产生幅度和时间偏差，程序不会自动切换求解方式。
+`write_waveforms(..., small_signal=False)` 默认对有电流的事例逐个求解瞬态。两种模式均通过 `solve` 自动选择求解器。在上述范围内，线性电路的瞬态和探针响应由 SciPy MNA 计算，`SantaCruz` 等非线性电路的瞬态和探针响应由 `ngspice` 计算。显式启用 `readout.small_signal` 后，程序假设整个电路在静态工作点附近线性且时不变（LTI）。只含线性器件和 `ABCStar`、`BroadBandCividec`、`ChargeSensitiveCremat`、`Gali52`、`Termination50` 这五种 LTI 组件的电路满足该假设，卷积在数学上精确，数值结果仍受瞬态积分、插值和浮点精度影响。`SantaCruz` 内的 BJT 和 ESD 二极管具有非线性，此时卷积只是工作点附近的小信号近似。大脉冲可能产生幅度和时间偏差，程序不会自动切换求解方式。
 
 对每个有电流的源电极 $k$，程序在前一个零电流时间箱测量各输出的静态电压 $V_{r,\mathrm{rest}}$，再向单个时间箱注入 $q=1\,\mathrm{fC}$，即电流 $q/\Delta t$。相邻箱中心之间沿用式 (1)、(2) 的分段线性插值。由此得到每安培输入的响应 $h_{r,k}$（V/A）和各事例的输出（V）：
 
@@ -501,10 +501,11 @@ $\sigma_V$ 由 `total_noise` 计算，从 `LOWEST_NOISE_HZ` 积到噪声谱的�
 
 #### 库中组件
 
-`raser/components/afe/`（详见 [../components/readout.md](../components/readout.md)）包含以下 5 个 SPICE 组件：
+`raser/components/afe/`（详见 [../components/readout.md](../components/readout.md)）包含以下 6 个 SPICE 组件：
 
 | 组件名称 | 端口数 | 电路描述 |
 | --- | --- | --- |
+| `ABCStar` | 2（放大器级：`in`, `out`） | ATLAS ITk 条形探测器读出芯片的一个通道，各级为理想源，达峰 `22 ns`，增益 `85 mV/fC` |
 | `BroadBandCividec` | 2（放大器级：`in`, `out`） | CIVIDEC C2 宽带同相电流放大器，带宽 `1 MHz - 2 GHz`，增益 `40 dB` |
 | `ChargeSensitiveCremat` | 2（放大器级：`in`, `out`） | Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `140 us` |
 | `Gali52` | 2（放大器级：`in`, `out`） | Mini-Circuits GALI-52+ 反相增益模块，低频增益 `22.66 dB`，极点 `1.41 GHz` |

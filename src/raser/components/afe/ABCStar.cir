@@ -1,0 +1,52 @@
+* ABCStar: one channel of the readout chip of the ATLAS ITk strips, each stage
+* an ideal source instead of its transistors. The elements are those printed in
+* K.J.R. Cormier et al., JINST 16 (2021) P07061 (sections 3.1 to 4), connected
+* as in its figure 9:
+*   preamplifier: gate capacitance 600 fF; open-loop gain 75 dB and
+*   gain-bandwidth 1.5 GHz; feedback 105 kOhm beside 60 fF from the output of
+*   the follower E2, and the compensation Cf1 = 68 fF from the node before it
+*   booster: 48 dB, 300 MHz; closed by R1 = 15 kOhm and R2 = 150 kOhm
+*   shaper: load Rs = 64 kOhm beside Cs, driven by a current on the chip and
+*   here by the equivalent voltage E5 behind Rs; it is differential on the
+*   chip, and the one branch here stands for the difference of the two
+* Ports: in, out; out is what the discriminator, the fourth stage, compares
+* with the threshold. Ground is node 0. Ro1 Co1 and Ro2 Co2 are the one pole
+* of an open-loop gain and no parts. E2, E4 and E6 are ideal buffers of gain 1.
+*
+* Not printed, and set from what the whole channel does, with 3.5 pF at the
+* input:
+*   Cs = 170 fF: peaking time 22 ns
+*   gain of E5 = 2.84: 85 mV/fC. The paper has 4.5 for this stage alone, which
+*   would give 134 mV/fC; it does not say where the rest is lost
+*   Rn = 380 Ohm, Rp = 83 kOhm: 563 and 742 electrons rms at 3.5 and 6 pF, read
+*   from the single-chip curve of figure 20, not printed as numbers
+* Rn stands for the noise voltage of the transistors and Rp for the noise
+* current that Rf does not account for; neither is a part.
+*
+* Not in this file: the AC coupling before the shaper (no value is given); the
+* threshold and the trim of the channel, direct currents into the two loads
+* that change neither the pulse nor the noise; the noise rise of a chip on a
+* module (figure 20); and any change with temperature, bias or radiation.
+
+.subckt ABCStar in out
+Rp in 0 83k
+Rn in g 380
+Cg g 0 600f
+E1 a 0 g 0 -5623
+Ro1 a b 1k noisy=0
+Co1 b 0 596.7p
+E2 c 0 b 0 1
+Cf1 in b 68f
+Cf in c 60f
+Rf in c 105k
+R1 c d 15k
+R2 d s 150k
+E3 e 0 d 0 -251.2
+Ro2 e f 1k noisy=0
+Co2 f 0 133.3p
+E4 s 0 f 0 1
+E5 h 0 s 0 2.84
+Rs h k 64k
+Cs k 0 170f
+E6 out 0 k 0 1
+.ends ABCStar

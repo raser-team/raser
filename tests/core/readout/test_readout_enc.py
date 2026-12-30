@@ -11,6 +11,7 @@ from raser.core.field.device_circuit import planar_circuit, row_of_electrodes
 from raser.core.readout.cable import Cable, read_cable
 from raser.core.readout.circuit import named_chain, read_chain_texts
 from raser.core.readout.job import write_waveforms
+from raser.core.readout.spice import solve
 from raser.core.readout.waveforms import read_enc
 
 E_C = 1.602176634e-19
@@ -234,3 +235,37 @@ def test_output_that_no_charge_moves_has_no_enc(tmp_path):
 
     assert np.isnan(enc).all() and index.tolist() == [-1]
     assert np.isnan(injection).all()
+
+
+@pytest.mark.parametrize(
+    ("capacitance_f", "enc_e"),
+    [(3.5e-12, 563), (6e-12, 742)],
+)
+def test_abcstar_has_the_noise_that_sets_rn_and_rp(tmp_path, capacitance_f, enc_e):
+    """K.J.R. Cormier et al., JINST 16 (2021) P07061, figure 20."""
+    _, _, injection = _written(
+        tmp_path,
+        named_chain("ABCStar+Termination50"),
+        planar_circuit("top", capacitance_f),
+        [_rectangle(DT_S, 1e-15, 4)],
+    )
+
+    assert injection == pytest.approx([enc_e], rel=0.005)
+
+
+def test_abcstar_has_the_printed_gain_and_peaking_time():
+    current = np.zeros((1, 2000))
+    current[0, 1] = 1e-15 / DT_S
+
+    (voltage,) = solve(
+        named_chain("ABCStar+Termination50"),
+        ["top"],
+        DT_S,
+        current,
+        planar_circuit("top", 3.5e-12),
+    )
+
+    swing = voltage - voltage[0]
+    peak = np.abs(swing).argmax()
+    assert swing[peak] == pytest.approx(85e-3, rel=0.01)
+    assert (peak - 1) * DT_S == pytest.approx(22e-9, rel=0.02)
