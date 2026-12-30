@@ -264,12 +264,12 @@ def _currents(
 
 
 def _waveforms(
-    kwargs, device=None, position=None, name=None, *, min_duration_from=None
+    kwargs, device=None, position=None, name=None, *, pre_screened_window=False
 ):
     from . import readout
 
     return readout.waveforms(
-        _of(kwargs, device, name), position, min_duration_from=min_duration_from
+        _of(kwargs, device, name), position, pre_screened_window=pre_screened_window
     )
 
 

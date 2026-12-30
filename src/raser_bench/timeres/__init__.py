@@ -44,8 +44,8 @@ def _prescreened_slices(base, *, coincidence: bool, ref_name: str) -> tuple:
     )
     readout_ref = replace(
         by_name["readout.ref"],
-        run=partial(by_name["readout.ref"].run, min_duration_from="dut"),
-        needs=("current.ref", "field.ref", "readout.dut"),
+        run=partial(by_name["readout.ref"].run, pre_screened_window=True),
+        needs=("current.ref", "field.ref"),
     )
     if not coincidence:
         current_ref = replace(

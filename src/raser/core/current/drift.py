@@ -99,28 +99,28 @@ def drift(x, y, z, t, carriers, my_d, my_f, mobility, delta_t, max_drift_time, d
     return np.array(cluster.path), cluster.reason
 
 
-def max_drift_time_of(my_d, my_f, mobility):
-    """How long [s] a cluster may drift before it stops as "time_out".
-
-    The key `max_drift_time_ns` [ns] of the device file if it has one, which
-    must be a positive finite number. Otherwise `margin` times the longer of
-    the times electrons and holes take to drift through the thickness along
-    depth lines of the device: the sum over points `depth_step` [um] apart of
-    dz / (mobility |E|), the points where |E| is above min_intensity only. A
-    1D device has one line at its middle; a 2D device samples the middle and
-    the quarter points of x, a 3D device those of x and y (up to 3 x 3), and
-    the largest time of the lines is taken. Estimates for a field are keyed by
-    mobility, temperature and device dimensions, and logged when calculated.
-    """
+def _explicit_max_drift_time_s(my_d) -> float | None:
+    """Validated device-file ``max_drift_time_ns`` in seconds, or ``None``."""
     given = getattr(my_d, "max_drift_time_ns", None)
-    if given is not None:
-        if isinstance(given, bool) or not isinstance(given, (int, float)) or not math.isfinite(given) or given <= 0:
-            raise ValueError(
-                "max_drift_time_ns of {} must be a positive finite number in ns, not {}".format(
-                    my_d.det_name, given
-                )
+    if given is None:
+        return None
+    if (
+        isinstance(given, bool)
+        or not isinstance(given, (int, float))
+        or not math.isfinite(given)
+        or given <= 0
+    ):
+        raise ValueError(
+            "max_drift_time_ns of {} must be a positive finite number in ns, not {}".format(
+                my_d.det_name, given
             )
-        return float(given) * 1e-9
+        )
+    return float(given) * 1e-9
+
+
+def _transit_times(my_d, my_f, mobility) -> tuple[float, float]:
+    """Zero-diffusion transit times ``(electrons_s, holes_s)`` across the active
+    thickness along representative depth lines of ``my_f``."""
     owner = getattr(mobility, "__self__", None)
     function = getattr(mobility, "__func__", None)
     if isinstance(owner, Material) and function is Material.cal_mobility:
@@ -131,7 +131,7 @@ def max_drift_time_of(my_d, my_f, mobility):
         mobility_key = (id(owner), function)
     depth = getattr(my_f, "active_depth_um", None) or my_d.l_z
     key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, depth)
-    estimates = getattr(my_f, "_estimated_max_drift_times", None)
+    estimates = getattr(my_f, "_estimated_transit_times", None)
     if estimates is not None and key in estimates:
         return estimates[key][1]
     count = math.ceil(depth / depth_step)
@@ -166,10 +166,72 @@ def max_drift_time_of(my_d, my_f, mobility):
             "{} has no field above {} V/cm along its depth at the bias {} V: "
             "give max_drift_time_ns in the device file".format(my_d.det_name, min_intensity, my_d.voltage)
         )
-    estimate = margin * max(times.values())
+    pair = (times["electrons"], times["holes"])
+    if estimates is None:
+        estimates = {}
+        try:
+            my_f._estimated_transit_times = estimates
+        except (AttributeError, TypeError):
+            return pair
+    # Keep custom owners alive with their entries so their ids cannot be reused.
+    estimates[key] = (owner, pair)
+    return pair
+
+
+def drift_window_margin_of(my_d, my_f, mobility) -> float:
+    """Physical upper-bound drift duration [s] used to size a pre-screened
+    readout window before currents are simulated.
+
+    Returns the device file's ``max_drift_time_ns`` when given. Otherwise
+    integrates zero-diffusion electron and hole transit times ``(t_e, t_h)``
+    across the active thickness of ``my_f`` and applies a 2x diffusion safety
+    factor: ``2 * (t_e + t_h)`` for avalanche devices (primary carrier plus
+    secondary opposite-sign return drift) and ``2 * max(t_e, t_h)`` for
+    non-avalanche devices.
+    """
+    explicit = _explicit_max_drift_time_s(my_d)
+    if explicit is not None:
+        return explicit
+    t_e, t_h = _transit_times(my_d, my_f, mobility)
+    if getattr(my_d, "has_avalanche", False):
+        return 2.0 * (t_e + t_h)
+    return 2.0 * max(t_e, t_h)
+
+
+def max_drift_time_of(my_d, my_f, mobility):
+    """How long [s] a cluster may drift before it stops as "time_out".
+
+    The key `max_drift_time_ns` [ns] of the device file if it has one, which
+    must be a positive finite number. Otherwise `margin` times the longer of
+    the times electrons and holes take to drift through the thickness along
+    depth lines of the device: the sum over points `depth_step` [um] apart of
+    dz / (mobility |E|), the points where |E| is above min_intensity only. A
+    1D device has one line at its middle; a 2D device samples the middle and
+    the quarter points of x, a 3D device those of x and y (up to 3 x 3), and
+    the largest time of the lines is taken. Estimates for a field are keyed by
+    mobility, temperature and device dimensions, and logged when calculated.
+    """
+    explicit = _explicit_max_drift_time_s(my_d)
+    if explicit is not None:
+        return explicit
+    owner = getattr(mobility, "__self__", None)
+    function = getattr(mobility, "__func__", None)
+    if isinstance(owner, Material) and function is Material.cal_mobility:
+        mobility_key = (owner.mat_name, owner.mobility_model)
+        owner = None
+    else:
+        owner = mobility if function is None else owner
+        mobility_key = (id(owner), function)
+    depth = getattr(my_f, "active_depth_um", None) or my_d.l_z
+    key = (mobility_key, my_d.temperature, my_d.l_x, my_d.l_y, depth)
+    estimates = getattr(my_f, "_estimated_max_drift_times", None)
+    if estimates is not None and key in estimates:
+        return estimates[key][1]
+    t_e, t_h = _transit_times(my_d, my_f, mobility)
+    estimate = margin * max(t_e, t_h)
     logger.info(
         "max_drift_time estimated: electrons %.4g s, holes %.4g s through the thickness, taken %.4g s",
-        times["electrons"], times["holes"], estimate,
+        t_e, t_h, estimate,
     )
     if estimates is None:
         estimates = {}

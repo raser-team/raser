@@ -209,7 +209,7 @@ def digitized(
             for donor_slot, donor_device in donor_windows_of:
                 donor_kwargs = _readout_kwargs_for_slot(kwargs, donor_slot, donor_device)
                 donor = donor_windows_from_deposits(
-                    donor_kwargs, donor_slot, deposit_path, other_readout_path=upstream_path
+                    donor_kwargs, donor_slot, deposit_path
                 )
                 if donor is not None:
                     others.append(donor)

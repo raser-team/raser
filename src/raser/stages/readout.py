@@ -14,6 +14,7 @@ import numpy as np
 from raser.core.device.geometry import channel_names, electrode_names, layout_rows
 from raser.core.current.cal_current import t_bin
 from raser.core.current.currents import read_currents_dt
+from raser.core.current.drift import drift_window_margin_of
 from raser.core.deposit.deposits import drifted
 from raser.core.deposit.deposits import read_deposits
 from raser.core.device import build_device as bdv
@@ -22,6 +23,7 @@ from raser.core.digitizer.job import DonorWindows
 from raser.core.field.circuit_parameters import device_circuit_of
 from raser.core.field.circuit_parameters import field_circuit
 from raser.core.field.circuit_parameters import part_of_row
+from raser.core.model.material import Material
 from raser.core.readout import draw_chain
 from raser.core.readout import draw_network as network_plots
 from raser.core.readout import schematic as schematic_module
@@ -35,7 +37,6 @@ from raser.core.readout.circuit import read_chain_texts
 from raser.core.readout.circuit import read_subcircuit_text
 from raser.core.readout.circuit import set_afe_element_value
 from raser.core.readout.job import write_waveforms
-from raser.core.readout.waveforms import read_windows
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.network import NETWORK_CHARGE_C
 from raser.core.readout.network import NETWORK_DT_S
@@ -51,6 +52,7 @@ from raser.lifecycle.workflow import WORKFLOWS
 from raser.lifecycle.workflow import _commit
 from raser.lifecycle.workflow import active_project_root
 from raser.stages import chain as stages_chain
+from raser.stages import current as stages_current
 from raser.stages.field import folder_of
 from raser.stages.field import signal_device
 from raser.stages.files import field_project
@@ -185,16 +187,57 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
     )
 
 
+def _drift_margin_s(my_d, kwargs: dict, *, cache_in_job: bool = False) -> float:
+    """Physical drift-time upper bound [s] for sizing a deferred slot's window."""
+    if getattr(my_d, "max_drift_time_ns", None) is not None:
+        return drift_window_margin_of(my_d, None, None)
+    job_cache = kwargs.get("_job_cache")
+    with field_project(kwargs):
+        directory = str(folder_of(kwargs))
+    margin_key = (
+        (
+            "readout.drift_margin",
+            nodes.text(
+                {
+                    "field": directory,
+                    "det_name": my_d.det_name,
+                    "material": my_d.material,
+                    "mobility_model": getattr(my_d, "mobility_model", None),
+                    "has_avalanche": bool(getattr(my_d, "has_avalanche", False)),
+                    "voltage": my_d.voltage,
+                    "temperature": my_d.temperature,
+                    "l_x": my_d.l_x,
+                    "l_y": my_d.l_y,
+                    "l_z": my_d.l_z,
+                    "irradiation_flux": kwargs.get("irradiation_flux"),
+                }
+            ),
+        )
+        if isinstance(job_cache, dict)
+        else None
+    )
+    if isinstance(job_cache, dict) and margin_key is not None and margin_key in job_cache:
+        return float(job_cache[margin_key])
+    my_f = stages_current.solved(my_d, kwargs)
+    mobility = Material(
+        my_d.material, mobility_model=getattr(my_d, "mobility_model", None)
+    ).cal_mobility
+    margin_s = drift_window_margin_of(my_d, my_f, mobility)
+    if cache_in_job and isinstance(job_cache, dict) and margin_key is not None:
+        job_cache[margin_key] = margin_s
+    return margin_s
+
+
 def donor_duration(
     dt: float,
     pre_ns: float,
     post_s: float,
     cable,
     outputs: list[str],
-    other_readout_path: str | os.PathLike | None = None,
+    drift_margin_s: float = 0.0,
 ) -> tuple[float, int]:
     """Standard ceil_step window duration [s] and bin count for a deferred slot,
-    at least as long as its own pre+post+cable window and ``other_readout_path``."""
+    computed strictly from its own pre + post + cable delay + drift upper bound."""
     before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
     after = math.ceil(round(post_s / dt, 9))
     delay = (
@@ -202,15 +245,10 @@ def donor_duration(
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
-    base_needed = before + after + math.ceil(round(delay / dt, 9))
+    drift_bins = math.ceil(round(drift_margin_s / dt, 9)) if drift_margin_s > 0 else 0
+    base_needed = before + after + math.ceil(round(delay / dt, 9)) + drift_bins
     base_s = base_needed * dt
-    other_s = 0.0
-    if other_readout_path is not None and os.path.exists(other_readout_path):
-        other_dt, _, _, other_counts = read_windows(other_readout_path)
-        if other_counts.size:
-            other_s = float(other_counts.max()) * other_dt
-    target_s = max(base_s, other_s)
-    duration = ceil_step(target_s) if target_s > 0 else 0.0
+    duration = ceil_step(base_s) if base_s > 0 else 0.0
     count = max(base_needed, round(duration / dt))
     return duration, count
 
@@ -219,7 +257,6 @@ def donor_windows_from_deposits(
     slot_kwargs: dict,
     slot: str,
     deposits_path: str | os.PathLike,
-    other_readout_path: str | os.PathLike | None = None,
 ) -> DonorWindows | None:
     """Compute donor window metadata ``(dt, event, t0, count)`` for ``slot``
     from ``deposit.h5``, its solved field and readout settings before its own
@@ -236,9 +273,10 @@ def donor_windows_from_deposits(
     _, circuit, _, _, _, _, _, _, _, pre_ns, post_s, cable = _prepare_readout(
         slot_kwargs, dt, my_d=my_d, cache_post_window=True
     )
+    drift_s = _drift_margin_s(my_d, slot_kwargs, cache_in_job=True)
     before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
     _, count = donor_duration(
-        dt, pre_ns, post_s, cable, list(circuit.outputs), other_readout_path
+        dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s
     )
     numbers = np.array([record.event for record in events], dtype=np.int64)
     starts = np.array(
@@ -257,7 +295,7 @@ def donor_windows_from_deposits(
     return DonorWindows(dt, numbers, starts, counts)
 
 
-def waveforms(kwargs, position=None, *, min_duration_from=None):
+def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
     """The currents through the circuit of the device and the chain the
     amplifier names: readout_<job>.h5. The noise of the circuit is drawn
     with the seed lifecycle gives the slice; a run without seeds has no noise.
@@ -281,10 +319,10 @@ def waveforms(kwargs, position=None, *, min_duration_from=None):
 
     With a position, the slice readout.<position> on the file of
     current.<position>; a position that left no currents leaves no file and
-    {"events": 0} with its mark. With `min_duration_from`, enforces the
-    pre-screened standard window duration computed against
-    readout.<min_duration_from> so donor noise windows and deferred waveforms
-    share one exact record length."""
+    {"events": 0} with its mark. With `pre_screened_window`, enforces the
+    pre-screened standard window duration computed by `donor_duration` from
+    this slot's own field and readout settings so donor noise windows and
+    deferred waveforms share one exact record length."""
     small_signal = kwargs.get("small_signal", False)
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
@@ -310,10 +348,10 @@ def waveforms(kwargs, position=None, *, min_duration_from=None):
     ) = _prepare_readout(kwargs, dt, my_d=my_d)
     min_duration_s = 0.0
     strict_min_duration = False
-    if min_duration_from is not None:
-        other_readout = output(kwargs, f"readout.{min_duration_from}")
+    if pre_screened_window:
+        drift_s = _drift_margin_s(my_d, kwargs, cache_in_job=False)
         min_duration_s, _ = donor_duration(
-            dt, pre_ns, post_s, cable, list(circuit.outputs), other_readout
+            dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s
         )
         strict_min_duration = True
     slice_name = "readout" if position is None else f"readout.{position}"
