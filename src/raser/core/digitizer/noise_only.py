@@ -129,7 +129,9 @@ def noise_codes(sampled_power, count, period, settings: DigitizerSettings, gener
     return codes[0], int(clipped[0])
 
 
-def noise_statistics(frequencies_hz, densities, settings: DigitizerSettings, period, counts):
+def noise_statistics(
+    frequencies_hz, densities, settings: DigitizerSettings, period, counts
+):
     """Rms sigma [V] of the noise of each electrode as the digitizer samples
     it every ``period`` [s], from its spectrum (one row of ``densities``
     each), and the correlation rho of two neighbouring samples of a window
@@ -152,7 +154,13 @@ def noise_statistics(frequencies_hz, densities, settings: DigitizerSettings, per
             total = power.sum()
             sigma[place] = np.sqrt(total)
             if total > 0:
-                correlation[row, place] = np.sum(np.cos(2 * np.pi * np.arange(len(power)) / (RECORD * count)) * power) / total
+                correlation[row, place] = (
+                    np.sum(
+                        np.cos(2 * np.pi * np.arange(len(power)) / (RECORD * count))
+                        * power
+                    )
+                    / total
+                )
     return sigma, correlation
 
 

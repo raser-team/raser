@@ -31,7 +31,10 @@ def solved(my_d, kwargs):
         directory = folder_of(kwargs)
     if layout_rows(my_d):
         return devfield.AssembledField.from_central_section(
-            my_d, directory, kwargs.get("bias"), irradiation_flux=kwargs.get("irradiation_flux")
+            my_d,
+            directory,
+            kwargs.get("bias"),
+            irradiation_flux=kwargs.get("irradiation_flux"),
         )
     return devfield.DevsimField(
         my_d.device,
@@ -83,7 +86,9 @@ def currents(
     deposits = read_deposits(deposits_path)
     events = deposits.events
     if label is None and not events:
-        raise ValueError(f"{deposits_path} holds no event: there is no current to write")
+        raise ValueError(
+            f"{deposits_path} holds no event: there is no current to write"
+        )
     if label is not None:
         events = drifted(deposits, label)
     elif ONE in deposits.windows:

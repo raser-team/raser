@@ -10,7 +10,12 @@ from typing import IO
 import h5py
 import numpy as np
 
-from raser.core.readout.waveforms import EventWaveforms, read_noise_spectra, read_waveforms, read_windows
+from raser.core.readout.waveforms import (
+    EventWaveforms,
+    read_noise_spectra,
+    read_waveforms,
+    read_windows,
+)
 
 from .bandwidth import bandlimited_interpolate, filter_waveform
 from .digital_waveforms import (
@@ -132,7 +137,9 @@ def _read_spool_array(
     return np.frombuffer(raw, dtype=dt).reshape(shape).copy()
 
 
-def _consume_spool(stream: IO[bytes], n_electrodes: int) -> Generator[_SpoolRow, None, None]:
+def _consume_spool(
+    stream: IO[bytes], n_electrodes: int
+) -> Generator[_SpoolRow, None, None]:
     """Yield stored (event, starts, noise_flags, values) rows, closing on exit."""
     try:
         while True:
@@ -248,7 +255,9 @@ def range_from_readout_files(
             readout_paths, seeds, others_list, strict=True
         ):
             readout = read_waveforms(readout_path)
-            events = _events(readout, [_read_donor_windows(path) for path in pos_others])
+            events = _events(
+                readout, [_read_donor_windows(path) for path in pos_others]
+            )
             drawn = any(
                 len(event.electrodes) < len(readout.electrodes) for event, _ in events
             )
@@ -355,7 +364,9 @@ def _write_ideal(
         stored_clipped = [0] * len(stored_places)
         stored_t0 = [start] * len(stored_places)
         stored_noise = [False] * len(stored_places)
-        requested = [place for place in range(len(readout.electrodes)) if place not in places]
+        requested = [
+            place for place in range(len(readout.electrodes)) if place not in places
+        ]
         for place in requested:
             generator = np.random.default_rng([seed, event.event, 2, place])
             values = noise_volts(
@@ -463,7 +474,11 @@ def write_digitized(
     readout = read_waveforms(readout_path)
     events = _events(readout, [_read_donor_windows(path) for path in others])
     drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
-    spectra = read_noise_spectra(readout_path) if (drawn or (force_noise_stats and bool(events))) else None
+    spectra = (
+        read_noise_spectra(readout_path)
+        if (drawn or (force_noise_stats and bool(events)))
+        else None
+    )
     _write(
         readout_path,
         readout,
@@ -481,7 +496,11 @@ def write_digitized(
     )
     if spectra is None:
         return
-    period = readout.dt if settings.ideal and settings.sampling_rate_GSps is None else settings.period_s
+    period = (
+        readout.dt
+        if settings.ideal and settings.sampling_rate_GSps is None
+        else settings.period_s
+    )
     with h5py.File(digitizer_path, "a") as file:
         counts = np.unique(file["count"][()])
         if extra_noise_counts:
@@ -490,7 +509,9 @@ def write_digitized(
                     [counts, np.asarray(tuple(extra_noise_counts), dtype=np.int64)]
                 )
             )
-        sigma, correlation = noise_statistics(spectra[0], spectra[1], settings, period, counts)
+        sigma, correlation = noise_statistics(
+            spectra[0], spectra[1], settings, period, counts
+        )
         file.attrs["noise_rms_V"] = sigma
         file.attrs["noise_count"] = counts
         file.attrs["noise_correlation"] = correlation
@@ -701,7 +722,9 @@ def _write(
             draw_adc_code(
                 plot_path,
                 [
-                    np.concatenate([codes[place] for codes in all_codes] or [np.empty(0)])
+                    np.concatenate(
+                        [codes[place] for codes in all_codes] or [np.empty(0)]
+                    )
                     for place in range(n_electrodes)
                 ],
                 [f"CH{place + 1}" for place in range(n_electrodes)],
