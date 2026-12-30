@@ -7,6 +7,7 @@ import threading
 from collections import deque
 from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, replace
 from typing import IO
 
@@ -23,10 +24,9 @@ from raser.supports import process
 
 from .bandwidth import bandlimited_interpolate, filter_waveform
 from .digital_waveforms import (
+    DigitizedWriter,
     DigitizerFileSettings,
     EventDigitized,
-    append_digitized,
-    create_digitized,
 )
 from .draw import RecordWindow, draw_adc_code, draw_samples
 from .noise_only import (
@@ -244,6 +244,18 @@ def _sample_event_all(event, dt, readout, settings, seed, spectra, sampled_cache
     return places, starts, noise_flags, values
 
 
+def _read_inputs(readout_path, others, force_noise_stats=False):
+    readout = read_waveforms(readout_path)
+    events = _events(readout, [_read_donor_windows(path) for path in others])
+    drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
+    spectra = (
+        read_noise_spectra(readout_path)
+        if (drawn or (force_noise_stats and bool(events)))
+        else None
+    )
+    return readout, events, spectra
+
+
 def range_from_readout_files(
     readout_paths,
     settings: DigitizerSettings,
@@ -281,19 +293,22 @@ def range_from_readout_files(
         others_list = [tuple(item) for item in others_per_file]
         if len(others_list) != len(readout_paths):
             raise ValueError("each readout file needs one others list")
-    extrema: dict[int, tuple[float, float]] = {}
-    try:
+
+    def inputs():
         for readout_path, seed, pos_others in zip(
             readout_paths, seeds, others_list, strict=True
         ):
-            readout = read_waveforms(readout_path)
-            events = _events(
-                readout, [_read_donor_windows(path) for path in pos_others]
-            )
-            drawn = any(
-                len(event.electrodes) < len(readout.electrodes) for event, _ in events
-            )
-            spectra = read_noise_spectra(readout_path) if drawn else None
+            readout, events, spectra = _read_inputs(readout_path, pos_others)
+            yield readout_path, seed, readout, events, spectra
+
+    return _range_from_inputs(inputs(), settings, same_job, spool)
+
+
+def _range_from_inputs(inputs, settings, same_job, spool):
+    """Sample each prepared readout once, optionally keeping its samples on disk."""
+    extrema: dict[int, tuple[float, float]] = {}
+    try:
+        for readout_path, seed, readout, events, spectra in inputs:
             sampled_cache = _NoisePowerCache(spectra, settings)
             spool_key = str(readout_path)
             stream: IO[bytes] | None = None
@@ -317,19 +332,18 @@ def range_from_readout_files(
                     )
                 return event.event, starts, noise_flags, values
 
-            for number, starts, noise_flags, values in _in_order(
-                events, sample_range, _workers(events)
-            ):
-                if not values.size:
-                    continue
-                key = number if same_job else len(extrema)
-                high, low = extrema.get(key, (-np.inf, np.inf))
-                extrema[key] = (
-                    max(high, float(values.max())),
-                    min(low, float(values.min())),
-                )
-                if stream is not None:
-                    _write_spool_row(stream, number, starts, noise_flags, values)
+            with closing(_in_order(events, sample_range, _workers(events))) as results:
+                for number, starts, noise_flags, values in results:
+                    if not values.size:
+                        continue
+                    key = number if same_job else len(extrema)
+                    high, low = extrema.get(key, (-np.inf, np.inf))
+                    extrema[key] = (
+                        max(high, float(values.max())),
+                        min(low, float(values.min())),
+                    )
+                    if stream is not None:
+                        _write_spool_row(stream, number, starts, noise_flags, values)
             if stream is not None:
                 stream.flush()
                 stream.seek(0)
@@ -379,7 +393,6 @@ def _write_ideal(
         0,
         sampling_period=period,
     )
-    create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
     window = RecordWindow(readout.dt)
     drawn: list[_SamplePlot] = []
     sampled_cache = _NoisePowerCache(spectra, settings)
@@ -444,31 +457,36 @@ def _write_ideal(
         )
         return event, places, stored_places, row
 
-    for event, places, stored_places, record in _in_order(
-        events, sample_ideal, _workers(events)
+    with (
+        DigitizedWriter(
+            digitizer_path, readout.electrodes, attributes, readout.pulse_edge
+        ) as writer,
+        closing(_in_order(events, sample_ideal, _workers(events))) as results,
     ):
-        append_digitized(
-            digitizer_path, readout.electrodes, attributes, record, readout.pulse_edge
-        )
-        if plots > 0 and places:
-            window.add(event.t0, event.voltage.shape[1])
-        if len(drawn) < plots and places:
-            rows = np.flatnonzero(~record.noise_only)
-            voltage = record.voltage
-            count = voltage.shape[1]
-            bin_times = (
-                event.t0 + (np.arange(event.voltage.shape[1]) + 0.5) * readout.dt
-            )
-            drawn.append(
-                (
-                    event.event,
-                    bin_times,
-                    event.voltage[[places.index(stored_places[row]) for row in rows]],
-                    record.t0[rows, None] + np.arange(count)[None, :] * period,
-                    voltage[rows],
-                    [record.electrodes[row] for row in rows],
+        writer.create(overwrite=True)
+        for event, places, stored_places, record in results:
+            writer.append(record)
+            if plots > 0 and places:
+                window.add(event.t0, event.voltage.shape[1])
+            if len(drawn) < plots and places:
+                rows = np.flatnonzero(~record.noise_only)
+                voltage = record.voltage
+                count = voltage.shape[1]
+                bin_times = (
+                    event.t0 + (np.arange(event.voltage.shape[1]) + 0.5) * readout.dt
                 )
-            )
+                drawn.append(
+                    (
+                        event.event,
+                        bin_times,
+                        event.voltage[
+                            [places.index(stored_places[row]) for row in rows]
+                        ],
+                        record.t0[rows, None] + np.arange(count)[None, :] * period,
+                        voltage[rows],
+                        [record.electrodes[row] for row in rows],
+                    )
+                )
     # one time window for the figures of the node, known after its last event
     limits = window.limits()
     for figure in drawn:
@@ -516,14 +534,7 @@ def write_digitized(
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
-    readout = read_waveforms(readout_path)
-    events = _events(readout, [_read_donor_windows(path) for path in others])
-    drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
-    spectra = (
-        read_noise_spectra(readout_path)
-        if (drawn or (force_noise_stats and bool(events)))
-        else None
-    )
+    readout, events, spectra = _read_inputs(readout_path, others, force_noise_stats)
     _write(
         readout_path,
         readout,
@@ -536,7 +547,6 @@ def write_digitized(
         plot_path,
         spectra,
         resolved_range,
-        others=others,
         spool=_spool,
     )
     if spectra is None:
@@ -595,7 +605,6 @@ def _write(
     spectra,
     resolved_range,
     *,
-    others=(),
     spool: dict[str, IO[bytes]] | None = None,
 ):
     """write_digitized for the events of ``readout``."""
@@ -620,23 +629,17 @@ def _write(
     if resolved_range is None and settings.full_scale_V is None:
         local_spool = {}
         try:
-            found = range_from_readout_files(
-                [readout_path],
+            resolved_range = _range_from_inputs(
+                [(readout_path, seed, readout, events, spectra)],
                 settings,
-                [seed],
-                others_per_file=[list(others)],
+                same_job=False,
                 spool=local_spool,
             )
         except ValueError as error:
-            _close_spool(local_spool)
             prefix = f"{readout_path}: "
             if str(error).startswith(prefix):
                 raise
             raise ValueError(f"{prefix}{error}") from error
-        except BaseException:
-            _close_spool(local_spool)
-            raise
-        resolved_range = found
         spool = local_spool
     try:
         if local_spool is not None and resolved_range is not None:
@@ -660,9 +663,6 @@ def _write(
                 )
         attributes = DigitizerFileSettings.from_settings(
             settings, device_name, readout.pre_window, range_from, range_beyond
-        )
-        create_digitized(
-            digitizer_path, readout.electrodes, attributes, readout.pulse_edge
         )
         window = RecordWindow(readout.dt)
         drawn: list[_SamplePlot] = []
@@ -720,51 +720,58 @@ def _write(
 
         workers = 1 if spooled_iter is not None else _workers(events)
         try:
-            for event, places, record in _in_order(events, digitize, workers):
-                append_digitized(
-                    digitizer_path,
-                    readout.electrodes,
-                    attributes,
-                    record,
-                    readout.pulse_edge,
-                )
-                codes = record.code
-                if plots > 0:
-                    all_codes.append(codes)
-                    if places:
-                        window.add(event.t0, event.voltage.shape[1])
-                if len(drawn) < plots and places:
-                    filtered = filter_waveform(
-                        event.voltage,
-                        readout.dt,
-                        settings.response,
-                        settings.bandwidth_hz,
-                    )
-                    rows = np.flatnonzero(~record.noise_only)
-                    bin_times = (
-                        event.t0 + (np.arange(filtered.shape[1]) + 0.5) * readout.dt
-                    )
-                    drawn.append(
-                        (
-                            event.event,
-                            bin_times,
-                            filtered[[places.index(row) for row in rows]],
-                            record.t0[rows, None]
-                            + np.arange(codes.shape[1])[None, :] * settings.period_s,
-                            to_volts(
-                                codes[rows],
-                                settings.bits,
-                                settings.lsb_V,
-                                settings.offset_V,
-                            ),
-                            [record.electrodes[row] for row in rows],
+            with (
+                DigitizedWriter(
+                    digitizer_path, readout.electrodes, attributes, readout.pulse_edge
+                ) as writer,
+                closing(_in_order(events, digitize, workers)) as results,
+            ):
+                writer.create(overwrite=True)
+                for event, places, record in results:
+                    writer.append(record)
+                    codes = record.code
+                    if plots > 0:
+                        all_codes.append(codes)
+                        if places:
+                            window.add(event.t0, event.voltage.shape[1])
+                    if len(drawn) < plots and places:
+                        filtered = filter_waveform(
+                            event.voltage,
+                            readout.dt,
+                            settings.response,
+                            settings.bandwidth_hz,
                         )
+                        rows = np.flatnonzero(~record.noise_only)
+                        bin_times = (
+                            event.t0 + (np.arange(filtered.shape[1]) + 0.5) * readout.dt
+                        )
+                        drawn.append(
+                            (
+                                event.event,
+                                bin_times,
+                                filtered[[places.index(row) for row in rows]],
+                                record.t0[rows, None]
+                                + np.arange(codes.shape[1])[None, :]
+                                * settings.period_s,
+                                to_volts(
+                                    codes[rows],
+                                    settings.bits,
+                                    settings.lsb_V,
+                                    settings.offset_V,
+                                ),
+                                [record.electrodes[row] for row in rows],
+                            )
+                        )
+                if spooled_iter is not None and next(spooled_iter, None) is not None:
+                    raise ValueError(
+                        f"{readout_path}: spooled rows exceed readout events"
                     )
-            if spooled_iter is not None and next(spooled_iter, None) is not None:
-                raise ValueError(f"{readout_path}: spooled rows exceed readout events")
         finally:
             if spooled_iter is not None:
                 spooled_iter.close()
+            # A generator closed before its first next() never runs its finally.
+            if stream is not None and not stream.closed:
+                stream.close()
         # one time window for the figures of the node, known after its last event
         limits = window.limits()
         for figure in drawn:
