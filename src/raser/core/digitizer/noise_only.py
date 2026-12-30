@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 import math
+import threading
 
 import numpy as np
 
@@ -25,8 +26,8 @@ _PLAN_CACHE_LIMIT = 32
 class _SampledPower:
     """Folded baseband PSD integrator with bounded per-(count, period) plan cache.
 
-    Intended for single-threaded digitizer runs; do not share one instance
-    concurrently across threads.
+    Threads share immutable entries. Compute misses outside the cache lock
+    and draw with each event's own generator after releasing the lock.
     """
 
     def __init__(self, frequencies, power_density, low, high, cutoff):
@@ -35,6 +36,7 @@ class _SampledPower:
         self._low = low
         self._high = high
         self._cutoff = cutoff
+        self._lock = threading.Lock()
         self._plans: OrderedDict[tuple[int, float], NoisePlan] = OrderedDict()
         self._bin_powers: OrderedDict[tuple[int, float], np.ndarray] = OrderedDict()
 
@@ -69,21 +71,33 @@ class _SampledPower:
             return int(count), float(period)
         return None
 
+    def _lookup(self, cache, key):
+        with self._lock:
+            cached = cache.get(key)
+            if cached is not None:
+                cache.move_to_end(key)
+            return cached
+
+    def _store(self, cache, key, value):
+        with self._lock:
+            # Another thread may already have published this entry.
+            stored = cache.setdefault(key, value)
+            cache.move_to_end(key)
+            if len(cache) > _PLAN_CACHE_LIMIT:
+                cache.popitem(last=False)
+            return stored
+
     def bin_power(self, count, period):
         """Return cached folded bin powers for valid ``(count, period)``."""
         key = self._cache_key(count, period)
         if key is None:
             return self(fft_bin_edges(count, period))
-        cached = self._bin_powers.get(key)
+        cached = self._lookup(self._bin_powers, key)
         if cached is not None:
-            self._bin_powers.move_to_end(key)
             return cached
         powers = self(fft_bin_edges(key[0], key[1]))
         powers.flags.writeable = False
-        if len(self._bin_powers) >= _PLAN_CACHE_LIMIT:
-            self._bin_powers.popitem(last=False)
-        self._bin_powers[key] = powers
-        return powers
+        return self._store(self._bin_powers, key, powers)
 
     def noise_plan(self, count, period) -> NoisePlan:
         """Return cached immutable noise plan for valid ``(count, period)``."""
@@ -91,16 +105,12 @@ class _SampledPower:
         if key is None:
             in_band = self(fft_bin_edges(count, period))
             return prepare_noise_plan(in_band, count)
-        cached = self._plans.get(key)
+        cached = self._lookup(self._plans, key)
         if cached is not None:
-            self._plans.move_to_end(key)
             return cached
         in_band = self(fft_bin_edges(key[0], key[1]))
         plan = prepare_noise_plan(in_band, key[0])
-        if len(self._plans) >= _PLAN_CACHE_LIMIT:
-            self._plans.popitem(last=False)
-        self._plans[key] = plan
-        return plan
+        return self._store(self._plans, key, plan)
 
 
 def prepare_sampled_power(frequencies_hz, density, response, bandwidth_hz):
