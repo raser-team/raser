@@ -5,6 +5,8 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
+
 from raser.core.deposit.emission import (
     NEUTRINO_PDGS,
     ExitParticle,
@@ -15,7 +17,7 @@ from raser.core.deposit.emission import (
 )
 from raser.core.deposit.simulate_deposits import WORLD_HALF_SIDE
 from raser.supports import process
-from raser.supports.seeding import event_seed, subprocess_seed
+from raser.supports.seeding import _event_seeds, _subprocess_seeds
 
 from .detector_construction import GeneralDetectorConstruction
 from .g4ppyy_runtime import (
@@ -124,6 +126,7 @@ class Sample:
         )
         self.rows = {}
         self.errors = []
+        self.stopped_ids = set()
 
     def range_um(self, energy):
         result = self._csda_range(energy, self.electron_def, self.material) / self._um
@@ -141,23 +144,30 @@ class Sample:
 class DecayPrimary(NuclideGeneratorAction):
     """Use the same isotropic nuclide source as direct emission, at the entrance."""
 
-    def __init__(self, sample, source, seed):
+    def __init__(self, sample, source, seed, size):
         super().__init__(
             source["nuclides"],
             (0, 0, -sample.c.length),
             (0, 0, 0),
             source.get("par_radius", 0),
         )
-        self.block_seed = seed
+        seeds = _event_seeds(seed, np.arange(size))
+        self.primary_seeds = _subprocess_seeds(seeds, "geant4_primary")
+        self.transport_seeds = _subprocess_seeds(seeds, "geant4_transport")
         self.sample = sample
+
+    def _primary_seed(self, event):
+        return int(self.primary_seeds[self.sample.event])
 
     def GeneratePrimaries(self, event):
         try:
-            self.sample.event = event.GetEventID()
-            self.sample.stopped_ids = set()
-            self.event_seed = event_seed(self.block_seed, self.sample.event)
+            eid = event.GetEventID()
+            if eid < 0:
+                raise ValueError(f"negative decay event ID {eid}")
+            self.sample.event = eid
+            self.sample.stopped_ids.clear()
             super().GeneratePrimaries(event)
-            reseed_clhep(subprocess_seed(self.event_seed, "geant4_transport"))
+            reseed_clhep(int(self.transport_seeds[eid]))
         except Exception as error:
             self.sample.fail(error)
 
@@ -314,7 +324,7 @@ def generate(source, world, block, seed, size):
     hand_to_geant4(geometry)
     sample = Sample(c, geometry)
     actions = [
-        DecayPrimary(sample, source, seed),
+        DecayPrimary(sample, source, seed, size),
         CollimatorStackingAction(c, world),
         Score(sample),
     ]
