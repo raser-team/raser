@@ -194,6 +194,18 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 电场只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
+### 分别扫描硅的电子和空穴寿命
+
+在工程上一级运行 `raser field HPK-Si-PiN -bias 200 -iv --dry-run` 可以预览任务。如果工程还没有配置文件，请先复制内置模板或运行一次不带 `--dry-run` 的命令。在 `HPK-Si-PiN/field/config.json` 的 `field` 段内加入以下成员，保留原来的偏压、辐照注量和模式设置。
+
+```json
+"device": {"srh_lifetime": {"tau_n": [0.001, 0.007], "tau_p": [0.001, 0.007]}}
+```
+
+运行 `raser field HPK-Si-PiN -bias 200 -iv`。电子寿命 `tau_n` 和空穴寿命 `tau_p` 的单位都是秒。两组列表按所有组合展开，本例得到 1/1、1/7、7/1、7/7 ms 四条 I–V。只扫描电子时，省略 `tau_p` 即可保留器件的空穴寿命，也可以把它设为固定秒数。两项均可用单值。只在本次配置中覆盖器件设置。相同输入复用已有场，缺少的组合作独立求解。普通仿真不读取实测曲线。
+
+硅器件的 DEVSIM 场在 `field/points.json` 的 `values.srh_lifetime` 中记录实际使用的两种秒数。显式指定任一种寿命时，点名包含两者。例如 `field/points/tau_n_0.001_tau_p_0.007_voltage_200/iv.csv` 对应电子 1 ms、空穴 7 ms。未指定寿命时，点名仍为 `voltage_200`。`iv.csv` 保留 `voltage_V,current_A` 两列。导入 TCAD 场时无法扫描 SRH 寿命。
+
 ### 节点指纹复用、过期提示与下游联动
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
@@ -393,6 +405,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `-bias <值> --mode <模式>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有 `defect` 块 |
+| `field.device.srh_lifetime.tau_n`、`field.device.srh_lifetime.tau_p` | 省略 | s | 硅的电子、空穴 SRH 寿命。各自接受有限正数或有限正数列表。 |
 | `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
 

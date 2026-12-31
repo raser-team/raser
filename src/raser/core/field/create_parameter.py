@@ -92,7 +92,7 @@ def CreateDiamondConstant(T, device, region):
     devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Diamond"]["tau_n"])
     devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Diamond"]["tau_p"])
 
-def CreateSiliconConstant(T, device, region, bandgap_narrowing=None):
+def CreateSiliconConstant(T, device, region, bandgap_narrowing=None, *, srh_lifetime=None):
     # define Silicon parameters
     band = {name: formula.value(T=T) for name, formula in BAND_STRUCTURE["Si"].items()}
     devsim.set_parameter(device=device, region=region, name="N_c", value=band["N_c"])
@@ -100,8 +100,9 @@ def CreateSiliconConstant(T, device, region, bandgap_narrowing=None):
     devsim.set_parameter(device=device, region=region, name="eps", value=RELATIVE_PERMITTIVITY["Si"])
     eps_0 = VACUUM_PERMITTIVITY_F_PER_CM
     devsim.set_parameter(device=device, region=region, name="Permittivity", value=RELATIVE_PERMITTIVITY["Si"] * eps_0)
-    devsim.set_parameter(device=device, region=region, name="taun", value=SRH_LIFETIME["Si"]["tau_n"])
-    devsim.set_parameter(device=device, region=region, name="taup", value=SRH_LIFETIME["Si"]["tau_p"])
+    lifetimes = SRH_LIFETIME["Si"] if srh_lifetime is None else srh_lifetime
+    devsim.set_parameter(device=device, region=region, name="taun", value=lifetimes["tau_n"])
+    devsim.set_parameter(device=device, region=region, name="taup", value=lifetimes["tau_p"])
 
     if bandgap_narrowing is None:
         devsim.set_parameter(device=device, region=region, name="E_g", value=band["E_g"])
@@ -187,7 +188,11 @@ def create_parameter(MyDetector, device, region):
     if material == "SiliconCarbide":
         CreateSiliconCarbideConstant(T, device, region)
     elif material == "Silicon":
-        CreateSiliconConstant(T, device, region, bandgap_narrowing=getattr(MyDetector, "bandgap_narrowing", None))
+        CreateSiliconConstant(
+            T, device, region,
+            bandgap_narrowing=getattr(MyDetector, "bandgap_narrowing", None),
+            srh_lifetime=getattr(MyDetector, "srh_lifetime", None),
+        )
     elif material == "Diamond":
         CreateDiamondConstant(T, device, region)
     else:

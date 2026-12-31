@@ -93,6 +93,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `gain_max_carriers` | `50000` | clusters | Maximum number of gain clusters allowed per event in multidimensional-field `"local_path"` multiplication mode; unlimited when $\le 0$ |
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the sub-segment per emission in multidimensional-field `"local_path"` multiplication mode (at least `1`) |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Positive values give uniform bulk carrier generation with the sign of TCAD `ConstantCarrierGeneration`. Internally, `U_const = -G_const`. A number or a DEVSIM node expression string applies to all semiconductor regions. A dictionary sets rates by material, e.g. `{"GaN": 1e12, "AlGaN": 0}`. An omitted key or material gives `0`. Use `Si`, `SiC`, `Diamond`, `GaN` or `AlGaN` as material keys. Loading rejects the old key `U_const`. Negate the value or the entire expression when migrating. |
+| `srh_lifetime` | `0.001` each for silicon | s | Silicon devices can set `{"tau_n":0.002,"tau_p":0.001}` for electrons and holes, respectively. Either key may be omitted. Values must be finite and positive. Do not set the same carrier again through `parameter`. See [field scans](../stages/field.md). |
 | `parameter` | None (optional) | parameter-dependent | `{"name": <str>, "value": <float>}` overrides one existing region parameter. For 4H-SiC, `taun` or `taup` also replaces that carrier’s local lifetime with a constant in seconds |
 
 ### Doping expressions

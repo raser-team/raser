@@ -35,6 +35,7 @@ from raser.core.device.build_device import Detector
 from raser.core.device.build_device import SOLVER
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
+from raser.core.device.build_device import silicon_lifetimes
 from raser.core.device.build_device import validate_device_keys
 from raser.core.device.geometry import mesh_axes
 from raser.core.device.geometry import section_solve_device
@@ -648,7 +649,11 @@ def point_name(settings, device, options=None):
     it is not the device's, the mode when it is not full, in the order of
     their keys."""
     eff_d = signal_device(_effective_device(options or {}, device))
-    named = []
+    named: list[tuple[str, object]] = []
+    if device.get("material") == "Si" and settings.get("imported") is None and (
+        eff_d.device_dict.get("srh_lifetime") or eff_d.device_dict.get("parameter", {}).get("name") in ("taun", "taup")
+    ):
+        named.extend(silicon_lifetimes(eff_d.device_dict).items())
     if options is not None and "bandgap_narrowing" in options:
         if eff_d.bandgap_narrowing != _raw_bgn_name(device):
             named.append(
@@ -690,6 +695,8 @@ def _view(settings, device, folder, options=None, *, wait: bool = False):
     name = point_name(settings, device, options)
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
     values.update(settings.get("own", {}))
+    if device.get("material") == "Si" and settings.get("imported") is None:
+        values["srh_lifetime"] = silicon_lifetimes(device)
     if options and "field.mesh_id" in options:
         values["mesh_id"] = options["field.mesh_id"]
     if options is not None and "bandgap_narrowing" in options:
@@ -1130,6 +1137,8 @@ def _one_bias_and_a_mode(options, files, left_out):
     field.voltage gives, and two values of it would solve one of them."""
     if options.get("field.mode") is None:
         raise ValueError("config.json has no field.mode")
+    if "srh_lifetime" in files["device"]:
+        validate_device_keys(files["device"], files["device"]["det_name"])
     if options.get("field.mesh") is not None:
         # A standalone job and its freshness check read the same device snapshot.
         files["device"] = _selected_device(options, files)
@@ -1162,6 +1171,7 @@ WORKFLOW = Workflow(
     sections=("field",),
     scanned=("field",),
     slots={"field.device": "device"},
+    open_blocks=("device.srh_lifetime",),
     in_file={"field.voltage": "device.bias.voltage"},
     validate=_one_bias_and_a_mode,
     seeds=False,
@@ -1431,6 +1441,8 @@ def run(kwargs):
 
                 config = read_config(WORKFLOW, project_path("field"))
                 written = config.get("set", {})
+                if any(key.startswith("field.device.srh_lifetime.") for key in (*written, *config.get("scan", {}))):
+                    raise ValueError("field.device.srh_lifetime cannot change a TCAD import")
                 if written.get("field.mesh") is not None or any(
                     value is not None for value in config.get("scan", {}).get("field.mesh", ())
                 ):

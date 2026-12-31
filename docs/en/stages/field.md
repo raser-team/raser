@@ -194,6 +194,18 @@ The left panel shows the capacitance $C$ and the right panel $1/C^2$ against rev
 
 The field is nonzero only in the `1–50 μm` sensitive region, trapezoidal, with a peak of about `42.5 kV/cm` at `1 μm`.
 
+### Scanning electron and hole lifetimes in silicon
+
+From the parent of the project, preview jobs with `raser field HPK-Si-PiN -bias 200 -iv --dry-run`. If the project has no configuration yet, first copy the built-in template or run the command once without `--dry-run`. Add the following member to the `field` section of `HPK-Si-PiN/field/config.json`, keeping its voltage, fluence and mode.
+
+```json
+"device": {"srh_lifetime": {"tau_n": [0.001, 0.007], "tau_p": [0.001, 0.007]}}
+```
+
+Run `raser field HPK-Si-PiN -bias 200 -iv`. Both electron lifetime `tau_n` and hole lifetime `tau_p` are in seconds. The two lists give all four combinations, 1/1, 1/7, 7/1 and 7/7 ms, each with its own I–V curve. To scan only electrons, omit `tau_p` to keep the device's hole lifetime or set it to a fixed value. Either entry accepts a single number. Overrides apply only to this configuration. Matching fields are reused and each missing combination is solved independently. Ordinary simulations do not read measured curves.
+
+For silicon DEVSIM fields, `values.srh_lifetime` in `field/points.json` records both values in seconds. Specifying either lifetime includes both in the point name. For example, `field/points/tau_n_0.001_tau_p_0.007_voltage_200/iv.csv` is for 1 ms electrons and 7 ms holes. Without an explicit lifetime the name remains `voltage_200`. The two `iv.csv` columns remain `voltage_V,current_A`. TCAD imports cannot scan SRH lifetimes.
+
 ### Node Fingerprint Reuse, Staleness Notices, and Downstream Propagation
 
 A field node's identity is determined by its input fingerprint (see [Slices and Reruns](../lifecycle/slices.md) and [Architecture Overview](../architecture.md#nodes)):
@@ -393,6 +405,7 @@ Settings in the `field` section are read from the experiment's `config.json` (wr
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0` (uses `bias.voltage` from the device file when set to `null`) | $\text{V}$ | Target bias voltage (`float`); when a field is missing, chain commands invoke `raser field` with `-bias <value> --mode <mode>`; during TCAD import, verifies the TDR contact voltage or specifies the bias when absent in the TDR |
 | `field.irradiation_flux` | `null` (uses the irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Irradiation fluence (`float`, $1\ \text{MeV}$ neutron-equivalent fluence); a fluence other than `0` needs a `defect` block in the device file |
+| `field.device.srh_lifetime.tau_n`, `field.device.srh_lifetime.tau_p` | omitted | s | Silicon electron and hole SRH lifetimes. Each accepts a finite positive number or a list of them. |
 | `field.mesh` | omitted | spacings in cm | Optional 1D spacing table name or path. Omit it or use `null` for the built-in mesh. |
 | `field.mode` | `"full"` | None | Field acquisition mode: `"full"`, `"semi_fast"`, or `"fast"`; currently only `"full"` is implemented |
 

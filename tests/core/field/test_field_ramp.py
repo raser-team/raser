@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -684,6 +685,27 @@ def test_the_leakage_of_depleted_silicon_is_that_of_one_millisecond_lifetimes(
     bias, leakage = (tmp_path / "iv.csv").read_text().splitlines()[-1].split(",")
     assert float(bias) == 100.0
     assert float(leakage) == pytest.approx(generated, rel=0.01)
+
+
+@pytest.mark.devsim
+def test_electron_and_hole_lifetimes_reach_the_saved_solution_and_its_iv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ramp(
+        tmp_path,
+        100.0,
+        monkeypatch,
+        changed=lambda device: device.update(
+            srh_lifetime={"tau_n": 0.002, "tau_p": 0.005}
+        ),
+        curve_voltage_interval=100.0,
+        saved_voltage_interval=100.0,
+    )
+    saved = json.loads((tmp_path / "100.0V.parameters.json").read_text())
+    region = saved["regions"]["HPK-Si-PiN"]
+    assert (region["taun"], region["taup"]) == (0.002, 0.005)
+    # Same depleted volume as above, with 7 ms instead of 2 ms in the denominator.
+    assert _iv(tmp_path)[-1][1] == pytest.approx(70.82e-12 * 2 / 7, rel=0.01, abs=0)
 
 
 def _iv(folder: Path) -> list[tuple[float, float]]:

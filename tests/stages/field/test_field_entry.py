@@ -98,6 +98,39 @@ def _write(folder: Path, config: dict[str, Any]) -> str:
     return text
 
 
+def test_electron_and_hole_lifetimes_scan_independently_on_a_builtin_device(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    axes = {"tau_n": [0.001, 0.007], "tau_p": [0.001, 0.007]}
+    root = work / DEVICE / "field"
+    original = _write(root, _field(device={"srh_lifetime": axes}))
+    assert main(["field", DEVICE, "-bias", "200", "-iv"]) == 0
+    pairs = [
+        json.loads((run["folder"] / "run.json").read_text())["files"]["device"][
+            "srh_lifetime"
+        ]
+        for run in started
+    ]
+    assert len(pairs) == 4
+    assert {(p["tau_n"], p["tau_p"]) for p in pairs} == {
+        (n, p) for n in axes["tau_n"] for p in axes["tau_p"]
+    }
+    assert (root / "config.json").read_text() == original
+
+
+def test_srh_scan_errors_start_no_jobs(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    root = work / DEVICE / "field"
+    _write(root, _field(device={"srh_lifetime": {"tau_n": [0.001, 0]}}))
+    with pytest.raises(ValueError, match=r"srh_lifetime\.tau_n"):
+        main(["field", DEVICE, "-iv"])
+    _write(root, _field(device={"srh_lifetime": {"tau_p": [0.001, 0.002]}}))
+    with pytest.raises(ValueError, match="cannot change a TCAD import"):
+        main(["field", DEVICE, "-ext", "unused.tdr"])
+    assert not started
+
+
 def test_a_first_field_of_a_device_writes_its_config_and_solves_it(
     work: Path, started: list[dict[str, Any]]
 ) -> None:

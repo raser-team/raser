@@ -144,7 +144,7 @@ def _setup_snapshot(g4setup: dict) -> dict:
 
 
 DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source_of)}
-OPEN_BLOCKS = ("g4setup.source", "trigger.level_V")  # open blocks inside component files
+OPEN_BLOCKS = ("g4setup.source", "trigger.level_V", "device.srh_lifetime")
 # The slope and level of each slot of a trigger device, given as an object
 # whole, its nulls (set from the waveforms of the slot) kept.
 WHOLE_KEYS = ("trigger.device.slope", "trigger.device.level_V")

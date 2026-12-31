@@ -93,6 +93,7 @@ flowchart LR
 | `gain_max_carriers` | `50000` | 团簇 | 多维场 `"local_path"` 倍增模式下单事例允许生成的最大增益团簇数；$\le 0$ 时不设上限 |
 | `local_gain_emit_slices` | `1` | 团簇 | 多维场 `"local_path"` 倍增模式下每次发射沿子段等分生成的子团簇数（至少为 `1`） |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
+| `srh_lifetime` | 硅的两种寿命各 `0.001` | s | 硅器件可指定 `{"tau_n":0.002,"tau_p":0.001}`，分别表示电子和空穴的 SRH 寿命。任一项可省略。每项须为有限正数，同一载流子不能再通过 `parameter` 指定。扫描方法见[场求解](../stages/field.md)。 |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}` 覆盖一个已有的区域参数。对于 4H-SiC，还可以使用 `taun` 或 `taup` 将对应载流子的局部寿命替换为固定秒数 |
 
 ### 掺杂公式
