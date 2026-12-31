@@ -421,14 +421,19 @@ def test_a_field_whose_avalanche_was_summed_over_edges_is_solved_again(
 
 # Deliberate change: find or outdated without the srh_lifetime rule, the rule
 # applied to silicon carbide too, or a solve that does not note the lifetimes.
-@pytest.mark.parametrize(("name", "refused"), [("HPK-Si-PiN", True), ("NJU-PiN", False)])
+@pytest.mark.parametrize(
+    ("name", "refused"), [("HPK-Si-PiN", True), ("NJU-PiN", False)]
+)
 def test_a_silicon_field_that_does_not_say_its_lifetimes_is_solved_again(
     project: Path, name: str, refused: bool
 ) -> None:
     device = device_json(name)
     before = _read(device)
     noted = before["attributes"].pop("srh_lifetime")
-    options: dict[str, Any] = {"options": {"mode": "full", "irradiation_flux": None}, "files": {"device": device}}
+    options: dict[str, Any] = {
+        "options": {"mode": "full", "irradiation_flux": None},
+        "files": {"device": device},
+    }
     old = _node(project, device, read=before)
     assert field.find(_settings(device), device) == (None if refused else old)
     assert (field.outdated({**options, "read": before}, options) is not None) == refused
