@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -2337,3 +2339,239 @@ def test_slurm_field_reused_run_id_with_old_done_mark_keeps_new_submission_recor
     assert rc3 == 0
     assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
     assert len(list(done_mark.parent.glob("*.submitted"))) == 1
+
+
+@pytest.mark.parametrize("backend", ["slurm", "condor"])
+def test_concurrent_completion_before_filter_skips_finished_sliced_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    backend: str,
+) -> None:
+    """A sliced job finishing between planning and _not_submitted (writing its
+    slice `.done` marks and unlinking `.submitted`) must not be resubmitted."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    if backend == "slurm":
+        sbatch = fake_bin / "sbatch"
+        sbatch.write_text(
+            '#!/bin/bash\n'
+            f'echo "$*" >> "{trace}"\n'
+            f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+            'printf "%s;site\\n" "$((900 + n))"\n',
+            encoding="utf-8",
+        )
+        sbatch.chmod(0o755)
+        squeue = fake_bin / "squeue"
+        squeue.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        squeue.chmod(0o755)
+    else:
+        condor_submit = fake_bin / "condor_submit"
+        condor_submit.write_text(
+            '#!/bin/bash\n'
+            f'echo "$*" >> "{trace}"\n'
+            f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+            'printf "1 job(s) submitted to cluster %s.\\n" "$((900 + n))"\n',
+            encoding="utf-8",
+        )
+        condor_submit.chmod(0o755)
+        condor_q = fake_bin / "condor_q"
+        condor_q.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        condor_q.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", backend)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    cfg = {
+        "jobs": 2,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "2", "--seed", "1"],
+    }
+    # Initial submit writes run.json, generation, and submitted records for indices 0 and 1.
+    workflow.execute(flow, dict(cfg))
+    gen = json.loads((folder / "run.json").read_text(encoding="utf-8"))["generation"]
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Remove index 1's submitted record so a same-generation resume plans left=[0, 1]
+    # while job 0 finishes right before _not_submitted (writing both slice marks and
+    # unlinking its own .submitted record).
+    (folder / "batch" / f"first_1.{gen}.submitted").unlink()
+    real_not_submitted = workflow._not_submitted
+    injected = False
+
+    def finish_job0_before_filter(f, left, names, tag, *a, **kw):
+        nonlocal injected
+        if not injected:
+            injected = True
+            workflow._run_job(
+                flow,
+                {"job_dir": str(f), "job_index": 0, "job_slices": "first,second", "generation": gen},
+            )
+            assert (f / "batch" / "first_0.done").is_file()
+            assert (f / "batch" / "second_0.done").is_file()
+            assert not (f / "batch" / f"first_0.{gen}.submitted").exists()
+        return real_not_submitted(f, left, names, tag, *a, **kw)
+
+    monkeypatch.setattr(workflow, "_not_submitted", finish_job0_before_filter)
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    capsys.readouterr()
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    out = capsys.readouterr().out
+
+    assert injected
+    assert "jobs [0] are done already" in out
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2
+    if backend == "slurm":
+        assert "--array=" not in calls[1]
+        second_script = Path(calls[1].split()[-1])
+        assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    else:
+        sub_path = Path(calls[1].split()[-1])
+        assert "queue job_index from" not in sub_path.read_text(encoding="utf-8")
+        second_script = sub_path.with_suffix(".job")
+        assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    assert not (folder / "batch" / f"first_0.{gen}.submitted").exists()
+    assert (folder / "batch" / f"first_1.{gen}.submitted").is_file()
+
+    # If the remaining job 1 also finishes right before _not_submitted, zero new jobs are submitted.
+    (folder / "batch" / f"first_1.{gen}.submitted").unlink()
+    injected2 = False
+
+    def finish_job1_before_filter(f, left, names, tag, *a, **kw):
+        nonlocal injected2
+        if not injected2:
+            injected2 = True
+            workflow._run_job(
+                flow,
+                {"job_dir": str(f), "job_index": 1, "job_slices": "first,second", "generation": gen},
+            )
+        return real_not_submitted(f, left, names, tag, *a, **kw)
+
+    monkeypatch.setattr(workflow, "_not_submitted", finish_job1_before_filter)
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    assert injected2
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_unfinished_indices_guards_partial_stale_and_unsliced_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_unfinished_indices keeps partial/stale sliced marks and unsliced
+    seeds=False runs, while skipping completed unsliced seeds=True runs; and
+    unsliced workers write job_<i>.done before unlinking .submitted."""
+    from raser.lifecycle import slices as slices_mod
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    # 1. Sliced workflow: partial completion & stale node ID must NOT be dropped.
+    folder = tmp_path / "sliced" / "runs" / "default" / "seed_1"
+    (folder / "batch").mkdir(parents=True)
+    sliced_flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+    record = {
+        "seed": 1,
+        "point": "default",
+        "commit": "abc",
+        "options": {},
+        "files": {},
+        "held_in": {"first": "default", "second": "default"},
+        "slices": {
+            "first": {"options": {}, "files": {}, "axes": {}},
+            "second": {"options": {}, "files": {}, "axes": {}},
+        },
+    }
+    planned0 = workflow.job_nodes(sliced_flow, record, 0)
+    planned1 = workflow.job_nodes(sliced_flow, record, 1)
+    # Job 0: both slices match planned nodes -> skipped.
+    slices_mod.mark(folder, 0, "first").write_text(json.dumps({"node": planned0["first"][1]}), encoding="utf-8")
+    slices_mod.mark(folder, 0, "second").write_text(json.dumps({"node": planned0["second"][1]}), encoding="utf-8")
+    # Job 1: first matches, second has a stale node ID -> kept.
+    slices_mod.mark(folder, 1, "first").write_text(json.dumps({"node": planned1["first"][1]}), encoding="utf-8")
+    slices_mod.mark(folder, 1, "second").write_text(json.dumps({"node": "deadbeef"}), encoding="utf-8")
+    # Job 2: only first slice done (partial completion) -> kept.
+    slices_mod.mark(folder, 2, "first").write_text("{}", encoding="utf-8")
+    assert workflow._unfinished_indices(sliced_flow, record, folder, [0, 1, 2], "first,second") == [1, 2]
+
+    # 2. Unsliced seeds=False (e.g. raser field): existing job_0.done is NEVER skipped.
+    field_folder = tmp_path / "field" / "runs" / "default"
+    (field_folder / "batch").mkdir(parents=True)
+    workflow._done(field_folder, 0).touch()
+    seedless_flow = workflow.Workflow(name="fieldlike", job=lambda opts: None, device=False, seeds=False)
+    assert workflow._unfinished_indices(seedless_flow, {}, field_folder, [0], "") == [0]
+
+    # 3. Unsliced seeds=True: job_0.done skips index 0, AND worker creates job_0.done
+    #    before unlinking its .submitted record (zero gap between unlink and done mark).
+    seeded_exp = tmp_path / "seeded"
+    seeded_folder = seeded_exp / "runs" / "default" / "seed_1"
+    (seeded_folder / "batch").mkdir(parents=True)
+    seeded_flow = workflow.Workflow(name="seeded", job=lambda opts: None, device=False, seeds=True)
+    run_id = "run_seeded_1"
+    run_rec = {
+        "seed": 1,
+        "point": "default",
+        "axes": {},
+        "commit": "abc",
+        "options": {},
+        "files": {},
+        "jobs": 1,
+        "run_id": run_id,
+    }
+    (seeded_folder / "run.json").write_text(json.dumps(run_rec), encoding="utf-8")
+    workflow._record_path(seeded_folder, run_id=run_id).write_text(json.dumps(run_rec), encoding="utf-8")
+    sub_rec = workflow._submitted(seeded_folder, 0, "job", run_id)
+    sub_rec.write_text(json.dumps({"job": "901", "slices": ["job"], "run_id": run_id}), encoding="utf-8")
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    done_existed_at_unlink: list[bool] = []
+    real_unlink = Path.unlink
+
+    def check_done_before_unlink(self: Path, *a, **kw):
+        if self == sub_rec:
+            done_existed_at_unlink.append(workflow._done(seeded_folder, 0).exists())
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", check_done_before_unlink)
+    workflow._run_job(seeded_flow, {"job_dir": str(seeded_folder), "job_index": 0, "run_id": run_id})
+    assert done_existed_at_unlink == [True]
+    assert not sub_rec.exists()
+    assert workflow._done(seeded_folder, 0).is_file()
+    assert workflow._unfinished_indices(seeded_flow, run_rec, seeded_folder, [0, 1], "") == [1]
