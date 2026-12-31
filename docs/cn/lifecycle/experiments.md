@@ -245,7 +245,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 | `--seed <整数>` | `None`（启动时间命名目录，`secrets.randbits(31)` 选主种子） | 无 | 指定整数随机种子（合法范围 $[0, 2^{63}-1]$，即 `0` 至 `9223372036854775807`；负数或超上限在参数解析时报错拒绝），按参数树确定性派生各作业与各环节的子种子并使结果可重复 |
 | `--dry-run` | `False` | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回 |
 | `-b`, `--batch`（子命令位置） | `False` | 无 | 将待运行作业提交到集群队列运行 |
-| `-mem <档位>` | `1` | `8000 MB` | 集群模式下每个作业申请的内存档位（实际申请 `8000 * <档位>` $\text{MB}$），须为正整数；传入非正整数提交作业时报错 `ValueError: Indexed job memory level must be positive` |
+| `-mem <档位>` | `1` | `8000 MB` | 集群模式下每个作业申请的内存档位（未设 `RASER_CLUSTER_MEMORY_MB` 时实际申请 `8000 * <档位>` $\text{MB}$），须为正整数；传入非正整数（含与全局 `-b` 联用或已设 `RASER_CLUSTER_MEMORY_MB`）时报错 `ValueError: Indexed job memory level must be positive` |
 | `config.json`: `field`、`deposit`、`current`、`readout`、`digitizer`、`trigger`、`reconstruction`、`analysis` 八个环节段 | 依实验类与内置模板而定 | 依各段键而定 | 按八个环节分段写出本次运行用到的全部设置；运行用到的每个设置均来自对应环节段（各环节段的键定义见 [仿真链与环节入口（`stages`）](../stages/README.md) 各页） |
 
 ### 读写的文件与目录

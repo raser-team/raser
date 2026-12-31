@@ -768,7 +768,11 @@ def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
         monkeypatch.setenv("RASER_SUBMIT_QUEUE", "1")
     else:
         monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
-    monkeypatch.setattr(workflow.scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        workflow.scheduler,
+        "alive_jobs",
+        lambda: workflow.scheduler.LiveJobs(clusters=frozenset({"1", "2"}), procs=frozenset()),
+    )
     sent: list[list[str]] = []
 
     def submit(prefix, tail, count, *, indices, submitted, **kwargs) -> None:
