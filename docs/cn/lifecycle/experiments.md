@@ -131,7 +131,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
   ...
 ```
 
-在登录节点带 `-b` 重跑命令时，程序向集群调度器（`hep_q` 或 `condor_q`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错或超时无法查询，打印 `the scheduler cannot be asked; left as it is` 并保持原状。
+在登录节点带 `-b` 同代续跑（带 `--seed-folder` 与 `--generation`）或复用同一 `run_id` 重跑时（直接提交且未启用 `RASER_SUBMIT_QUEUE`），对于具有确定回执的提交记录，程序向集群调度器（`hep_q`、`condor_q` 或 `squeue`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错、超时或与记录的提交后端不匹配，打印 `the scheduler cannot be asked; left as it is` 并保持原状（带 `"status": "unknown"` 或 `"job": null` 的未知提交记录不查询调度器、始终原样保留并打印核查提示，见 [作业与集群（`lifecycle/jobs`）](jobs.md)；对有视图实验省略 `--generation` 原样重跑会开启新代，直接重提未完成作业而不查旧代状态）。
 
 ## 规则
 
@@ -201,7 +201,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
 4. **集群作业完成后自动重新拉起命令（`_start_again`、`_run_again`）**：当环境变量 `RASER_CLUSTER_JOB` 非空且本次作业完成了新的计算进展时，读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`：
    - 先遍历等待当前共享结果的外部命令列表：没有 `generation` 键的等待项是旧版本写下的，拉起它会新建一代，所以只打印 `not starting raser <命令>: it waits from before the generations of the views; run it again`，留在列表里不动；其余的，若 `depth >= _WAITING_DEPTH`（`8` 层），打印 `not starting raser <命令>: <深度> starts deep`；否则调用 `_run_again` 拉起该外部命令，成功后将其从等待列表移除；
    - 再检查本实验待续跑命令（未启用 `RASER_SUBMIT_QUEUE` 时记录）：若 `depth` 已达到链的片数，打印 `not starting the command again: <深度> starts deep, ...` 并返回；否则调用 `_run_again` 重新拉起本实验命令以提交等待上游完成的下游作业；
-   - `_run_again(words, cwd, depth)` 打印 `starting the command again: raser <命令>`，将子进程环境变量 `RASER_RESUBMIT_DEPTH` 设为 `str(depth + 1)`，在 `cwd` 下最多尝试 `_STARTS = 4` 次（相邻两次间隔 `time.sleep(_PAUSE)` 即 `30` $\text{s}$）；任一次返回码为 `0` 即返回 `True`，`4` 次均失败则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
+   - `_run_again(words, cwd, depth, project, env_overrides=None)` 打印 `starting the command again: raser <命令>`，将子进程环境变量 `RASER_RESUBMIT_DEPTH` 设为 `str(depth + 1)` 并应用项目与调度环境快照，在 `cwd` 下最多尝试 `_STARTS = 4` 次（相邻两次间隔 `time.sleep(_PAUSE)` 即 `30` $\text{s}$）；返回码为 `0` 立即返回 `True`，返回码为 `86`（受理状态未知）立即停止并返回 `False`，`4` 次均失败则打印失败提示并返回 `False`（完整分支与恢复说明见 [作业与集群（`lifecycle/jobs`）](jobs.md)）。
 
 ## 软件实现
 

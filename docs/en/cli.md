@@ -46,4 +46,4 @@
 - `--seed`: Accepted by the same commands as `-s` (not by `deposit --draw`); sets an integer random seed to make simulation results reproducible; for regular runs when omitted, the run directory is named after the launch timestamp and the master seed is chosen via `secrets.randbits(31)`.
 - `--dry-run`: Prints only the scan points, stages, and job statuses to be run without starting computation; not accepted by `status`, `new`, `model` or `device`, and exits with an error when combined with `field --draw`, `deposit --draw`, or `readout --draw`.
 
-Details of configuration file sectioning rules, scan-point expansion, and cluster job scheduling are in [lifecycle/experiments.md](lifecycle/experiments.md) and [lifecycle/jobs.md](lifecycle/jobs.md).
+When a cluster submission may have been accepted but its receipt cannot be confirmed (`SubmissionStatusUnknownError`), the CLI exits with status `86` so automatic cluster resume does not retry it. Details of configuration file sectioning rules, scan-point expansion, and cluster job scheduling are in [lifecycle/experiments.md](lifecycle/experiments.md) and [lifecycle/jobs.md](lifecycle/jobs.md).

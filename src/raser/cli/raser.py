@@ -13,6 +13,8 @@ from pathlib import Path
 from contextlib import contextmanager
 
 import raser
+from raser.lifecycle.scheduler import SUBMISSION_STATUS_UNKNOWN_EXIT
+from raser.lifecycle.scheduler import SubmissionStatusUnknownError
 from raser.supports import process
 from raser.supports.dependency import ROOT_MISSING
 from raser.supports.dependency import ROOT_MODULES
@@ -278,6 +280,9 @@ def main(argv=None):
     except MissingDependency as missing:
         print(f"raser: {missing}", file=sys.stderr)
         return 1
+    except SubmissionStatusUnknownError as error:
+        print(f"raser: {error}", file=sys.stderr)
+        return SUBMISSION_STATUS_UNKNOWN_EXIT
     except ModuleNotFoundError as error:
         if error.name not in ROOT_MODULES:
             raise

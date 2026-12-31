@@ -81,10 +81,15 @@ def job_state(done: bool, running: bool, logged: bool, upstream_done: bool) -> s
     return "not started"
 
 
-def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
-    """Under the folder lock, remove `record` only if it still names `job`.
-    Leaves `record` untouched when the lock is busy, unsupported, or another
-    command replaced the submission meanwhile."""
+def _remove_dead_submitted(
+    folder: Path,
+    record: Path,
+    job: str,
+    recorded_scheduler: str | None = None,
+) -> bool:
+    """Under the folder lock, remove `record` only if it still names `job`
+    and `recorded_scheduler`. Leaves `record` untouched when the lock is busy,
+    unsupported, or another command replaced the submission meanwhile."""
     try:
         handle = _lock(_folder_lock(folder), folder)
     except Running:
@@ -93,10 +98,14 @@ def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
         return False
     try:
         try:
-            current = json.loads(record.read_text())["job"]
+            current = json.loads(record.read_text())
         except FileNotFoundError:
             return True
-        if current != job:
+        if (
+            current.get("job") != job
+            or current.get("scheduler") != recorded_scheduler
+            or current.get("status") == "unknown"
+        ):
             return False
         record.unlink(missing_ok=True)
         return True
@@ -154,41 +163,73 @@ def _on_cluster(
         if verdict_cache is not None and record in verdict_cache:
             verdicts.append(verdict_cache[record])
             continue
+        if saved.get("status") == "unknown" or saved.get("job") is None:
+            verdict = "uncertain"
+            if verdict_cache is not None:
+                verdict_cache[record] = verdict
+            verdicts.append(verdict)
+            continue
         job = saved["job"]
-        if job not in asked:
+        recorded_scheduler = saved.get("scheduler")
+        asked_key = (job, recorded_scheduler)
+        if asked_key not in asked:
             if "live" not in cache:
                 cache["live"] = scheduler.alive_jobs()
                 fresh_flag[0] = True
             live = cache["live"]
-            state = None if live is None else live.contains(job)
+            state = (
+                None
+                if live is None
+                else live.status(job, recorded_scheduler=recorded_scheduler)
+            )
             # Never declare a job dead from a snapshot taken before this folder's
             # records were read: refresh once so newly submitted live jobs survive.
             if state is False and not fresh_flag[0]:
                 cache["live"] = scheduler.alive_jobs()
                 fresh_flag[0] = True
                 live = cache["live"]
-                state = None if live is None else live.contains(job)
-            asked[job] = state
-        if asked[job] is None:
+                state = (
+                    None
+                    if live is None
+                    else live.status(job, recorded_scheduler=recorded_scheduler)
+                )
+            asked[asked_key] = state
+        if asked[asked_key] is None:
             verdict = "uncertain"
-        elif asked[job]:
+        elif asked[asked_key]:
             verdict = "submitted"
         else:
             verdict = "failed"
-            if not _remove_dead_submitted(folder, record, job):
+            if not _remove_dead_submitted(folder, record, job, recorded_scheduler):
                 try:
-                    replacement = json.loads(record.read_text())["job"]
+                    latest = json.loads(record.read_text())
+                    replacement = latest.get("job")
+                    replacement_scheduler = latest.get("scheduler")
+                    replacement_unknown = (
+                        latest.get("status") == "unknown" or replacement is None
+                    )
                 except FileNotFoundError:
                     replacement = job
-                if replacement != job:
-                    if replacement not in asked:
+                    replacement_scheduler = recorded_scheduler
+                    replacement_unknown = False
+                if replacement_unknown:
+                    verdict = "uncertain"
+                elif replacement != job or replacement_scheduler != recorded_scheduler:
+                    rep_key = (replacement, replacement_scheduler)
+                    if rep_key not in asked:
                         fresh = scheduler.alive_jobs()
                         cache["live"] = fresh
                         fresh_flag[0] = True
-                        asked[replacement] = None if fresh is None else fresh.contains(replacement)
-                    if asked[replacement] is None:
+                        asked[rep_key] = (
+                            None
+                            if fresh is None
+                            else fresh.status(
+                                replacement, recorded_scheduler=replacement_scheduler
+                            )
+                        )
+                    if asked[rep_key] is None:
                         verdict = "uncertain"
-                    elif asked[replacement]:
+                    elif asked[rep_key]:
                         verdict = "submitted"
         if verdict_cache is not None:
             verdict_cache[record] = verdict

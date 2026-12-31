@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import errno
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -152,6 +153,17 @@ def _record_lock(folder, root=None):
     second for runs whose generation can also change under .views/."""
     held = _lock(_waiting_lock(folder), f"the run record of {folder}", wait=True)
     with held or nullcontext(), views_lock(root) if root is not None else nullcontext():
+        yield
+
+
+@contextmanager
+def _submitted_lock(folder, tag):
+    """Serialize attempt checks/replacements against a finishing worker's
+    `.submitted` unlink for the same generation or run_id."""
+    digest = hashlib.sha256((tag or "").encode("utf-8")).hexdigest()[:12]
+    lock_path = Path(folder) / "batch" / f".submitted.{digest}.lock"
+    held = _lock(lock_path, f"the submission records of {folder}", wait=True)
+    with held or nullcontext():
         yield
 
 
@@ -871,11 +883,27 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) has no views.
         if generation:
             _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed, snapshots=snapshots)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere, refused, root=root, held=held, snapshots=snapshots)
+        unknown_status: list[bool] = []
+        failed = _run_points(
+            workflow,
+            kwargs,
+            todo,
+            label,
+            elsewhere,
+            refused,
+            root=root,
+            held=held,
+            snapshots=snapshots,
+            unknown_status=unknown_status,
+        )
     finally:
         _close(held)
     if failed:
-        raise SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))
+        summary = "\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed])
+        if unknown_status:
+            print(summary, file=sys.stderr)
+            raise SystemExit(scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT)
+        raise SystemExit(summary)
     if generation and _active_generation(root, generation):
         if whole:
             if workflow.analysis:
@@ -1100,7 +1128,18 @@ def _refusal_fails(kwargs) -> bool:
     return not kwargs.get("generation") and not (kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"))
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None, held=None, snapshots=None) -> list:
+def _run_points(
+    workflow,
+    kwargs,
+    todo,
+    label,
+    elsewhere,
+    refused=(),
+    root=None,
+    held=None,
+    snapshots=None,
+    unknown_status: list[bool] | None = None,
+) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
@@ -1267,6 +1306,10 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None,
             except Exception as error:
                 if len(todo) == 1:
                     raise
+                if unknown_status is not None and isinstance(
+                    error, scheduler.SubmissionStatusUnknownError
+                ):
+                    unknown_status.append(True)
                 # The points do not depend on each other: the rest still run.
                 traceback.print_exc()
                 failed.append(f"  {folder}: {error!r}")
@@ -2415,17 +2458,99 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
             "the jobs go to the queue the host submits: a job that waits for others is not "
             "started again by itself; run the command again when those are done"
         )
-    jobs.run_indexed_jobs(
-        kwargs["_entry_command_prefix"],
-        [*tail, "--job-dir", str(folder)],
-        len(left),
-        use_cluster=kwargs["batch"],
-        mem=kwargs["mem"],
-        destination=destination,
-        indices=left,
-        log_folder=None if kwargs["batch"] else Path(folder) / "batch",
-        submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation, run_id)) if kwargs["batch"] else None,
-    )
+    direct_cluster = bool(kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE"))
+    tag = generation or run_id
+    attempt_id = secrets.token_hex(8) if direct_cluster else None
+    callback_entered = False
+    if direct_cluster and attempt_id is not None:
+        written_intent: list[int] = []
+        try:
+            for index in left:
+                _note_submitted(
+                    folder,
+                    index,
+                    names,
+                    None,
+                    generation,
+                    run_id,
+                    status="unknown",
+                    attempt=attempt_id,
+                )
+                written_intent.append(index)
+        except BaseException:
+            for index in written_intent:
+                _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
+            raise
+
+    def _record_submitted(index: int, job: str | None) -> None:
+        nonlocal callback_entered
+        callback_entered = True
+        path = _submitted(folder, index, names[0], tag)
+        if job is None:
+            if attempt_id is not None:
+                _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
+            return
+        if attempt_id is not None:
+            with _submitted_lock(folder, tag):
+                if not _has_submitted_attempt(path, attempt_id):
+                    # A fast-finishing job already removed our pre-written record;
+                    # do not recreate a stale .submitted file.
+                    return
+                _note_submitted(folder, index, names, job, generation, run_id)
+            return
+        _note_submitted(folder, index, names, job, generation, run_id)
+
+    try:
+        jobs.run_indexed_jobs(
+            kwargs["_entry_command_prefix"],
+            [*tail, "--job-dir", str(folder)],
+            len(left),
+            use_cluster=kwargs["batch"],
+            mem=kwargs["mem"],
+            destination=destination,
+            indices=left,
+            log_folder=None if kwargs["batch"] else Path(folder) / "batch",
+            submitted=_record_submitted if kwargs["batch"] else None,
+        )
+    except scheduler.SubmissionStatusUnknownError as exc:
+        if direct_cluster and attempt_id is not None:
+            unknown_ids = exc.job_ids or {}
+            for index in left:
+                partial_job = unknown_ids.get(index)
+                if partial_job is None:
+                    continue
+                path = _submitted(folder, index, names[0], tag)
+                try:
+                    with _submitted_lock(folder, tag):
+                        if not _has_submitted_attempt(path, attempt_id):
+                            # Already removed by a fast-finishing job (or replaced); do not resurrect.
+                            continue
+                        _note_submitted(
+                            folder,
+                            index,
+                            names,
+                            partial_job,
+                            generation,
+                            run_id,
+                            status="unknown",
+                        )
+                except Exception as note_err:
+                    print(
+                        f"{folder}: job {index}: failed to update unknown submission "
+                        f"record with job ID {partial_job}: {note_err} "
+                        f"(existing unknown-status record {path} retained)",
+                        file=sys.stderr,
+                    )
+        raise
+    except BaseException:
+        if direct_cluster and attempt_id is not None and not callback_entered:
+            for index in left:
+                _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
+        raise
+    else:
+        if direct_cluster and attempt_id is not None and not callback_entered:
+            for index in left:
+                _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
 
 
 class _Both:
@@ -2605,7 +2730,8 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         if workflow.seeds:
             seed()
         workflow.job(flat(workflow, options, None))
-        _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
+        with _submitted_lock(folder, run_tag):
+            _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
         if finish(True):
             _start_again(workflow, record, folder, progress=True)
         return
@@ -2705,10 +2831,11 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
             show(root, generation, _table_links(root, generation, job=(view, index)))
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
     print(f"{JOB_ENDED}: {','.join(wanted)}")
-    for name in now:  # its own legacy per-slice records: those of another generation have other names
-        _submitted(folder, index, name, run_tag).unlink(missing_ok=True)
-    if wanted and set(wanted) <= now:
-        _submitted(folder, index, wanted[0], run_tag).unlink(missing_ok=True)
+    with _submitted_lock(folder, run_tag):
+        for name in now:  # its own legacy per-slice records: those of another generation have other names
+            _submitted(folder, index, name, run_tag).unlink(missing_ok=True)
+        if wanted and set(wanted) <= now:
+            _submitted(folder, index, wanted[0], run_tag).unlink(missing_ok=True)
     # The run.json there is now: a newer command of the seed label may have
     # taken it over; its own jobs and their submission records are its own.
     if not finish(whole):
@@ -3512,19 +3639,63 @@ def _submitted_records(folder, index, names, generation) -> tuple[list[tuple[Pat
     return _submitted_from_index(_submitted_index(folder, generation).get(index, []), names, generation)
 
 
-def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
+def _has_submitted_attempt(path: Path, attempt: str) -> bool:
+    try:
+        saved = json.loads(path.read_text())
+    except FileNotFoundError:
+        return False
+    return isinstance(saved, dict) and saved.get("attempt") == attempt
+
+
+def _clear_submitted_attempt(folder, index, first_slice, tag, attempt: str) -> None:
+    path = _submitted(folder, index, first_slice, tag)
+    try:
+        with _submitted_lock(folder, tag):
+            if _has_submitted_attempt(path, attempt):
+                path.unlink(missing_ok=True)
+    except (OSError, ValueError) as cleanup_err:
+        print(
+            f"{folder}: job {index}: failed to remove temporary submission intent "
+            f"{path}: {cleanup_err}",
+            file=sys.stderr,
+        )
+
+
+def _note_submitted(
+    folder,
+    index,
+    names,
+    job,
+    generation,
+    run_id=None,
+    *,
+    status: str | None = None,
+    attempt: str | None = None,
+) -> None:
     """Record once that a job was submitted for its slices `names`: what the
     scheduler named it, when, which slices it covers, and for which generation
     or run_id. A job queued for the host has no name yet: nothing is recorded,
-    and nothing starts the command again for it."""
-    if job is None or not names:
+    and nothing starts the command again for it. When `status == "unknown"`,
+    an ambiguous or in-flight submission is persisted (with any partial job ID
+    or None) so subsequent cluster resumes or reruns never silently duplicate-submit it."""
+    if not names or (job is None and status != "unknown"):
         return
-    payload = {
+    payload: dict[str, object] = {
         "job": job,
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "generation": generation,
         "slices": list(names),
     }
+    if status == "unknown":
+        payload["status"] = "unknown"
+    if attempt is not None:
+        payload["attempt"] = attempt
+    try:
+        recorded_scheduler = scheduler.resolve_scheduler()
+    except ValueError:
+        recorded_scheduler = None
+    if recorded_scheduler is not None:
+        payload["scheduler"] = recorded_scheduler
     if run_id is not None:
         payload["run_id"] = run_id
     text = json.dumps(payload) + "\n"
@@ -3532,9 +3703,14 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     # One file per submission (keyed by its first slice so disjoint partial
     # submissions keep separate records), written beside it and swapped whole.
     path = _submitted(folder, index, names[0], tag)
+    path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(f"{path.name}.{os.getpid()}.part")
-    part.write_text(text)
-    os.replace(part, path)
+    try:
+        part.write_text(text)
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
 
 
 def _not_submitted(
@@ -3566,7 +3742,7 @@ def _not_submitted(
         for index in left
     ]
     snapshot_fresh = False
-    kept, gone = [], []
+    kept, gone, unknown = [], [], []
     for index, records, disappeared in entries:
         if disappeared and not records:
             print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
@@ -3574,6 +3750,22 @@ def _not_submitted(
             continue
         if not records:
             kept.append(index)
+            continue
+        unknown_records = [
+            (path, saved)
+            for path, saved in records
+            if saved.get("status") == "unknown" or saved.get("job") is None
+        ]
+        if unknown_records:
+            for path, saved in unknown_records:
+                job = saved.get("job")
+                label = f"job {index} ({job})" if job is not None else f"job {index}"
+                print(
+                    f"{folder}: {label}: previous submission status is unknown; "
+                    f"left as it is (check the cluster queue and remove {path} "
+                    "only if neither queued nor running and the slices are not done)"
+                )
+            unknown.append(index)
             continue
         if on_cluster:
             continue
@@ -3586,14 +3778,23 @@ def _not_submitted(
         dead_records: list[tuple[Path, str]] = []
         for path, saved in records:
             job = saved["job"]
-            state = None if live is None else live.contains(job)
+            recorded_scheduler = saved.get("scheduler")
+            state = (
+                None
+                if live is None
+                else live.status(job, recorded_scheduler=recorded_scheduler)
+            )
             # Never declare a record dead from a snapshot taken before this folder's
             # records were read (protects lockless concurrent submissions across points).
             if state is False and not snapshot_fresh:
                 cache["live"] = scheduler.alive_jobs()
                 snapshot_fresh = True
                 live = cache["live"]
-                state = None if live is None else live.contains(job)
+                state = (
+                    None
+                    if live is None
+                    else live.status(job, recorded_scheduler=recorded_scheduler)
+                )
             if state is False:
                 dead_records.append((path, job))
             elif state is None:
@@ -3621,7 +3822,7 @@ def _not_submitted(
             path.unlink(missing_ok=True)
         if will_resubmit:
             kept.append(index)
-    if already := sorted(set(left) - set(kept) - set(gone)):
+    if already := sorted(set(left) - set(kept) - set(gone) - set(unknown)):
         print(f"{folder}: jobs {already} are submitted already")
     return kept
 
@@ -3734,8 +3935,15 @@ def _run_again(words, cwd, depth, project, env_overrides=None) -> bool:
         if attempt:
             time.sleep(_PAUSE)
         started = subprocess.run([sys.executable, "-m", "raser.cli.raser", *words], cwd=cwd, env=environment, check=False)
-        if getattr(started, "returncode", 0) == 0:
+        code = getattr(started, "returncode", 0)
+        if code == 0:
             return True
+        if code == scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT:
+            print(
+                "not starting the command again: cluster submission status is unknown; "
+                "check the cluster queue before running the command again"
+            )
+            return False
     print(f"the command did not start again in {_STARTS} tries: give it again when the jobs it waits for are done")
     return False
 
