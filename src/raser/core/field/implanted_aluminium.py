@@ -57,7 +57,7 @@ def activated(anneal_c):
     """Part of the implanted aluminium that sits as an acceptor after an
     anneal at anneal_c [C]: the Arrhenius line through the measured layers,
     not above 1. The layers were annealed at 1675 to 1825 C; outside that
-    range, e.g. at the 1500 C of sicar3, the line is extrapolated."""
+    range the line is extrapolated."""
     kt_ev = BOLTZMANN_EV_K * (anneal_c + ZERO_CELSIUS_K)
     return min(1.0, math.exp(ACTIVATION_INTERCEPT + ACTIVATION_SLOPE_EV / kt_ev))
 
