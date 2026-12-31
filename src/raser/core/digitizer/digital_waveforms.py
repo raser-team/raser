@@ -11,7 +11,7 @@ import numpy as np
 from .quantize import to_volts
 
 
-_DATASETS = (
+_COMMON_DATASETS = (
     "event",
     "count",
     "stored",
@@ -19,8 +19,8 @@ _DATASETS = (
     "t0",
     "clipped",
     "noise_only",
-    "code",
 )
+
 
 def _same_number(left, right):
     """Equal numbers, with two unset (NaN) values equal to each other."""
@@ -95,9 +95,7 @@ class DigitizerFileSettings:
     def from_digitizer_settings(
         cls, settings, device, pre_window, range_from, range_beyond=0
     ):
-        return cls.from_settings(
-            settings, device, pre_window, range_from, range_beyond
-        )
+        return cls.from_settings(settings, device, pre_window, range_from, range_beyond)
 
     @classmethod
     def from_waveforms(cls, waveforms):
@@ -172,11 +170,15 @@ def _check_layout(file, path, event=None) -> bool:
     """Check the datasets of a digitizer file and return its ideal flag."""
     ideal = _ideal_flag(file, path)
     trace, other = ("voltage", "code") if ideal else ("code", "voltage")
-    names = tuple(name for name in _DATASETS if name != "code") + (trace,)
+    names = (*_COMMON_DATASETS, trace)
     missing = [name for name in names if not isinstance(file.get(name), h5py.Dataset)]
     if event is None:
         event_rows = file.get("event")
-        if isinstance(event_rows, h5py.Dataset) and event_rows.ndim == 1 and len(event_rows):
+        if (
+            isinstance(event_rows, h5py.Dataset)
+            and event_rows.ndim == 1
+            and len(event_rows)
+        ):
             event = event_rows[0]
     context = f"{path}: event {event if event is not None else 'ID unavailable'}"
     if missing:
@@ -331,8 +333,10 @@ def _decode_legacy_text_sequence(
             except UnicodeDecodeError as error:
                 raise _legacy_attr_error(path, attr_name) from error
         if not isinstance(item, str):
-            owners = "each electrode" if electrodes is None else (
-                f"each of the electrodes {electrodes}"
+            owners = (
+                "each electrode"
+                if electrodes is None
+                else (f"each of the electrodes {electrodes}")
             )
             raise _legacy_attr_error(
                 path, attr_name, f" item {item!r}, not text: one text for {owners}"
@@ -389,65 +393,99 @@ def _clip_counts(values):
     return items.astype(np.int64)
 
 
-def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
-    """Create a digitizer file with all attributes and empty datasets."""
-    if not isinstance(attributes, DigitizerFileSettings):
-        raise TypeError("attributes must be DigitizerFileSettings")
-    electrodes = list(electrodes)
-    pulse_edge = list(pulse_edge)
-    _check_pulse_edge(pulse_edge, electrodes, str(path))
-    _read_scale(
-        asdict(attributes), path, electrodes, 0, ideal=attributes.ideal, legacy=False
+def _create_header(file, electrodes, attributes, pulse_edge):
+    file.attrs.create("electrodes", electrodes, dtype=h5py.string_dtype())
+    file.attrs["sampling_period"] = attributes.sampling_period
+    file.attrs["lsb_V"] = attributes.lsb_V
+    file.attrs["offset_V"] = attributes.offset_V
+    file.attrs["range_from"] = attributes.range_from
+    file.attrs["range_beyond"] = attributes.range_beyond
+    file.attrs["bits"] = attributes.bits
+    file.attrs.create("pulse_edge", pulse_edge, dtype=h5py.string_dtype())
+    file.attrs["device"] = attributes.device
+    file.attrs["channels"] = attributes.channels
+    file.attrs["pre_window"] = attributes.pre_window
+    file.attrs["ideal"] = bool(attributes.ideal)
+    for name, kind in (
+        ("event", "int64"),
+        ("count", "int64"),
+        ("stored", "int64"),
+        ("index", "int64"),
+        ("t0", "float64"),
+        ("clipped", "int64"),
+        ("noise_only", "bool"),
+    ):
+        file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=kind)
+    file.create_dataset(
+        "voltage" if attributes.ideal else "code",
+        shape=(0,),
+        maxshape=(None,),
+        dtype="float64" if attributes.ideal else "int16",
+        compression="gzip",
     )
-    with h5py.File(str(path), "w", track_order=True) as file:
-        file.attrs.create("electrodes", electrodes, dtype=h5py.string_dtype())
-        file.attrs["sampling_period"] = attributes.sampling_period
-        file.attrs["lsb_V"] = attributes.lsb_V
-        file.attrs["offset_V"] = attributes.offset_V
-        file.attrs["range_from"] = attributes.range_from
-        file.attrs["range_beyond"] = attributes.range_beyond
-        file.attrs["bits"] = attributes.bits
-        file.attrs.create("pulse_edge", pulse_edge, dtype=h5py.string_dtype())
-        file.attrs["device"] = attributes.device
-        file.attrs["channels"] = attributes.channels
-        file.attrs["pre_window"] = attributes.pre_window
-        file.attrs["ideal"] = bool(attributes.ideal)
-        for name, kind in (
-            ("event", "int64"),
-            ("count", "int64"),
-            ("stored", "int64"),
-            ("index", "int64"),
-            ("t0", "float64"),
-            ("clipped", "int64"),
-            ("noise_only", "bool"),
-        ):
-            file.create_dataset(name, shape=(0,), maxshape=(None,), dtype=kind)
-        file.create_dataset(
-            "voltage" if attributes.ideal else "code",
-            shape=(0,),
-            maxshape=(None,),
-            dtype="float64" if attributes.ideal else "int16",
-            compression="gzip",
+
+
+def _check_header(file, path, electrodes, attributes, pulse_edge, event):
+    ideal = _check_layout(file, path, event)
+    if "electrodes" not in file.attrs:
+        raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
+    if file.attrs["electrodes"].tolist() != electrodes:
+        raise ValueError(
+            f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
+        )
+    attrs = file.attrs
+    settings = (
+        "range_from",
+        "range_beyond",
+        "sampling_period",
+        "lsb_V",
+        "offset_V",
+        "bits",
+        "device",
+        "pre_window",
+        "pulse_edge",
+    )
+    missing = [name for name in settings if name not in attrs]
+    if missing:
+        raise ValueError(f"{path} is missing digitizer attribute {missing[0]!r}")
+    stored = _read_scale(
+        attrs,
+        path,
+        electrodes,
+        0 if ideal else file["code"].size,
+        ideal=ideal,
+        legacy=False,
+    )
+    given = (
+        attributes.pre_window,
+        attributes.sampling_period,
+        attributes.lsb_V,
+        attributes.offset_V,
+        attributes.bits,
+        attributes.channels,
+        attributes.range_from,
+        attributes.range_beyond,
+    )
+    if (
+        ideal != attributes.ideal
+        or not all(
+            _same_number(old, new) if isinstance(old, float) else old == new
+            for old, new in zip(stored, given, strict=True)
+        )
+        or str(attrs["device"]) != attributes.device
+        or attrs["pulse_edge"].tolist() != pulse_edge
+    ):
+        raise ValueError(
+            f"{path} has digitizer settings different from the requested settings"
         )
 
 
-def append_digitized(
-    path,
-    electrodes,
-    attributes: DigitizerFileSettings,
-    record: EventDigitized,
-    pulse_edge,
-):
-    """Append one sparse event; the file is created with the first event.
-
-    The settings given, and those of the file appended to, are checked as
-    read_digitized checks them before any dataset is created or extended."""
-    if not isinstance(attributes, DigitizerFileSettings):
-        raise TypeError("attributes must be DigitizerFileSettings")
+def _event_rows(path, electrodes, electrode_index, attributes, record):
     context = f"{path}: event {record.event}"
-    electrodes = list(electrodes)
     names = list(record.electrodes)
-    if len(set(names)) != len(names) or not set(names) <= set(electrodes):
+    if len(set(names)) != len(names) or any(
+        name not in electrode_index for name in names
+    ):
         raise ValueError(
             f"{context} has traces of {names}, not each once of the electrodes {electrodes}"
         )
@@ -484,88 +522,148 @@ def append_digitized(
         raise ValueError(
             f"{context}: clipped, t0, and noise_only must have one value per stored electrode"
         )
-    pulse_edge = list(pulse_edge)
-    _check_pulse_edge(pulse_edge, electrodes, str(path))
-    _read_scale(
-        asdict(attributes),
-        path,
-        electrodes,
-        0 if attributes.ideal else trace.size,
-        ideal=attributes.ideal,
-        legacy=False,
-    )
-    if not os.path.exists(path):
-        create_digitized(path, electrodes, attributes, pulse_edge)
-    with h5py.File(str(path), "a") as file:
-        ideal = _check_layout(file, path, record.event)
-        if "electrodes" not in file.attrs:
-            raise ValueError(f"{path} is missing digitizer attribute 'electrodes'")
-        if file.attrs["electrodes"].tolist() != electrodes:
-            raise ValueError(
-                f"{path} holds waveforms of electrodes {file.attrs['electrodes'].tolist()}, not {electrodes}"
-            )
-        attrs = file.attrs
-        settings = (
-            "range_from",
-            "range_beyond",
-            "sampling_period",
-            "lsb_V",
-            "offset_V",
-            "bits",
-            "device",
-            "pre_window",
-            "pulse_edge",
+    if not attributes.ideal and trace.size and _text(attributes.range_from) == "none":
+        _read_scale(
+            asdict(attributes), path, electrodes, trace.size, ideal=False, legacy=False
         )
-        missing = [name for name in settings if name not in attrs]
-        if missing:
-            raise ValueError(f"{path} is missing digitizer attribute {missing[0]!r}")
-        stored = _read_scale(
-            attrs,
-            path,
-            electrodes,
-            0 if ideal else file["code"].size,
-            ideal=ideal,
+    return {
+        "event": np.array([int(record.event)], dtype="int64"),
+        "count": np.array([trace.shape[1]], dtype="int64"),
+        "stored": np.array([len(names)], dtype="int64"),
+        "index": np.array([electrode_index[name] for name in names], dtype="int64"),
+        "t0": starts,
+        "clipped": clipped,
+        "noise_only": noise_only,
+        "voltage" if attributes.ideal else "code": trace.reshape(-1),
+    }
+
+
+class DigitizedWriter:
+    """Append validated events directly to one open set of HDF5 datasets."""
+
+    def __init__(self, path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
+        if not isinstance(attributes, DigitizerFileSettings):
+            raise TypeError("attributes must be DigitizerFileSettings")
+        self._path = str(path)
+        self._attributes = attributes
+        self._electrodes = list(electrodes)
+        self._pulse_edge = list(pulse_edge)
+        _check_pulse_edge(self._pulse_edge, self._electrodes, self._path)
+        _read_scale(
+            asdict(attributes),
+            self._path,
+            self._electrodes,
+            0,
+            ideal=attributes.ideal,
             legacy=False,
         )
-        given = (
-            attributes.pre_window,
-            attributes.sampling_period,
-            attributes.lsb_V,
-            attributes.offset_V,
-            attributes.bits,
-            attributes.channels,
-            attributes.range_from,
-            attributes.range_beyond,
+        self._electrode_index: dict[str, int] = {}
+        for i, name in enumerate(self._electrodes):
+            if not isinstance(name, str):
+                raise ValueError(f"{self._path}: electrodes must be strings")
+            self._electrode_index.setdefault(name, i)
+        self._file: h5py.File | None = None
+        self._datasets: dict[str, h5py.Dataset] = {}
+        self._closed = False
+
+    def __enter__(self):
+        self._check_open()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def close(self) -> None:
+        self._closed = True
+        self._datasets.clear()
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise ValueError(f"{self._path}: writer is closed")
+
+    def _open(self, event=None, *, overwrite=False):
+        existing = not overwrite and os.path.exists(self._path)
+        if existing:
+            file = h5py.File(self._path, "r+")
+        else:
+            file = h5py.File(self._path, "w" if overwrite else "x", track_order=True)
+        try:
+            if existing:
+                _check_header(
+                    file,
+                    self._path,
+                    self._electrodes,
+                    self._attributes,
+                    self._pulse_edge,
+                    event,
+                )
+            else:
+                _create_header(
+                    file, self._electrodes, self._attributes, self._pulse_edge
+                )
+            # HDF5's raw chunk cache belongs to the dataset, not just the file.
+            trace = "voltage" if self._attributes.ideal else "code"
+            self._datasets = {name: file[name] for name in (*_COMMON_DATASETS, trace)}
+        except BaseException:
+            file.close()
+            raise
+        self._file = file
+
+    def create(self, *, overwrite=False) -> None:
+        """Open or create the file, replacing it on first open only if requested."""
+        self._check_open()
+        if self._file is None:
+            self._open(overwrite=overwrite)
+
+    def append(self, record: EventDigitized) -> None:
+        self._check_open()
+        rows = _event_rows(
+            self._path,
+            self._electrodes,
+            self._electrode_index,
+            self._attributes,
+            record,
         )
-        if (
-            ideal != attributes.ideal
-            or not all(
-                _same_number(old, new) if isinstance(old, float) else old == new
-                for old, new in zip(stored, given, strict=True)
-            )
-            or str(attrs["device"]) != attributes.device
-            or attrs["pulse_edge"].tolist() != pulse_edge
-        ):
-            raise ValueError(
-                f"{path} has digitizer settings different from the requested settings"
-            )
-        rows = {
-            "event": np.array([int(record.event)], dtype="int64"),
-            "count": np.array([trace.shape[1]], dtype="int64"),
-            "stored": np.array([len(names)], dtype="int64"),
-            "index": np.array(
-                [electrodes.index(name) for name in names], dtype="int64"
-            ),
-            "t0": starts,
-            "clipped": clipped,
-            "noise_only": noise_only,
-            "voltage" if attributes.ideal else "code": trace.reshape(-1),
-        }
-        for name, values in rows.items():
-            dataset = file[name]
-            first = dataset.shape[0]
-            dataset.resize(first + len(values), axis=0)
-            dataset[first:] = values
+        if self._file is None:
+            self._open(record.event)
+        resized: list[tuple[h5py.Dataset, int]] = []
+        try:
+            for name, values in rows.items():
+                if not len(values):
+                    continue
+                dataset = self._datasets[name]
+                first = dataset.shape[0]
+                dataset.resize(first + len(values), axis=0)
+                resized.append((dataset, first))
+                dataset[first:] = values
+        except BaseException:
+            for dataset, first in reversed(resized):
+                dataset.resize(first, axis=0)
+            raise
+
+
+def create_digitized(path, electrodes, attributes: DigitizerFileSettings, pulse_edge):
+    """Create a digitizer file with all attributes and empty datasets."""
+    with DigitizedWriter(path, electrodes, attributes, pulse_edge) as writer:
+        writer.create(overwrite=True)
+
+
+def append_digitized(
+    path,
+    electrodes,
+    attributes: DigitizerFileSettings,
+    record: EventDigitized,
+    pulse_edge,
+):
+    """Append one sparse event; the file is created with the first event.
+
+    The settings given, and those of the file appended to, are checked as
+    read_digitized checks them before any dataset is created or extended."""
+    with DigitizedWriter(path, electrodes, attributes, pulse_edge) as writer:
+        writer.append(record)
 
 
 def _read_scale(attrs, at, electrodes, codes, *, ideal, legacy):
@@ -759,12 +857,14 @@ def read_digitized(path, slot=None):
         )
         _check_pulse_edge(pulse_edge, electrodes, at)
         trace_name = "voltage" if ideal else "code"
-        names = tuple(name for name in _DATASETS if name != "code") + (trace_name,)
+        names = (*_COMMON_DATASETS, trace_name)
         rows = {name: np.asarray(file[name][()]) for name in names}
     numbers, counts, stored = (rows[name] for name in ("event", "count", "stored"))
     first = numbers.flat[0] if numbers.size else "ID unavailable"
     context = f"{at}: event {first}"
-    if ideal and not (np.all(np.isfinite(rows[trace_name])) and np.all(rows["clipped"] == 0)):
+    if ideal and not (
+        np.all(np.isfinite(rows[trace_name])) and np.all(rows["clipped"] == 0)
+    ):
         raise ValueError(
             f"{context}: an ideal digitizer file with a voltage that is not finite "
             "or a clipped count that is not 0"
@@ -774,9 +874,7 @@ def read_digitized(path, slot=None):
         if dtype.kind not in "iu":
             raise ValueError(f"{context}: {name} must contain integers, got {dtype}")
     if np.any(rows["clipped"] < 0):
-        raise ValueError(
-            f"{at}: a clipped count is negative: run the digitizer again"
-        )
+        raise ValueError(f"{at}: a clipped count is negative: run the digitizer again")
     if not len(numbers) == len(counts) == len(stored):
         row = min(len(numbers), len(counts), len(stored))
         number = numbers[row] if row < len(numbers) else f"ID unavailable at row {row}"
@@ -802,8 +900,10 @@ def read_digitized(path, slot=None):
                 f"{context}: index {indices} must be distinct and within [0, {len(electrodes)})"
             )
         try:
-            values = rows[trace_name][sample:stop_sample].reshape(many, count).astype(
-                np.float64 if ideal else np.int16, copy=False
+            values = (
+                rows[trace_name][sample:stop_sample]
+                .reshape(many, count)
+                .astype(np.float64 if ideal else np.int16, copy=False)
             )
         except (OverflowError, ValueError) as exc:
             raise ValueError(
@@ -884,7 +984,9 @@ def clipped_toward(digitized):
     return toward
 
 
-def require_reachable_amplitude(digitized, threshold_V, path, what, slot, capacities, edges):
+def require_reachable_amplitude(
+    digitized, threshold_V, path, what, slot, capacities, edges
+):
     """Refuse a threshold [V] above the amplitude the slot's ADC can give;
     return whether an amplitude can reach it.
 
@@ -980,10 +1082,9 @@ def require_representable(digitized, level_V, path, what, slot, direction):
     lower, upper = digitized.rails_V
     if lower <= level <= upper:
         return True
-    if (
-        digitized.range_from == "waveforms"
-        and _RAIL_OF[direction] not in clipped_toward(digitized)
-    ):
+    if digitized.range_from == "waveforms" and _RAIL_OF[
+        direction
+    ] not in clipped_toward(digitized):
         # The range holds every sample the pulses reach: none crosses the level.
         return False
     raise ValueError(

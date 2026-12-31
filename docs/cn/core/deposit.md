@@ -146,19 +146,21 @@ $$P(t) = \frac{2\sqrt{2\ln 2}}{\sqrt{2\pi}\,\tau}\exp\!\left(-\frac{4\ln 2\; t^2
 
 `DecayStackingAction` 根据产生过程子类型 `RADIOACTIVE_DECAY = 210` 识别衰变。直接产物的起始时刻为零。程序终止基态反冲子核的径迹，让激发态子核在原地退激并保留产物的相对时间延迟。α 粒子继续输运。
 
+带 `collimator` 的源进程改用继承自 `DecayStackingAction` 的 `CollimatorStackingAction`，在保持上述规则的前提下对确定不会产生出口记录的径迹在入栈时直接以 `fKill` 早停：其一，任意世界材料下均终止中微子（PDG $\pm 12, \pm 14, \pm 16$）；其二，仅当世界材料严格为 `"G4_Galactic"` 时（`SourceWorld` 无磁场且入口面上游 $z < -L$ 不放置任何实体），对出生在入口面及上游 $z \le -L$ 且严格背向（$d_z < 0$）的非通用核衰变与退激产物立即终止（不终止 $d_z = 0$、激发态子核或非真空世界如 `"G4_AIR"` 中的背向径迹）。对每次衰变产生多个可输运产物的核素（如 `Am-241`），背向早停减少了被杀径迹在真空起步步长中对 CLHEP 随机数的消耗，从而平移同一事例内其余径迹的抽样点，出射分布无偏但逐事例结果不要求与早停前逐位相同；单可输运产物衰变（如 `Sr-90`/`Y-90` 主分支）则保持逐事例一致。
+
 点源在轴上（$R = 0$）、孔半径为 $r$、孔长为 $L$ 时，直线全程在孔内的那部分占全空间的比例为：
 
 $$f_{\text{hole}} = \frac{1 - \cos\theta_c}{2}, \qquad \theta_c = \arctan\frac{r}{L} \tag{22}$$
 
 内置 `decay/Sr90` 在铜准直孔入口使用轴上点源，孔半径 $r=500$ µm，孔长 $L=3000$ µm，方形外截面边长 $W=8000$ µm。式 (22) 给出的半张角为 $9.46^\circ$，直通方向占全空间约 $0.68\%$。这个比例仅描述几何，孔壁背散射电子和轫致辐射光子也可能出射。
 
-只对准直孔材料内部的电子（`pdg == 11`），程序在非边界步末用 `G4EmCalculator.GetCSDARange` 查询当前动能 $E$（MeV）在该材料中的 CSDA 平均射程（µm）。若射程严格小于到孔壁、出口面或四个外侧面的最短距离，程序就用 `AddTotalEnergyDeposit` 将剩余动能计入该步，并用 `fStopAndKill` 终止径迹。等号时继续输运。
+只对准直孔材料内部的电子（`pdg == 11`），程序在非边界步末先按式 (23) 计算到孔壁、出口面或四个外侧面的最短距离 $d_{\min}(\mathbf{r})$；仅当 $d_{\min}(\mathbf{r}) > 0$ 时才用 `G4EmCalculator.GetCSDARange` 查询当前动能 $E$（MeV）在该材料中的 CSDA 平均射程（µm），$d_{\min} = 0$ 时直接跳过射程查询并继续输运。若射程严格小于 $d_{\min}(\mathbf{r})$，程序就用 `AddTotalEnergyDeposit` 将剩余动能计入该步，并用 `fStopAndKill` 终止径迹。等号时继续输运。
 
 $$R_{\text{CSDA}}(E) < d_{\min}(\mathbf{r}) = \min(\rho-r,-z,W/2-|x|,W/2-|y|) \tag{23}$$
 
 $(x,y,z)$ 是局部位置（µm），$\rho=\sqrt{x^2+y^2}$。为容纳 Geant4 边界容差 `kCarTolerance` 和舍入误差，解析边界外偏差不超过 `GEOMETRY_TOLERANCE_UM = 1e-5` µm 时取 $d_{\min}=0$，超过时抛出 `ValueError`。式 (23) 使用平均射程，忽略射程涨落，仍可能提前终止个别电子。轫致辐射光子和其他粒子不受该判据影响。
 
-每块模拟 `EMISSION_BLOCK_DECAYS` 次衰变，默认为 `1_000_000`。`emission.h5` 记录 `generated_fraction = 1.0` 和 `decays = float(EMISSION_BLOCK_DECAYS)`。`emitted` 统计至少一个非中微子粒子向下游穿过出口面 $z=0$ 的衰变次数。下式在作业用到的整块上求和，给出出射概率 `emission_probability` 和出射率（每秒），其中 $n_{\text{nuclides}}$ 为核素种数。
+每块模拟 `EMISSION_BLOCK_DECAYS` 次衰变，默认为 `200_000`。`emission.h5` 记录 `generated_fraction = 1.0` 和 `decays = float(EMISSION_BLOCK_DECAYS)`。`emitted` 统计至少一个非中微子粒子向下游穿过出口面 $z=0$ 的衰变次数。下式在作业用到的整块上求和，给出出射概率 `emission_probability` 和出射率（每秒），其中 $n_{\text{nuclides}}$ 为核素种数。
 
 $$\varepsilon = \frac{\sum_b \texttt{emitted}_b}{\sum_b \texttt{decays}_b}, \qquad \dot{N}_{\text{emit}} = n_{\text{nuclides}} \cdot \texttt{activity} \cdot \varepsilon \tag{24}$$
 
@@ -221,7 +223,7 @@ $$h_s(t_0) = h_s \cdot \mathbb{I}\bigl(t_0 \le t_s \le t_0 + W\bigr), \qquad \ex
 | `FANO_FACTOR` | Si `0.115`，SiC `0.128`，Diamond `0.382` | 无 | `ionization.py`，式 (2) 的 $F$ | 无（开关 `deposit.fano` 是环节设置） |
 | `PAIRS_PER_UM` | Si `80.0`，SiC `55.0` | $\mu\text{m}^{-1}$ | `mip_track.py`，式 (4) 的 $n_{\text{MIP}}$ | 无 |
 | `LANDAU_WIDTH_MEV_PER_UM` | Si `1.78e-5`，SiC `2.46e-5` | $\text{MeV}/\mu\text{m}$ | `mip_track.py`，式 (5) 的 $w$ | 无 |
-| `EMISSION_BLOCK_DECAYS` | `1_000_000` | 衰变 | Geant4 每块模拟的全空间衰变数 | 无 |
+| `EMISSION_BLOCK_DECAYS` | `200_000` | 衰变 | Geant4 每块模拟的全空间衰变数 | 无 |
 | `DEVICE_ALONE` | 见下文“装置” | — | `simulate_deposits.py`，未给装置时的装置 | 由 `deposit.g4setup` 整体替换 |
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | `simulate_deposits.py`，世界立方体的缺省半边长 | `gdml_import` 下的 `world_half_size_um` |
 | `BACKGROUND_RGB` | `(1, 1, 1)` | 无 | `vis_focus.py`，离屏图的白底 | 无 |
@@ -272,10 +274,10 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 带 `collimator` 的核素衰变源按块生成并缓存出射分布资产，不带 `collimator` 的源与 `beam` 源不生成出射分布：
 
-1. 每块保存在 `./<源名>/emission/<节点号>/`。源世界以原点为中心，半边长为 $\max(25000,2L,W,2R)$ µm，$R$ 为圆盘半径。源世界与下游使用相同的世界材料。每块只启动一个源进程，下游独立运行。
-2. 在 $-L\le z\le 0$ 建立带圆孔的方形准直体。入口圆盘上的静止核素按原生 $4\pi$ 衰变。
+1. 每块保存在出射缓存根目录下的 `<源名>/emission/<节点号>/`（默认在命令调用目录下即 `./<源名>/emission/<节点号>/`，缓存目录设置见 [能量沉积环节](../stages/deposit.md)）。源世界以原点为中心，半边长为 $\max(25000,2L,W,2R)$ µm，$R$ 为圆盘半径。源世界与下游使用相同的世界材料。每块只启动一个源进程，下游独立运行。
+2. 在 $-L\le z\le 0$ 建立带圆孔的方形准直体。入口圆盘上的静止核素按原生 $4\pi$ 衰变；`CollimatorStackingAction` 在入栈时按上文规则终止中微子，并在 `"G4_Galactic"` 真空世界中终止 $z \le -L$ 且 $d_z < 0$ 的非通用核衰变产物。
 3. **射程截断与出口记录**：电子在准直孔材料中满足式 (23) 时立即终止径迹并将能量就地沉积，产生的轫致辐射光子不受影响、照常输运。所有穿过出口面 $z = 0$（横贯整个世界）的非中微子粒子记录其种类（PDG 编码）、$(x, y)$、$(dx, dy, dz)$、动能 `ekin` 与全局时间 `t` 后终止。
-4. 程序根据主种子和作业号派生第 0 块的种子。在调用目录、源、世界材料、版本和块大小相同时，主种子和作业号相同的实验共享出射块，统计涨落彼此相关。不同作业号各自生成独立块序列。
+4. 程序根据主种子和作业号派生第 0 块的种子。在同一出射缓存根目录、源、世界材料、版本和块大小下，主种子和作业号相同的实验共享出射块，统计涨落彼此相关。不同作业号各自生成独立块序列。
 
 ### 从出射分布接着发
 
@@ -283,7 +285,7 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 
 1. **逐衰变重放**：`emission.h5` 中每一条记录是穿过出口面的一次衰变，下游运行时每个 Geant4 事例对应该次衰变，从出口面 $(x, y, 0)$ 沿 $(dx, dy, dz)$ 以动能 `ekin` 和起始时刻 `t` 同时发射该次衰变记录的全部 `count` 个粒子；一块用完后取下一块（`block = 0, 1, ...`）。程序按源姿态将位置和方向变换到下游世界坐标系，仅对位置进行平移。起点超出世界时报错。`start_event` 通过各块出射数确定行号，跨块连续编号。`event_seed` 仅重放一个事例。
 2. **归一化**。`generated_events` 统计重放的衰变。式 (24) 汇总作业使用的整块，包括空块和只读取一行的末块，排除未使用的预取块。跨作业统计时，设第 $i$ 个作业重放 $N_i$ 次、出射概率为 $p_i$。总等效全空间衰变数为 $\sum_i N_i/p_i$，合并比例为 $\sum_i N_i/\sum_i(N_i/p_i)$。
-3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 16` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
+3. 连续读取 `MAX_CONSECUTIVE_EMPTY_BLOCKS = 80` 个空块时，`Replay.rows` 抛出 `RuntimeError`。寻找 `start_event` 时也执行这一检查。每个非空块都会将连续空块数归零。
 4. **无准直孔源与束流源**：没有 `collimator` 的放射源与 `beam` 源不生成出射分布，每个事例直接发射；现行 `deposit.h5` 对束流、toy MIP 与无锥源写入 `generated_fraction = 1.0`（带 `par_cone` 的核素源写入 $(1 - \cos(\texttt{par\_cone})) / 2$）。
 
 ### 能损线切成沉积步
@@ -316,14 +318,14 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 `LaserInjection` 在 `alpha > 0` 时以 $k = 2$、展宽 $\tau$ 加入 SPA 群，并在 `tech == "TPA"` 且 `beta_2 > 0` 时以 $k = 4$、展宽 $\tau/\sqrt{2}$ 加入 TPA 群。`tech` 只接受 `"SPA"` 和 `"TPA"`，其余值抛出 `NameError(tech)`。每次加群（`_add_groups`）的步骤如下。
 
 1. **光路坐标**（`_beam_frame`）：`"top"` 从 $z = 0$ 沿 $+z$，光路长 $l_z$，焦点 $s_f = f_z l_z$，横向坐标 $(u, v) = (x, y)$，中心 $(f_x l_x, f_y l_y)$；`"bottom"` 从 $z = l_z$ 沿 $-z$，光路长 $l_z$，$s_f = l_z - f_z l_z$，$z = l_z - s$；`"edge"` 从 $x = 0$ 沿 $+x$，光路长 $l_x$，$s_f = f_x l_x$，$(u, v) = (y, z)$，中心 $(f_y l_y, f_z l_z)$。其中 $f_x, f_y, f_z$ 为 `fx_rel`、`fy_rel`、`fz_rel`。其他 `direction` 抛 `NameError(direction)`。
-2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。
+2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，乘上落在器件内的份额 $P_u(s) P_v(s)$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），器件内的总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。器件外的光不穿过器件，不产生对。路径 $s$ 处的对沿 $u$、$v$ 各按高斯分布，$\sigma(s) = w(s)/\sqrt{2k}$，落在两个侧面之间的份额 $P_u(s) = \Phi\bigl(\frac{L_u - u_c}{\sigma}\bigr) - \Phi\bigl(\frac{-u_c}{\sigma}\bigr)$，$P_v(s)$ 同理；$L_u$、$L_v$ 是器件的两个横向尺寸，$\Phi$ 是标准正态分布函数。
 3. **分群**：横截面分 $4$ 环 $\times$ $8$ 扇区，光路分 $n_s = \bigl\lceil \max(N_{\text{tot}}/\texttt{pairs\_per\_group},\ \texttt{groups}) / 32 \bigr\rceil$ 段。第 $i$ 段的位置 $s_i$ 由 $M(s_i) = \frac{i + 0.5}{n_s} N_{\text{tot}}$ 反插值得到；第 $j$ 环的相对半径 $\rho_j = \sqrt{-\ln\bigl(1 - \frac{j + 0.5}{4}\bigr)/k}$；第 $m$ 扇区的方位角 $\varphi_m = \frac{m + 0.5}{8}\,2\pi$。群位于 $r = \rho_j\,w(s_i)$，$u = u_c + r\cos\varphi_m$，$v = v_c + r\sin\varphi_m$。每个群等分对数 $N_{\text{tot}}/(32 n_s)$。
-4. **去掉器件外的群**：只保留 $0 \le u \le$ 横向尺寸、$0 \le v \le$ 横向尺寸的群。近似：器件外的光不穿过器件（代码注释），去掉的群所带的对数随之舍去。
+4. **第 3 步有群落在器件外时**：只要有群落在 $0 \le u \le L_u$、$0 \le v \le L_v$ 之外，群数和每群对数不变，位置全部改由三个份额 $(a_i, b_i, c_i)$ 定出：$M(s_i) = a_i N_{\text{tot}}$，$u_i = u_c + \sigma(s_i)\,\Phi^{-1}\bigl(\Phi\bigl(\frac{-u_c}{\sigma(s_i)}\bigr) + b_i P_u(s_i)\bigr)$，$v_i$ 同理用 $c_i$。份额取三维 Halton 序列（`scipy.stats.qmc.Halton`，不加扰，略去第一个点 $(0,0,0)$），每次运行都相同；不用规则网格，因为网格的行列会与像素的对称位置重合，少数几个横向位置代表不了整个像素。
 5. 每个群记下位置与时刻 `central_time`（写入 `track_position`）、对数（`ionized_pairs`）、时间展宽（`time_FWHM`）。
 
 `LaserInjection.deposits()` 返回一次脉冲的 `Deposits`。`laser_deposits(my_d, laser_dic, name, *, describe=False, plot_path=None)` 构造激光后调用该方法；`describe` 为真时打印激光名、入射方向、波长和焦点位置，`plot_path` 不为 `None` 且有沉积事例时绘制 `draw_nocarrier3D` 与 `draw_nocarrier2D`。`write_deposits` 将结果写入 `deposit.h5`，其中 `generated_events = 1`。有沉积时，唯一的事例号是 `0`，探测器名为 `"Device"`。每个群记录 `x`、`y`、`z`（µm，起点等于位置）、`t = central_time`（s）、`t_fwhm`（s，SPA 为 $\tau$，TPA 为 $\tau/\sqrt{2}$）、期望对数 `pairs`，以及 `e = pairs * pair_energy_ev * 1e-6`（MeV，`pair_energy_ev` 为材料的成对能量，单位 eV）。
 
-负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或没有群留在器件内的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
+负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或光全部落在器件外的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
 
 ### 文件的写出与读入
 
@@ -613,7 +615,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `l_Rayleigh` | 按式 (9) 计算 | $\mu\text{m}$ | 器件内的瑞利长度 |
 | `central_time` | 无（必填） | $\text{s}$ | 脉冲中心时刻 |
 | `pairs_per_group` | 无（必填） | 对 | 每个载流子群的对数上限 |
-| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数（去掉器件外的群之前） |
+| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数 |
 | `fx_rel`, `fy_rel`, `fz_rel` | 无（必填） | 无 | 焦点的相对坐标，绝对位置为 $(f_x l_x,\ f_y l_y,\ f_z l_z)$ |
 
 #### 吸收系数表（`laser/absorption/<material>.txt`）
@@ -714,7 +716,7 @@ Geant4 在记录事例结束时按顶点和粒子的发射顺序读取初级方�
 | `<output>.png` | `view_geometry`（TSG 驱动） | 几何与生成事例的径迹 | Geant4 坐标 |
 | `<output>` 矢量图 | `view_geometry`（OGL 驱动） | 同上，`2000 × 2000`，白底 | Geant4 坐标 |
 | `pair_density_3d.png`, `.pdf` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的三维散点图，$50^3$ 个格点，每点取格点处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的格点不画，点按密度用 viridis 着色、带色标 `Pair density [μm⁻³]`，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
-| `pair_density.png`, `.pdf` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，viridis 色表画的二维图（零密度处留空，带色标），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
+| `pair_density.png`, `.pdf` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，viridis 色表画的二维图（零密度处留空，带色标），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到全光路总数的 $0.99$ 处（这里的 $M(s)$ 不乘 $P_u P_v$），横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉；光轴的 $x$、$y$ 或 $z$ 在器件外时，这个方向从最近的侧面往里画 $2 w_{\max}$；$f_y l_y$ 在器件外时画最近的侧面 $y = 0$ 或 $y = l_y$） | $\mu\text{m}$ |
 
 `<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏 `vis.mac` 后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式均沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不额外缩放，取 Geant4 默认全场景）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <体积名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。物体的体积名是 Geant4 逻辑体的名字，构造几何与离屏命令都由 `object_volume_name` 给出：物体名中字母、数字、`_`、`.`、`-`、`~` 以外的字符写成 UTF-8 字节的 `%XX`，名为 `all` 的物体写成 `%61%6C%6C`，例如 `Copper shield` 的体积名是 `Copper%20shield`。Geant4 命令以空格分隔参数、把 `all` 当作全部逻辑体，这样含空格或名为 `all` 的物体只选中它自己；只含上述字符的物体名就是它的体积名。构造几何前，`geant4_volumes` 列出 Geant4 实际用的全部体积名及其所属：`world`、各槽位、槽位的金属层 `<槽位名>:<层名>`、各物体的体积名，以及 `ellipsoids` 物体的内层壳 `<体积名>.shell<k>`（属于该物体）。其中任两个同名时，构造几何与离屏命令都抛 `ValueError`（`<前者> would be the Geant4 volume '<体积名>', which is also <后者>; rename the object` 或 `rename the slot`），否则一个体积里的步会算进同名的另一个，或该物体随 `world` 一起不可见。离屏线框命令设的正是这份清单里属于物体的体积。
 

@@ -160,9 +160,8 @@ def draw(folder, workflow, device, kwargs):
     config = workflows.read_config(workflow, folder)
     if not config:
         raise SystemExit(f"raser deposit --draw: no config.json in {folder}")
-    workflow = workflows.of_run(workflow, config.get("set", {}))
-
     with component_directory(folder):
+        workflow = workflows.of_run(workflow, config.get("set", {}))
         preview = _preview_components(workflow, config, device)
         setup = preview["setup"]
         laser = preview["laser"]

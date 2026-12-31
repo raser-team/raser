@@ -39,7 +39,7 @@
 
 ## 读进程序以后怎么用
 
-`trigger` 环节读 `trigger` 段和触发条件，逐个事例判断，把被记录的事例写进 `nodes/trigger/<节点号>/`。`trigger.device` 选了独立触发设备时，由它按符合条件对整个事例判断一次，各位置记录同一批事例；`trigger.device` 为 `null` 时，各位置由各自示波器的触发条件判断。组件里它用到的部分进 `trigger` 节点的指纹，改了触发条件得到新的 `trigger` 节点，下游的 `reconstruction`、`analysis` 跟着得到新节点，上游的 `digitizer` 节点照常复用。节点、指纹与复用见[片与重跑](../lifecycle/slices.md)。
+`trigger` 环节读 `trigger` 段和触发条件，逐个事例判断，把被记录的事例写进 `nodes/trigger/<节点号>/`。`trigger.device` 选了独立触发设备时，由它按符合条件对整个事例判断一次，各位置记录同一批事例；`trigger.device` 为 `null` 时，各位置由各自示波器的触发条件判断。组件里它用到的部分进 `trigger` 节点的指纹，常规情况下改了触发条件得到新的 `trigger` 节点，下游的 `reconstruction`、`analysis` 跟着得到新节点，上游的 `digitizer` 节点照常复用；例外是启用[惰性预筛](../bench/timeres.md#惰性预筛)的 `timeres`（`require` 要求 `dut` 触发时），`current.ref`、`readout.ref` 与 `digitizer.ref` 依赖 `trigger.device` 与 `digitizer.dut`，修改触发条件也会重算这三个 `ref` 环节。节点、指纹与复用见[片与重跑](../lifecycle/slices.md)。
 
 ## 库里有哪些组件
 

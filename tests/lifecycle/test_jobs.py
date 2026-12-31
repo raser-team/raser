@@ -32,6 +32,23 @@ def test_task_command_drops_the_listed_options_together_with_their_values() -> N
     assert tail == ["Device A", "--seed=4", "-vol", "200"]
 
 
+@pytest.mark.parametrize("workers", [1, 4])
+def test_child_priority_and_blas_environment(
+    monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    def run(command, *, env, **kwargs):
+        assert env["RASER_WORKER_NICE"] == "10"
+        assert env["RASER_LOCAL_WORKERS"] == str(2 * workers)
+        assert env["OPENBLAS_NUM_THREADS"] == ("1" if workers > 1 else "8")
+        assert "preexec_fn" not in kwargs
+
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "8")
+    monkeypatch.setenv("RASER_LOCAL_WORKERS", "2")
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+    jobs._run_local_job(("signal",), workers=workers)
+    assert os.environ["OPENBLAS_NUM_THREADS"] == "8"
+
+
 def test_each_task_runs_the_shared_command_with_its_own_index() -> None:
     plan = jobs.plan_indexed_jobs(
         ["signal"],

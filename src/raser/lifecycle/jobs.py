@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from raser.supports.process import LOCAL_WORKERS_ENV, available_cpus, positive_env_int
+from raser.supports import process
 
 
 @dataclass(frozen=True)
@@ -85,22 +85,27 @@ def _run_local_job(
     """Run a job command here; with `log`, what it prints goes to the
     terminal and into that file both."""
     words = [sys.executable, "-m", "raser.cli.raser", *command]
-    env = None
-    if workers > 1:
-        inherited = positive_env_int(os.environ.get(LOCAL_WORKERS_ENV), cap=sys.maxsize) or 1
-        env = {**os.environ, LOCAL_WORKERS_ENV: str(inherited * workers)}
+    env = process.worker_env(workers)
     if log is None:
         subprocess.run(words, shell=False, check=True, env=env)
         return
-    with open(log, "w") as file, subprocess.Popen(
-        words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env
-    ) as process:
-        assert process.stdout is not None
-        for line in process.stdout:
+    with (
+        open(log, "w") as file,
+        subprocess.Popen(
+            words,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        ) as child,
+    ):
+        assert child.stdout is not None
+        for line in child.stdout:
             sys.stdout.write(line)
             file.write(line)
-    if process.returncode:
-        raise subprocess.CalledProcessError(process.returncode, words)
+    if child.returncode:
+        raise subprocess.CalledProcessError(child.returncode, words)
 
 
 # The last line of a Python traceback: the exception and its message.
@@ -175,7 +180,7 @@ def run_indexed_jobs(
             detail = f"\n  job {index}: {last_line(logs[0])} ({logs[0]})" if logs[0] else ""
             raise RuntimeError(f"Local jobs failed for indices {[index]}" + detail) from exc
         return plan
-    max_processes = min(len(plan.commands), available_cpus(fallback=4))
+    max_processes = min(len(plan.commands), process.available_cpus(fallback=4))
     with ProcessPoolExecutor(max_workers=max_processes) as executor:
         futures = [
             executor.submit(_run_local_job, command, log, workers=max_processes)

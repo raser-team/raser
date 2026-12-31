@@ -1310,7 +1310,7 @@ def test_potential_reload_revalidates_existing_quantities_and_preserves_state_on
 def test_doping_reload_invalidates_drift_timeout_cache(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from raser.core.current.drift import max_drift_time_of
+    from raser.core.current.drift import drift_window_margin_of, max_drift_time_of
 
     _solved(tmp_path, ["z"])
     field = _field(tmp_path)
@@ -1327,6 +1327,7 @@ def test_doping_reload_invalidates_drift_timeout_cache(tmp_path: Path) -> None:
     )
     field.set_doping(str(doping_path))
     first = max_drift_time_of(device, field, mobility)
+    first_margin = drift_window_margin_of(device, field, mobility)
 
     doping_path.write_bytes(
         pickle.dumps(
@@ -1339,7 +1340,9 @@ def test_doping_reload_invalidates_drift_timeout_cache(tmp_path: Path) -> None:
     )
     field.set_doping(str(doping_path))
     second = max_drift_time_of(device, field, mobility)
+    second_margin = drift_window_margin_of(device, field, mobility)
     assert second == pytest.approx(2.0 * first, rel=1e-12, abs=0)
+    assert second_margin == pytest.approx(2.0 * first_margin, rel=1e-12, abs=0)
 
 
 @pytest.mark.parametrize(

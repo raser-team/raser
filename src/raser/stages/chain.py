@@ -242,25 +242,59 @@ def field_only(keys, own):
     return Slice("field", partial(_field, shared=shared), keys=keys, shared=shared, needs=())
 
 
-def _currents(kwargs, device=None, position=None, name=None, detector=None):
+def _currents(
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    detector=None,
+    *,
+    screen_by=None,
+    coincidence_positions=None,
+):
     from . import current
 
-    return current.currents(_of(kwargs, device, name), position, detector=detector)
+    return current.currents(
+        _of(kwargs, device, name),
+        position,
+        detector=detector,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
+    )
 
 
-def _waveforms(kwargs, device=None, position=None, name=None):
+def _waveforms(
+    kwargs, device=None, position=None, name=None, *, pre_screened_window=False
+):
     from . import readout
 
-    return readout.waveforms(_of(kwargs, device, name), position)
+    return readout.waveforms(
+        _of(kwargs, device, name), position, pre_screened_window=pre_screened_window
+    )
 
 
 def _digitized(
-    kwargs, device=None, position=None, name=None, *, slot=None, together=None
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    *,
+    slot=None,
+    together=None,
+    donor_windows_of=None,
+    screen_by=None,
+    coincidence_positions=None,
 ):
     from . import digitizer
 
     return digitizer.digitized(
-        _of(kwargs, device, name), position, slot=slot, together=together
+        _of(kwargs, device, name),
+        position,
+        slot=slot,
+        together=together,
+        donor_windows_of=donor_windows_of,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
     )
 
 
@@ -698,7 +732,8 @@ def expand(
                         # (ngspice adaptive transient steps change).
                         # 5: one standard record length across events.
                         # 6: SciPy MNA for linear signals and thermal noise.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        version=7,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -727,7 +762,8 @@ def expand(
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
                         # 6: standard full scale and offset steps.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        version=7,
                     )
                 )
                 if coincidence and at is not None:
