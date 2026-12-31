@@ -2473,17 +2473,20 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
     def _record_submitted(index: int, job: str | None) -> None:
         nonlocal callback_entered
         callback_entered = True
+        path = _submitted(folder, index, names[0], tag)
         if job is None:
             if attempt_id is not None:
                 _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
             return
-        if attempt_id is not None and not _has_submitted_attempt(
-            _submitted(folder, index, names[0], tag), attempt_id
-        ):
+        if attempt_id is not None and not _has_submitted_attempt(path, attempt_id):
             # A fast-finishing job already removed our pre-written record;
             # do not recreate a stale .submitted file.
             return
         _note_submitted(folder, index, names, job, generation, run_id)
+        if attempt_id is not None and _requested_slices_done(workflow, folder, index, names):
+            # The job finished between the attempt check and os.replace();
+            # remove the obsolete record we just wrote.
+            path.unlink(missing_ok=True)
 
     try:
         jobs.run_indexed_jobs(
@@ -2505,10 +2508,10 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
                 if partial_job is None:
                     continue
                 path = _submitted(folder, index, names[0], tag)
-                if not _has_submitted_attempt(path, attempt_id):
-                    # Already removed by a fast-finishing job (or replaced); do not resurrect.
-                    continue
                 try:
+                    if not _has_submitted_attempt(path, attempt_id):
+                        # Already removed by a fast-finishing job (or replaced); do not resurrect.
+                        continue
                     _note_submitted(
                         folder,
                         index,
@@ -2518,6 +2521,8 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
                         run_id,
                         status="unknown",
                     )
+                    if _requested_slices_done(workflow, folder, index, names):
+                        path.unlink(missing_ok=True)
                 except Exception as note_err:
                     print(
                         f"{folder}: job {index}: failed to update unknown submission "
@@ -2532,7 +2537,7 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
                 _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
         raise
     else:
-        if direct_cluster and attempt_id is not None:
+        if direct_cluster and attempt_id is not None and not callback_entered:
             for index in left:
                 _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
 
@@ -3621,18 +3626,33 @@ def _submitted_records(folder, index, names, generation) -> tuple[list[tuple[Pat
     return _submitted_from_index(_submitted_index(folder, generation).get(index, []), names, generation)
 
 
+def _requested_slices_done(workflow, folder: Path, index: int, names: list[str]) -> bool:
+    if workflow.slices:
+        return bool(names) and all(
+            slices.mark(folder, index, name).exists() for name in names
+        )
+    return _done(folder, index).exists()
+
+
 def _has_submitted_attempt(path: Path, attempt: str) -> bool:
     try:
         saved = json.loads(path.read_text())
-    except (FileNotFoundError, OSError, ValueError):
+    except FileNotFoundError:
         return False
     return isinstance(saved, dict) and saved.get("attempt") == attempt
 
 
 def _clear_submitted_attempt(folder, index, first_slice, tag, attempt: str) -> None:
     path = _submitted(folder, index, first_slice, tag)
-    if _has_submitted_attempt(path, attempt):
-        path.unlink(missing_ok=True)
+    try:
+        if _has_submitted_attempt(path, attempt):
+            path.unlink(missing_ok=True)
+    except (OSError, ValueError) as cleanup_err:
+        print(
+            f"{folder}: job {index}: failed to remove temporary submission intent "
+            f"{path}: {cleanup_err}",
+            file=sys.stderr,
+        )
 
 
 def _note_submitted(

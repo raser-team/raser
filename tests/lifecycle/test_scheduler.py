@@ -2041,3 +2041,182 @@ def test_slurm_write_ahead_intent_blocks_submit_on_io_error_and_survives_upgrade
         alone=True,
     )
     assert not rec_fast.exists()
+
+
+def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_cleans_record(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import json
+    import os
+
+    from raser.lifecycle import slices, workflow
+    from raser.lifecycle.slices import Slice
+
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    flow = workflow.Workflow(
+        name="toy_r6",
+        slices=(Slice("first", lambda options: None),),
+        device=False,
+    )
+    gen = ".seed_1.20261231_063000_bbbbbb"
+    real_read_text = Path.read_text
+    real_replace = os.replace
+
+    # 1. Transient OSError/ValueError on first read during confirmed submission (single & 3-job array):
+    #    callback fails cleanly, pre-written status="unknown" record stays on disk (never deleted!),
+    #    other accepted indices are confirmed, and cluster resume does not resubmit index 0.
+    for count in (1, 3):
+        for err_kind in ("oserror", "valueerror"):
+            folder = tmp_path / f"flaky_{err_kind}_{count}"
+            (folder / "batch").mkdir(parents=True)
+            rec0 = folder / "batch" / f"first_0.{gen}.submitted"
+            reads = 0
+
+            def flaky_read(self, *a, _target=rec0, _kind=err_kind, **k):
+                nonlocal reads
+                if self == _target:
+                    reads += 1
+                    if reads == 1:
+                        if _kind == "valueerror":
+                            raise ValueError("corrupt transient read")
+                        raise OSError(5, "transient read I/O error")
+                return real_read_text(self, *a, **k)
+
+            monkeypatch.setattr(Path, "read_text", flaky_read)
+            monkeypatch.setattr(
+                scheduler.subprocess,
+                "run",
+                lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"902;site\n", stderr=b""),
+            )
+            with pytest.raises(RuntimeError, match="failed to record indices"):
+                workflow._start(
+                    flow,
+                    {
+                        "jobs": count,
+                        "batch": True,
+                        "mem": 1,
+                        "job_slices": "first",
+                        "_entry_command_prefix": ("toy_r6",),
+                        "_generation": gen,
+                        "_run_id": None,
+                    },
+                    folder,
+                    list(range(count)),
+                    alone=True,
+                )
+            monkeypatch.setattr(Path, "read_text", real_read_text)
+            assert rec0.is_file()
+            saved0 = json.loads(rec0.read_text(encoding="utf-8"))
+            assert saved0["status"] == "unknown"
+            assert saved0["job"] is None
+            assert "attempt" in saved0
+            for idx in range(1, count):
+                rec_i = folder / "batch" / f"first_{idx}.{gen}.submitted"
+                saved_i = json.loads(rec_i.read_text(encoding="utf-8"))
+                assert saved_i["job"] == f"902_{idx}"
+                assert "status" not in saved_i
+            monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+            assert workflow._not_submitted(folder, list(range(count)), ["first"], gen, True) == []
+            monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+
+    # 2. Transient read error on partial-ID SubmissionStatusUnknownError logs stderr warning,
+    #    retains pre-written unknown record for index 0, upgrades remaining indices, and keeps exit 86 exception.
+    folder_part = tmp_path / "flaky_partial"
+    (folder_part / "batch").mkdir(parents=True)
+    rec0_p = folder_part / "batch" / f"first_0.{gen}.submitted"
+    reads_p = 0
+
+    def flaky_read_partial(self, *a, **k):
+        nonlocal reads_p
+        if self == rec0_p:
+            reads_p += 1
+            if reads_p == 1:
+                raise OSError(5, "transient read error")
+        return real_read_text(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_partial)
+    monkeypatch.setattr(
+        scheduler.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=3, stdout=b"903;site\n", stderr=b""),
+    )
+    capsys.readouterr()
+    with pytest.raises(scheduler.SubmissionStatusUnknownError):
+        workflow._start(
+            flow,
+            {
+                "jobs": 2,
+                "batch": True,
+                "mem": 1,
+                "job_slices": "first",
+                "_entry_command_prefix": ("toy_r6",),
+                "_generation": gen,
+                "_run_id": None,
+            },
+            folder_part,
+            [0, 1],
+            alone=True,
+        )
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    err_out = capsys.readouterr().err
+    assert "failed to update unknown submission record with job ID 903_0" in err_out
+    assert json.loads(rec0_p.read_text(encoding="utf-8"))["status"] == "unknown"
+    assert json.loads((folder_part / "batch" / f"first_1.{gen}.submitted").read_text(encoding="utf-8"))["job"] == "903_1"
+
+    # 3. Job completes AFTER _has_submitted_attempt check and BEFORE os.replace():
+    #    both confirmed success and SubmissionStatusUnknownError detect .done mark and clean up obsolete record.
+    for rc in (0, 3):
+        folder_win = tmp_path / f"interleaved_finish_{rc}"
+        (folder_win / "batch").mkdir(parents=True)
+        rec_win = folder_win / "batch" / f"first_0.{gen}.submitted"
+
+        def finish_right_before_replace(src, dst, _folder=folder_win, _rec=rec_win):
+            if Path(dst) == _rec and '"904"' in real_read_text(Path(src), encoding="utf-8"):
+                slices.mark(_folder, 0, "first").touch()
+                _rec.unlink(missing_ok=True)
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", finish_right_before_replace)
+        monkeypatch.setattr(
+            scheduler.subprocess,
+            "run",
+            lambda *a, _rc=rc, **k: SimpleNamespace(returncode=_rc, stdout=b"904;site\n", stderr=b""),
+        )
+        if rc == 3:
+            with pytest.raises(scheduler.SubmissionStatusUnknownError):
+                workflow._start(
+                    flow,
+                    {
+                        "jobs": 1,
+                        "batch": True,
+                        "mem": 1,
+                        "job_slices": "first",
+                        "_entry_command_prefix": ("toy_r6",),
+                        "_generation": gen,
+                        "_run_id": None,
+                    },
+                    folder_win,
+                    [0],
+                    alone=True,
+                )
+        else:
+            workflow._start(
+                flow,
+                {
+                    "jobs": 1,
+                    "batch": True,
+                    "mem": 1,
+                    "job_slices": "first",
+                    "_entry_command_prefix": ("toy_r6",),
+                    "_generation": gen,
+                    "_run_id": None,
+                },
+                folder_win,
+                [0],
+                alone=True,
+            )
+        monkeypatch.setattr(os, "replace", real_replace)
+        assert not rec_win.exists()
