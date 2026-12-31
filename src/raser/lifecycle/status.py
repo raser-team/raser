@@ -155,40 +155,60 @@ def _on_cluster(
             verdicts.append(verdict_cache[record])
             continue
         job = saved["job"]
-        if job not in asked:
+        recorded_scheduler = saved.get("scheduler")
+        asked_key = (job, recorded_scheduler)
+        if asked_key not in asked:
             if "live" not in cache:
                 cache["live"] = scheduler.alive_jobs()
                 fresh_flag[0] = True
             live = cache["live"]
-            state = None if live is None else live.contains(job)
+            state = (
+                None
+                if live is None
+                else live.status(job, recorded_scheduler=recorded_scheduler)
+            )
             # Never declare a job dead from a snapshot taken before this folder's
             # records were read: refresh once so newly submitted live jobs survive.
             if state is False and not fresh_flag[0]:
                 cache["live"] = scheduler.alive_jobs()
                 fresh_flag[0] = True
                 live = cache["live"]
-                state = None if live is None else live.contains(job)
-            asked[job] = state
-        if asked[job] is None:
+                state = (
+                    None
+                    if live is None
+                    else live.status(job, recorded_scheduler=recorded_scheduler)
+                )
+            asked[asked_key] = state
+        if asked[asked_key] is None:
             verdict = "uncertain"
-        elif asked[job]:
+        elif asked[asked_key]:
             verdict = "submitted"
         else:
             verdict = "failed"
             if not _remove_dead_submitted(folder, record, job):
                 try:
-                    replacement = json.loads(record.read_text())["job"]
+                    latest = json.loads(record.read_text())
+                    replacement = latest["job"]
+                    replacement_scheduler = latest.get("scheduler")
                 except FileNotFoundError:
                     replacement = job
-                if replacement != job:
-                    if replacement not in asked:
+                    replacement_scheduler = recorded_scheduler
+                if replacement != job or replacement_scheduler != recorded_scheduler:
+                    rep_key = (replacement, replacement_scheduler)
+                    if rep_key not in asked:
                         fresh = scheduler.alive_jobs()
                         cache["live"] = fresh
                         fresh_flag[0] = True
-                        asked[replacement] = None if fresh is None else fresh.contains(replacement)
-                    if asked[replacement] is None:
+                        asked[rep_key] = (
+                            None
+                            if fresh is None
+                            else fresh.status(
+                                replacement, recorded_scheduler=replacement_scheduler
+                            )
+                        )
+                    if asked[rep_key] is None:
                         verdict = "uncertain"
-                    elif asked[replacement]:
+                    elif asked[rep_key]:
                         verdict = "submitted"
         if verdict_cache is not None:
             verdict_cache[record] = verdict

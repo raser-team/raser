@@ -131,7 +131,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
   ...
 ```
 
-在登录节点带 `-b` 重跑命令时，程序向集群调度器（`hep_q`、`condor_q` 或 `squeue`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错或超时无法查询，打印 `the scheduler cannot be asked; left as it is` 并保持原状。
+在登录节点带 `-b` 同代续跑（带 `--seed-folder` 与 `--generation`）或复用同一 `run_id` 重跑时（直接提交且未启用 `RASER_SUBMIT_QUEUE`），程序向集群调度器（`hep_q`、`condor_q` 或 `squeue`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错、超时或与记录的提交后端不匹配，打印 `the scheduler cannot be asked; left as it is` 并保持原状（对有视图实验省略 `--generation` 原样重跑会开启新代，直接重提未完成作业而不查旧代状态）。
 
 ## 规则
 

@@ -3519,12 +3519,18 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     and nothing starts the command again for it."""
     if job is None or not names:
         return
-    payload = {
+    payload: dict[str, object] = {
         "job": job,
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "generation": generation,
         "slices": list(names),
     }
+    try:
+        recorded_scheduler = scheduler.resolve_scheduler()
+    except ValueError:
+        recorded_scheduler = None
+    if recorded_scheduler is not None:
+        payload["scheduler"] = recorded_scheduler
     if run_id is not None:
         payload["run_id"] = run_id
     text = json.dumps(payload) + "\n"
@@ -3586,14 +3592,23 @@ def _not_submitted(
         dead_records: list[tuple[Path, str]] = []
         for path, saved in records:
             job = saved["job"]
-            state = None if live is None else live.contains(job)
+            recorded_scheduler = saved.get("scheduler")
+            state = (
+                None
+                if live is None
+                else live.status(job, recorded_scheduler=recorded_scheduler)
+            )
             # Never declare a record dead from a snapshot taken before this folder's
             # records were read (protects lockless concurrent submissions across points).
             if state is False and not snapshot_fresh:
                 cache["live"] = scheduler.alive_jobs()
                 snapshot_fresh = True
                 live = cache["live"]
-                state = None if live is None else live.contains(job)
+                state = (
+                    None
+                    if live is None
+                    else live.status(job, recorded_scheduler=recorded_scheduler)
+                )
             if state is False:
                 dead_records.append((path, job))
             elif state is None:

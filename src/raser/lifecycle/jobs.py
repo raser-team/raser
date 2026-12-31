@@ -158,6 +158,11 @@ def run_indexed_jobs(
                 single_result = scheduler.main(
                     destination, plan.commands[0], mem, is_test=False
                 )
+            except scheduler.SubmissionStatusUnknownError as exc:
+                raise RuntimeError(
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    f"({exc}); check the cluster queue before retrying"
+                ) from exc
             except ValueError as exc:
                 if isinstance(exc, UnicodeError):
                     raise RuntimeError(
@@ -193,6 +198,11 @@ def run_indexed_jobs(
             batch_result = scheduler.main_batch(
                 destination, shared_command, numbers_list, mem, is_test=False
             )
+        except scheduler.SubmissionStatusUnknownError as exc:
+            raise RuntimeError(
+                f"Cluster submission status unknown for indices {numbers_list} "
+                f"({exc}); check the cluster queue before retrying"
+            ) from exc
         except ValueError as exc:
             if isinstance(exc, UnicodeError):
                 raise RuntimeError(

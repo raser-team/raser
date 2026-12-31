@@ -129,7 +129,7 @@ In multi-point experiments, the program first prepares shared nodes needed by th
   ...
 ```
 
-When rerunning a command with `-b` on a login node, the program queries the cluster scheduler (`hep_q`, `condor_q`, or `squeue`, timeout `120` $\text{s}$) for the liveness of submitted jobs: if a job is still on the cluster, it prints `are submitted already` and skips it; if a job is no longer on the cluster and has not finished, it prints `is no more on the cluster: it failed and is submitted again` and automatically resubmits it; if the scheduler errors or times out so it cannot be queried, it prints `the scheduler cannot be asked; left as it is` and leaves it unchanged.
+When resuming a same-generation run (with `--seed-folder` and `--generation`) or rerunning an untagged run reusing its `run_id` with `-b` directly on a login node (without `RASER_SUBMIT_QUEUE`), the program queries the cluster scheduler (`hep_q`, `condor_q`, or `squeue`, timeout `120` $\text{s}$) for the liveness of submitted jobs: if a job is still on the cluster, it prints `are submitted already` and skips it; if a job is no longer on the cluster and has not finished, it prints `is no more on the cluster: it failed and is submitted again` and automatically resubmits it; if the scheduler errors, times out, or does not match the recorded submitting backend, it prints `the scheduler cannot be asked; left as it is` and leaves it unchanged (rerunning a viewed experiment verbatim without `--generation` starts a new generation and resubmits unfinished jobs without querying the old generation).
 
 ## Rules
 

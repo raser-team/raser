@@ -89,13 +89,116 @@ _WALLTIME_HMS_RE = re.compile(r"^([0-9]+):([0-5][0-9]):([0-5][0-9])$")
 _WALLTIME_DHMS_RE = re.compile(r"^([0-9]+)-([0-1]?[0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])$")
 _QUEUE_DIRECTIVE_RE = re.compile(r"^queue\b", re.IGNORECASE)
 _GETENV_DIRECTIVE_RE = re.compile(r"^getenv\s*=", re.IGNORECASE)
-_SLURM_ARRAY_FLAG_RE = re.compile(r"^(--array(=|$)|-a)")
-_SLURM_CLUSTERS_FLAG_RE = re.compile(r"^(--clusters?(=|$)|-M)")
 _SLURM_JOB_ID_RE = re.compile(r"^([0-9]+)(?:;[^\s;]+)?$")
+_SLURM_UNEXPANDED_ARRAY_RE = re.compile(r"^[0-9]+_\[")
 _PROC_TOKEN_RE = re.compile(r"^[0-9]+\.[0-9]+$")
 _SLURM_TASK_TOKEN_RE = re.compile(r"^[0-9]+_[0-9]+$")
 _DIGITS_RE = re.compile(r"^[0-9]+$")
 _WALLTIME_UNITS_S = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+# Native Slurm env vars that silently alter array membership, target cluster,
+# or synchronous/quiet submission behavior without matching RASER's tracking.
+_CONFLICTING_SBATCH_ENV: tuple[str, ...] = (
+    "SBATCH_ARRAY_INX",
+    "SBATCH_CLUSTERS",
+    "SBATCH_WAIT",
+    "SBATCH_QUIET",
+    "SBATCH_TEST_ONLY",
+)
+# Standard Slurm sbatch short options that consume a required argument.
+_SLURM_SHORT_ARG_OPTS = frozenset("AbBcCdDeFGhiJLmMnNopqtwx")
+# Standard Slurm sbatch long options that consume a separate argument when given without '='.
+_SLURM_LONG_ARG_OPTS = frozenset(
+    {
+        "account",
+        "acctg-freq",
+        "batch",
+        "bb",
+        "bbf",
+        "begin",
+        "chdir",
+        "cluster-constraint",
+        "comment",
+        "constraint",
+        "container",
+        "container-id",
+        "core-spec",
+        "cores-per-socket",
+        "cpu-bind",
+        "cpu-freq",
+        "cpus-per-gpu",
+        "cpus-per-task",
+        "deadline",
+        "delay-boot",
+        "dependency",
+        "distribution",
+        "error",
+        "exclude",
+        "export",
+        "export-file",
+        "extra",
+        "extra-node-info",
+        "gid",
+        "gpu-bind",
+        "gpu-freq",
+        "gpus",
+        "gpus-per-node",
+        "gpus-per-socket",
+        "gpus-per-task",
+        "gres",
+        "gres-flags",
+        "hint",
+        "input",
+        "job-name",
+        "licenses",
+        "mail-type",
+        "mail-user",
+        "mcs-label",
+        "mem",
+        "mem-bind",
+        "mem-per-cpu",
+        "mem-per-gpu",
+        "mincpus",
+        "network",
+        "nice",
+        "nodefile",
+        "nodelist",
+        "nodes",
+        "ntasks",
+        "ntasks-per-core",
+        "ntasks-per-gpu",
+        "ntasks-per-node",
+        "ntasks-per-socket",
+        "open-mode",
+        "output",
+        "partition",
+        "power",
+        "prefer",
+        "priority",
+        "profile",
+        "qos",
+        "reservation",
+        "segment",
+        "signal",
+        "sockets-per-node",
+        "switches",
+        "tasks-per-node",
+        "thread-spec",
+        "threads-per-core",
+        "time",
+        "time-min",
+        "tmp",
+        "tres-bind",
+        "tres-per-task",
+        "uid",
+        "wckey",
+        "workdir",
+    }
+)
+
+
+class SubmissionStatusUnknownError(RuntimeError):
+    """Raised when a scheduler call may have accepted jobs but returned unusable output."""
 
 
 @dataclass(frozen=True)
@@ -158,6 +261,7 @@ class ClusterBatchPlan:
 class LiveJobs:
     clusters: frozenset[str]
     procs: frozenset[str]
+    scheduler: str | None = None
 
     def contains(self, job_id: str) -> bool:
         text = str(job_id)
@@ -166,6 +270,20 @@ class LiveJobs:
             if ("." in text or "_" in text)
             else text in self.clusters
         )
+
+    def status(
+        self, job_id: str, *, recorded_scheduler: str | None = None
+    ) -> bool | None:
+        """Return True if alive, False if confirmed gone, or None if scheduler mismatched."""
+        text = str(job_id)
+        if self.scheduler is not None:
+            if recorded_scheduler is not None and recorded_scheduler != self.scheduler:
+                return None
+            if "_" in text and self.scheduler != "slurm":
+                return None
+            if "." in text and self.scheduler == "slurm":
+                return None
+        return self.contains(text)
 
 
 def job_dir(destination_subfolder):
@@ -353,6 +471,19 @@ def _slurm_option(env_name: str) -> str | None:
     return val
 
 
+def _escape_slurm_filename(text: str) -> str:
+    return text.replace("%", "%%")
+
+
+def _check_slurm_env_conflicts() -> None:
+    for var in _CONFLICTING_SBATCH_ENV:
+        if os.environ.get(var, "").strip():
+            raise ValueError(
+                f"Unsupported Slurm environment variable {var} is set; "
+                "unset it before submitting with RASER"
+            )
+
+
 def _slurm_extra_tokens() -> tuple[str, ...]:
     raw = os.environ.get("RASER_SLURM_EXTRA", "")
     if not raw.strip():
@@ -361,11 +492,55 @@ def _slurm_extra_tokens() -> tuple[str, ...]:
         tokens = shlex.split(raw, comments=True)
     except ValueError as exc:
         raise ValueError(f"Invalid RASER_SLURM_EXTRA: {exc}") from exc
-    for token in tokens:
-        if _SLURM_ARRAY_FLAG_RE.match(token):
-            raise ValueError("RASER_SLURM_EXTRA must not contain --array/-a")
-        if _SLURM_CLUSTERS_FLAG_RE.match(token):
-            raise ValueError("RASER_SLURM_EXTRA must not contain --clusters/-M")
+
+    idx = 0
+    while idx < len(tokens):
+        token = tokens[idx]
+        if token == "--":
+            break
+        if token.startswith("--") and len(token) > 2:
+            opt_name, has_eq, _ = token[2:].partition("=")
+            if len(opt_name) >= 2 and "array".startswith(opt_name):
+                raise ValueError("RASER_SLURM_EXTRA must not contain --array/-a")
+            if len(opt_name) >= 2 and "clusters".startswith(opt_name):
+                raise ValueError("RASER_SLURM_EXTRA must not contain --clusters/-M")
+            if len(opt_name) >= 2 and (
+                "quiet".startswith(opt_name)
+                or "test-only".startswith(opt_name)
+                or "wait".startswith(opt_name)
+                or "help".startswith(opt_name)
+                or "usage".startswith(opt_name)
+                or "json".startswith(opt_name)
+                or (len(opt_name) >= 4 and "version".startswith(opt_name))
+            ):
+                raise ValueError(
+                    "RASER_SLURM_EXTRA must not contain --quiet/-Q, --wait/-W, "
+                    "--test-only, --help/-h, --usage, --version/-V, or --json"
+                )
+            if not has_eq and opt_name in _SLURM_LONG_ARG_OPTS:
+                idx += 2
+                continue
+        elif token.startswith("-") and not token.startswith("--") and len(token) > 1:
+            chars = token[1:]
+            consumed_next = False
+            for pos, ch in enumerate(chars):
+                if ch == "a":
+                    raise ValueError("RASER_SLURM_EXTRA must not contain --array/-a")
+                if ch == "M":
+                    raise ValueError("RASER_SLURM_EXTRA must not contain --clusters/-M")
+                if ch in ("Q", "W", "h", "V"):
+                    raise ValueError(
+                        "RASER_SLURM_EXTRA must not contain --quiet/-Q, --wait/-W, "
+                        "--test-only, --help/-h, --usage, --version/-V, or --json"
+                    )
+                if ch in _SLURM_SHORT_ARG_OPTS:
+                    if pos == len(chars) - 1:
+                        consumed_next = True
+                    break
+            if consumed_next:
+                idx += 2
+                continue
+        idx += 1
     return tuple(tokens)
 
 
@@ -427,6 +602,9 @@ def _worker_preamble_lines(route: str | None) -> list[str]:
     components = resolved_component_path_env(os.environ.get("RASER_COMPONENT_PATH"))
     sched_env = scheduler_env_snapshot()
     resubmit_depth = os.environ.get("RASER_RESUBMIT_DEPTH", "").strip()
+    sched_unsets = [key for key, value in sched_env.items() if value is None]
+    if not resubmit_depth:
+        sched_unsets.append("RASER_RESUBMIT_DEPTH")
     sched_exports = [
         f"export {key}={shlex.quote(value)}"
         for key, value in sched_env.items()
@@ -455,6 +633,7 @@ def _worker_preamble_lines(route: str | None) -> list[str]:
             if components
             else []
         ),
+        *(["unset " + " ".join(sched_unsets)] if sched_unsets else []),
         *sched_exports,
         "for raser_bind_name in " + " ".join(_WORKER_BIND_VARIABLES) + "; do",
         '    [ -n "${!raser_bind_name}" ] || continue',
@@ -524,10 +703,28 @@ def batch_worker_script(plan: ClusterBatchPlan, route: str | None) -> str:
             )
         capture_lines.append("set --")
     elif plan.index_mode == "slurm_array":
+        sorted_indices = sorted(plan.indices)
+        contiguous = (
+            all(b - a == 1 for a, b in zip(sorted_indices, sorted_indices[1:]))
+            and sorted_indices[-1] <= (1 << 62)
+        )
+        if contiguous:
+            membership_check = (
+                f'[ "$raser_job_index" -ge {sorted_indices[0]} ] '
+                f'&& [ "$raser_job_index" -le {sorted_indices[-1]} ] '
+                '|| { echo "unexpected SLURM_ARRAY_TASK_ID: $raser_job_index" >&2; exit 2; }'
+            )
+        else:
+            patterns = "|".join(str(index) for index in sorted_indices)
+            membership_check = (
+                f'case "$raser_job_index" in {patterns}) ;; '
+                '*) echo "unexpected SLURM_ARRAY_TASK_ID: $raser_job_index" >&2; exit 2 ;; esac'
+            )
         capture_lines = [
             "raser_job_index=${SLURM_ARRAY_TASK_ID:?missing SLURM_ARRAY_TASK_ID}",
             '[[ "$raser_job_index" =~ ^[0-9]+$ ]] '
             '|| { echo "invalid SLURM_ARRAY_TASK_ID: $raser_job_index" >&2; exit 2; }',
+            membership_check,
             "set --",
         ]
     else:
@@ -637,24 +834,27 @@ def _sbatch_command(
     resources: ClusterResources,
     indices: tuple[int, ...] | None = None,
 ) -> tuple[str, ...]:
+    _check_slurm_env_conflicts()
     partition = _slurm_option("RASER_SLURM_PARTITION")
     account = _slurm_option("RASER_SLURM_ACCOUNT")
     qos = _slurm_option("RASER_SLURM_QOS")
     extra = _slurm_extra_tokens()
     abs_dir = directory.resolve()
     abs_job = job_file.resolve()
+    escaped_dir = _escape_slurm_filename(str(abs_dir))
+    escaped_base = _escape_slurm_filename(base_name)
     if indices is None:
-        out_path = abs_dir / f"{base_name}.%j.out"
-        err_path = abs_dir / f"{base_name}.%j.err"
+        out_spec = f"{escaped_dir}/{escaped_base}.%j.out"
+        err_spec = f"{escaped_dir}/{escaped_base}.%j.err"
     else:
-        out_path = abs_dir / f"{base_name}.job_%a.%A.out"
-        err_path = abs_dir / f"{base_name}.job_%a.%A.err"
+        out_spec = f"{escaped_dir}/{escaped_base}.job_%a.%A.out"
+        err_spec = f"{escaped_dir}/{escaped_base}.job_%a.%A.err"
     parts: list[str] = [
         "sbatch",
         "--parsable",
         f"--job-name={base_name}",
-        f"--output={out_path}",
-        f"--error={err_path}",
+        f"--output={out_spec}",
+        f"--error={err_spec}",
         f"--cpus-per-task={resources.cpus}",
         f"--mem={resources.memory_mb}M",
     ]
@@ -866,9 +1066,26 @@ def gen_job(jobfile_name, run_code):
     return path
 
 
+def _parse_sbatch_job_id(stdout: str) -> str | None:
+    job_id: str | None = None
+    for line in stdout.splitlines():
+        match = _SLURM_JOB_ID_RE.fullmatch(line.strip())
+        if match:
+            job_id = match.group(1)
+    return job_id
+
+
 def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
+    is_sbatch = bool(submit_command and submit_command[0] == "sbatch")
+    if is_sbatch:
+        _check_slurm_env_conflicts()
     queue = os.environ.get("RASER_SUBMIT_QUEUE")
     if queue:
+        if any("\n" in token or "\r" in token for token in submit_command):
+            raise ValueError(
+                "Cluster submit command arguments must not contain newlines "
+                "when RASER_SUBMIT_QUEUE is set"
+            )
         # The SIF has no scheduler client; raser() on the host submits the queue.
         queue_path = calling_folder() / Path(queue).expanduser()
         queue_path.parent.mkdir(parents=True, exist_ok=True)
@@ -884,20 +1101,28 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
             text=True,
             encoding="utf-8",
         )
+    except subprocess.CalledProcessError as exc:
+        if is_sbatch and isinstance(exc.stdout, str):
+            partial_id = _parse_sbatch_job_id(exc.stdout)
+            if partial_id is not None:
+                raise SubmissionStatusUnknownError(
+                    f"sbatch exited with status {exc.returncode} after reporting "
+                    f"job ID {partial_id}; check the cluster queue before retrying"
+                ) from exc
+        raise
     except UnicodeDecodeError as exc:
-        raise RuntimeError(
-            "Scheduler submission output could not be decoded as UTF-8; "
-            "check the cluster queue before retrying"
+        raise SubmissionStatusUnknownError(
+            "scheduler output could not be decoded"
         ) from exc
     except ValueError as exc:
         raise RuntimeError(f"Cluster submission failed: {exc}") from exc
     print(result.stdout, end="")
-    if submit_command and submit_command[0] == "sbatch":
-        job_id: str | None = None
-        for line in result.stdout.splitlines():
-            match = _SLURM_JOB_ID_RE.fullmatch(line.strip())
-            if match:
-                job_id = match.group(1)
+    if is_sbatch:
+        job_id = _parse_sbatch_job_id(result.stdout)
+        if job_id is None:
+            raise SubmissionStatusUnknownError(
+                "sbatch did not return a parsable job ID"
+            )
         return job_id
     named = re.search(r"submitted to cluster (\d+)", result.stdout)
     return named.group(1) if named else None
@@ -921,7 +1146,7 @@ def submit_batch(plan: ClusterBatchPlan) -> dict[int, str | None]:
     }
 
 
-def _parse_live_jobs(stdout: str) -> LiveJobs:
+def _parse_live_jobs(stdout: str, *, scheduler: str | None = None) -> LiveJobs | None:
     clusters: set[str] = set()
     procs: set[str] = set()
     for line in stdout.splitlines():
@@ -929,6 +1154,8 @@ def _parse_live_jobs(stdout: str) -> LiveJobs:
         if not words:
             continue
         first = words[0]
+        if scheduler == "slurm" and len(words) == 1 and _SLURM_UNEXPANDED_ARRAY_RE.match(first):
+            return None
         if _PROC_TOKEN_RE.fullmatch(first):
             procs.add(first)
             clusters.add(first.split(".", 1)[0])
@@ -940,40 +1167,55 @@ def _parse_live_jobs(stdout: str) -> LiveJobs:
             clusters.add(first)
         elif len(words) == 1 and _DIGITS_RE.fullmatch(first):
             clusters.add(first)
-    return LiveJobs(clusters=frozenset(clusters), procs=frozenset(procs))
+    return LiveJobs(
+        clusters=frozenset(clusters), procs=frozenset(procs), scheduler=scheduler
+    )
 
 
 def alive_jobs() -> LiveJobs | None:
     """Return a snapshot of all live cluster jobs for the current user, or None on error."""
     try:
         scheduler = resolve_scheduler()
+        run_env: dict[str, str] | None = None
         if scheduler == "hep_sub":
             command = ["hep_q", "-u", getpass.getuser()]
         elif scheduler == "slurm":
-            command = ["squeue", "-u", getpass.getuser(), "-h", "-r", "-o", "%i"]
+            command = ["squeue", "-u", getpass.getuser(), "-a", "-h", "-r", "-o", "%i"]
+            run_env = {
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("SQUEUE_")
+            }
         else:
             command = ["condor_q", "-af", "ClusterId", "ProcId"]
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=_QUERY_TIMEOUT_S,
-        )
+        run_kwargs: dict[str, object] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "timeout": _QUERY_TIMEOUT_S,
+        }
+        if run_env is not None:
+            run_kwargs["env"] = run_env
+        result = subprocess.run(command, **run_kwargs)  # type: ignore[call-overload]
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    return _parse_live_jobs(result.stdout)
+    return _parse_live_jobs(result.stdout, scheduler=scheduler)
 
 
-def job_alive(job_id, *, live: LiveJobs | None = None) -> bool | None:
+def job_alive(
+    job_id,
+    *,
+    live: LiveJobs | None = None,
+    recorded_scheduler: str | None = None,
+) -> bool | None:
     """Whether the scheduler still holds the job `job_id`; None when it
-    cannot be asked."""
+    cannot be asked or the snapshot comes from a different scheduler."""
     snapshot = alive_jobs() if live is None else live
     if snapshot is None:
         return None
-    return snapshot.contains(str(job_id))
+    return snapshot.status(str(job_id), recorded_scheduler=recorded_scheduler)
 
 
 def run_cmd(command, is_test=False):
