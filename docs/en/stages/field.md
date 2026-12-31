@@ -15,10 +15,11 @@ For devices with `direct_edep: true`, `signal_device` raises `ValueError` with t
 
 Solving and redrawing both retain single-bias plots. With at least two recorded potentials per node they also create `potential_by_bias`, `electric_field_by_bias` and, for nonzero 1D trapping rates, `trapping_rate_by_bias` in PNG and PDF. Redrawing also reads available IV, CV, mesh and DEVSIM weighting assets. A 1D node has no `mesh.png`; redrawing removes one that an earlier version left in the destination. Circuit plots are redrawn from their JSON files with the original fingerprints. Older circuit records lacking plot inputs give a warning and retain the existing image. Older 1D DEVSIM solutions use adjacent potential differences for signed edge fields. Only net doping is plotted if separate donor and acceptor concentrations are unavailable. Missing exact undepleted intervals or electrode locations produce warnings and omit the respective shading or weighting plots. Missing required field data or connectivity raises an error. See [device fields](../core/field.md).
 
-This example writes figures to `comparison`. Use the node ID from the local solve.
+In a new directory with `RASER_PROJECT_PATH` unset, these commands compute the IV curve for `HPK-Si-PiN`, then use the `200 V` point name to redraw the figures in `comparison`.
 
 ```bash
-raser field --draw ./HPK-Si-PiN/field/nodes/ba34c2c9e8a1 --plot-dir ./comparison
+raser field HPK-Si-PiN -bias 200 -iv
+raser field --draw ./HPK-Si-PiN/field/points/voltage_200 --plot-dir ./comparison
 ```
 
 When running `raser field [path]` (or `raser fld [path]`) standalone, supply a relative or absolute path. Omitting it uses the current directory, which must contain `config.json`. With `--draw`, the drawing target replaces the positional argument. Device mesh figures go to `<device_field_project>/field/mesh_check/plots/` (see [Options and Configuration Keys](#options-and-configuration-keys)). For normal solving, the command distinguishes two target types according to whether the path belongs to an experiment with a `config.json`.
@@ -71,13 +72,15 @@ Behavior of the two solving paths:
 
 A skipped subtask is not solved again, and an `iv.csv` or `cv.csv` the node does not have is not written afterwards; a full solve on a node that has only its IV adds the CV as the single-point capacitance and writes no `cv.csv`.
 
-**Stopping early at the current limit.** When the current of the bias electrode reaches `current_limit` (100 µA by default) during the ramp, the ramp stops, the curve is kept up to that point, and there is no field at the target bias:
+**Stopping early at the current limit.** When the current of the bias electrode reaches `current_limit` (100 µA by default) during the ramp, the ramp stops, the curve is kept up to that point, and there is no field at the target bias. Here is the output from one run of `raser field SCIPP-DJ-LGAD-1D -bias 900 -iv`.
 
 ```text
-the ramp stopped at 399.637451171875 V, where the current 0.000102 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <field_dir>/iv.csv
+the ramp stopped at 399.64599609375 V, where the current 0.000205 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <field_dir>/iv.csv
 ```
 
-- A full solve and an IV scan print this and end normally; a full solve skips the single-point capacitance and the weighting field at 900 V. Running it again does not repeat the ramp and prints the same message.
+This sweep saved fields at 0, 100, 200 and 300 V. The solver records the final current in `iv.csv` and saves the field at the stopping bias only if it coincides with a checkpoint.
+
+- A full solve and an IV scan print the current limit message above and end normally. A full solve skips the single-point capacitance and the weighting field at 900 V. Running the command again prints the same message without repeating the ramp.
 - `raser field <device> -bias 900` with `-wf`, `-cv` or `-cv=500` asks for a result at a bias that was not reached and raises `RuntimeError` with this message; the curve and the fields solved so far stay in the field node. `-cv=100` asks for 100 V, saved during the ramp, and is solved as usual.
 - A scan point of `raser signal`, `raser current` and the like that needs the field at 900 V fails with this message as its reason, and the field is not solved again; the points at other biases of the same scan run as usual, and the command ends with a nonzero exit code and the list of the points that failed. A command that a cluster job started again, and one with `-b` and a nonempty `RASER_SUBMIT_QUEUE`, only print the message and do not end with a nonzero exit code because of it, so their exit code 0 does not mean that this point has a result.
 - On the cluster (`-b`) the field job ends normally with this message in its log; the points that need the field do not start, those at other biases run as usual, and `raser status` writes `waiting [0]: ` and this message on the line of their field.

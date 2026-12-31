@@ -15,10 +15,11 @@
 
 常规求解和重画均保留单偏压图。一个节点记录至少两档电势时，还会生成 `potential_by_bias`、`electric_field_by_bias` 和有非零俘获率时的一维 `trapping_rate_by_bias`（PNG 和 PDF）。重画还读取已有的 IV、CV、网格和 DEVSIM 权重场数据。一维节点不画 `mesh.png`，重画时删去目标目录里旧版留下的那张。电路图从附带的 JSON 重画，保留各自的电路指纹。旧版电路 JSON 若缺少绘图信息，命令会提示并保留原图。对于旧版一维 DEVSIM 场，命令按相邻节点的电势差恢复有符号边电场。旧节点若缺少施主和受主各自的浓度，命令只绘制净掺杂。若缺少准确的未耗尽区间或电极位置，命令会提示并省略相应的阴影或权重图。缺少必需的场文件或网格连接信息时报错。详见[器件场](../core/field.md)。
 
-下面的命令将一个已完成节点的图另存到 `comparison`。节点号以本机的求解结果为准。
+在新目录中，未设置 `RASER_PROJECT_PATH` 时，下面的命令先求解 `HPK-Si-PiN` 的 IV 曲线，再通过 `200 V` 的点名重画并将图片另存到 `comparison`。
 
 ```bash
-raser field --draw ./HPK-Si-PiN/field/nodes/ba34c2c9e8a1 --plot-dir ./comparison
+raser field HPK-Si-PiN -bias 200 -iv
+raser field --draw ./HPK-Si-PiN/field/points/voltage_200 --plot-dir ./comparison
 ```
 
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，可以提供相对或绝对路径。省略路径时，当前目录必须包含 `config.json`。使用 `--draw` 时，绘图目标取代位置参数。器件网格图统一保存在 `<器件场项目>/field/mesh_check/plots/`，详见[选项与配置键](#选项与配置键)。常规求解根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标。
@@ -71,13 +72,15 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 
 跳过的子任务不重算，节点里没有的 `iv.csv`、`cv.csv` 也不补写；只求过 IV 的节点再做整套求解时，CV 按单点电容补算，不写 `cv.csv`。
 
-**电流达到上限时提前停止。** 升压途中偏压电极的电流达到 `current_limit`（缺省 100 µA）就停下，曲线保留到这一点，目标偏压没有场：
+**电流达到上限时提前停止。** 升压途中偏压电极的电流达到 `current_limit`（缺省 100 µA）就停下，曲线保留到这一点，目标偏压没有场。以下是一次运行 `raser field SCIPP-DJ-LGAD-1D -bias 900 -iv` 的输出。
 
 ```text
-the ramp stopped at 399.637451171875 V, where the current 0.000102 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <场目录>/iv.csv
+the ramp stopped at 399.64599609375 V, where the current 0.000205 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <场目录>/iv.csv
 ```
 
-- 整套求解和 IV 扫描打印这句话后正常结束；整套求解跳过 900 V 的单点电容和权重场。再运行一次，不重新升压，打印同一句话。
+这次扫描在 0、100、200、300 V 各保存一份场。程序将停止时的电流记入 `iv.csv`，只有停止偏压恰好是存盘点时才保存该处的场。
+
+- 整套求解和 IV 扫描打印上述限流提示后正常结束。整套求解跳过 900 V 的单点电容和权重场。再次运行时，程序打印相同的提示，不重新升压。
 - `raser field <device> -bias 900 -wf`、`-cv`、`-cv=500` 要的是没有到达的偏压处的结果，以这句话报 `RuntimeError`，曲线和已求出的场照常留在场节点里。`-cv=100` 要的是升压途中存过的 100 V，照常求解。
 - `raser signal`、`raser current` 等要用 900 V 场的扫描点记为失败，原因就是这句话，不再求解这个场；同一次扫描里其他偏压的点照常运行，命令最后以非零退出码列出失败的点。由集群作业重新拉起的命令，和 `-b` 且 `RASER_SUBMIT_QUEUE` 非空的命令只打印这句话，不因此以非零退出码结束，所以它们的退出码 0 不表示这个点有结果。
 - 集群（`-b`）上场作业正常结束，这句话在它的日志里；要用这个场的点不会再启动，其他偏压的点照常运行，`raser status` 在它的场一行写 `waiting [0]: ` 和这句话。
