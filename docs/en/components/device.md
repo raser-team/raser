@@ -391,6 +391,69 @@ Rail widths, both rail-to-tip distances, resistor lengths, ring widths and spaci
 
 The 70 µm gap and 410 µm pad offset in Unno 2021 Fig. 4 apply to ATLAS17LS. Unno 2023 Fig. 4 shows two ATLAS18LS rows. Sec. 2.1 leaves the end and inter-row pad dimensions unspecified. LS selects `nominal_partition` and divides the span between the inner bias-ring edges equally. The two rows reuse the central section at 450 < y < 48810.5 and 48810.5 < y < 97171 µm, respectively, with 655 ≤ x ≤ 97295 µm and 0 ≤ z ≤ 305 µm. Row selection determines the readout channels. Within a row the field varies only across the strips and in depth. The approximation applies to strips away from the ends and sides. The row boundary is nominal. Values near the ends or on the outermost readout strip represent only the periodic model. Local fields near pads, row boundaries, shaping strips and guard rings require their own cross sections and wiring.
 
+### Estimating SRH lifetimes from measured silicon I–V curves
+
+#### Unirradiated `ITk-md8`
+
+[Mikeštíková et al., Fig. 2a and Sections 2 and 3.1](https://arxiv.org/abs/2504.20755) measured bulk and surface currents separately at $(20\pm0.1)\,°\mathrm{C}$ and below 1% relative humidity. Use only the green diamonds labelled `I_Bulk MD8`. Exclude MD8p, total current and surface current. The diode is 320 µm thick and has an active area of 0.545 cm². To avoid the steep rise at lower bias, the fit uses 11 points at 20 V intervals from 300 to 500 V reverse bias.
+
+For this 1D model under these conditions, **the two effective lifetimes sum to about 140 ms**. The example splits the sum equally and retains extra digits for reproducibility. The settings apply only to field solves in this project. Silicon still defaults to 1 ms per carrier. Ordinary simulations do not read measurements. The drift attenuation settings remain unchanged.
+
+In a new directory with `RASER_PROJECT_PATH` unset, create `ITk-md8/field/config.json` as follows. From that new directory run `raser field ITk-md8 -bias -500 -iv`. For the default lifetime curve under the same conditions, omit the `srh_lifetime` member and keep the temperature, area and zero fluence. Each point under `ITk-md8/field/points/` has its own `iv.csv`.
+
+```json
+{
+  "workflow": "field", "device": "ITk-md8",
+  "field": {
+    "voltage": -500, "irradiation_flux": 0, "mode": "full",
+    "device": {
+      "temperature": 293.15, "area_factor": 0.545,
+      "srh_lifetime": {"tau_n": 0.069826, "tau_p": 0.069826}
+    }
+  }
+}
+```
+
+**Plot reading uncertainty.** In the original 1910 × 1310 pixel figure, measured from the top left, x = 204 to 1812 corresponds to 0 to −600 V and y = 1131 to 115 corresponds to 0 to 1.4 nA. Use the centre column and three columns on each side at each bias. Take the median of the midpoints between the upper and lower edges of the green diamond in these columns. A vertical shift of two pixels gives ±0.00276 nA. Shifting every point together up and down and fitting again gives sums of 136.8–142.7 ms. This sensitivity to reading the plot excludes temperature, instrument and model uncertainty.
+
+**Fit and independent solve.** Let $S=\tau_n+\tau_p$. First solve with equal lifetimes of 60 ms each and then 70 ms each. At each voltage these two solutions determine the coefficients of $|I(V)|\simeq b_V+a_V/S$. The corresponding values of $S$ are 120 and 140 ms. With $M_V$ denoting the measured current magnitude, unweighted least squares over the 11 points gives $S=\sum_V a_V^2/\sum_V[a_V(M_V-b_V)]=139.652$ ms.
+
+Each lifetime pair below has a separate DEVSIM 2.10.0 solve. Currents are magnitudes in nA. The residual is the 69.826 ms solution minus the digitized measurement, calculated before rounding. Six decimals are retained for reproducibility and do not indicate measurement precision.
+
+| Bias (V) | Digitized | Default 1 ms each | 60 ms each | 70 ms each | 69.826 ms each | Residual |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| −300 | 0.385138 | 9.279302 | 0.430640 | 0.409214 | 0.409535 | +0.024397 |
+| −320 | 0.396850 | 9.393416 | 0.435138 | 0.413448 | 0.413772 | +0.016922 |
+| −340 | 0.405118 | 9.432175 | 0.438668 | 0.416892 | 0.417218 | +0.012099 |
+| −360 | 0.413386 | 9.451894 | 0.441886 | 0.420070 | 0.420396 | +0.007011 |
+| −380 | 0.421654 | 9.463350 | 0.444763 | 0.422927 | 0.423253 | +0.001600 |
+| −400 | 0.427165 | 9.473507 | 0.447371 | 0.425516 | 0.425842 | −0.001323 |
+| −420 | 0.434055 | 9.477789 | 0.449714 | 0.427854 | 0.428181 | −0.005874 |
+| −440 | 0.439567 | 9.482024 | 0.451985 | 0.430121 | 0.430448 | −0.009119 |
+| −460 | 0.445079 | 9.488647 | 0.454297 | 0.432422 | 0.432749 | −0.012329 |
+| −480 | 0.450591 | 9.495643 | 0.456673 | 0.434787 | 0.435114 | −0.015477 |
+| −500 | 0.454724 | 9.500233 | 0.459115 | 0.437223 | 0.437551 | −0.017174 |
+
+The root mean square error over the 11 fitted points falls from 9.0242 nA with the default lifetimes to 0.0131 nA. Between 300 and 500 V reverse bias the measured current rises by 0.0696 nA and the simulation by only 0.0280 nA. Changing lifetime alone leaves this slope discrepancy. Two further solutions with electron and hole lifetimes of 20 and 119.652 ms and then the reverse differ by at most 0.000444 nA over these 11 points, less than the plot reading uncertainty. The data cannot determine the two lifetimes separately.
+
+**Range of use.** The fit excludes 100 V reverse bias. There the measured curve reads 0.12953 nA and the same fitted parameters give 0.32906 nA, an excess of 0.19953 nA. Temperature also matters inside the fit interval. With both lifetimes fixed at 69.826 ms, separate solves at 293.05 K and 293.25 K give 0.43126 and 0.44393 nA at 500 V reverse bias. The largest change relative to 293.15 K is 0.00638 nA, greater than the plot reading uncertainty.
+
+#### Measurements that do not yet determine a lifetime
+
+**Strip sensors.** [Unno et al., Table 5, Figs. 10a–b and 11, footnote 16](https://doi.org/10.1088/1748-0221/18/03/T03008) report total leakage for unirradiated full sensors. Normalized to 20 °C at 500 V reverse bias, the most populated current density bins are (1.7, 1.8] for `ATLAS18SS` and (1.6, 1.7] nA/cm² for `ATLAS18LS`. Each label gives the upper bin edge. Using the midpoint leaves a half-bin width of 0.05 nA/cm². The bins cannot establish instrument uncertainty or the bulk current of an individual sensor.
+
+For each strip sensor and the 3D pixel, create `<device>/field/config.json` as above. Change the top-level `device` to the corresponding name, remove `field.device.area_factor`, and keep zero fluence and `full` mode. Set the bias, temperature and lifetimes as described below. The command-line `-bias` overrides the file voltage.
+
+The two models share a 305 µm deep periodic central section. Set `field.device.temperature` to 293.15 K, then run `raser field ATLAS18SS -bias -500 -iv` or `raser field ATLAS18LS -bias -500 -iv`. Divide the current magnitude by pitch times unit strip length (75.5 µm × 1 cm = 0.00755 cm²).
+
+At 500 V reverse bias, the SS run with 10 ms per carrier gives 5.163007 nA/cm² and the LS run with 20 ms per carrier gives 4.347420 nA/cm². Using these two solutions to determine the coefficients in $J=b+a/S$ for the central section predicts 3.93963 nA/cm² at 40 ms per carrier. Solving again for SS with both lifetimes set to `0.04` seconds gives 3.93951 nA/cm². The different lifetime inputs preclude attributing the differences to the layouts. The central section excludes the sensor edges, so this comparison cannot assign a lifetime to either device.
+
+**3D pixels.** [Liu et al., Section IV-A and Fig. 7a](https://arxiv.org/abs/2412.13016) report a reverse I–V curve for A21-21 at 25 °C. The solid black line gives about 9.56, 11.10 and 12.20 pA at 10, 15 and 20 V. Half the line width gives a reading uncertainty of about ±2.2% on the log scale (four decades in 321.84 pt, half-width 0.75 pt). The paper describes a 5 × 5 array without specifying how many pixels were connected in parallel for the I–V measurement. The `3D-LGAD` model represents one pixel. Neither using the array current directly nor dividing it by 25 is justified. [Ji et al., Table II and Fig. 9c](https://arxiv.org/abs/2510.10031) report 10.4 pA at 20 V for DL6, a single pixel of the same size. The table gives no measurement temperature and the figure has no DL6 curve. Neither paper separates bulk and surface currents.
+
+In `3D-LGAD/field/config.json`, set `field.device.temperature` to 298.15 K, omit `srh_lifetime` for the default 1 ms per carrier, and run `raser field 3D-LGAD -bias 20 -iv`. The simulated single pixel gives 0.0109 pA at 10 V and 0.0168 pA at 20 V. Both measurements above exceed the simulated current by a large margin. The available data cannot isolate the contribution of the bulk generation lifetime to that difference.
+
+**Other silicon devices.** [Doblas et al., Fig. 9d and 9f](https://arxiv.org/abs/2202.01552) report about 10 nA for an `IMB-CNM-iLGAD` pad. There is already gain at full depletion at 70 V and the active area of that pad is unspecified. [Allaire et al., Fig. 2](https://arxiv.org/abs/1804.00622v3) measure the bias and guard ring currents of `CNM-Run9088-S1M-2` separately. Reproducing them requires missing implant profiles and edge dimensions. [Figure 12](https://arxiv.org/abs/2101.00511) for the `SCIPP-DJ-LGAD` family shows simulations. The exact samples for `HPK-Si-PiN` and `HPK-Si-LGAD` are unspecified. The remaining simplified models also lack measured curves matching their configurations.
+
 ### Body-fitted mesh of `3D-LGAD`
 
 `raser field 3D-LGAD -bias 57 -iv` generates, validates, and caches the mesh; nothing has to be prepared. The generator is `3D-LGAD.py` beside the device file ([how it is found](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh)), and the library does not ship the mesh. To look at the mesh without a solve, run this file: it writes another `3D-LGAD.msh`, into its own folder unless given `--output <path>`. `raser field` does not read that copy in the library folder, but it uses a mesh of this name in the project's `components/device/` as it is ([order of the sources](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh)).
