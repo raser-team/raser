@@ -310,7 +310,7 @@ RASER 在每个节点取 $N_{\rm dop}=N_D+N_A$（施主与受主浓度之和，�
 
 `SRH`（自变量为 `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]` 的 `Formula`）与 `SRH_LIFETIME` 均定义在 `recombination.py` 中。在调用关系上：
 
-- [field.md](field.md) 中的材料初始化函数设置 `taun`、`taup`。硅和金刚石使用区域常数，4H-SiC 使用 `SIC_SRH_LIFETIME` 节点公式。器件文件显式指定其中一个寿命时，该载流子在全区使用指定的秒数。 硅器件还可以通过 `srh_lifetime` 分别指定两种寿命。
+- [field.md](field.md) 中的材料初始化函数设置 `taun`、`taup`。硅和金刚石使用区域常数，4H-SiC 使用 `SIC_SRH_LIFETIME` 节点公式。器件文件显式指定其中一个寿命时，该载流子在全区使用指定的秒数。硅器件还可以通过 `srh_lifetime` 分别指定两种寿命。
 - [field.md](field.md) 的 `CreateSRH`（`src/raser/core/field/physics_drift_diffusion.py`）调用 `SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")` 生成节点模型 `USRH`，与附加复合项 `U_const`（以及开启辐照时由 `src/raser/core/field/physics_irradiation.py` 生成的辐照缺陷复合率 `U_r`，见 [field.md](field.md)）相加构成连续性方程源项 `ElectronGeneration` 与 `HoleGeneration`。
 
 SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的电子寿命系数 $2.5\ \mu\text{s}$ 与空穴寿命系数 $0.5\ \mu\text{s}$ 见文献 [28]；空穴寿命为电子寿命的 0.2 倍。文献 [20] 表 III 在未辐照的 NJU-PiN 外延层上测得少子寿命 484 ns。
@@ -319,7 +319,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 
 ### 内置常数
 
-下表列出 `src/raser/core/model/` 各模块中的全部内置物理常数与写死的数值参数。器件 JSON 的 `"parameter": {"name": ..., "value": ...}` 在 [field.md](field.md) 的 `create_parameter` 写完区域常数之后写入，可覆盖任意一个 DEVSIM 区域参数，因此 `RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE` 写入 DEVSIM 的区域常数（`eps`、`Permittivity`、`N_c`、`N_v`、`E_g`、`n_i`、`n1`、`p1`）以及显式给定的 `taun` 或 `taup` 都可以在场求解中被覆盖；`Material`、`free_holes` 等 Python 端的计算使用表中的值。其余常数写死在代码中：
+下表列出 `src/raser/core/model/` 中的内置物理常数和数值参数。器件 JSON 的 `"parameter": {"name": ..., "value": ...}` 可以覆盖一个 DEVSIM 区域参数。对于硅，程序在初始化区域前解析 `taun` 或 `taup`，同一载流子不能再用 `srh_lifetime` 指定。其他区域参数由 [field.md](field.md) 中的 `create_parameter` 在初始化后设置，包括 `RELATIVE_PERMITTIVITY` 和 `BAND_STRUCTURE` 写入的 `eps`、`Permittivity`、`N_c`、`N_v`、`E_g`、`n_i`、`n1`、`p1`。`Material`、`free_holes` 等 Python 计算使用表中的值。
 
 | 常数或内置参数名 | `"Si"` | `"SiC"` | `"Diamond"` | 公共 / 固定值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -416,7 +416,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `has_avalanche` 为真时启用倍增。模型取器件 `Material` 的 `impact_ionization`（`"Si"`：`"vanOverstraeten"`、`"Okuto"`；`"SiC"`：`"Hatakeyama"`、`"Thornber"`；`"Diamond"`：没有，启用增益时抛 `ValueError`）；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `physics_avalanche.py` 的 `CreateImpactGeneration`）、[field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers` |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 辐照模型且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持，需 $T \ge 250\ \text{K}$）；校验按顺序检查：① 取值只能为 `null` 或 `"Slotboom"`，② 选用 `"Schwandt"` 时显式写成非 `"Slotboom"`（含显式写 `null`）抛出 `ValueError`，③ 非 `"Si"` 写 `"Slotboom"` 抛出 `ValueError`，④ 有效模型为 `"Slotboom"` 且 $T < 250\ \text{K}$ 抛出 `ValueError` |
 | `doping.Donors`, `doping.Acceptors` | 无（场求解与纯扩散必选） | $\text{cm}^{-3}$ | 施主与受主浓度表达式；[field.md](field.md) 求得网格净掺杂 `NetDoping` 后由 [current.md](current.md) 传入 `Material.cal_mobility`，纯扩散收集 `collect_by_diffusion` 直接取两者数值差传入 `Material.cal_mobility` |
-| `srh_lifetime` | 各 `0.001` | s | 硅器件的 `tau_n`（电子）和 `tau_p`（空穴）分别取有限正数，省略的项沿用默认值。不改变漂移衰减寿命。 |
+| `srh_lifetime` | 各 `0.001` | s | 硅器件的 `tau_n`（电子）和 `tau_p`（空穴）分别取有限正数，扫描中省略的项沿用器件设置。器件也未指定时才使用材料默认值。不改变漂移衰减寿命。 |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}`，由 [field.md](field.md) 的 `create_parameter` 写入 DEVSIM 区域参数。可指定已有的区域参数，或用 `taun` 或 `taup` 将 4H-SiC 中对应载流子的节点寿命替换为固定秒数。其他名称会引发 `ValueError: the device file sets parameter <name>, which region <region> does not have`；`F_sat` 的报错说明它已随陷阱辅助隧穿项删除 |
 | `resistive_layer.implanted`, `resistive_layer.thickness`, `resistive_layer.anneal` | 无（阻性层未给 `sheet_resistance` 时必选） | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 铝注入 4H-SiC 阻性层的注入剂量、厚度与退火温度，由 [field.md](field.md) 的 `implanted_aluminium.sheet_resistance` 换算为激活受主与补偿施主浓度后传入 `free_holes("SiC", "Al", ...)` 与 `Material("SiC").cal_mobility` |
 

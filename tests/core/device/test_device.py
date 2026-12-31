@@ -36,6 +36,14 @@ def test_silicon_lifetime_requires_finite_positive_seconds(value) -> None:
         Detector("HPK-Si-PiN", {**_content(), "srh_lifetime": {"tau_p": value}})
 
 
+@pytest.mark.parametrize(
+    "parameter", [None, 42, {"name": "taup"}, {"name": "taun", "value": -1}]
+)
+def test_invalid_silicon_lifetime_parameter_names_the_input(parameter) -> None:
+    with pytest.raises(ValueError, match="parameter"):
+        validate_device_keys({**_content(), "parameter": parameter}, "input")
+
+
 def test_silicon_lifetimes_keep_the_other_carrier_and_the_material_default() -> None:
     silicon = {**_content(), "srh_lifetime": {"tau_n": 0.003}}
     assert Detector("HPK-Si-PiN", silicon).srh_lifetime == {

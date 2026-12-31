@@ -118,6 +118,41 @@ def test_electron_and_hole_lifetimes_scan_independently_on_a_builtin_device(
     assert (root / "config.json").read_text() == original
 
 
+@pytest.mark.parametrize(
+    "axes",
+    [
+        {"tau_n": [0.001, None]},
+        {"tau_p": None},
+        {"bad": None},
+        {"tau_n": []},
+        {},
+        {"tau_n": {}},
+        {"comment": "x"},
+        {"tau_p": 0.001, "comment": ["a", "b"]},
+    ],
+)
+def test_invalid_srh_lifetime_never_starts_a_partial_scan(
+    work: Path, started: list[dict[str, Any]], axes: dict
+) -> None:
+    _write(work / DEVICE / "field", _field(device={"srh_lifetime": axes}))
+    with pytest.raises(ValueError, match="srh_lifetime"):
+        main(["field", DEVICE, "-iv"])
+    assert not started
+
+
+@pytest.mark.parametrize("value", [[0.001, 0], [0.001, None], [], None])
+def test_invalid_parameter_lifetime_starts_no_jobs(
+    work: Path, started: list[dict[str, Any]], value
+) -> None:
+    root = work / DEVICE
+    content = {**_device(200), "parameter": {"name": "taup", "value": 0.001}}
+    _write(root / "field", _field(device={"parameter": {"value": value}}))
+    (root / "device.json").write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="parameter.value"):
+        main(["field", DEVICE, "-iv"])
+    assert not started
+
+
 def test_srh_scan_errors_start_no_jobs(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
@@ -125,9 +160,15 @@ def test_srh_scan_errors_start_no_jobs(
     _write(root, _field(device={"srh_lifetime": {"tau_n": [0.001, 0]}}))
     with pytest.raises(ValueError, match=r"srh_lifetime\.tau_n"):
         main(["field", DEVICE, "-iv"])
-    _write(root, _field(device={"srh_lifetime": {"tau_p": [0.001, 0.002]}}))
-    with pytest.raises(ValueError, match="cannot change a TCAD import"):
-        main(["field", DEVICE, "-ext", "unused.tdr"])
+    for value in (0.001, [0.001, 0.002]):
+        _write(root, _field(device={"srh_lifetime": {"tau_p": value}}))
+        with pytest.raises(ValueError, match="cannot change a TCAD import"):
+            main(["field", DEVICE, "-ext", "unused.tdr"])
+    invalid: float | dict
+    for invalid in (0.001, {}, {"tau_n": {}}):
+        _write(root, _field(device={"srh_lifetime": invalid}))
+        with pytest.raises(ValueError, match="srh_lifetime"):
+            main(["field", DEVICE, "-ext", "unused.tdr"])
     assert not started
 
 

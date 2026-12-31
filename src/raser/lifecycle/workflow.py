@@ -2134,12 +2134,36 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
                 'give one of them a name under "names" in config.json'
             )
     # A scanned address that no file of the run holds is told before any point is made.
-    _point(
+    _, base_files = _point(
         workflow,
         kwargs,
         {**dict.fromkeys(key for key in scan if "." in key and key not in workflow.keys), **fixed},
         left_out=set(scan),
     )
+    # Inspect the explicit values: _point resolves nulls to the device defaults.
+    for key in fixed.keys() | scan.keys():
+        if key == "field.device.parameter.value":
+            device = base_files.get("device", {})
+            parameter = device.get("parameter", {})
+            names_here = scan.get(
+                "field.device.parameter.name", [parameter.get("name")]
+            )
+            if device.get("material") != "Si" or not any(
+                name in ("taun", "taup") for name in names_here
+            ):
+                continue
+        elif key == "field.device.srh_lifetime" or key.startswith(
+            "field.device.srh_lifetime."
+        ):
+            if key.removeprefix("field.device.srh_lifetime.") not in ("tau_n", "tau_p"):
+                raise ValueError(f"{key}: expected tau_n or tau_p")
+        else:
+            continue
+        values = scan[key] if key in scan else [fixed[key]]
+        if not values or any(
+            value is None or isinstance(value, dict) for value in values
+        ):
+            raise ValueError(f"{key} needs finite positive seconds for every point")
     # folder inside the experiment -> (options, files, the options given, per
     # slice the folder of the point whose run holds it)
     points: dict = {}
@@ -2174,7 +2198,10 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
         for name in asked:
             workflow.validate(*points[name][:2], set())
     for name in asked:
-        opts = points[name][0]
+        opts, files = points[name][:2]
+        device = files.get("device", {})
+        if "srh_lifetime" in device or "parameter" in device:
+            validate_device_keys(device, device.get("det_name", "device"))
         addrs = {key: in_file(workflow, key) for key in opts if "." in key and key not in workflow.keys}
         for key, address in workflow.in_file.items():
             val = opts.get(key)
@@ -3929,6 +3956,17 @@ def read_config(workflow, root) -> dict:
             address = f"{section}.{key}"
             if address in workflow.slots and isinstance(value, dict):
                 inside = dict(value)
+                # Empty objects disappear when the slot is flattened into leaves.
+                if address == "field.device" and "srh_lifetime" in inside:
+                    axes = inside["srh_lifetime"]
+                    if (
+                        not isinstance(axes, dict)
+                        or not axes
+                        or any(isinstance(v, dict) for v in axes.values())
+                    ):
+                        raise ValueError(
+                            f"{path}: {address}.srh_lifetime requires tau_n or tau_p in seconds"
+                        )
                 if address in workflow.keys:
                     if "name" not in inside:
                         raise ValueError(f"{path}: {address} is an object without the name of its component")

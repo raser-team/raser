@@ -191,7 +191,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `p_x`, `p_y` | `float \| int` | $\mu\text{m}$ | 单个读出电极在 $x$、$y$ 方向的间距或尺寸 |
 | `mobility_model` | `str \| None` | 无 | 迁移率模型名称；`"Si"`、`"SiC"`、`"Diamond"` 在构造时归一化为具体模型名，其他材料保留 JSON 原值（`None` 表示材料缺省模型） |
 | `avalanche_model` | `str \| None` | 无 | 碰撞电离倍增模型名称；`has_avalanche` 为真时已换成材料缺省模型 |
-| `srh_lifetime` | `dict \| None` | $\text{s}$ | 硅器件求解时采用的电子和空穴寿命 `{"tau_n": ..., "tau_p": ...}`。器件可分别设置两者，缺省时各用 `SRH_LIFETIME` 中的 1 ms。旧的 `parameter` 设置 `taun` 或 `taup` 时也计入对应值。同一载流子重复指定、秒数非正或非有限、其他材料使用 `srh_lifetime` 时抛出 `ValueError`。其他材料的属性仍取材料表中的值，表中没有的材料为 `None`。场节点按该属性检查复用 |
+| `srh_lifetime` | `dict \| None` | $\text{s}$ | 硅器件求解时采用的电子和空穴寿命 `{"tau_n": ..., "tau_p": ...}`。器件可分别设置两者，缺省时各用 `SRH_LIFETIME` 中的 1 ms。旧的 `parameter` 设置 `taun` 或 `taup` 时也计入对应值。硅器件的 `parameter` 须为对象，`taun` 或 `taup` 必须提供有限正数 `value`。同一载流子重复指定、秒数非正或非有限、其他材料使用 `srh_lifetime` 时抛出 `ValueError`。其他材料的属性仍取材料表中的值，表中没有的材料为 `None`。场节点按该属性检查复用 |
 | `has_avalanche` | `bool` | 无 | `bool(enable_gain)` |
 | `capacitance` | `float \| None` | $\text{pF}$ | 单个读出电极结电容（直接指定值、平行板估算值，或 3D 模型返回 `None`） |
 | `material_values` | `dict` | 各项自带单位 | 只有带 `hemt_physics` 的器件有，见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |

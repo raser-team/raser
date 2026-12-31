@@ -1137,8 +1137,6 @@ def _one_bias_and_a_mode(options, files, left_out):
     field.voltage gives, and two values of it would solve one of them."""
     if options.get("field.mode") is None:
         raise ValueError("config.json has no field.mode")
-    if "srh_lifetime" in files["device"]:
-        validate_device_keys(files["device"], files["device"]["det_name"])
     if options.get("field.mesh") is not None:
         # A standalone job and its freshness check read the same device snapshot.
         files["device"] = _selected_device(options, files)
@@ -1441,8 +1439,14 @@ def run(kwargs):
 
                 config = read_config(WORKFLOW, project_path("field"))
                 written = config.get("set", {})
-                if any(key.startswith("field.device.srh_lifetime.") for key in (*written, *config.get("scan", {}))):
-                    raise ValueError("field.device.srh_lifetime cannot change a TCAD import")
+                if any(
+                    key == "field.device.srh_lifetime"
+                    or key.startswith("field.device.srh_lifetime.")
+                    for key in (*written, *config.get("scan", {}))
+                ):
+                    raise ValueError(
+                        "field.device.srh_lifetime cannot change a TCAD import"
+                    )
                 if written.get("field.mesh") is not None or any(
                     value is not None for value in config.get("scan", {}).get("field.mesh", ())
                 ):

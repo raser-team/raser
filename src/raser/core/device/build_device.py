@@ -287,9 +287,13 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     if doping == _DOPING:
         doping["define"] = None
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
-    if "srh_lifetime" in device:
-        if device.get("material") != "Si" or not isinstance(device["srh_lifetime"], dict):
-            raise ValueError(f"{source}: srh_lifetime must be an object for silicon")
+    if "srh_lifetime" in device and (
+        device.get("material") != "Si" or not isinstance(device["srh_lifetime"], dict)
+    ):
+        raise ValueError(f"{source}: srh_lifetime must be an object for silicon")
+    if device.get("material") == "Si" and (
+        "srh_lifetime" in device or "parameter" in device
+    ):
         silicon_lifetimes(device)
     _validate_defect(device, source)
     return device
@@ -424,17 +428,19 @@ def silicon_lifetimes(device: dict) -> dict[str, float]:
     lifetimes = SRH_LIFETIME["Si"].copy()
     given = device.get("srh_lifetime", {})
     parameter = device.get("parameter", {})
+    if not isinstance(parameter, dict):
+        raise ValueError("parameter must be an object with name and value")
     for carrier, name in (("tau_n", "taun"), ("tau_p", "taup")):
         if parameter.get("name") == name:
             if carrier in given:
                 raise ValueError(f"srh_lifetime.{carrier} and parameter {name} set the same lifetime")
-            value = parameter["value"]
+            path, value = f"parameter.value ({name})", parameter.get("value")
         elif carrier in given:
-            value = given[carrier]
+            path, value = f"srh_lifetime.{carrier}", given[carrier]
         else:
             continue
-        if type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
-            raise ValueError(f"srh_lifetime.{carrier} must be finite and positive in seconds")
+        if value is None or type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+            raise ValueError(f"{path} must be finite and positive in seconds")
         lifetimes[carrier] = float(value)
     return lifetimes
 

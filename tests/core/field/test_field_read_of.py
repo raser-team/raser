@@ -57,6 +57,26 @@ def test_the_solver_settings_of_the_device_file_are_among_what_a_solve_reads(tmp
     assert changed(with_coarse, Detector("HPK-Si-PiN", finer)) == ["field.solver"]
 
 
+@pytest.mark.parametrize("legacy, carrier", [("taun", "tau_n"), ("taup", "tau_p")])
+def test_equivalent_silicon_lifetime_inputs_share_a_field(
+    tmp_path, monkeypatch, legacy, carrier
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    device = device_json("HPK-Si-PiN")
+    old = {**device, "parameter": {"name": legacy, "value": 0.002}}
+    new = {**device, "srh_lifetime": {carrier: 0.002}}
+    reads = [
+        solver_section.read_of(_kwargs("HPK-Si-PiN", _files={"device": d}))["read"]
+        for d in (old, new)
+    ]
+    assert reads[0] == reads[1]
+    for d in (old, new):
+        assert changed(reads[0], Detector("HPK-Si-PiN", d)) == []
+    assert changed(reads[0], Detector("HPK-Si-PiN", device)) == ["srh_lifetime"]
+    other = {**new, "parameter": {"name": "T", "value": 290}}
+    assert "parameter" in changed(reads[0], Detector("HPK-Si-PiN", other))
+
+
 def test_the_read_of_a_device_covers_its_weighting_field_too(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     for_the_field = solver_section.build(_kwargs("ITk-Si-strip"), write=False).MyDetector.read
