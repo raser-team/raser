@@ -2052,7 +2052,7 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
     import json
     import os
 
-    from raser.lifecycle import slices, workflow
+    from raser.lifecycle import workflow
     from raser.lifecycle.slices import Slice
 
     monkeypatch.setenv("RASER_SCHEDULER", "slurm")
@@ -2166,20 +2166,37 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
     assert json.loads(rec0_p.read_text(encoding="utf-8"))["status"] == "unknown"
     assert json.loads((folder_part / "batch" / f"first_1.{gen}.submitted").read_text(encoding="utf-8"))["job"] == "903_1"
 
-    # 3. Job completes AFTER _has_submitted_attempt check and BEFORE os.replace():
-    #    both confirmed success and SubmissionStatusUnknownError detect .done mark and clean up obsolete record.
+    # 3. Submitter replacement and finishing worker deletion serialize via _record_lock(folder):
+    #    even when a worker begins cleanup while the submitter is about to call os.replace(),
+    #    the worker waits for _record_lock and unlinks the replaced record cleanly (both sliced & unsliced).
+    import threading
+
     for rc in (0, 3):
-        folder_win = tmp_path / f"interleaved_finish_{rc}"
+        folder_win = tmp_path / f"record_lock_serialized_{rc}"
         (folder_win / "batch").mkdir(parents=True)
         rec_win = folder_win / "batch" / f"first_0.{gen}.submitted"
+        worker_started = threading.Event()
+        worker_done = threading.Event()
 
-        def finish_right_before_replace(src, dst, _folder=folder_win, _rec=rec_win):
-            if Path(dst) == _rec and '"904"' in real_read_text(Path(src), encoding="utf-8"):
-                slices.mark(_folder, 0, "first").touch()
+        def worker_cleanup(_folder=folder_win, _rec=rec_win):
+            worker_started.set()
+            with workflow._submitted_lock(_folder, gen):
                 _rec.unlink(missing_ok=True)
+            worker_done.set()
+
+        worker_thread: list[threading.Thread] = []
+
+        def launch_worker_inside_replace(src, dst, _rec=rec_win):
+            if Path(dst) == _rec and '"904"' in real_read_text(Path(src), encoding="utf-8"):
+                t = threading.Thread(target=worker_cleanup)
+                worker_thread.append(t)
+                t.start()
+                assert worker_started.wait(timeout=5)
+                # While we hold _record_lock, worker cannot finish unlinking yet.
+                assert not worker_done.wait(timeout=0.05)
             return real_replace(src, dst)
 
-        monkeypatch.setattr(os, "replace", finish_right_before_replace)
+        monkeypatch.setattr(os, "replace", launch_worker_inside_replace)
         monkeypatch.setattr(
             scheduler.subprocess,
             "run",
@@ -2219,4 +2236,104 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
                 alone=True,
             )
         monkeypatch.setattr(os, "replace", real_replace)
+        assert len(worker_thread) == 1
+        worker_thread[0].join(timeout=5)
+        assert worker_done.is_set()
         assert not rec_win.exists()
+
+
+@pytest.mark.parametrize("mode", ["normal", "partial", "missing"])
+def test_slurm_field_reused_run_id_with_old_done_mark_keeps_new_submission_record(
+    mode: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import os
+    import shlex
+    from dataclasses import replace
+
+    from raser.cli.raser import main as cli_main
+    from raser.stages import field
+
+    work = tmp_path / f"field_{mode}"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SBATCH_", "SQUEUE_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = work / "bin"
+    fake_bin.mkdir()
+    trace = work / "sbatch.trace"
+    fake_sbatch = fake_bin / "sbatch"
+    fake_sbatch.write_text(
+        "#!/bin/bash\n"
+        f'echo "$*" >> "{trace}"\n'
+        f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+        'if [ "$TEST_MODE" = "missing" ]; then exit 0; fi\n'
+        'printf "%s;site\\n" "$((900 + n))"\n'
+        'if [ "$TEST_MODE" = "partial" ]; then exit 3; fi\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_sbatch.chmod(0o755)
+    fake_squeue = fake_bin / "squeue"
+    fake_squeue.write_text("#!/bin/bash\nprintf '901\\n902\\n903\\n'\n", encoding="utf-8")
+    fake_squeue.chmod(0o755)
+
+    ran: list[object] = []
+    monkeypatch.setattr(
+        field,
+        "WORKFLOW",
+        replace(field.WORKFLOW, job=lambda opts: ran.append(opts["voltage"])),
+    )
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setenv("TEST_MODE", "normal")
+
+    def run_cli(argv: list[str]) -> int:
+        try:
+            return int(cli_main(argv))
+        except SystemExit as exc:
+            return exc.code if isinstance(exc.code, int) else 1
+
+    args = ["field", "HPK-Si-PiN", "-bias", "100", "-iv"]
+    # 1. Submit field job once and run the worker command so job_0.done exists.
+    assert run_cli(["-b", *args]) == 0
+    first_rec = next(work.rglob("*.submitted"))
+    assert json.loads(first_rec.read_text(encoding="utf-8"))["job"] == "901"
+    script = Path(trace.read_text(encoding="utf-8").splitlines()[-1].split()[-1])
+    worker_cmd = shlex.split(script.read_text(encoding="utf-8").splitlines()[-1])
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    assert run_cli(worker_cmd[1:]) == 0
+    assert len(ran) == 1
+    assert not first_rec.exists()
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+
+    done_mark = next(work.rglob("job_0.done"))
+    run_file = done_mark.parent.parent / "run.json"
+    rid = json.loads(run_file.read_text(encoding="utf-8"))["run_id"]
+    monkeypatch.setenv("TEST_MODE", mode)
+
+    # 2. Resubmit with identical inputs (same run_id, old job_0.done present):
+    #    new submission record MUST be preserved on disk (never pruned by old job_0.done).
+    rc2 = run_cli(["-b", *args])
+    assert rc2 == (0 if mode == "normal" else scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT)
+    assert json.loads(run_file.read_text(encoding="utf-8"))["run_id"] == rid
+    recs = list(done_mark.parent.glob("*.submitted"))
+    assert len(recs) == 1
+    saved = json.loads(recs[0].read_text(encoding="utf-8"))
+    if mode == "normal":
+        assert saved["job"] == "902" and "status" not in saved
+    elif mode == "partial":
+        assert saved["job"] == "902" and saved["status"] == "unknown"
+    else:
+        assert saved["job"] is None and saved["status"] == "unknown"
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
+
+    # 3. Third identical -b call MUST NOT submit a duplicate job (total sbatch calls stays 2).
+    rc3 = run_cli(["-b", *args])
+    assert rc3 == 0
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
+    assert len(list(done_mark.parent.glob("*.submitted"))) == 1

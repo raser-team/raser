@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import errno
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -152,6 +153,17 @@ def _record_lock(folder, root=None):
     second for runs whose generation can also change under .views/."""
     held = _lock(_waiting_lock(folder), f"the run record of {folder}", wait=True)
     with held or nullcontext(), views_lock(root) if root is not None else nullcontext():
+        yield
+
+
+@contextmanager
+def _submitted_lock(folder, tag):
+    """Serialize attempt checks/replacements against a finishing worker's
+    `.submitted` unlink for the same generation or run_id."""
+    digest = hashlib.sha256((tag or "").encode("utf-8")).hexdigest()[:12]
+    lock_path = Path(folder) / "batch" / f".submitted.{digest}.lock"
+    held = _lock(lock_path, f"the submission records of {folder}", wait=True)
+    with held or nullcontext():
         yield
 
 
@@ -2478,15 +2490,15 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
             if attempt_id is not None:
                 _clear_submitted_attempt(folder, index, names[0], tag, attempt_id)
             return
-        if attempt_id is not None and not _has_submitted_attempt(path, attempt_id):
-            # A fast-finishing job already removed our pre-written record;
-            # do not recreate a stale .submitted file.
+        if attempt_id is not None:
+            with _submitted_lock(folder, tag):
+                if not _has_submitted_attempt(path, attempt_id):
+                    # A fast-finishing job already removed our pre-written record;
+                    # do not recreate a stale .submitted file.
+                    return
+                _note_submitted(folder, index, names, job, generation, run_id)
             return
         _note_submitted(folder, index, names, job, generation, run_id)
-        if attempt_id is not None and _requested_slices_done(workflow, folder, index, names):
-            # The job finished between the attempt check and os.replace();
-            # remove the obsolete record we just wrote.
-            path.unlink(missing_ok=True)
 
     try:
         jobs.run_indexed_jobs(
@@ -2509,20 +2521,19 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
                     continue
                 path = _submitted(folder, index, names[0], tag)
                 try:
-                    if not _has_submitted_attempt(path, attempt_id):
-                        # Already removed by a fast-finishing job (or replaced); do not resurrect.
-                        continue
-                    _note_submitted(
-                        folder,
-                        index,
-                        names,
-                        partial_job,
-                        generation,
-                        run_id,
-                        status="unknown",
-                    )
-                    if _requested_slices_done(workflow, folder, index, names):
-                        path.unlink(missing_ok=True)
+                    with _submitted_lock(folder, tag):
+                        if not _has_submitted_attempt(path, attempt_id):
+                            # Already removed by a fast-finishing job (or replaced); do not resurrect.
+                            continue
+                        _note_submitted(
+                            folder,
+                            index,
+                            names,
+                            partial_job,
+                            generation,
+                            run_id,
+                            status="unknown",
+                        )
                 except Exception as note_err:
                     print(
                         f"{folder}: job {index}: failed to update unknown submission "
@@ -2719,7 +2730,8 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         if workflow.seeds:
             seed()
         workflow.job(flat(workflow, options, None))
-        _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
+        with _submitted_lock(folder, run_tag):
+            _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
         if finish(True):
             _start_again(workflow, record, folder, progress=True)
         return
@@ -2819,10 +2831,11 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
             show(root, generation, _table_links(root, generation, job=(view, index)))
     now = {name for name in wanted if slices.mark(folders[name], index, name).exists()}
     print(f"{JOB_ENDED}: {','.join(wanted)}")
-    for name in now:  # its own legacy per-slice records: those of another generation have other names
-        _submitted(folder, index, name, run_tag).unlink(missing_ok=True)
-    if wanted and set(wanted) <= now:
-        _submitted(folder, index, wanted[0], run_tag).unlink(missing_ok=True)
+    with _submitted_lock(folder, run_tag):
+        for name in now:  # its own legacy per-slice records: those of another generation have other names
+            _submitted(folder, index, name, run_tag).unlink(missing_ok=True)
+        if wanted and set(wanted) <= now:
+            _submitted(folder, index, wanted[0], run_tag).unlink(missing_ok=True)
     # The run.json there is now: a newer command of the seed label may have
     # taken it over; its own jobs and their submission records are its own.
     if not finish(whole):
@@ -3626,14 +3639,6 @@ def _submitted_records(folder, index, names, generation) -> tuple[list[tuple[Pat
     return _submitted_from_index(_submitted_index(folder, generation).get(index, []), names, generation)
 
 
-def _requested_slices_done(workflow, folder: Path, index: int, names: list[str]) -> bool:
-    if workflow.slices:
-        return bool(names) and all(
-            slices.mark(folder, index, name).exists() for name in names
-        )
-    return _done(folder, index).exists()
-
-
 def _has_submitted_attempt(path: Path, attempt: str) -> bool:
     try:
         saved = json.loads(path.read_text())
@@ -3645,8 +3650,9 @@ def _has_submitted_attempt(path: Path, attempt: str) -> bool:
 def _clear_submitted_attempt(folder, index, first_slice, tag, attempt: str) -> None:
     path = _submitted(folder, index, first_slice, tag)
     try:
-        if _has_submitted_attempt(path, attempt):
-            path.unlink(missing_ok=True)
+        with _submitted_lock(folder, tag):
+            if _has_submitted_attempt(path, attempt):
+                path.unlink(missing_ok=True)
     except (OSError, ValueError) as cleanup_err:
         print(
             f"{folder}: job {index}: failed to remove temporary submission intent "
