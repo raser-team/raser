@@ -831,7 +831,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             "call_path": str(calling_folder().absolute()),
             "component_path": os.environ.get("RASER_COMPONENT_PATH"),
         }
-        elsewhere = _make_shared(
+        elsewhere, refused = _make_shared(
             workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
         )
         snapshots = _shared_snapshot(workflow, todo)
@@ -870,7 +870,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) has no views.
         if generation:
             _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed, snapshots=snapshots)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere, root=root, held=held, snapshots=snapshots)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere, refused, root=root, held=held, snapshots=snapshots)
     finally:
         _close(held)
     if failed:
@@ -1092,11 +1092,19 @@ def _check_active_generation(root, generation) -> bool:
     return False
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, snapshots=None) -> list:
+def _refusal_fails(kwargs) -> bool:
+    """Whether a point whose shared slice cannot be made fails the command.
+    Not one that a job started again: it would be tried again. Nor one whose
+    jobs the host submits: it submits none of a command that fails."""
+    return not kwargs.get("generation") and not (kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"))
+
+
+def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None, held=None, snapshots=None) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
-    one of them is done."""
+    one of them is done. `refused` says, by key, why a shared slice cannot be
+    made: its points are left, the others run."""
     if snapshots is None:
         snapshots = _shared_snapshot(workflow, todo)
     failed: list = []
@@ -1150,6 +1158,10 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
             for i in left
             if unready or any(not slices.mark(place, i, piece).exists() for piece, place in before)
         ]
+        if why := [refused[key] for piece in unready if (key := _shared_key(piece, options, files)) in refused]:
+            if _refusal_fails(kwargs):
+                failed.append(f"  {folder}: {why[0]}")
+            continue
         if waiting:
             left = [i for i in left if i not in waiting]
             needed = ", ".join(
@@ -1339,15 +1351,17 @@ def _shared_key(piece, options, files) -> str:
     return json.dumps([piece.name, {key: options.get(key) for key in piece.keys}, files.get("device")])
 
 
-def _make_shared(workflow, kwargs, needs, root) -> set[str]:
+def _make_shared(workflow, kwargs, needs, root) -> tuple[set[str], dict[str, str]]:
     """Make what the points share and is not ready, once for all the points
     that read the same of it; what is ready is taken as it is, and its owner
     brings its views up to date. `needs` holds, per point, (its shared slices,
     its options, its files). A shared slice that another command is making
     is left to it: the points wait. The keys of those are returned: nothing
-    of this command starts it again when the other one is done."""
+    of this command starts it again when the other one is done; and, by key,
+    why a shared slice cannot be made."""
     started = set()
     elsewhere: set[str] = set()
+    refused: dict[str, str] = {}
     for shared, options, files in needs:
         for piece in shared:
             same = _shared_key(piece, options, files)
@@ -1357,18 +1371,24 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
                 piece.shared.view_at(seen, files, place)
             elif same not in started:
                 started.add(same)
-                try:
-                    piece.shared.start(kwargs, seen, files)
-                except Running as running:  # another command makes it: the point waits
-                    print(f"{piece.name}: {running}")
-                    elsewhere.add(same)
-                    continue
-                if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(seen, files) is None:
+                why = piece.shared.refused(seen, files)
+                if why is None:
+                    try:
+                        piece.shared.start(kwargs, seen, files)
+                    except Running as running:  # another command makes it: the point waits
+                        print(f"{piece.name}: {running}")
+                        elsewhere.add(same)
+                        continue
+                    why = piece.shared.refused(seen, files)
+                if why is not None:
+                    print(f"{piece.name}: {why}")
+                    refused[same] = why
+                elif not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(seen, files) is None:
                     raise RuntimeError(
                         f"{piece.name} was made in this process and is still not ready for a point of "
                         f"{root}: waiting would not help"
                     )
-    return elsewhere
+    return elsewhere, refused
 
 
 def make_shared(workflow, kwargs, root) -> None:
@@ -1391,10 +1411,13 @@ def make_shared(workflow, kwargs, root) -> None:
             for _, options, files in needs:
                 for piece in shared:
                     seen = flat(workflow, options, stage_of(piece.name))
-                    state = "ready" if piece.shared.ready(seen, files) is not None else "to be made"
+                    ready = piece.shared.ready(seen, files) is not None
+                    state = "ready" if ready else piece.shared.refused(seen, files) or "to be made"
                     print(f"{root}: {piece.name} {state} for {options}")
             return
-        _make_shared(workflow, kwargs, needs, root)
+        _, refused = _make_shared(workflow, kwargs, needs, root)
+    if refused and _refusal_fails(kwargs):
+        raise SystemExit("\n".join(refused.values()))
 
 
 def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, int]]]]:
