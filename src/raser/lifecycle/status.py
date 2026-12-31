@@ -101,7 +101,11 @@ def _remove_dead_submitted(
             current = json.loads(record.read_text())
         except FileNotFoundError:
             return True
-        if current.get("job") != job or current.get("scheduler") != recorded_scheduler:
+        if (
+            current.get("job") != job
+            or current.get("scheduler") != recorded_scheduler
+            or current.get("status") == "unknown"
+        ):
             return False
         record.unlink(missing_ok=True)
         return True
@@ -159,6 +163,12 @@ def _on_cluster(
         if verdict_cache is not None and record in verdict_cache:
             verdicts.append(verdict_cache[record])
             continue
+        if saved.get("status") == "unknown" or saved.get("job") is None:
+            verdict = "uncertain"
+            if verdict_cache is not None:
+                verdict_cache[record] = verdict
+            verdicts.append(verdict)
+            continue
         job = saved["job"]
         recorded_scheduler = saved.get("scheduler")
         asked_key = (job, recorded_scheduler)
@@ -193,12 +203,18 @@ def _on_cluster(
             if not _remove_dead_submitted(folder, record, job, recorded_scheduler):
                 try:
                     latest = json.loads(record.read_text())
-                    replacement = latest["job"]
+                    replacement = latest.get("job")
                     replacement_scheduler = latest.get("scheduler")
+                    replacement_unknown = (
+                        latest.get("status") == "unknown" or replacement is None
+                    )
                 except FileNotFoundError:
                     replacement = job
                     replacement_scheduler = recorded_scheduler
-                if replacement != job or replacement_scheduler != recorded_scheduler:
+                    replacement_unknown = False
+                if replacement_unknown:
+                    verdict = "uncertain"
+                elif replacement != job or replacement_scheduler != recorded_scheduler:
                     rep_key = (replacement, replacement_scheduler)
                     if rep_key not in asked:
                         fresh = scheduler.alive_jobs()

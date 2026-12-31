@@ -107,7 +107,7 @@ _CONFLICTING_SLURM_ENV: tuple[str, ...] = (
     "SLURM_CLUSTERS",
 )
 # Standard Slurm sbatch short options that consume a required argument.
-_SLURM_SHORT_ARG_OPTS = frozenset("AbBcCdDeFGhiJLmMnNopqtwx")
+_SLURM_SHORT_ARG_OPTS = frozenset("AbBcCdDeFGiJLmnNopqtwx")
 
 # Dedicated CLI exit code when a cluster submission may have been accepted but
 # its receipt was unusable; prevents automatic cluster resume from retrying.
@@ -116,6 +116,17 @@ SUBMISSION_STATUS_UNKNOWN_EXIT = 86
 
 class SubmissionStatusUnknownError(RuntimeError):
     """Raised when a scheduler call may have accepted jobs but returned unusable output."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        partial_job_id: str | None = None,
+        job_ids: dict[int, str | None] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.partial_job_id = partial_job_id
+        self.job_ids = dict(job_ids) if job_ids is not None else None
 
 
 @dataclass(frozen=True)
@@ -411,8 +422,6 @@ def _slurm_extra_tokens() -> tuple[str, ...]:
         raise ValueError(f"Invalid RASER_SLURM_EXTRA: {exc}") from exc
 
     for token in tokens:
-        if token == "--":
-            break
         if token.startswith("--") and len(token) > 2:
             opt_name = token[2:].partition("=")[0]
             if len(opt_name) >= 2 and "array".startswith(opt_name):
@@ -1011,7 +1020,8 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
             if partial_id is not None:
                 raise SubmissionStatusUnknownError(
                     f"sbatch exited with status {exc.returncode} after reporting "
-                    f"job ID {partial_id}"
+                    f"job ID {partial_id}",
+                    partial_job_id=partial_id,
                 ) from exc
         raise
     except UnicodeDecodeError as exc:
@@ -1039,7 +1049,26 @@ def submit_job(plan: ClusterJobPlan) -> str | None:
 
 def submit_batch(plan: ClusterBatchPlan) -> dict[int, str | None]:
     """Submit a batch of indexed jobs in one call; return index -> task/proc job ID."""
-    cluster_id = _submit_cluster_command(plan.submit_command)
+    try:
+        cluster_id = _submit_cluster_command(plan.submit_command)
+    except SubmissionStatusUnknownError as exc:
+        if exc.partial_job_id is not None:
+            if plan.index_mode == "slurm_array":
+                unknown_ids: dict[int, str | None] = {
+                    index: f"{exc.partial_job_id}_{index}" for index in plan.indices
+                }
+            else:
+                unknown_ids = {
+                    index: f"{exc.partial_job_id}.{pos}"
+                    for pos, index in enumerate(plan.indices)
+                }
+        else:
+            unknown_ids = {index: None for index in plan.indices}
+        raise SubmissionStatusUnknownError(
+            str(exc),
+            partial_job_id=exc.partial_job_id,
+            job_ids=unknown_ids,
+        ) from exc.__cause__
     if cluster_id is None:
         return {index: None for index in plan.indices}
     if plan.index_mode == "slurm_array":

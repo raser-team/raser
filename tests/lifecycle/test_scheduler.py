@@ -1080,14 +1080,17 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         "-Q",
         "-vQ",
         "--nice --quiet",
+        "--comment -- --quiet",
         "--wait",
         "--wa",
         "-W",
         "-vW",
         "--nice --wait",
+        "--comment -- --wait",
         "--test-only",
         "--tes",
         "--nice --test-only",
+        "--comment -- --test-only",
         "--help",
         "-h",
         "--usage",
@@ -1103,16 +1106,32 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         ):
             scheduler.plan_job("signal", COMMAND, 1)
 
-    # Legitimate flags (including --nice, --nice=100, --comment=-analysis, --cluster-constraint, --verbose) pass.
+    for bad_after_dd in (
+        "--comment -- --array=1",
+        "--commen -- -a4",
+        "-- --array=1",
+        "--comment -- --clusters=else",
+        "--commen -- -Melse",
+    ):
+        monkeypatch.setenv("RASER_SLURM_EXTRA", bad_after_dd)
+        with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain"):
+            scheduler.plan_job("signal", COMMAND, 1)
+        with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain"):
+            scheduler.plan_batch("signal", COMMAND, [0, 1, 2], 1)
+
+    # Legitimate flags (including --nice, --comment=-analysis, --comment=--, --comment a-b, --cluster-constraint, --verbose) pass.
     monkeypatch.setenv(
         "RASER_SLURM_EXTRA",
-        "--nice --nice=100 --comment=-analysis --commen=-analysis --cluster-constraint=el9 --verbose -A myacct",
+        "--nice --nice=100 --comment=-analysis --commen=-analysis --comment=-- --comment a-b --cluster-constraint=el9 --verbose -A myacct",
     )
     ok_extra = scheduler.plan_job("signal", COMMAND, 1)
     assert "--nice" in ok_extra.submit_command
     assert "--comment=-analysis" in ok_extra.submit_command
+    assert "--comment=--" in ok_extra.submit_command
     assert "--cluster-constraint=el9" in ok_extra.submit_command
     assert "--verbose" in ok_extra.submit_command
+    monkeypatch.setenv("RASER_SLURM_EXTRA", "--comment --")
+    assert "--" in scheduler.plan_job("signal", COMMAND, 1).submit_command
     monkeypatch.delenv("RASER_SLURM_EXTRA", raising=False)
 
     # Conflicting native Slurm environment variables are rejected cleanly (including empty string presence).
@@ -1656,3 +1675,175 @@ def test_slurm_cli_exits_86_and_auto_resume_does_not_retry_unknown_receipt(
     )
     assert ok is False
     assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.parametrize("mode", ["unknown_with_id", "missing_id"])
+def test_slurm_unknown_receipt_blocks_sibling_upstream_resubmit_and_recovers(
+    mode: str,
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import os
+    import shlex
+    import subprocess
+    import sys
+
+    from raser.lifecycle import status
+
+    exp = project / "HPK-Si-PiN" / "signal"
+    exp.mkdir(parents=True)
+    template = (
+        Path(__file__).parents[2]
+        / "src"
+        / "raser"
+        / "templates"
+        / "HPK-Si-PiN"
+        / "signal"
+        / "config.json"
+    )
+    cfg = json.loads(template.read_text(encoding="utf-8"))
+    cfg["field"]["voltage"] = [100, 200]
+    (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "sbatch_calls.log"
+    fake_sbatch = fake_bin / "sbatch"
+    fake_sbatch.write_text(
+        "#!/bin/bash\n"
+        f'echo "$*" >> "{trace}"\n'
+        f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+        'if [ "$n" = "2" ]; then\n'
+        '  if [ "$UNKNOWN_MODE" = "missing_id" ]; then exit 0; fi\n'
+        '  printf "902;site\\n"\n'
+        "  exit 3\n"
+        "fi\n"
+        'printf "%s;site\\n" "$((900 + n))"\n',
+        encoding="utf-8",
+    )
+    fake_sbatch.chmod(0o755)
+    fake_squeue = fake_bin / "squeue"
+    fake_squeue.write_text("#!/bin/bash\nprintf '903\\n904\\n905\\n'\n", encoding="utf-8")
+    fake_squeue.chmod(0o755)
+
+    stub_dir = tmp_path / "stub_py"
+    stub_dir.mkdir()
+    ready_node = tmp_path / "fake_field_node"
+    ready_node.mkdir()
+    (stub_dir / "sitecustomize.py").write_text(
+        "from dataclasses import replace\n"
+        "from pathlib import Path\n"
+        "from raser.lifecycle import workflow\n"
+        "from raser.stages import field\n"
+        "from raser.supports import seeding\n"
+        f"field.SHARED.ready = lambda options, files: Path({str(ready_node)!r})\n"
+        "field.SHARED.snapshot_of = None\n"
+        "field.SHARED.stamp = lambda options, files: 'a'\n"
+        "field.SHARED.view_at_of = lambda *a: None\n"
+        "seeding.seed_generators = lambda *a: None\n"
+        "_old_of_run = workflow.of_run\n"
+        "def _stub_of_run(*a, **kw):\n"
+        "    wf = _old_of_run(*a, **kw)\n"
+        "    return replace(wf, slices=tuple(replace(p, run=lambda opts: None) for p in wf.slices), analysis=None)\n"
+        "workflow.of_run = _stub_of_run\n"
+        "workflow._PAUSE = 0\n",
+        encoding="utf-8",
+    )
+
+    src_dir = str(Path(__file__).parents[2] / "src")
+    base_env = {
+        **os.environ,
+        "RASER_SCHEDULER": "slurm",
+        "RASER_PROJECT_PATH": str(exp.parent),
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "PYTHONPATH": f"{stub_dir}:{src_dir}",
+        "UNKNOWN_MODE": mode,
+    }
+    for key in list(base_env):
+        if key.startswith(("SLURM_", "SBATCH_", "SQUEUE_")) or key == "RASER_CLUSTER_JOB":
+            base_env.pop(key, None)
+
+    def run_cli(words: list[str], *, on_cluster: bool = False) -> subprocess.CompletedProcess[str]:
+        env = dict(base_env)
+        if on_cluster:
+            env["RASER_CLUSTER_JOB"] = "1"
+        return subprocess.run(
+            [sys.executable, "-m", "raser.cli.raser", *words],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    # 1. Initial submission submits shared upstream deposit as --array=0-1.
+    init_res = run_cli(["-b", "current", str(exp), "-s", "2", "--seed", "1"])
+    assert init_res.returncode == 0, init_res.stderr
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 1
+    assert "--array=0-1" in calls[0]
+    deposit_script = Path(calls[0].split()[-1])
+    worker_tokens = shlex.split(deposit_script.read_text(encoding="utf-8").splitlines()[-1])
+    gen = worker_tokens[worker_tokens.index("--generation") + 1]
+
+    # 2. Upstream deposit index 0 completes: voltage_100 index 0 gets unknown receipt
+    #    (exit 86, stops after 1 try, persists status="unknown" record); voltage_200 gets 903.
+    res0 = run_cli([*worker_tokens[1:-1], "0"], on_cluster=True)
+    assert res0.returncode == 0, res0.stderr
+    assert res0.stdout.count("cluster submission status is unknown") == 1
+    v100_batch = exp / "runs" / "voltage_100" / "seed_1" / "batch"
+    v100_rec0 = v100_batch / f"field_0.{gen}.submitted"
+    assert v100_rec0.is_file()
+    saved0 = json.loads(v100_rec0.read_text(encoding="utf-8"))
+    assert saved0["status"] == "unknown"
+    assert saved0["job"] == ("902" if mode == "unknown_with_id" else None)
+    assert saved0["scheduler"] == "slurm"
+    assert "current" in saved0["slices"]
+
+    # 3. Upstream deposit index 1 completes: voltage_100 MUST submit ONLY index 1 (NOT --array=0-1!).
+    res1 = run_cli([*worker_tokens[1:-1], "1"], on_cluster=True)
+    assert res1.returncode == 0, res1.stderr
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 5
+    # Call #4 is voltage_100 after deposit 1; it must NOT contain --array=0-1 and must target index 1 only.
+    assert "--array=" not in calls[3]
+    v100_script1 = Path(calls[3].split()[-1])
+    v100_cmd1 = shlex.split(v100_script1.read_text(encoding="utf-8").splitlines()[-1])
+    assert v100_cmd1[-2:] == ["--job-index", "1"]
+    assert v100_rec0.is_file()
+    assert json.loads(v100_rec0.read_text(encoding="utf-8"))["status"] == "unknown"
+
+    # 4. raser status reports uncertain for voltage_100 index 0 and preserves the unknown record.
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(exp.parent))
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    verdict0 = status._on_cluster(v100_batch.parent, 0, "current", gen, {})
+    assert verdict0 == "uncertain"
+    assert v100_rec0.is_file()
+
+    # 5. Same-generation login-node rerun skips index 0 and leaves unknown record intact.
+    before_calls = len(trace.read_text(encoding="utf-8").splitlines())
+    rerun_locked = run_cli(
+        ["-b", "current", str(exp), "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", gen],
+        on_cluster=False,
+    )
+    assert rerun_locked.returncode == 0, rerun_locked.stderr
+    assert "previous submission status is unknown" in rerun_locked.stdout
+    assert v100_rec0.is_file()
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == before_calls
+
+    # 6. Manual recovery: removing the unknown record lets same-gen rerun submit ONLY index 0.
+    v100_rec0.unlink()
+    rerun_recovered = run_cli(
+        ["-b", "current", str(exp), "-s", "2", "--seed", "1", "--seed-folder", "seed_1", "--generation", gen],
+        on_cluster=False,
+    )
+    assert rerun_recovered.returncode == 0, rerun_recovered.stderr
+    calls_after = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls_after) == before_calls + 1
+    assert "--array=" not in calls_after[-1]
+    rec_after = json.loads(v100_rec0.read_text(encoding="utf-8"))
+    assert "status" not in rec_after
+    assert rec_after["job"] == "906"

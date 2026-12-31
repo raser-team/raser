@@ -2446,17 +2446,45 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
             "the jobs go to the queue the host submits: a job that waits for others is not "
             "started again by itself; run the command again when those are done"
         )
-    jobs.run_indexed_jobs(
-        kwargs["_entry_command_prefix"],
-        [*tail, "--job-dir", str(folder)],
-        len(left),
-        use_cluster=kwargs["batch"],
-        mem=kwargs["mem"],
-        destination=destination,
-        indices=left,
-        log_folder=None if kwargs["batch"] else Path(folder) / "batch",
-        submitted=(lambda index, job: _note_submitted(folder, index, names, job, generation, run_id)) if kwargs["batch"] else None,
-    )
+    try:
+        jobs.run_indexed_jobs(
+            kwargs["_entry_command_prefix"],
+            [*tail, "--job-dir", str(folder)],
+            len(left),
+            use_cluster=kwargs["batch"],
+            mem=kwargs["mem"],
+            destination=destination,
+            indices=left,
+            log_folder=None if kwargs["batch"] else Path(folder) / "batch",
+            submitted=(
+                lambda index, job: _note_submitted(
+                    folder, index, names, job, generation, run_id
+                )
+            )
+            if kwargs["batch"]
+            else None,
+        )
+    except scheduler.SubmissionStatusUnknownError as exc:
+        if kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE"):
+            unknown_ids = exc.job_ids or {}
+            for index in left:
+                try:
+                    _note_submitted(
+                        folder,
+                        index,
+                        names,
+                        unknown_ids.get(index),
+                        generation,
+                        run_id,
+                        status="unknown",
+                    )
+                except Exception as note_err:
+                    print(
+                        f"{folder}: job {index}: failed to record unknown submission "
+                        f"status: {note_err}",
+                        file=sys.stderr,
+                    )
+        raise
 
 
 class _Both:
@@ -3543,12 +3571,23 @@ def _submitted_records(folder, index, names, generation) -> tuple[list[tuple[Pat
     return _submitted_from_index(_submitted_index(folder, generation).get(index, []), names, generation)
 
 
-def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
+def _note_submitted(
+    folder,
+    index,
+    names,
+    job,
+    generation,
+    run_id=None,
+    *,
+    status: str | None = None,
+) -> None:
     """Record once that a job was submitted for its slices `names`: what the
     scheduler named it, when, which slices it covers, and for which generation
     or run_id. A job queued for the host has no name yet: nothing is recorded,
-    and nothing starts the command again for it."""
-    if job is None or not names:
+    and nothing starts the command again for it. When `status == "unknown"`,
+    an ambiguous submission is persisted (with any partial job ID or None) so
+    subsequent cluster resumes or reruns never silently duplicate-submit it."""
+    if not names or (job is None and status != "unknown"):
         return
     payload: dict[str, object] = {
         "job": job,
@@ -3556,6 +3595,8 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
         "generation": generation,
         "slices": list(names),
     }
+    if status == "unknown":
+        payload["status"] = "unknown"
     try:
         recorded_scheduler = scheduler.resolve_scheduler()
     except ValueError:
@@ -3569,6 +3610,7 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     # One file per submission (keyed by its first slice so disjoint partial
     # submissions keep separate records), written beside it and swapped whole.
     path = _submitted(folder, index, names[0], tag)
+    path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(f"{path.name}.{os.getpid()}.part")
     part.write_text(text)
     os.replace(part, path)
@@ -3603,7 +3645,7 @@ def _not_submitted(
         for index in left
     ]
     snapshot_fresh = False
-    kept, gone = [], []
+    kept, gone, unknown = [], [], []
     for index, records, disappeared in entries:
         if disappeared and not records:
             print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
@@ -3611,6 +3653,22 @@ def _not_submitted(
             continue
         if not records:
             kept.append(index)
+            continue
+        unknown_records = [
+            (path, saved)
+            for path, saved in records
+            if saved.get("status") == "unknown" or saved.get("job") is None
+        ]
+        if unknown_records:
+            for path, saved in unknown_records:
+                job = saved.get("job")
+                label = f"job {index} ({job})" if job is not None else f"job {index}"
+                print(
+                    f"{folder}: {label}: previous submission status is unknown; "
+                    f"left as it is (check the cluster queue and remove {path} "
+                    "if not running)"
+                )
+            unknown.append(index)
             continue
         if on_cluster:
             continue
@@ -3667,7 +3725,7 @@ def _not_submitted(
             path.unlink(missing_ok=True)
         if will_resubmit:
             kept.append(index)
-    if already := sorted(set(left) - set(kept) - set(gone)):
+    if already := sorted(set(left) - set(kept) - set(gone) - set(unknown)):
         print(f"{folder}: jobs {already} are submitted already")
     return kept
 

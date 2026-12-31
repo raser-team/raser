@@ -159,22 +159,31 @@ def run_indexed_jobs(
                     destination, plan.commands[0], mem, is_test=False
                 )
             except scheduler.SubmissionStatusUnknownError as exc:
+                unknown_single_ids: dict[int, str | None] = (
+                    exc.job_ids
+                    if exc.job_ids is not None
+                    else {numbers_list[0]: exc.partial_job_id}
+                )
                 raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
-                    f"({exc}); check the cluster queue before retrying"
+                    f"({exc}); check the cluster queue before retrying",
+                    partial_job_id=exc.partial_job_id,
+                    job_ids=unknown_single_ids,
                 ) from exc
             except ValueError as exc:
                 if isinstance(exc, UnicodeError):
                     raise scheduler.SubmissionStatusUnknownError(
                         f"Cluster submission status unknown for indices {numbers_list} "
-                        "(scheduler output could not be decoded); check the cluster queue before retrying"
+                        "(scheduler output could not be decoded); check the cluster queue before retrying",
+                        job_ids={numbers_list[0]: None},
                     ) from exc
                 raise
             except Exception as exc:
                 if isinstance(exc.__cause__, UnicodeError):
                     raise scheduler.SubmissionStatusUnknownError(
                         f"Cluster submission status unknown for indices {numbers_list} "
-                        "(scheduler output could not be decoded); check the cluster queue before retrying"
+                        "(scheduler output could not be decoded); check the cluster queue before retrying",
+                        job_ids={numbers_list[0]: None},
                     ) from exc
                 raise RuntimeError(
                     f"Cluster {submission_state} indices []; "
@@ -199,22 +208,31 @@ def run_indexed_jobs(
                 destination, shared_command, numbers_list, mem, is_test=False
             )
         except scheduler.SubmissionStatusUnknownError as exc:
+            unknown_batch_ids: dict[int, str | None] = (
+                exc.job_ids
+                if exc.job_ids is not None
+                else {index: None for index in numbers_list}
+            )
             raise scheduler.SubmissionStatusUnknownError(
                 f"Cluster submission status unknown for indices {numbers_list} "
-                f"({exc}); check the cluster queue before retrying"
+                f"({exc}); check the cluster queue before retrying",
+                partial_job_id=exc.partial_job_id,
+                job_ids=unknown_batch_ids,
             ) from exc
         except ValueError as exc:
             if isinstance(exc, UnicodeError):
                 raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
-                    "(scheduler output could not be decoded); check the cluster queue before retrying"
+                    "(scheduler output could not be decoded); check the cluster queue before retrying",
+                    job_ids={index: None for index in numbers_list},
                 ) from exc
             raise
         except Exception as exc:
             if isinstance(exc.__cause__, UnicodeError):
                 raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
-                    "(scheduler output could not be decoded); check the cluster queue before retrying"
+                    "(scheduler output could not be decoded); check the cluster queue before retrying",
+                    job_ids={index: None for index in numbers_list},
                 ) from exc
             raise RuntimeError(
                 f"Cluster {submission_state} indices []; "
