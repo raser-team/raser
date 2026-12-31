@@ -104,6 +104,25 @@ def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
         handle.close()
 
 
+def _preread_submitted(
+    by_index: dict[int, list[tuple[str, Path]]],
+    parsed_cache: dict[Path, dict | None],
+) -> None:
+    """Eagerly read all candidate `.submitted` files for a folder before querying
+    the scheduler so any record read is guaranteed to predate the query snapshot."""
+    for candidates in by_index.values():
+        for _, path in candidates:
+            if path in parsed_cache:
+                continue
+            if not path.is_file():
+                parsed_cache[path] = None
+                continue
+            try:
+                parsed_cache[path] = json.loads(path.read_text())
+            except FileNotFoundError:
+                parsed_cache[path] = None
+
+
 def _on_cluster(
     folder: Path,
     index: int,
@@ -114,6 +133,7 @@ def _on_cluster(
     parsed_cache: dict[Path, dict | None] | None = None,
     verdict_cache: dict[Path, str] | None = None,
     live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+    snapshot_fresh: list[bool] | None = None,
 ) -> str | None:
     """A job submitted for slice `name` in `generation` that has not run it:
     "submitted" while the cluster holds it; when it no more does, "failed",
@@ -128,6 +148,7 @@ def _on_cluster(
     if not records:
         return None
     cache = {} if live_cache is None else live_cache
+    fresh_flag = [False] if snapshot_fresh is None else snapshot_fresh
     verdicts: list[str] = []
     for record, saved in records:
         if verdict_cache is not None and record in verdict_cache:
@@ -137,8 +158,17 @@ def _on_cluster(
         if job not in asked:
             if "live" not in cache:
                 cache["live"] = scheduler.alive_jobs()
+                fresh_flag[0] = True
             live = cache["live"]
-            asked[job] = None if live is None else live.contains(job)
+            state = None if live is None else live.contains(job)
+            # Never declare a job dead from a snapshot taken before this folder's
+            # records were read: refresh once so newly submitted live jobs survive.
+            if state is False and not fresh_flag[0]:
+                cache["live"] = scheduler.alive_jobs()
+                fresh_flag[0] = True
+                live = cache["live"]
+                state = None if live is None else live.contains(job)
+            asked[job] = state
         if asked[job] is None:
             verdict = "uncertain"
         elif asked[job]:
@@ -154,6 +184,7 @@ def _on_cluster(
                     if replacement not in asked:
                         fresh = scheduler.alive_jobs()
                         cache["live"] = fresh
+                        fresh_flag[0] = True
                         asked[replacement] = None if fresh is None else fresh.contains(replacement)
                     if asked[replacement] is None:
                         verdict = "uncertain"
@@ -247,6 +278,7 @@ def _states(
     submitted_by_index: dict[int, list[tuple[str, Path]]] | None = None
     parsed_cache: dict[Path, dict | None] = {}
     verdict_cache: dict[Path, str] = {}
+    snapshot_fresh = [False]
     lock_suffix = f".{tag.lstrip('.')}" if tag else ""
     for i in range(count):
         running = _held(folder / "batch" / f"job_{i}{lock_suffix}.lock") or _held(folder / "batch" / f"job_{i}.lock")
@@ -286,6 +318,7 @@ def _states(
             if not done and not running:
                 if submitted_by_index is None:
                     submitted_by_index = _submitted_index(folder, tag)
+                    _preread_submitted(submitted_by_index, parsed_cache)
                 state = (
                     _on_cluster(
                         folder,
@@ -297,6 +330,7 @@ def _states(
                         parsed_cache=parsed_cache,
                         verdict_cache=verdict_cache,
                         live_cache=cache,
+                        snapshot_fresh=snapshot_fresh,
                     )
                     or state
                 )

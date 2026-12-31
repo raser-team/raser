@@ -36,7 +36,7 @@
 
 - `-b`：把运行作业提交到集群队列；与绘图命令（`model --draw`、`device --draw`、`field --draw`、`deposit --draw`、`readout --draw`）不兼容，联用时报错退出。
 - `-t`：与 `-b` 联用，只检查并预览提交信息，不真正提交作业；`-t` 只能写在子命令之前（`raser -b -t signal HPK-Si-PiN`，`-b` 在子命令前后都可以），写在子命令之后报 `unrecognized arguments`；不带 `-b` 单独给出时报 `-t/--test requires -b/--batch`，与上述绘图命令联用同样报错退出。
-- `-mem <档位>`：只能写在子命令之后；与 `-b` 联用，每个作业申请 `8000 × <档位>` MB 内存，默认 `1`；`-bb`、`-bbb` 连写时档位取 `b` 的个数和 `-mem` 中较大的一个。
+- `-mem <档位>`：只能写在子命令之后；与 `-b` 联用，未设 `RASER_CLUSTER_MEMORY_MB` 时每个作业申请 `8000 × <档位>` MB 内存，默认 `1`（设了 `RASER_CLUSTER_MEMORY_MB` 时直接覆写为对应正整数 MB，`-mem` 仍须为正整数）；`-bb`、`-bbb` 连写时档位取 `b` 的个数和 `-mem` 中较大的一个。
 - `--help`：打印顶层或子命令的帮助信息并退出。
 - `--version`：打印当前 `raser` 版本号并退出。
 

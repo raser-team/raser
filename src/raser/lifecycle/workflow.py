@@ -830,6 +830,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             "project": os.environ.get("RASER_PROJECT_PATH"),
             "call_path": str(calling_folder().absolute()),
             "component_path": os.environ.get("RASER_COMPONENT_PATH"),
+            "scheduler_env": scheduler.scheduler_env_snapshot(),
         }
         elsewhere = _make_shared(
             workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
@@ -3450,6 +3451,7 @@ def _submitted_from_index(
             saved = parsed_cache[path]
         else:
             if not path.is_file():
+                gone = True
                 if parsed_cache is not None:
                     parsed_cache[path] = None
                 continue
@@ -3530,9 +3532,15 @@ def _not_submitted(
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
     by_index = _submitted_index(folder, generation, clean_foreign=bool(generation is not None and locked))
     cache = {} if live_cache is None else live_cache
+    # Eagerly read every candidate record in this folder before any scheduler query
+    # so every record checked against a fresh snapshot existed before the query ran.
+    entries = [
+        (index, *_submitted_from_index(by_index.get(index, []), names, generation))
+        for index in left
+    ]
+    snapshot_fresh = False
     kept, gone = [], []
-    for index in left:
-        records, disappeared = _submitted_from_index(by_index.get(index, []), names, generation)
+    for index, records, disappeared in entries:
         if disappeared and not records:
             print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
             gone.append(index)
@@ -3544,22 +3552,64 @@ def _not_submitted(
             continue
         if "live" not in cache:
             cache["live"] = scheduler.alive_jobs()
+            snapshot_fresh = True
         live = cache["live"]
         alive_any = False
         uncertain_any = False
+        dead_records: list[tuple[Path, str]] = []
         for path, saved in records:
             job = saved["job"]
             state = None if live is None else live.contains(job)
+            # Never declare a record dead from a snapshot taken before this folder's
+            # records were read (protects lockless concurrent submissions across points).
+            if state is False and not snapshot_fresh:
+                cache["live"] = scheduler.alive_jobs()
+                snapshot_fresh = True
+                live = cache["live"]
+                state = None if live is None else live.contains(job)
             if state is False:
-                print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
-                path.unlink(missing_ok=True)
+                dead_records.append((path, job))
             elif state is None:
                 print(f"{folder}: job {index} ({job}): the scheduler cannot be asked; left as it is")
                 uncertain_any = True
             else:
                 alive_any = True
-        if not alive_any and not uncertain_any:
+        disappeared_now = False
+        confirmed_dead: list[tuple[Path, str]] = []
+        for path, job in dead_records:
+            if not locked:
+                # Without the folder lock, re-verify the record did not disappear or get
+                # replaced by a live submission during the scheduler query before unlinking.
+                try:
+                    current = json.loads(path.read_text()).get("job")
+                except FileNotFoundError:
+                    disappeared_now = True
+                    continue
+                if current != job:
+                    print(
+                        f"{folder}: job {index} ({job}): its record was replaced ({current}) "
+                        "while checking the cluster; left as it is"
+                    )
+                    uncertain_any = True
+                    continue
+            confirmed_dead.append((path, job))
+        will_resubmit = (
+            bool(confirmed_dead)
+            and not alive_any
+            and not uncertain_any
+            and not disappeared_now
+        )
+        for path, job in confirmed_dead:
+            if will_resubmit:
+                print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
+            else:
+                print(f"{folder}: job {index} ({job}) is no more on the cluster; removing stale record")
+            path.unlink(missing_ok=True)
+        if will_resubmit:
             kept.append(index)
+        elif disappeared_now and not alive_any and not uncertain_any:
+            print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
+            gone.append(index)
     if already := sorted(set(left) - set(kept) - set(gone)):
         print(f"{folder}: jobs {already} are submitted already")
     return kept
@@ -3606,6 +3656,8 @@ def _start_again(workflow, record, folder, progress) -> bool:
                 )
                 if field in entry
             }
+            if isinstance(entry.get("scheduler_env"), dict):
+                overrides.update(entry["scheduler_env"])
             if _run_again(words, entry["cwd"], depth, entry.get("project"), env_overrides=overrides or None):
                 with _record_lock(folder):
                     link = folder / "run.json"

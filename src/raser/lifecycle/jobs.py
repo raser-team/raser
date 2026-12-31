@@ -158,7 +158,12 @@ def run_indexed_jobs(
                 single_result = scheduler.main(
                     destination, plan.commands[0], mem, is_test=False
                 )
-            except ValueError:
+            except ValueError as exc:
+                if isinstance(exc, UnicodeError):
+                    raise RuntimeError(
+                        f"Cluster {submission_state} indices []; "
+                        f"failed indices {numbers_list}"
+                    ) from exc
                 raise
             except Exception as exc:
                 raise RuntimeError(
@@ -166,7 +171,16 @@ def run_indexed_jobs(
                     f"failed indices {numbers_list}"
                 ) from exc
             if submitted is not None:  # (job index, what the scheduler named it)
-                submitted(numbers_list[0], getattr(single_result, "job_id", None))
+                job_id = getattr(single_result, "job_id", None)
+                try:
+                    submitted(numbers_list[0], job_id)
+                except Exception as exc:
+                    desc = f"{numbers_list[0]} ({job_id})" if job_id is not None else str(numbers_list[0])
+                    raise RuntimeError(
+                        f"Cluster {submission_state} indices {numbers_list}, "
+                        f"recorded indices [], "
+                        f"but failed to record indices [{desc}]"
+                    ) from exc
             return single_result
 
         shared_command = (*command_prefix, *tail)
@@ -174,7 +188,12 @@ def run_indexed_jobs(
             batch_result = scheduler.main_batch(
                 destination, shared_command, numbers_list, mem, is_test=False
             )
-        except ValueError:
+        except ValueError as exc:
+            if isinstance(exc, UnicodeError):
+                raise RuntimeError(
+                    f"Cluster {submission_state} indices []; "
+                    f"failed indices {numbers_list}"
+                ) from exc
             raise
         except Exception as exc:
             raise RuntimeError(
@@ -183,8 +202,26 @@ def run_indexed_jobs(
             ) from exc
         if submitted is not None:
             job_ids = getattr(batch_result, "job_ids", None) or {}
+            recorded: list[int] = []
+            record_errors: list[tuple[int, str | None, Exception]] = []
             for index in numbers_list:
-                submitted(index, job_ids.get(index))
+                job_id = job_ids.get(index)
+                try:
+                    submitted(index, job_id)
+                except Exception as exc:
+                    record_errors.append((index, job_id, exc))
+                else:
+                    recorded.append(index)
+            if record_errors:
+                failed_desc = ", ".join(
+                    f"{idx} ({jid})" if jid is not None else str(idx)
+                    for idx, jid, _ in record_errors
+                )
+                raise RuntimeError(
+                    f"Cluster {submission_state} indices {numbers_list}, "
+                    f"recorded indices {recorded}, "
+                    f"but failed to record indices [{failed_desc}]"
+                ) from record_errors[0][2]
         return batch_result
 
     # With log_folder, the log of job i is <log_folder>/job_<i>.log.

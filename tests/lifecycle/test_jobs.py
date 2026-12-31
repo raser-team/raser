@@ -158,6 +158,60 @@ def test_cluster_submission_wraps_runtime_errors_and_propagates_value_errors(
             ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
         )
 
+    def fail_unicode(destination, shared_command, indices, level, is_test=False):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad output")
+
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(scheduler, "main_batch", fail_unicode)
+    with pytest.raises(
+        RuntimeError, match=r"Cluster accepted indices \[\]; failed indices \[0, 1, 2\]"
+    ):
+        jobs.run_indexed_jobs(
+            ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
+        )
+
+
+def test_batch_submission_records_remaining_indices_when_one_callback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(
+        scheduler,
+        "main_batch",
+        lambda destination, shared_command, indices, level, is_test=False: type(
+            "BatchPlan",
+            (),
+            {"job_ids": {idx: f"100.{pos}" for pos, idx in enumerate(indices)}},
+        )(),
+    )
+    recorded: list[tuple[int, str | None]] = []
+
+    def record(idx: int, job_id: str | None) -> None:
+        if idx == 1:
+            raise OSError(28, "No space left on device")
+        recorded.append((idx, job_id))
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            r"Cluster accepted indices \[0, 1, 2\], "
+            r"recorded indices \[0, 2\], "
+            r"but failed to record indices \[1 \(100\.1\)\]"
+        ),
+    ) as caught:
+        jobs.run_indexed_jobs(
+            ["signal"],
+            ["HPK-Si-PiN"],
+            3,
+            use_cluster=True,
+            mem=1,
+            destination="signal",
+            submitted=record,
+        )
+
+    assert isinstance(caught.value.__cause__, OSError)
+    assert recorded == [(0, "100.0"), (2, "100.2")]
+
 
 def test_failed_local_task_does_not_stop_the_remaining_tasks(
     monkeypatch: pytest.MonkeyPatch,

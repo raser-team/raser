@@ -824,6 +824,121 @@ def test_status_refreshes_live_snapshot_when_generation_switches_mid_scan(
     assert len(list((folder / "batch").glob("*.submitted"))) == 1
 
 
+def test_status_cross_folder_does_not_delete_live_job_submitted_after_initial_query(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job submitted to a later folder after an earlier folder's alive_jobs()
+    query must trigger a refresh on cache miss instead of being deleted as dead."""
+    toy = Workflow(name="toy", slices=(Slice("first", print),), device=False)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    for var in ("RASER_CLUSTER_JOB", "RASER_RESUBMIT_DEPTH", "RASER_SUBMIT_QUEUE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow_module, "_commit", lambda: "abc")
+    monkeypatch.setattr("raser.supports.seeding.seed_generators", lambda seed: None)
+    root = tmp_path / "toy"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}))
+
+    alive_ids: set[str] = set()
+    submitted: list[str] = []
+    queries: list[tuple[str, ...]] = []
+
+    def fake_main(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        cid = str(100 + len(submitted))
+        submitted.append(cid)
+        alive_ids.add(cid)
+        return SimpleNamespace(job_id=cid)
+
+    def fake_alive() -> status.scheduler.LiveJobs:
+        queries.append(tuple(sorted(alive_ids)))
+        return status.scheduler.LiveJobs(clusters=frozenset(alive_ids), procs=frozenset())
+
+    monkeypatch.setattr(status.scheduler, "main", fake_main)
+    monkeypatch.setattr(status.scheduler, "alive_jobs", fake_alive)
+
+    def run_seed(seed: int) -> None:
+        workflow_module.execute(
+            toy,
+            {
+                "jobs": 1,
+                "batch": True,
+                "mem": 1,
+                "seed": seed,
+                "dry_run": False,
+                "_entry_command_prefix": ("toy",),
+                "_argv": ["-b", "toy", "--seed", str(seed)],
+            },
+        )
+
+    run_seed(1)
+    run_seed(2)
+    folder2 = root / "runs" / "default" / "seed_2"
+
+    # Steady-state scan across both folders queries the scheduler exactly once.
+    queries.clear()
+    steady_lines = status._lines(toy, root, {})
+    assert len(queries) == 1
+    assert steady_lines.count("  first 0/1 done; submitted [0]") == 0  # node suffix present
+    assert sum("first 0/1 done; submitted [0]" in line for line in steady_lines) == 2
+
+    # Concurrent new submission to seed_2 right after seed_1 finishes must not be deleted.
+    queries.clear()
+    original_folder_lines = status._folder_lines
+
+    def submit_seed2_after_seed1(*args: Any, **kwargs: Any) -> list[str]:
+        out = original_folder_lines(*args, **kwargs)
+        if args[1].name == "seed_1":
+            run_seed(2)
+        return out
+
+    monkeypatch.setattr(status, "_folder_lines", submit_seed2_after_seed1)
+    lines = status._lines(toy, root, {})
+
+    kept = [json.loads(p.read_text())["job"] for p in (folder2 / "batch").glob("*.submitted")]
+    assert kept == ["102"]
+    assert sum("first 0/1 done; submitted [0]" in line for line in lines) == 2
+    assert len(queries) == 2
+
+
+def test_status_same_folder_does_not_delete_live_replacement_written_after_first_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replacing index 1's record under the folder lock after index 0 queried
+    alive_jobs() must not delete the newly submitted live record."""
+    toy = Workflow(name="toy", slices=(Slice("first", print),), device=False)
+    folder = tmp_path / "toy" / "runs" / "default" / "seed_1"
+    (folder / "batch").mkdir(parents=True)
+    record = {"run_id": "r", "point": "", "jobs": 2, "seed": 1, "held_in": {"first": ""}}
+    (folder / "run.json").write_text(json.dumps(record))
+    workflow_module._note_submitted(folder, 0, ["first"], "200", None, "r")
+    workflow_module._note_submitted(folder, 1, ["first"], "201", None, "r")
+
+    alive_ids = {"200"}
+    monkeypatch.setattr(
+        status.scheduler,
+        "alive_jobs",
+        lambda: status.scheduler.LiveJobs(clusters=frozenset(alive_ids), procs=frozenset()),
+    )
+    original_on_cluster = status._on_cluster
+
+    def replace_index1_after_index0(*args: Any, **kwargs: Any) -> str | None:
+        result = original_on_cluster(*args, **kwargs)
+        if args[1] == 0:
+            with workflow_module._lock(workflow_module._folder_lock(folder), folder):
+                workflow_module._note_submitted(folder, 1, ["first"], "202", None, "r")
+                alive_ids.add("202")
+        return result
+
+    monkeypatch.setattr(status, "_on_cluster", replace_index1_after_index0)
+    states = status.folder_states(toy, folder, record)
+
+    assert states["first"]["submitted"] == [0, 1]
+    assert sorted(
+        json.loads(p.read_text())["job"] for p in (folder / "batch").glob("*.submitted")
+    ) == ["200", "202"]
+
+
 # Deliberate change: a run that config.json no longer asks for, or a field it
 # finished reading, looked up with the device config.json names now, which
 # may be another device that has not the files the old one named.

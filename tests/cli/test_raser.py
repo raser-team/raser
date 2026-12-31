@@ -251,6 +251,26 @@ def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
+@pytest.mark.parametrize("mem", ["0", "-1"])
+@pytest.mark.parametrize("override", [None, "4000"])
+def test_global_batch_still_rejects_non_positive_mem_even_with_memory_override(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    mem: str,
+    override: str | None,
+) -> None:
+    if override is None:
+        monkeypatch.delenv("RASER_CLUSTER_MEMORY_MB", raising=False)
+    else:
+        monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", override)
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    with pytest.raises(ValueError, match="Indexed job memory level must be positive"):
+        main(["-t", "-bb", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1", "-mem", mem])
+
+
 @pytest.mark.parametrize(
     ("argv", "expected_command"),
     [

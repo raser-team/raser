@@ -257,6 +257,8 @@ def main(argv=None):
         # Every command splits into jobs and submits each job itself: -b, -bb,
         # ... before it is its own -b, with the memory level the b's count, and
         # -t is its --dry-run.
+        if kwargs["mem"] is not None and kwargs["mem"] <= 0:
+            raise ValueError("Indexed job memory level must be positive")
         kwargs["dry_run"] = kwargs["dry_run"] or kwargs["test"]
         kwargs["batch"] = True
         kwargs["mem"] = max(kwargs["mem"] or 1, kwargs["global_batch"])

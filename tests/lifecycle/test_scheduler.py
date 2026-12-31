@@ -748,3 +748,115 @@ def test_alive_jobs_parses_hep_q_and_condor_q_formats_and_handles_failures(
     monkeypatch.setenv("RASER_SCHEDULER", "auto")
     monkeypatch.setattr(scheduler.shutil, "which", lambda name: None)
     assert scheduler.alive_jobs() is None
+
+    # getpass.getuser failure returns None cleanly; non-ASCII digits are ignored.
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    monkeypatch.setattr(
+        scheduler.getpass,
+        "getuser",
+        lambda: (_ for _ in ()).throw(OSError("no user")),
+    )
+    assert scheduler.alive_jobs() is None
+
+    parsed = scheduler._parse_live_jobs("١٢ ٣\n00 01\n85284262.0 user R\n")
+    assert parsed.contains("85284262.0") is True
+    assert parsed.contains("00.01") is True
+    assert parsed.contains("١٢") is False
+    assert parsed.contains("١٢.٣") is False
+
+
+def test_worker_scripts_preserve_non_cern_scheduler_env_and_depth_under_getenv_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import subprocess
+    import sys
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_raser = fake_bin / "raser"
+    fake_raser.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os\n"
+        "keys = ('RASER_SCHEDULER', 'RASER_CLUSTER_CPUS', 'RASER_CLUSTER_MEMORY_MB', "
+        "'RASER_CLUSTER_WALLTIME', 'RASER_CONDOR_JOB_FLAVOUR', 'RASER_CONDOR_EXTRA', "
+        "'RASER_RESUBMIT_DEPTH', 'RASER_EMISSION_CACHE')\n"
+        "print(json.dumps({k: os.environ.get(k) for k in keys}))\n",
+        encoding="utf-8",
+    )
+    fake_raser.chmod(0o755)
+
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(scheduler, "REPO_ROOT", None)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "proj")
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "2")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "4000")
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", "10m")
+    monkeypatch.setenv("RASER_CONDOR_JOB_FLAVOUR", "")
+    monkeypatch.setenv("RASER_CONDOR_EXTRA", "+MaxRuntime = 600\ngetenv = False")
+    monkeypatch.setenv("RASER_RESUBMIT_DEPTH", "1")
+    monkeypatch.setenv("RASER_EMISSION_CACHE", "em_cache")
+
+    minimal_env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    expected = {
+        "RASER_SCHEDULER": "condor",
+        "RASER_CLUSTER_CPUS": "2",
+        "RASER_CLUSTER_MEMORY_MB": "4000",
+        "RASER_CLUSTER_WALLTIME": "10m",
+        "RASER_CONDOR_JOB_FLAVOUR": "",
+        "RASER_CONDOR_EXTRA": "+MaxRuntime = 600\ngetenv = False",
+        "RASER_RESUBMIT_DEPTH": "1",
+        "RASER_EMISSION_CACHE": str((work / "em_cache").absolute()),
+    }
+
+    single_plan = scheduler.plan_job("signal", COMMAND, 1)
+    single_path = scheduler.gen_job(
+        tmp_path / "single.job", scheduler.worker_script(single_plan.worker_command, None)
+    )
+    single_res = subprocess.run(
+        ["/bin/bash", str(single_path)], env=minimal_env, capture_output=True, text=True, check=True
+    )
+    assert json.loads(single_res.stdout) == expected
+
+    batch_plan = scheduler.plan_batch("signal", COMMAND, [2, 5, 9], 1)
+    batch_path = scheduler.gen_job(
+        tmp_path / "batch.job", scheduler.batch_worker_script(batch_plan, None)
+    )
+    batch_res = subprocess.run(
+        ["/bin/bash", str(batch_path), "5"], env=minimal_env, capture_output=True, text=True, check=True
+    )
+    assert json.loads(batch_res.stdout) == expected
+
+
+def test_batch_worker_script_large_64bit_contiguous_indices_avoid_bash_overflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_raser = fake_bin / "raser"
+    fake_raser.write_text('#!/bin/bash\necho "ARGS=$*"\n', encoding="utf-8")
+    fake_raser.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(scheduler, "REPO_ROOT", None)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "proj")
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+
+    huge = [2**63 - 1, 2**63]
+    plan = scheduler.plan_batch("signal", COMMAND, huge, 1, group="atlas")
+    script = scheduler.batch_worker_script(plan, None)
+    assert "raser_job_indices=" in script
+    path = scheduler.gen_job(tmp_path / "huge.job", script)
+    res = subprocess.run(
+        ["/bin/bash", str(path), "1"],
+        env={"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"ARGS=signal run --job-index {2**63}" in res.stdout
