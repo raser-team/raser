@@ -1847,3 +1847,197 @@ def test_slurm_unknown_receipt_blocks_sibling_upstream_resubmit_and_recovers(
     rec_after = json.loads(v100_rec0.read_text(encoding="utf-8"))
     assert "status" not in rec_after
     assert rec_after["job"] == "906"
+
+
+def test_slurm_corrupt_stderr_or_extra_stdout_line_preserves_valid_job_id(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.lifecycle import jobs
+
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    cases = [
+        (b"812;site\n", b"\xff\n", 3, "812"),
+        (b"812;site\n", b"\xff\n", 0, "812"),
+        (b"812;site\n\xff\n", b"", 3, "812"),
+        (b"812\xff;site\n", b"", 3, None),
+    ]
+    for raw_out, raw_err, rc, expected_id in cases:
+        monkeypatch.setattr(
+            scheduler.subprocess,
+            "run",
+            lambda *a, _out=raw_out, _err=raw_err, _rc=rc, **k: SimpleNamespace(
+                returncode=_rc, stdout=_out, stderr=_err
+            ),
+        )
+        with pytest.raises(scheduler.SubmissionStatusUnknownError) as single_exc:
+            jobs.run_indexed_jobs(
+                ["signal"], [], 1, use_cluster=True, mem=1, destination="signal"
+            )
+        assert single_exc.value.partial_job_id == expected_id
+        assert single_exc.value.job_ids == {0: expected_id}
+        if expected_id is not None:
+            assert expected_id in str(single_exc.value)
+
+        with pytest.raises(scheduler.SubmissionStatusUnknownError) as batch_exc:
+            jobs.run_indexed_jobs(
+                ["signal"], [], 2, use_cluster=True, mem=1, destination="signal"
+            )
+        assert batch_exc.value.partial_job_id == expected_id
+        expected_batch = (
+            {0: f"{expected_id}_0", 1: f"{expected_id}_1"}
+            if expected_id is not None
+            else {0: None, 1: None}
+        )
+        assert batch_exc.value.job_ids == expected_batch
+
+
+def test_slurm_write_ahead_intent_blocks_submit_on_io_error_and_survives_upgrade_failure(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import os
+
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    flow = workflow.Workflow(
+        name="toy_wal",
+        slices=(Slice("first", lambda options: None),),
+        device=False,
+    )
+    gen = ".seed_1.20261231_060000_aaaaaa"
+
+    # 1. Pre-submit I/O failure aborts BEFORE calling sbatch and leaves no .submitted / .part files.
+    folder_pre = tmp_path / "pre_fail"
+    (folder_pre / "batch").mkdir(parents=True)
+    calls_pre: list[tuple[str, ...]] = []
+
+    def fake_pre_run(cmd, **k):
+        calls_pre.append(tuple(cmd))
+        return SimpleNamespace(returncode=0, stdout=b"901\n", stderr=b"")
+
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_pre_run)
+    real_replace = os.replace
+
+    def fail_on_index_1(src, dst):
+        if Path(dst).name.startswith("first_1.") and str(dst).endswith(".submitted"):
+            raise OSError(28, "disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_on_index_1)
+    with pytest.raises(OSError, match="disk full"):
+        workflow._start(
+            flow,
+            {
+                "jobs": 2,
+                "batch": True,
+                "mem": 1,
+                "job_slices": "first",
+                "_entry_command_prefix": ("toy_wal",),
+                "_generation": gen,
+                "_run_id": None,
+            },
+            folder_pre,
+            [0, 1],
+            alone=True,
+        )
+    assert calls_pre == []
+    assert list((folder_pre / "batch").glob("*.submitted")) == []
+    assert list((folder_pre / "batch").glob("*.part")) == []
+
+    # 2. Post-submit upgrade I/O failure after sbatch reports 902 + exit 3:
+    #    pre-written status="unknown" record stays intact on disk, blocking sibling resubmission.
+    monkeypatch.setattr(os, "replace", real_replace)
+    folder_upg = tmp_path / "upgrade_fail"
+    (folder_upg / "batch").mkdir(parents=True)
+
+    def fail_upgrade_with_902(src, dst):
+        if str(dst).endswith(".submitted") and '"902"' in Path(src).read_text(encoding="utf-8"):
+            raise OSError(5, "rename error")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_upgrade_with_902)
+    monkeypatch.setattr(
+        scheduler.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=3, stdout=b"902;site\n", stderr=b""),
+    )
+    with pytest.raises(scheduler.SubmissionStatusUnknownError):
+        workflow._start(
+            flow,
+            {
+                "jobs": 1,
+                "batch": True,
+                "mem": 1,
+                "job_slices": "first",
+                "_entry_command_prefix": ("toy_wal",),
+                "_generation": gen,
+                "_run_id": None,
+            },
+            folder_upg,
+            [0],
+            alone=True,
+        )
+    rec_upg = folder_upg / "batch" / f"first_0.{gen}.submitted"
+    assert rec_upg.is_file()
+    assert json.loads(rec_upg.read_text(encoding="utf-8"))["status"] == "unknown"
+    assert list((folder_upg / "batch").glob("*.part")) == []
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    assert workflow._not_submitted(folder_upg, [0, 1], ["first"], gen, True) == [1]
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+
+    # 3. Fast-finishing job clears its pre-written record before sbatch returns:
+    #    neither SubmissionStatusUnknownError nor normal success resurrects it.
+    monkeypatch.setattr(os, "replace", real_replace)
+    folder_fast = tmp_path / "fast_finish"
+    (folder_fast / "batch").mkdir(parents=True)
+    rec_fast = folder_fast / "batch" / f"first_0.{gen}.submitted"
+
+    def sbatch_after_fast_finish(*a, **k):
+        assert rec_fast.is_file()
+        rec_fast.unlink()
+        return SimpleNamespace(returncode=3, stdout=b"905;site\n", stderr=b"")
+
+    monkeypatch.setattr(scheduler.subprocess, "run", sbatch_after_fast_finish)
+    with pytest.raises(scheduler.SubmissionStatusUnknownError):
+        workflow._start(
+            flow,
+            {
+                "jobs": 1,
+                "batch": True,
+                "mem": 1,
+                "job_slices": "first",
+                "_entry_command_prefix": ("toy_wal",),
+                "_generation": gen,
+                "_run_id": None,
+            },
+            folder_fast,
+            [0],
+            alone=True,
+        )
+    assert not rec_fast.exists()
+
+    # Normal success after fast finish also does not resurrect stale .submitted.
+    def sbatch_ok_after_fast_finish(*a, **k):
+        assert rec_fast.is_file()
+        rec_fast.unlink()
+        return SimpleNamespace(returncode=0, stdout=b"906;site\n", stderr=b"")
+
+    monkeypatch.setattr(scheduler.subprocess, "run", sbatch_ok_after_fast_finish)
+    workflow._start(
+        flow,
+        {
+            "jobs": 1,
+            "batch": True,
+            "mem": 1,
+            "job_slices": "first",
+            "_entry_command_prefix": ("toy_wal",),
+            "_generation": gen,
+            "_run_id": None,
+        },
+        folder_fast,
+        [0],
+        alone=True,
+    )
+    assert not rec_fast.exists()

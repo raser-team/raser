@@ -988,6 +988,21 @@ def _parse_sbatch_job_id(stdout: str) -> str | None:
     return job_id
 
 
+def _parse_sbatch_job_id_bytes(stdout: bytes) -> str | None:
+    """Extract the last standalone valid sbatch JobId line from raw stdout bytes,
+    skipping lines that cannot be decoded strictly as UTF-8."""
+    job_id: str | None = None
+    for raw_line in stdout.splitlines():
+        try:
+            text = raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        match = _SLURM_JOB_ID_RE.fullmatch(text.strip())
+        if match:
+            job_id = match.group(1)
+    return job_id
+
+
 def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
     is_sbatch = bool(submit_command and submit_command[0] == "sbatch")
     if is_sbatch:
@@ -1009,14 +1024,17 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
         result = subprocess.run(
             submit_command,
             shell=False,
-            check=True,
+            check=False,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
         )
     except subprocess.CalledProcessError as exc:
-        if is_sbatch and isinstance(exc.stdout, str):
-            partial_id = _parse_sbatch_job_id(exc.stdout)
+        if is_sbatch:
+            if isinstance(exc.stdout, str):
+                partial_id = _parse_sbatch_job_id(exc.stdout)
+            elif isinstance(exc.stdout, bytes):
+                partial_id = _parse_sbatch_job_id_bytes(exc.stdout)
+            else:
+                partial_id = None
             if partial_id is not None:
                 raise SubmissionStatusUnknownError(
                     f"sbatch exited with status {exc.returncode} after reporting "
@@ -1030,15 +1048,75 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
         ) from exc
     except ValueError as exc:
         raise RuntimeError(f"Cluster submission failed: {exc}") from exc
-    print(result.stdout, end="")
+
+    raw_out = getattr(result, "stdout", b"")
+    raw_err = getattr(result, "stderr", b"")
+    returncode = getattr(result, "returncode", 0)
+    decode_err: UnicodeDecodeError | None = None
+    stdout_text: str | None
+    stderr_text: str | None
+    if raw_out is None:
+        stdout_text = ""
+    elif isinstance(raw_out, bytes):
+        try:
+            stdout_text = raw_out.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            stdout_text = None
+            decode_err = exc
+    else:
+        stdout_text = str(raw_out)
+    if raw_err is None:
+        stderr_text = ""
+    elif isinstance(raw_err, bytes):
+        try:
+            stderr_text = raw_err.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            stderr_text = None
+            if decode_err is None:
+                decode_err = exc
+    else:
+        stderr_text = str(raw_err)
+
+    if decode_err is not None:
+        partial_id = None
+        if is_sbatch:
+            if stdout_text is not None:
+                partial_id = _parse_sbatch_job_id(stdout_text)
+            elif isinstance(raw_out, bytes):
+                partial_id = _parse_sbatch_job_id_bytes(raw_out)
+        if partial_id is not None:
+            raise SubmissionStatusUnknownError(
+                f"scheduler output could not be decoded after reporting job ID {partial_id}",
+                partial_job_id=partial_id,
+            ) from decode_err
+        raise SubmissionStatusUnknownError(
+            "scheduler output could not be decoded"
+        ) from decode_err
+
+    assert stdout_text is not None and stderr_text is not None
+    if returncode != 0:
+        err = subprocess.CalledProcessError(
+            returncode, submit_command, output=stdout_text, stderr=stderr_text
+        )
+        if is_sbatch:
+            partial_id = _parse_sbatch_job_id(stdout_text)
+            if partial_id is not None:
+                raise SubmissionStatusUnknownError(
+                    f"sbatch exited with status {returncode} after reporting "
+                    f"job ID {partial_id}",
+                    partial_job_id=partial_id,
+                ) from err
+        raise err
+
+    print(stdout_text, end="")
     if is_sbatch:
-        job_id = _parse_sbatch_job_id(result.stdout)
+        job_id = _parse_sbatch_job_id(stdout_text)
         if job_id is None:
             raise SubmissionStatusUnknownError(
                 "sbatch did not return a parsable job ID"
             )
         return job_id
-    named = re.search(r"submitted to cluster (\d+)", result.stdout)
+    named = re.search(r"submitted to cluster (\d+)", stdout_text)
     return named.group(1) if named else None
 
 
