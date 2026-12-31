@@ -46,6 +46,7 @@ from raser.core.field import gmsh_mesh
 from raser.core.field.gmsh_mesh.validator import validate_msh
 from raser.core.field.reading import changed
 from raser.core.field.solved import HAS_DEVSIM
+from raser.core.field.solved import record_of
 from raser.core.field.solved import validate_tcad_trapping_mode
 from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
@@ -129,6 +130,19 @@ def _solved(kwargs, asset, at):
     record = Path(kwargs["_run_path"]) / "node.json"
     listed = json.loads(record.read_text()).get("solved", {}) if record.is_file() else {}
     return float(at) in listed.get(asset, [])
+
+
+def _stopped(folder, bias):
+    """Why the node `folder` has no field at `bias` and none is to be solved:
+    its ramp ended at the current limit before it. None when it did not."""
+    stop = record_of(folder).get("stopped")
+    if stop is None or abs(bias) <= abs(stop["voltage_V"]):
+        return None
+    return (
+        f"the ramp stopped at {stop['voltage_V']} V, where the current {stop['current_A']:.3g} A "
+        f"reaches field.solver.current_limit = {stop['limit_A']:g} A: there is no field at {float(bias)} V, "
+        f"the curve is in {Path(folder) / 'iv.csv'}"
+    )
 
 
 def _weighting_written(folder, device, bias):
@@ -889,6 +903,13 @@ def solve(kwargs):
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
     _view(asked, raw_device, folder, kwargs, wait=True)
+    if (why := _stopped(folder, asked["voltage"])) is not None:
+        # The node is whole by now, whatever was asked for beyond its stop.
+        if kwargs["wf"] or kwargs["cv"] is True:
+            raise RuntimeError(why)
+        if kwargs["cv"] is not None and (beyond := _stopped(folder, kwargs["cv"])) is not None:
+            raise RuntimeError(beyond)
+        print(why)
     return None
 
 
@@ -972,13 +993,16 @@ def _parts(kwargs):
     ]
     cv_at = _bias(kwargs) if kwargs["cv"] is None or kwargs["cv"] is True else kwargs["cv"]
     have = {
-        "iv": _solved(kwargs, "potential", _bias(kwargs)),
+        "iv": _solved(kwargs, "potential", _bias(kwargs)) or _stopped(kwargs["_run_path"], _bias(kwargs)) is not None,
         "cv": _solved(kwargs, "capacitance", cv_at),
         "wf": _solved(kwargs, "weighting", _bias(kwargs))
         and _weighting_written(kwargs["_run_path"], kwargs["_files"]["device"], _bias(kwargs)),
     }
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
     for done, part in enumerate(left):
+        at = cv_at if part == "cv" else _bias(kwargs)
+        if part != "iv" and _stopped(kwargs["_run_path"], at) is not None:
+            continue  # there is no field to find it in: solve says so
         # Another bias in this process can leave the same section mesh behind.
         if done or kwargs.get("_shared_section"):
             _empty_devsim()
@@ -1572,6 +1596,16 @@ def _device_word(device, path):
     return device["det_name"] if named == path else str(path)
 
 
+def refused(options, files):
+    """Why a point has no field and solving it again gives none: its ramp
+    stopped at the current limit before the bias of the point. None when it
+    did not, or when the field is not solved."""
+    device = _selected_device(options, files)
+    asked = _settings(options, device)
+    folder = find(asked, device, device_name=device_file_of_run())
+    return None if folder is None else _stopped(folder, asked["voltage"])
+
+
 def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
     not ready, of the device file of the point, at the flux of the point;
@@ -1639,6 +1673,7 @@ def shared(own=(), iv_only=False):
     return Shared(
         ready=lambda options, files: ready(mine(options), files, iv_only),
         start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
+        refused=lambda options, files: refused(mine(options), files),
         stamp=lambda options, files: stamp(mine(options), files, iv_only),
         view=lambda options, files: view(mine(options), files, iv_only),
         snapshot_of=lambda options, files: snapshot(mine(options), files, iv_only),

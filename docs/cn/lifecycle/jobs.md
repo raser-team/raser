@@ -35,7 +35,7 @@ RuntimeError: <环节> was made in this process and is still not ready for a poi
 
 原因是刚求解出的场缺少当前扫描点需要的结果，或校验没有通过。查看这个场节点的 `node.json` 和作业日志后再重跑。
 
-加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready` 还是 `to be made`。
+加上 `--dry-run` 时，只打印将要运行的扫描点、环节和作业状态，打印完即返回。对 `raser field <实验文件夹>`，打印各扫描点的器件场是 `ready`、`to be made`，还是做不出来的原因。
 
 以双偏压扫描为例（`config.json` 的 `field.voltage` 写成 `[100, 200]`），下面这条命令在两个偏压点各并行启动作业 `0` 和 `1`：
 
@@ -269,16 +269,17 @@ not starting raser ...: 8 starts deep
 4. **准备器件场（`_make_shared`）**：
    - 遍历各扫描点要读的器件场，同样输入的只处理一次；
    - 对还没有的器件场调用其求解入口（`-b` 时连同等待它的本实验命令和工作目录一起传入）；若捕获 `Running`，打印 `f"{名字}: {running}"` 并继续，下游扫描点随后进入等待；
+   - 求解前后各问一次器件场为什么做不出来（`Shared.refused`，现有的原因只有[电流达到上限时提前停止](../stages/field.md)）；有原因时打印 `f"{名字}: {why}"`，不求解也不等待；
    - 若不是 `-b`、也不是 `--dry-run`，求解结束后器件场仍不可用，抛出 `RuntimeError(f"{名字} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **执行各扫描点并汇总**：逐个扫描点启动作业。若有扫描点失败，全部结束后抛出 `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))`。
 
-单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> ready|to be made for <options>`，否则直接调用 `_make_shared`。
+单独运行 `raser field <实验文件夹>` 时，入口调用 `workflow.make_shared`：以只读方式读取 `config.json`，按其中的设置与扫描取值展开扫描点；`dry_run` 为真时逐点打印 `<root>: <名字> <状态> for <options>`，状态为 `ready`、`to be made` 或器件场做不出来的原因；否则直接调用 `_make_shared`，有做不出来的器件场时在全部处理完后以 `SystemExit` 报出原因（下一节第 1 条的两种命令除外）。
 
 ### 扫描点调度与作业启动
 
 对每个扫描点，按以下顺序执行（有代时，在清理标记或旧运行目录、写 `run.json` 与启动作业前均在 `views_lock` 下核对 `generation_active(root, generation)`；写 `run.json` 时亦在 `_waiting_lock` 内复核；若当前代已非活跃代，打印 `<实验目录>: <代> is no longer the run of <种子标签>: a newer command took it over; nothing to go on with` 并立即中止调度，后续也不再分析或发布视图）：
 
-1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出并打印等待提示；仅当提交时不满足 `-b` 直接提交且所等共享场与跨点上游均已安排自动重拉（不在此处检查递归深度）时才记入 `failed`。
+1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出并打印等待提示；仅当提交时不满足 `-b` 直接提交且所等共享场与跨点上游均已安排自动重拉（不在此处检查递归深度）时才记入 `failed`。器件场做不出来的点（`_make_shared` 给出了原因）不启动任何作业，原因记入 `failed`；两种命令只打印原因，不记失败：由集群作业重新拉起的（带 `--generation`），否则 `_run_again` 会当作没拉起来而再试几次；`-b` 且 `RASER_SUBMIT_QUEUE` 非空的，否则宿主机不提交队列里其他点的作业。
 2. **记下续跑信息与过滤已提交作业**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，跳过这一步；`-b` 且 `RASER_SUBMIT_QUEUE` 未设或为空时，仅当同次运行有其他扫描点在 `before` 中等待本目录上游环节时记下去掉内部续跑参数的原命令词与 `os.getcwd()`，再调用 `_not_submitted` 过滤待跑作业：
    - 这次运行有代或 `run_id` 且持有该运行目录锁（`_lock(_folder_lock(folder), ...)` 返回非 `None` 句柄）时，先删掉 `batch/` 里名字不以 `.<这一代或 run_id>.submitted` 结尾的全部提交记录（别的代的，和名字不带代号的旧格式），每条打印 `<记录名> was submitted for another run: its job is submitted again`；未持运行目录锁时跳过这一步，不删其他代的记录；
    - 按记录中的 `"slices"` 列表（兼容无 `"slices"` 的旧格式按文件名前缀匹配）先一次性预读当前目录全部待跑作业的候选记录：没有匹配记录的作业保留；
@@ -388,7 +389,7 @@ not starting raser ...: 8 starts deep
 | 选项或键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `-s`, `--jobs` | 无（按 `1` 处理） | 个 | 每个扫描点并行运行的作业数，作业号为 `0` 到 `<数量> - 1` |
-| `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回；对 `raser field <实验文件夹>` 打印器件场是 `ready` 还是 `to be made` |
+| `--dry-run` | 关 | 无 | 只打印将要运行的扫描点、环节和作业状态，打印完即返回；对 `raser field <实验文件夹>` 打印器件场是 `ready`、`to be made`，还是做不出来的原因 |
 | `-b`, `--batch`（子命令选项） | 关 | 无 | 把待运行作业提交到集群；省略 `-s` 时提交作业 `0` |
 | `-b`, `--batch`（顶层全局选项） | `0`（计数） | 档（`8000 MB`） | 写在子命令前，可连写为 `-b`、`-bb`、`-bbb` 等；开启集群提交，内存档位取 $\max(\text{-mem},\, \text{计数})$ |
 | `-mem` | `1` | 档（`8000 MB`） | 每个集群作业申请的内存档位，须为正整数；未设 `RASER_CLUSTER_MEMORY_MB` 时实际申请 $8000 \times \text{档位}\ \text{MB}$ |

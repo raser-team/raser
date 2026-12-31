@@ -384,10 +384,12 @@ def _folder_lines(
     record: dict,
     view,
     note: str = "",
+    refused=None,
     live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
 ) -> list[str]:
     """The lines of one seed or point folder: its slices, their jobs and their
-    nodes. `view` as for _settled."""
+    nodes. `view` as for _settled; `refused(piece)` is why a shared slice that
+    is waited for cannot be made, None when it can."""
     workflow, record, why, ready, states = _settled(
         workflow, folder, record, view, live_cache=live_cache
     )
@@ -401,6 +403,9 @@ def _folder_lines(
         done = len(by_state["done"])
         shown = f"{done}/{count} done" if not why else f"{done}/{count} done, out of date"
         rest = ", ".join(f"{state} {jobs}" for state, jobs in by_state.items() if state != "done" and jobs)
+        for piece in workflow.slices if refused and by_state["waiting"] else ():
+            if piece.name == piece_name and piece.shared and (never := refused(piece)) is not None:
+                rest += f": {never}"
         held = node_of.get(piece_name)
         lines.append(
             f"  {piece_name:<{width}}{shown}" + (f"; {rest}" if rest else "") + (f"  node {', '.join(held)}" if held else "")
@@ -416,6 +421,11 @@ def _runs(workflow, root: Path, name: str) -> list[Path]:
 def _ready(workflow, options, files):
     """piece -> the node a shared slice takes for `options` and `files`, None while not ready."""
     return lambda piece: piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files)
+
+
+def _refused(workflow, options, files):
+    """piece -> why the shared slice of `options` and `files` cannot be made, None when it can."""
+    return lambda piece: piece.shared.refused(flat(workflow, options, stage_of(piece.name)), files)
 
 
 def _lines(
@@ -449,6 +459,7 @@ def _lines(
                 folder,
                 record,
                 lambda run: (_outdated(workflow, {**run, "commit": ""}, {**run, "commit": "", **now}), ready),
+                refused=_refused(workflow, options, files),
                 live_cache=cache,
             )
         if len(lines) == before:

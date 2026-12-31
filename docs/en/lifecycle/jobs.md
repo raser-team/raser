@@ -35,7 +35,7 @@ RuntimeError: <stage> was made in this process and is still not ready for a poin
 
 This means the newly solved field is missing results needed by the current scan point or failed validation. Inspect that field node's `node.json` and job log before rerunning.
 
-Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready` or `to be made`.
+Passing `--dry-run` prints only the scan points, stages, and job statuses to be run and returns immediately. For `raser field <experiment_folder>`, it prints whether each scan point's device field is `ready`, `to be made`, or why it cannot be made.
 
 As an example running jobs `0` and `1` in parallel at each scan point (with `--seed 1` fixed):
 
@@ -269,16 +269,17 @@ The table below lists the built-in constants in `jobs.py`, `scheduler.py`, and t
 4. **Preparing device fields (`_make_shared`)**:
    - iterates over the device fields required by all scan points, processing identical inputs only once;
    - invokes the solver entry point for any missing device field (in `-b` mode, also passes this experiment's command and working directory as waiting on it); if `Running` is caught, prints `f"{name}: {running}"` and continues so downstream scan points enter the waiting state;
+   - asks before and after solving why a device field cannot be made (`Shared.refused`; the only reason so far is [stopping early at the current limit](../stages/field.md)); given a reason, prints `f"{name}: {why}"` and neither solves nor waits;
    - when neither `-b` nor `--dry-run` is active, if the device field is still unavailable after solving finishes, raises `RuntimeError(f"{name} was made in this process and is still not ready for a point of {root}: waiting would not help")`.
 5. **Executing scan points and summarizing**: Launches jobs for each scan point in turn. If any scan point fails, raises `SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))` once all points have been processed.
 
-When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> ready|to be made for <options>` for each point, and otherwise invokes `_make_shared` directly.
+When running `raser field <experiment_folder>` standalone, the entry point calls `workflow.make_shared`: it reads `config.json` read-only and expands scan points from it; when `dry_run` is true, it prints `<root>: <name> <state> for <options>` for each point, the state being `ready`, `to be made` or why the device field cannot be made, and otherwise invokes `_make_shared` directly, raising `SystemExit` with the reasons once everything is processed when a device field cannot be made (except for the two kinds of command in item 1 of the next section).
 
 ### Scan-Point Scheduling and Job Launch
 
 For each scan point, execution proceeds in the following order (for runs with a generation, `generation_active(root, generation)` is checked under `views_lock` before clearing marks or old run folders, writing `run.json`, and launching jobs—and rechecked under `_waiting_lock` inside `_write_record`; if the generation is no longer active, the command prints `<root>: <generation> is no longer the run of <tag>: a newer command took it over; nothing to go on with` and stops immediately without analysing or publishing views):
 
-1. **Filtering out jobs waiting on prerequisites**: If a required device field is unavailable or an upstream node being computed by another scan point has not finished writing, those jobs are removed from the pending list and a waiting notice is printed; the point is recorded in `failed` only when submission-time checks fail to confirm `-b` direct submission with every waited-on shared field tracked and every waited-on upstream scan point scheduled in this run (recursion depth is not checked here).
+1. **Filtering out jobs waiting on prerequisites**: If a required device field is unavailable or an upstream node being computed by another scan point has not finished writing, those jobs are removed from the pending list and a waiting notice is printed; the point is recorded in `failed` only when submission-time checks fail to confirm `-b` direct submission with every waited-on shared field tracked and every waited-on upstream scan point scheduled in this run (recursion depth is not checked here). A point whose device field cannot be made (`_make_shared` gave a reason) starts no job and the reason goes into `failed`; two kinds of command only print the reason and do not count it as a failure: one that a cluster job started again (with `--generation`), or `_run_again` would take it for not started and try again; and one with `-b` and a nonempty `RASER_SUBMIT_QUEUE`, or the host would not submit the queued jobs of the other points.
 2. **Recording resume information and filtering submitted jobs**: Skipped when `-b` is set and `RASER_SUBMIT_QUEUE` is non-empty; when `-b` is set and `RASER_SUBMIT_QUEUE` is unset or empty, records the original command tokens stripped of internal resume arguments along with `os.getcwd()` only when another scan point of the same run waits on this folder in `before`, then calls `_not_submitted` to filter pending jobs:
    - when this run has a generation or `run_id` and holds the run-folder lock (`_lock(_folder_lock(folder), ...)` returned a non-`None` handle), first deletes every submission record in `batch/` whose name does not end with `.<this tag>.submitted` (those of other runs, and the older format without a tag in the name), printing `<record_name> was submitted for another run: its job is submitted again` for each; when the run-folder lock was not held, skips this step and leaves records of other runs intact;
    - eagerly reads all candidate records for the pending jobs in this folder and filters them against pending slices using `"slices"` (falling back to the filename prefix for legacy records without `"slices"`): keeps any job with no matching record;
@@ -388,7 +389,7 @@ The only job and cluster parameters configurable by users are the command-line o
 | Option or key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `-s`, `--jobs` | None (treated as `1`) | jobs | Number of parallel jobs per scan point, with job indices `0` through `<count> - 1` |
-| `--dry-run` | Off | None | Prints only the scan points, stages, and job statuses to be run and returns immediately; for `raser field <experiment_folder>`, prints whether each device field is `ready` or `to be made` |
+| `--dry-run` | Off | None | Prints only the scan points, stages, and job statuses to be run and returns immediately; for `raser field <experiment_folder>`, prints whether each device field is `ready`, `to be made`, or why it cannot be made |
 | `-b`, `--batch` (subcommand option) | Off | None | Submits pending jobs to the cluster; submits job `0` when `-s` is omitted |
 | `-b`, `--batch` (top-level global option) | `0` (count) | tiers (`8000 MB`) | Placed before the subcommand, stackable as `-b`, `-bb`, `-bbb`, etc.; enables cluster submission with memory tier $\max(\text{-mem},\, \text{count})$ |
 | `-mem` | `1` | tiers (`8000 MB`) | Memory tier requested per cluster job; must be a positive integer; requests $8000 \times \text{tier}\ \text{MB}$ unless overridden by `RASER_CLUSTER_MEMORY_MB` |

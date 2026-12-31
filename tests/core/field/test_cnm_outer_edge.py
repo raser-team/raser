@@ -781,6 +781,7 @@ def test_beam_hdf5_joins_sparse_quiet_tracks_by_event_id(tmp_path: Path) -> None
 def test_intrinsic_slab_drift_to_threshold_at_two_real_ports(tmp_path: Path) -> None:
     """A normalized impulse under each electrode, independent of any sample gain."""
     from raser.core.current.cal_current import CalCurrent, sparse_event
+    from raser.core.device.build_device import SOLVER
     from raser.core.field import solver_section
     from raser.core.field.devsim_field import DevsimField
 
@@ -799,6 +800,7 @@ def test_intrinsic_slab_drift_to_threshold_at_two_real_ports(tmp_path: Path) -> 
                 dict(
                     target=str(device),
                     bias=-220.0,
+                    solver={**SOLVER, "current_limit": None},  # the slab conducts 0.16 mA at -7 V
                     cv=False,
                     wf=weighting,
                     irradiation_flux=None,
