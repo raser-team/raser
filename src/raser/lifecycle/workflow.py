@@ -1279,7 +1279,19 @@ def _run_points(
                     generation or record.get("run_id"),
                     folder_locked,
                     live_cache=live_cache,
+                    is_done=(
+                        None
+                        if stale
+                        else (lambda idx: not _unfinished_indices(workflow, record, folder, [idx], names))
+                    ),
                 )
+            if not stale and left:
+                remaining = _unfinished_indices(workflow, record, folder, left, names)
+                remaining_set = set(remaining)
+                if done_now := [i for i in left if i not in remaining_set]:
+                    print(f"{folder}: jobs {done_now} are done already")
+                left = remaining
+            if kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE"):
                 if not _check_active_generation(root, generation):
                     return failed
             active = (root, generation) if generation is not None else None
@@ -2730,9 +2742,10 @@ def _run_one_job_in_project(workflow, kwargs, folder, index, record, root):
         if workflow.seeds:
             seed()
         workflow.job(flat(workflow, options, None))
+        current = finish(True)
         with _submitted_lock(folder, run_tag):
             _submitted(folder, index, "job", run_tag).unlink(missing_ok=True)
-        if finish(True):
+        if current:
             _start_again(workflow, record, folder, progress=True)
         return
     folders = _slice_folders(workflow, record, folder)
@@ -3459,6 +3472,32 @@ def _job_seeds(workflow, record, count) -> dict:
     }
 
 
+def _unfinished_indices(workflow, record, folder: Path, left: list[int], names: str) -> list[int]:
+    """Re-check completion marks for `left` right before submission/start so
+    jobs that finished after planning (and removed `.submitted`) are skipped.
+    Unsliced `seeds=False` workflows (e.g. `raser field`) are never skipped on
+    `job_<i>.done` because reruns intentionally reuse the same folder."""
+    if not left:
+        return left
+    if workflow.slices:
+        requested = [name for name in names.split(",") if name]
+        if not requested:
+            return left
+        fresh_stale = _stale_done(workflow, record, folder, left)
+        return [
+            i
+            for i in left
+            if any(
+                i in fresh_stale.get(piece_name, ())
+                or not slices.mark(folder, i, piece_name).exists()
+                for piece_name in requested
+            )
+        ]
+    if workflow.seeds:
+        return [i for i in left if not _done(folder, i).exists()]
+    return left
+
+
 def _stale_done(workflow, record, folder: Path, jobs) -> dict[str, set[int]]:
     """Slice marks in `folder` whose recorded node ID disagrees with the
     planned node of `record`, propagated to downstream slices."""
@@ -3721,6 +3760,7 @@ def _not_submitted(
     locked=True,
     *,
     live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+    is_done: Callable[[int], bool] | None = None,
 ) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
     they would run in `generation`. The command of a generation, holding
@@ -3814,7 +3854,11 @@ def _not_submitted(
             uncertain_any = True
             dead_records = []
         will_resubmit = bool(dead_records) and not alive_any and not uncertain_any
+        done_during_query = will_resubmit and is_done is not None and is_done(index)
         for path, job in dead_records:
+            if done_during_query:
+                path.unlink(missing_ok=True)
+                continue
             if will_resubmit:
                 print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
             else:

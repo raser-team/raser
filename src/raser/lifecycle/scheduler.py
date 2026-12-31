@@ -1108,16 +1108,23 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
                 ) from err
         raise err
 
-    print(stdout_text, end="")
+    job_id: str | None
     if is_sbatch:
         job_id = _parse_sbatch_job_id(stdout_text)
-        if job_id is None:
-            raise SubmissionStatusUnknownError(
-                "sbatch did not return a parsable job ID"
-            )
-        return job_id
-    named = re.search(r"submitted to cluster (\d+)", stdout_text)
-    return named.group(1) if named else None
+    else:
+        named = re.search(r"submitted to cluster (\d+)", stdout_text)
+        job_id = named.group(1) if named else None
+
+    try:
+        print(stdout_text, end="")
+    except OSError:
+        pass
+
+    if is_sbatch and job_id is None:
+        raise SubmissionStatusUnknownError(
+            "sbatch did not return a parsable job ID"
+        )
+    return job_id
 
 
 def submit_job(plan: ClusterJobPlan) -> str | None:

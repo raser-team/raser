@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import builtins
+import json
+import os
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -2166,9 +2169,9 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
     assert json.loads(rec0_p.read_text(encoding="utf-8"))["status"] == "unknown"
     assert json.loads((folder_part / "batch" / f"first_1.{gen}.submitted").read_text(encoding="utf-8"))["job"] == "903_1"
 
-    # 3. Submitter replacement and finishing worker deletion serialize via _record_lock(folder):
+    # 3. Submitter replacement and finishing worker deletion serialize via _submitted_lock(folder, tag):
     #    even when a worker begins cleanup while the submitter is about to call os.replace(),
-    #    the worker waits for _record_lock and unlinks the replaced record cleanly (both sliced & unsliced).
+    #    the worker waits for _submitted_lock and unlinks the replaced record cleanly (both sliced & unsliced).
     import threading
 
     for rc in (0, 3):
@@ -2192,7 +2195,7 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
                 worker_thread.append(t)
                 t.start()
                 assert worker_started.wait(timeout=5)
-                # While we hold _record_lock, worker cannot finish unlinking yet.
+                # While we hold _submitted_lock, worker cannot finish unlinking yet.
                 assert not worker_done.wait(timeout=0.05)
             return real_replace(src, dst)
 
@@ -2337,3 +2340,516 @@ def test_slurm_field_reused_run_id_with_old_done_mark_keeps_new_submission_recor
     assert rc3 == 0
     assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
     assert len(list(done_mark.parent.glob("*.submitted"))) == 1
+
+
+@pytest.mark.parametrize("backend", ["slurm", "condor"])
+def test_concurrent_completion_before_filter_skips_finished_sliced_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    backend: str,
+) -> None:
+    """A sliced job finishing between planning and _not_submitted (writing its
+    slice `.done` marks and unlinking `.submitted`) must not be resubmitted."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    if backend == "slurm":
+        sbatch = fake_bin / "sbatch"
+        sbatch.write_text(
+            '#!/bin/bash\n'
+            f'echo "$*" >> "{trace}"\n'
+            f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+            'printf "%s;site\\n" "$((900 + n))"\n',
+            encoding="utf-8",
+        )
+        sbatch.chmod(0o755)
+        squeue = fake_bin / "squeue"
+        squeue.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        squeue.chmod(0o755)
+    else:
+        condor_submit = fake_bin / "condor_submit"
+        condor_submit.write_text(
+            '#!/bin/bash\n'
+            f'echo "$*" >> "{trace}"\n'
+            f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+            'printf "1 job(s) submitted to cluster %s.\\n" "$((900 + n))"\n',
+            encoding="utf-8",
+        )
+        condor_submit.chmod(0o755)
+        condor_q = fake_bin / "condor_q"
+        condor_q.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+        condor_q.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", backend)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    cfg = {
+        "jobs": 2,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "2", "--seed", "1"],
+    }
+    # Initial submit writes run.json, generation, and submitted records for indices 0 and 1.
+    workflow.execute(flow, dict(cfg))
+    gen = json.loads((folder / "run.json").read_text(encoding="utf-8"))["generation"]
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Remove index 1's submitted record so a same-generation resume plans left=[0, 1]
+    # while job 0 finishes right before _not_submitted (writing both slice marks and
+    # unlinking its own .submitted record).
+    (folder / "batch" / f"first_1.{gen}.submitted").unlink()
+    real_not_submitted = workflow._not_submitted
+    injected = False
+
+    def finish_job0_before_filter(f, left, names, tag, *a, **kw):
+        nonlocal injected
+        if not injected:
+            injected = True
+            workflow._run_job(
+                flow,
+                {"job_dir": str(f), "job_index": 0, "job_slices": "first,second", "generation": gen},
+            )
+            assert (f / "batch" / "first_0.done").is_file()
+            assert (f / "batch" / "second_0.done").is_file()
+            assert not (f / "batch" / f"first_0.{gen}.submitted").exists()
+        return real_not_submitted(f, left, names, tag, *a, **kw)
+
+    monkeypatch.setattr(workflow, "_not_submitted", finish_job0_before_filter)
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    capsys.readouterr()
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    out = capsys.readouterr().out
+
+    assert injected
+    assert "jobs [0] are done already" in out
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2
+    if backend == "slurm":
+        assert "--array=" not in calls[1]
+        second_script = Path(calls[1].split()[-1])
+        assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    else:
+        sub_path = Path(calls[1].split()[-1])
+        assert "queue job_index from" not in sub_path.read_text(encoding="utf-8")
+        second_script = sub_path.with_suffix(".job")
+        assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    assert not (folder / "batch" / f"first_0.{gen}.submitted").exists()
+    assert (folder / "batch" / f"first_1.{gen}.submitted").is_file()
+
+    # If the remaining job 1 also finishes right before _not_submitted, zero new jobs are submitted.
+    (folder / "batch" / f"first_1.{gen}.submitted").unlink()
+    injected2 = False
+
+    def finish_job1_before_filter(f, left, names, tag, *a, **kw):
+        nonlocal injected2
+        if not injected2:
+            injected2 = True
+            workflow._run_job(
+                flow,
+                {"job_dir": str(f), "job_index": 1, "job_slices": "first,second", "generation": gen},
+            )
+        return real_not_submitted(f, left, names, tag, *a, **kw)
+
+    monkeypatch.setattr(workflow, "_not_submitted", finish_job1_before_filter)
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    assert injected2
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_unfinished_indices_guards_partial_stale_and_unsliced_modes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_unfinished_indices keeps partial/stale sliced marks and unsliced
+    seeds=False runs, while skipping completed unsliced seeds=True runs; and
+    unsliced workers write job_<i>.done before unlinking .submitted."""
+    from raser.lifecycle import slices as slices_mod
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    # 1. Sliced workflow: partial completion & stale node ID must NOT be dropped.
+    folder = tmp_path / "sliced" / "runs" / "default" / "seed_1"
+    (folder / "batch").mkdir(parents=True)
+    sliced_flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+    record = {
+        "seed": 1,
+        "point": "default",
+        "commit": "abc",
+        "options": {},
+        "files": {},
+        "held_in": {"first": "default", "second": "default"},
+        "slices": {
+            "first": {"options": {}, "files": {}, "axes": {}},
+            "second": {"options": {}, "files": {}, "axes": {}},
+        },
+    }
+    planned0 = workflow.job_nodes(sliced_flow, record, 0)
+    planned1 = workflow.job_nodes(sliced_flow, record, 1)
+    # Job 0: both slices match planned nodes -> skipped.
+    slices_mod.mark(folder, 0, "first").write_text(json.dumps({"node": planned0["first"][1]}), encoding="utf-8")
+    slices_mod.mark(folder, 0, "second").write_text(json.dumps({"node": planned0["second"][1]}), encoding="utf-8")
+    # Job 1: first matches, second has a stale node ID -> kept.
+    slices_mod.mark(folder, 1, "first").write_text(json.dumps({"node": planned1["first"][1]}), encoding="utf-8")
+    slices_mod.mark(folder, 1, "second").write_text(json.dumps({"node": "deadbeef"}), encoding="utf-8")
+    # Job 2: only first slice done (partial completion) -> kept.
+    slices_mod.mark(folder, 2, "first").write_text("{}", encoding="utf-8")
+    assert workflow._unfinished_indices(sliced_flow, record, folder, [0, 1, 2], "first,second") == [1, 2]
+
+    # 2. Unsliced seeds=False (e.g. raser field): existing job_0.done is NEVER skipped.
+    field_folder = tmp_path / "field" / "runs" / "default"
+    (field_folder / "batch").mkdir(parents=True)
+    workflow._done(field_folder, 0).touch()
+    seedless_flow = workflow.Workflow(name="fieldlike", job=lambda opts: None, device=False, seeds=False)
+    assert workflow._unfinished_indices(seedless_flow, {}, field_folder, [0], "") == [0]
+
+    # 3. Unsliced seeds=True: job_0.done skips index 0, AND worker creates job_0.done
+    #    before unlinking its .submitted record (zero gap between unlink and done mark).
+    seeded_exp = tmp_path / "seeded"
+    seeded_folder = seeded_exp / "runs" / "default" / "seed_1"
+    (seeded_folder / "batch").mkdir(parents=True)
+    seeded_flow = workflow.Workflow(name="seeded", job=lambda opts: None, device=False, seeds=True)
+    run_id = "run_seeded_1"
+    run_rec = {
+        "seed": 1,
+        "point": "default",
+        "axes": {},
+        "commit": "abc",
+        "options": {},
+        "files": {},
+        "jobs": 1,
+        "run_id": run_id,
+    }
+    (seeded_folder / "run.json").write_text(json.dumps(run_rec), encoding="utf-8")
+    workflow._record_path(seeded_folder, run_id=run_id).write_text(json.dumps(run_rec), encoding="utf-8")
+    sub_rec = workflow._submitted(seeded_folder, 0, "job", run_id)
+    sub_rec.write_text(json.dumps({"job": "901", "slices": ["job"], "run_id": run_id}), encoding="utf-8")
+
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    done_existed_at_unlink: list[bool] = []
+    real_unlink = Path.unlink
+
+    def check_done_before_unlink(self: Path, *a, **kw):
+        if self == sub_rec:
+            done_existed_at_unlink.append(workflow._done(seeded_folder, 0).exists())
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", check_done_before_unlink)
+    workflow._run_job(seeded_flow, {"job_dir": str(seeded_folder), "job_index": 0, "run_id": run_id})
+    assert done_existed_at_unlink == [True]
+    assert not sub_rec.exists()
+    assert workflow._done(seeded_folder, 0).is_file()
+    assert workflow._unfinished_indices(seeded_flow, run_rec, seeded_folder, [0, 1], "") == [1]
+
+
+@pytest.mark.parametrize("backend", ["slurm", "condor"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_stdout_broken_pipe_after_acceptance_preserves_job_ids_and_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    count: int,
+) -> None:
+    """BrokenPipeError while echoing scheduler stdout after exit 0 must not
+    discard parsed job IDs, clear intent records, or cause duplicate submits."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    if backend == "slurm":
+        exe = fake_bin / "sbatch"
+        exe.write_text(f'#!/bin/bash\necho "$*" >> "{trace}"\nprintf "800;site\\n"\n', encoding="utf-8")
+    else:
+        exe = fake_bin / "condor_submit"
+        exe.write_text(
+            f'#!/bin/bash\necho "$*" >> "{trace}"\nprintf "1 job(s) submitted to cluster 800.\\n"\n',
+            encoding="utf-8",
+        )
+    exe.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", backend)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    real_print = builtins.print
+    fault_injected = False
+
+    def broken_pipe_on_receipt(*args, **kwargs):
+        nonlocal fault_injected
+        if (
+            not fault_injected
+            and args
+            and ("800;site" in str(args[0]) or "submitted to cluster 800" in str(args[0]))
+        ):
+            fault_injected = True
+            raise BrokenPipeError(32, "simulated closed stdout")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", broken_pipe_on_receipt)
+
+    cfg = {
+        "jobs": count,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", str(count), "--seed", "1"],
+    }
+    workflow.execute(flow, dict(cfg))
+
+    assert fault_injected
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+    records = sorted((folder / "batch").glob("*.submitted"))
+    assert len(records) == count
+    payloads = [json.loads(p.read_text(encoding="utf-8")) for p in records]
+    assert all("status" not in item and "attempt" not in item for item in payloads)
+    if count == 1:
+        assert [item["job"] for item in payloads] == ["800"]
+    elif backend == "slurm":
+        assert [item["job"] for item in payloads] == [f"800_{i}" for i in range(count)]
+    else:
+        assert [item["job"] for item in payloads] == [f"800.{i}" for i in range(count)]
+
+    # Same-generation cluster resume must see all confirmed records and submit 0 duplicates.
+    gen = json.loads((folder / "run.json").read_text(encoding="utf-8"))["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_stdout_broken_pipe_preserves_sbatch_unknown_status_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When sbatch exits 0 without a parsable job ID and stdout echo raises
+    BrokenPipeError, SubmissionStatusUnknownError and the pre-written unknown
+    record must both be preserved."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    sbatch = fake_bin / "sbatch"
+    sbatch.write_text("#!/bin/bash\nprintf 'site notice without id\\n'\n", encoding="utf-8")
+    sbatch.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(name="toy", slices=(Slice("first", lambda opts: None),), device=False)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    real_print = builtins.print
+    fault_injected = False
+
+    def broken_pipe_on_notice(*args, **kwargs):
+        nonlocal fault_injected
+        if not fault_injected and args and "site notice without id" in str(args[0]):
+            fault_injected = True
+            raise BrokenPipeError(32, "simulated closed stdout")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", broken_pipe_on_notice)
+
+    cfg = {
+        "jobs": 1,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "1", "--seed", "1"],
+    }
+    with pytest.raises(scheduler.SubmissionStatusUnknownError):
+        workflow.execute(flow, cfg)
+    assert fault_injected
+    recs = list((folder / "batch").glob("*.submitted"))
+    assert len(recs) == 1
+    saved = json.loads(recs[0].read_text(encoding="utf-8"))
+    assert saved["status"] == "unknown" and saved["job"] is None
+
+
+@pytest.mark.parametrize("sliced", [True, False])
+def test_login_node_job_finishing_during_alive_jobs_prints_done_not_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sliced: bool,
+) -> None:
+    """When a job finishes while the login node is querying alive_jobs(),
+    _run_points must report `are done already` and submit only remaining
+    indices—never falsely printing `is no more on the cluster: it failed and
+    is submitted again`."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    sbatch = fake_bin / "sbatch"
+    sbatch.write_text(
+        '#!/bin/bash\n'
+        f'echo "$*" >> "{trace}"\n'
+        f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+        'printf "%s;site\\n" "$((900 + n))"\n',
+        encoding="utf-8",
+    )
+    sbatch.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    if sliced:
+        flow = workflow.Workflow(
+            name="toy",
+            slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+            device=False,
+        )
+    else:
+        flow = workflow.Workflow(name="toy", job=lambda opts: None, device=False, seeds=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    cfg = {
+        "jobs": 2,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "2", "--seed", "1"],
+    }
+    workflow.execute(flow, dict(cfg))
+    run_rec = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    gen = run_rec.get("generation")
+    run_id = run_rec.get("run_id")
+    tag = gen or run_id
+    prefix = "first" if sliced else "job"
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Remove job 1's submitted record; job 0 still has its .submitted record when
+    # _not_submitted eagerly reads it, then finishes DURING alive_jobs().
+    (folder / "batch" / f"{prefix}_1.{tag}.submitted").unlink()
+
+    def finish_job0_during_query() -> scheduler.LiveJobs:
+        job_kw: dict[str, object] = {"job_dir": str(folder), "job_index": 0}
+        if sliced:
+            job_kw["job_slices"] = "first,second"
+            job_kw["generation"] = gen
+        else:
+            job_kw["run_id"] = run_id
+        workflow._run_job(flow, job_kw)
+        return scheduler.LiveJobs(clusters=frozenset(), procs=frozenset(), scheduler="slurm")
+
+    monkeypatch.setattr(scheduler, "alive_jobs", finish_job0_during_query)
+    capsys.readouterr()
+    resume_kw = {**cfg, "seed_folder": "seed_1"}
+    if gen:
+        resume_kw["generation"] = gen
+    workflow.execute(flow, resume_kw)
+    out = capsys.readouterr().out
+
+    assert "is no more on the cluster: it failed and is submitted again" not in out
+    assert "are submitted already" not in out
+    assert "jobs [0] are done already" in out
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2
+    assert "--array=" not in calls[1]
+    second_script = Path(calls[1].split()[-1])
+    assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    assert not (folder / "batch" / f"{prefix}_0.{tag}.submitted").exists()
+    assert (folder / "batch" / f"{prefix}_1.{tag}.submitted").is_file()
+
+    # Control: if job 1 genuinely vanished from the cluster WITHOUT finishing,
+    # login-node resume DOES print the failure notice and resubmits job 1.
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset(), procs=frozenset(), scheduler="slurm"),
+    )
+    capsys.readouterr()
+    workflow.execute(flow, resume_kw)
+    out_failed = capsys.readouterr().out
+    assert "is no more on the cluster: it failed and is submitted again" in out_failed
+    assert "are done already" not in out_failed
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 3
