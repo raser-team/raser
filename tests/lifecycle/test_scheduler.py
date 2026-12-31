@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import shlex
@@ -2575,3 +2576,163 @@ def test_unfinished_indices_guards_partial_stale_and_unsliced_modes(
     assert not sub_rec.exists()
     assert workflow._done(seeded_folder, 0).is_file()
     assert workflow._unfinished_indices(seeded_flow, run_rec, seeded_folder, [0, 1], "") == [1]
+
+
+@pytest.mark.parametrize("backend", ["slurm", "condor"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_stdout_broken_pipe_after_acceptance_preserves_job_ids_and_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    count: int,
+) -> None:
+    """BrokenPipeError while echoing scheduler stdout after exit 0 must not
+    discard parsed job IDs, clear intent records, or cause duplicate submits."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    if backend == "slurm":
+        exe = fake_bin / "sbatch"
+        exe.write_text(f'#!/bin/bash\necho "$*" >> "{trace}"\nprintf "800;site\\n"\n', encoding="utf-8")
+    else:
+        exe = fake_bin / "condor_submit"
+        exe.write_text(
+            f'#!/bin/bash\necho "$*" >> "{trace}"\nprintf "1 job(s) submitted to cluster 800.\\n"\n',
+            encoding="utf-8",
+        )
+    exe.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(
+        name="toy",
+        slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+        device=False,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", backend)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    real_print = builtins.print
+    fault_injected = False
+
+    def broken_pipe_on_receipt(*args, **kwargs):
+        nonlocal fault_injected
+        if (
+            not fault_injected
+            and args
+            and ("800;site" in str(args[0]) or "submitted to cluster 800" in str(args[0]))
+        ):
+            fault_injected = True
+            raise BrokenPipeError(32, "simulated closed stdout")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", broken_pipe_on_receipt)
+
+    cfg = {
+        "jobs": count,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", str(count), "--seed", "1"],
+    }
+    workflow.execute(flow, dict(cfg))
+
+    assert fault_injected
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+    records = sorted((folder / "batch").glob("*.submitted"))
+    assert len(records) == count
+    payloads = [json.loads(p.read_text(encoding="utf-8")) for p in records]
+    assert all("status" not in item and "attempt" not in item for item in payloads)
+    if count == 1:
+        assert [item["job"] for item in payloads] == ["800"]
+    elif backend == "slurm":
+        assert [item["job"] for item in payloads] == [f"800_{i}" for i in range(count)]
+    else:
+        assert [item["job"] for item in payloads] == [f"800.{i}" for i in range(count)]
+
+    # Same-generation cluster resume must see all confirmed records and submit 0 duplicates.
+    gen = json.loads((folder / "run.json").read_text(encoding="utf-8"))["generation"]
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    workflow.execute(flow, {**cfg, "seed_folder": "seed_1", "generation": gen})
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_stdout_broken_pipe_preserves_sbatch_unknown_status_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When sbatch exits 0 without a parsable job ID and stdout echo raises
+    BrokenPipeError, SubmissionStatusUnknownError and the pre-written unknown
+    record must both be preserved."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    sbatch = fake_bin / "sbatch"
+    sbatch.write_text("#!/bin/bash\nprintf 'site notice without id\\n'\n", encoding="utf-8")
+    sbatch.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    flow = workflow.Workflow(name="toy", slices=(Slice("first", lambda opts: None),), device=False)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    real_print = builtins.print
+    fault_injected = False
+
+    def broken_pipe_on_notice(*args, **kwargs):
+        nonlocal fault_injected
+        if not fault_injected and args and "site notice without id" in str(args[0]):
+            fault_injected = True
+            raise BrokenPipeError(32, "simulated closed stdout")
+        return real_print(*args, **kwargs)
+
+    monkeypatch.setattr(builtins, "print", broken_pipe_on_notice)
+
+    cfg = {
+        "jobs": 1,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "1", "--seed", "1"],
+    }
+    with pytest.raises(scheduler.SubmissionStatusUnknownError):
+        workflow.execute(flow, cfg)
+    assert fault_injected
+    recs = list((folder / "batch").glob("*.submitted"))
+    assert len(recs) == 1
+    saved = json.loads(recs[0].read_text(encoding="utf-8"))
+    assert saved["status"] == "unknown" and saved["job"] is None
