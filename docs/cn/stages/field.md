@@ -206,6 +206,18 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 每组寿命复用匹配的场，缺少时单独求解。硅器件的 DEVSIM 场在 `field/points.json` 的 `values.srh_lifetime` 中记录实际使用的两种秒数。例如 `field/points/tau_n_0.001_tau_p_0.007_voltage_200/iv.csv` 对应电子 1 ms、空穴 7 ms。`iv.csv` 保留 `voltage_V,current_A` 两列。导入 TCAD 场时，`field.device.srh_lifetime` 既不能设单值，也不能指定扫描列表。
 
+下表比较了未辐照的 `HPK-Si-PiN` 在 300 K 下的两组仿真。两组的电子和空穴寿命之和均为 8 ms。交换两种寿命后，反偏 200 V 时的整片漏电流只相差约 0.0033 pA。0 V 时，两个准中性区的[局部小信号 SRH 复合寿命](../core/model.md#为什么要分别设置电子和空穴寿命)向相反方向变化。
+
+| DEVSIM 2.10.0 仿真结果 | 电子 1 ms，空穴 7 ms | 电子 7 ms，空穴 1 ms |
+| --- | ---: | ---: |
+| 反偏 200 V，整片漏电流 (pA) | 17.7106 | 17.7139 |
+| 0 V，p 型区，深度 25.03 µm，局部寿命 (ms) | 1.02 | 7.02 |
+| 0 V，n 型区，深度 0.50 µm，局部寿命 (ms) | 7.00 | 1.00 |
+
+在 `field/points.json` 中核对这两个点的 `values.irradiation_flux` 均为 0。各点目录的 `0.0V.parameters.json` 中，`regions` 下 `HPK-Si-PiN` 的 `T` 均为 300 K。
+
+在每组的点目录中，读取 `iv.csv` 在 200 V 处的 `current_A`，取绝对值后乘以 $10^{12}$ 得到 pA。局部寿命来自同一目录下的 `0.0V.dd`。这个 Tecplot 文件按 `VARIABLES` 的顺序分块存储，每个节点变量有 `NODES` 个值。在 `x` 块中找到最接近表中深度的节点（单位为 cm，乘以 $10^4$ 换算为 µm），再从 `USRH:Electrons` 和 `USRH:Holes` 两个块中读取相同序号的偏导数（s⁻¹）。两者相加后取倒数，再乘以 1000 就得到毫秒数。
+
 ### 节点指纹复用、过期提示与下游联动
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：

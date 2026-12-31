@@ -295,7 +295,7 @@ $$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{
 - $n, p$：电子与空穴浓度，$\text{cm}^{-3}$；
 - $n_i$：本征载流子浓度，$\text{cm}^{-3}$；
 - $n_1, p_1$：费米能级与陷阱能级重合时的电子与空穴浓度，$\text{cm}^{-3}$；代码将陷阱取在本征能级处，设 $n_1 = p_1 = n_i$（注释说明若陷阱取在禁带中央 midgap，则 $n_1/p_1 = N_c/N_v$）；
-- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅的默认值为 1 ms、1 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。硅的 1 ms 是探测器级硅的量级，不是某种晶圆或工艺的值：由二极管漏电求得的寿命，文献 [29] 对电子和空穴都取 1.35 ms，文献 [30] 给出的产生寿命为 1–10 ms。全耗尽时耗尽区产生的漏电与 $\tau_n+\tau_p$ 成反比，算得的漏电因此只在量级上可比。
+- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅的默认值为 1 ms、1 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。硅的 1 ms 代表探测器级硅的寿命量级。文献 [29] 根据二极管漏电给电子和空穴各取 1.35 ms，文献 [30] 给出的产生寿命为 1–10 ms。使用默认值只能估算漏电量级，无法精确预测特定晶圆或工艺的漏电流。
 
 $$
 \tau_i(N_{\rm dop},T) =
@@ -314,6 +314,28 @@ RASER 在每个节点取 $N_{\rm dop}=N_D+N_A$（施主与受主浓度之和，�
 - [field.md](field.md) 的 `CreateSRH`（`src/raser/core/field/physics_drift_diffusion.py`）调用 `SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")` 生成节点模型 `USRH`，与附加复合项 `U_const`（以及开启辐照时由 `src/raser/core/field/physics_irradiation.py` 生成的辐照缺陷复合率 `U_r`，见 [field.md](field.md)）相加构成连续性方程源项 `ElectronGeneration` 与 `HoleGeneration`。
 
 SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的电子寿命系数 $2.5\ \mu\text{s}$ 与空穴寿命系数 $0.5\ \mu\text{s}$ 见文献 [28]；空穴寿命为电子寿命的 0.2 倍。文献 [20] 表 III 在未辐照的 NJU-PiN 外延层上测得少子寿命 484 ns。
+
+#### 为什么要分别设置电子和空穴寿命
+
+同一种缺陷对电子和空穴的俘获截面可以不同，因此 $\tau_n$ 和 $\tau_p$ 也可以不同。它们对复合率的影响取决于局部载流子浓度。
+
+反偏下，耗尽区内若 $n,p\ll n_i$，将本模型的 $n_1=p_1=n_i$ 代入式 (25)，得到热产生率 $-U_{\mathrm{SRH}}\simeq n_i/(\tau_n+\tau_p)$。交换两种寿命后，它们的和保持不变。若漏电主要来自耗尽区的体产生，仅凭反向 I–V 很难分别确定两种寿命。
+
+在准中性区，设热平衡浓度为 $n_0,p_0$，满足 $n_0p_0=n_i^2$。对等量的小扰动 $\delta n=\delta p$，将式 (25) 在平衡点线性化，得到局部小信号 SRH 复合寿命 $\tau_{\mathrm{loc}}$ 的倒数
+
+$$
+\frac{1}{\tau_{\mathrm{loc}}}
+= \left.\left(\frac{\partial U_{\mathrm{SRH}}}{\partial n} +
+\frac{\partial U_{\mathrm{SRH}}}{\partial p}\right)\right|_{n_0,p_0}
+= \frac{n_0+p_0}{\tau_p(n_0+n_i)+\tau_n(p_0+n_i)}.
+$$
+
+在准中性区的低注入条件下，若上式分母中含多数载流子浓度的那一项占主导，局部寿命就接近少数载流子的 SRH 寿命。
+
+- p 型区的少数载流子是电子。当 $p_0\gg n_i$ 且 $\tau_n(p_0+n_i)\gg\tau_p(n_0+n_i)$ 时，$\tau_{\mathrm{loc}}\simeq\tau_n$。
+- n 型区的少数载流子是空穴。当 $n_0\gg n_i$ 且 $\tau_p(n_0+n_i)\gg\tau_n(p_0+n_i)$ 时，$\tau_{\mathrm{loc}}\simeq\tau_p$。
+
+[硅寿命扫描示例](../stages/field.md#分别扫描硅的电子和空穴寿命)比较了交换两种寿命前后的漏电流和局部复合寿命。输运阶段的漂移衰减寿命仍由输运参数单独设置。
 
 ## 算法
 

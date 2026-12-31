@@ -206,6 +206,18 @@ From the parent directory, preview the jobs with `raser field HPK-Si-PiN -bias 2
 
 Each pair reuses a matching field or starts a separate solve. For silicon DEVSIM fields, `values.srh_lifetime` in `field/points.json` records both values in seconds. For example, `field/points/tau_n_0.001_tau_p_0.007_voltage_200/iv.csv` is for 1 ms electrons and 7 ms holes. The two `iv.csv` columns remain `voltage_V,current_A`. TCAD imports reject both fixed and scanned `field.device.srh_lifetime` overrides.
 
+Two of the lifetime pairs in this unirradiated `HPK-Si-PiN` scan at 300 K sum to 8 ms. Swapping the electron and hole lifetimes changes the total leakage current at 200 V by only about 0.0033 pA. At 0 V, the [local small-signal SRH recombination lifetimes](../core/model.md#why-set-electron-and-hole-lifetimes-separately) in the two quasi-neutral regions change in opposite directions.
+
+| DEVSIM 2.10.0 simulation | Electrons 1 ms, holes 7 ms | Electrons 7 ms, holes 1 ms |
+| --- | ---: | ---: |
+| Total leakage at 200 V reverse bias (pA) | 17.7106 | 17.7139 |
+| Local lifetime at 0 V, p-type region, depth 25.03 µm (ms) | 1.02 | 7.02 |
+| Local lifetime at 0 V, n-type region, depth 0.50 µm (ms) | 7.00 | 1.00 |
+
+Check that `values.irradiation_flux` is zero for both points in `field/points.json`. In each point directory, `0.0V.parameters.json` records `T` as 300 K under `regions` → `HPK-Si-PiN`.
+
+In each point directory, take the magnitude of `current_A` at 200 V in `iv.csv` and multiply by $10^{12}$ to obtain pA. The local lifetimes come from `0.0V.dd` in the same directory. This Tecplot file stores blocks in `VARIABLES` order, with `NODES` values per node variable. Use the `x` block to find the node closest to each depth in the table (multiply cm by $10^4$ to obtain µm). Read the derivatives (s⁻¹) at the same index in the `USRH:Electrons` and `USRH:Holes` blocks. Take the reciprocal of their sum and multiply by 1000 to obtain milliseconds.
+
 ### Node Fingerprint Reuse, Staleness Notices, and Downstream Propagation
 
 A field node's identity is determined by its input fingerprint (see [Slices and Reruns](../lifecycle/slices.md) and [Architecture Overview](../architecture.md#nodes)):
