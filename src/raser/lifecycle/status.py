@@ -81,10 +81,15 @@ def job_state(done: bool, running: bool, logged: bool, upstream_done: bool) -> s
     return "not started"
 
 
-def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
-    """Under the folder lock, remove `record` only if it still names `job`.
-    Leaves `record` untouched when the lock is busy, unsupported, or another
-    command replaced the submission meanwhile."""
+def _remove_dead_submitted(
+    folder: Path,
+    record: Path,
+    job: str,
+    recorded_scheduler: str | None = None,
+) -> bool:
+    """Under the folder lock, remove `record` only if it still names `job`
+    and `recorded_scheduler`. Leaves `record` untouched when the lock is busy,
+    unsupported, or another command replaced the submission meanwhile."""
     try:
         handle = _lock(_folder_lock(folder), folder)
     except Running:
@@ -93,10 +98,10 @@ def _remove_dead_submitted(folder: Path, record: Path, job: str) -> bool:
         return False
     try:
         try:
-            current = json.loads(record.read_text())["job"]
+            current = json.loads(record.read_text())
         except FileNotFoundError:
             return True
-        if current != job:
+        if current.get("job") != job or current.get("scheduler") != recorded_scheduler:
             return False
         record.unlink(missing_ok=True)
         return True
@@ -185,7 +190,7 @@ def _on_cluster(
             verdict = "submitted"
         else:
             verdict = "failed"
-            if not _remove_dead_submitted(folder, record, job):
+            if not _remove_dead_submitted(folder, record, job, recorded_scheduler):
                 try:
                     latest = json.loads(record.read_text())
                     replacement = latest["job"]

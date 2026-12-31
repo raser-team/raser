@@ -159,20 +159,20 @@ def run_indexed_jobs(
                     destination, plan.commands[0], mem, is_test=False
                 )
             except scheduler.SubmissionStatusUnknownError as exc:
-                raise RuntimeError(
+                raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
                     f"({exc}); check the cluster queue before retrying"
                 ) from exc
             except ValueError as exc:
                 if isinstance(exc, UnicodeError):
-                    raise RuntimeError(
+                    raise scheduler.SubmissionStatusUnknownError(
                         f"Cluster submission status unknown for indices {numbers_list} "
                         "(scheduler output could not be decoded); check the cluster queue before retrying"
                     ) from exc
                 raise
             except Exception as exc:
                 if isinstance(exc.__cause__, UnicodeError):
-                    raise RuntimeError(
+                    raise scheduler.SubmissionStatusUnknownError(
                         f"Cluster submission status unknown for indices {numbers_list} "
                         "(scheduler output could not be decoded); check the cluster queue before retrying"
                     ) from exc
@@ -199,20 +199,20 @@ def run_indexed_jobs(
                 destination, shared_command, numbers_list, mem, is_test=False
             )
         except scheduler.SubmissionStatusUnknownError as exc:
-            raise RuntimeError(
+            raise scheduler.SubmissionStatusUnknownError(
                 f"Cluster submission status unknown for indices {numbers_list} "
                 f"({exc}); check the cluster queue before retrying"
             ) from exc
         except ValueError as exc:
             if isinstance(exc, UnicodeError):
-                raise RuntimeError(
+                raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
                     "(scheduler output could not be decoded); check the cluster queue before retrying"
                 ) from exc
             raise
         except Exception as exc:
             if isinstance(exc.__cause__, UnicodeError):
-                raise RuntimeError(
+                raise scheduler.SubmissionStatusUnknownError(
                     f"Cluster submission status unknown for indices {numbers_list} "
                     "(scheduler output could not be decoded); check the cluster queue before retrying"
                 ) from exc

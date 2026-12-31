@@ -33,6 +33,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "SBATCH_WAIT",
         "SBATCH_QUIET",
         "SBATCH_TEST_ONLY",
+        "SLURM_CLUSTERS",
         "SQUEUE_STATES",
         "SQUEUE_PARTITION",
     ):
@@ -1051,6 +1052,8 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         "-a 0-3",
         "--gres=gpu:1 -a0-3",
         "-va2-3",
+        "--nice --array=4",
+        "--nice -a4",
     ):
         monkeypatch.setenv("RASER_SLURM_EXTRA", bad_extra)
         with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain --array/-a"):
@@ -1064,6 +1067,8 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         "-M other",
         "-Mother",
         "-vMremote",
+        "--nice --clusters=else",
+        "--nice -Melse",
     ):
         monkeypatch.setenv("RASER_SLURM_EXTRA", bad_cluster_extra)
         with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain --clusters/-M"):
@@ -1074,12 +1079,15 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         "--qui",
         "-Q",
         "-vQ",
+        "--nice --quiet",
         "--wait",
         "--wa",
         "-W",
         "-vW",
+        "--nice --wait",
         "--test-only",
         "--tes",
+        "--nice --test-only",
         "--help",
         "-h",
         "--usage",
@@ -1095,33 +1103,35 @@ def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
         ):
             scheduler.plan_job("signal", COMMAND, 1)
 
-    # Legitimate option values (e.g. --comment "-analysis") and --cluster-constraint / --verbose pass.
+    # Legitimate flags (including --nice, --nice=100, --comment=-analysis, --cluster-constraint, --verbose) pass.
     monkeypatch.setenv(
         "RASER_SLURM_EXTRA",
-        '--comment "-analysis" --cluster-constraint=el9 --verbose -A myacct',
+        "--nice --nice=100 --comment=-analysis --commen=-analysis --cluster-constraint=el9 --verbose -A myacct",
     )
     ok_extra = scheduler.plan_job("signal", COMMAND, 1)
-    assert "--comment" in ok_extra.submit_command
-    assert "-analysis" in ok_extra.submit_command
+    assert "--nice" in ok_extra.submit_command
+    assert "--comment=-analysis" in ok_extra.submit_command
     assert "--cluster-constraint=el9" in ok_extra.submit_command
     assert "--verbose" in ok_extra.submit_command
     monkeypatch.delenv("RASER_SLURM_EXTRA", raising=False)
 
-    # Conflicting native SBATCH_* environment variables are rejected cleanly.
-    for sbatch_var in (
-        "SBATCH_ARRAY_INX",
-        "SBATCH_CLUSTERS",
-        "SBATCH_WAIT",
-        "SBATCH_QUIET",
-        "SBATCH_TEST_ONLY",
+    # Conflicting native Slurm environment variables are rejected cleanly (including empty string presence).
+    for slurm_var, val in (
+        ("SBATCH_ARRAY_INX", "1"),
+        ("SBATCH_CLUSTERS", "other"),
+        ("SBATCH_WAIT", ""),
+        ("SBATCH_WAIT", "1"),
+        ("SBATCH_QUIET", ""),
+        ("SBATCH_TEST_ONLY", ""),
+        ("SLURM_CLUSTERS", "else"),
     ):
-        monkeypatch.setenv(sbatch_var, "1")
+        monkeypatch.setenv(slurm_var, val)
         with pytest.raises(
             ValueError,
-            match=rf"Unsupported Slurm environment variable {sbatch_var} is set",
+            match=rf"Unsupported Slurm environment variable {slurm_var} is set",
         ):
             scheduler.plan_job("signal", COMMAND, 1)
-        monkeypatch.delenv(sbatch_var, raising=False)
+        monkeypatch.delenv(slurm_var, raising=False)
 
     # Literal '%' in user project path is escaped as '%%' in --output/--error only.
     monkeypatch.setenv("RASER_PROJECT_PATH", "proj_%j")
@@ -1332,13 +1342,14 @@ def test_slurm_main_submission_parsable_formats_preview_and_host_queue(
         raise scheduler.subprocess.CalledProcessError(3, command, output="910\n", stderr="err")
 
     monkeypatch.setattr(scheduler.subprocess, "run", fail_after_id)
-    with pytest.raises(
-        RuntimeError,
-        match=r"Cluster submission status unknown.*job ID 910.*check the cluster queue",
-    ):
+    with pytest.raises(scheduler.SubmissionStatusUnknownError) as exc_info:
         jobs.run_indexed_jobs(
             ["signal"], [], 2, use_cluster=True, mem=1, destination="signal"
         )
+    msg = str(exc_info.value)
+    assert "Cluster submission status unknown" in msg
+    assert "job ID 910" in msg
+    assert msg.count("check the cluster queue before retrying") == 1
 
     queue_file = project / "slurm.queue"
     monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(queue_file))
@@ -1397,13 +1408,19 @@ def test_slurm_alive_jobs_squeue_parsing_errors_and_env_snapshot(
     assert scheduler.job_alive("4800102_4", live=condor_snap) is None
     assert scheduler.job_alive("4800103", live=condor_snap, recorded_scheduler="slurm") is None
 
-    # Unexpanded array syntax under slurm yields None (uncertain) instead of deleting live tasks.
-    monkeypatch.setattr(
-        scheduler.subprocess,
-        "run",
-        lambda *a, **k: SimpleNamespace(returncode=0, stdout="4800102_[1,4-6]\n"),
-    )
+    # Unexpanded array syntax under slurm (even with trailing tokens or spaces) yields None.
+    for unexpanded in ("4800102_[1,4-6]\n", "4800102_[1,4-6] other\n", "4800102_[0, 1, 2]\n"):
+        monkeypatch.setattr(
+            scheduler.subprocess,
+            "run",
+            lambda *a, _out=unexpanded, **k: SimpleNamespace(returncode=0, stdout=_out),
+        )
+        assert scheduler.alive_jobs() is None
+
+    # Non-empty SLURM_CLUSTERS makes alive_jobs return None (uncertain) instead of cross-cluster delete.
+    monkeypatch.setenv("SLURM_CLUSTERS", "else")
     assert scheduler.alive_jobs() is None
+    monkeypatch.delenv("SLURM_CLUSTERS", raising=False)
 
     # Non-zero exit and timeout return None.
     monkeypatch.setattr(
@@ -1523,3 +1540,119 @@ def test_slurm_corrupt_utf8_and_cross_scheduler_status_protection(
     lines_condor = status._lines(flow, exp, {})
     assert any("uncertain [0, 1, 2]" in line for line in lines_condor)
     assert len(list((folder / "batch").glob("*.submitted"))) == 3
+
+    # Setting SLURM_CLUSTERS (non-empty or empty) must report uncertain and keep all 3 Slurm records.
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    for cluster_val in ("else", ""):
+        monkeypatch.setenv("SLURM_CLUSTERS", cluster_val)
+        lines_other_cluster = status._lines(flow, exp, {})
+        assert any("uncertain [0, 1, 2]" in line for line in lines_other_cluster)
+        assert len(list((folder / "batch").glob("*.submitted"))) == 3
+    monkeypatch.delenv("SLURM_CLUSTERS", raising=False)
+
+    # Concurrent replacement under folder lock with SAME job ID but DIFFERENT scheduler keeps new record.
+    race_folder = tmp_path / "race_same_id"
+    (race_folder / "batch").mkdir(parents=True)
+    workflow._note_submitted(race_folder, 0, ["first"], "800", "g")
+    rec_file = next((race_folder / "batch").glob("*.submitted"))
+    assert json.loads(rec_file.read_text(encoding="utf-8"))["scheduler"] == "slurm"
+    query_calls: list[int] = []
+
+    def switch_to_condor_same_id():
+        if not query_calls:
+            with workflow._lock(workflow._folder_lock(race_folder), race_folder):
+                monkeypatch.setenv("RASER_SCHEDULER", "condor")
+                workflow._note_submitted(race_folder, 0, ["first"], "800", "g")
+                monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+        query_calls.append(1)
+        return scheduler.LiveJobs(frozenset(), frozenset(), scheduler="slurm")
+
+    monkeypatch.setattr(scheduler, "alive_jobs", switch_to_condor_same_id)
+    verdict = status._on_cluster(race_folder, 0, "first", "g", {})
+    assert verdict == "uncertain"
+    assert rec_file.exists()
+    assert json.loads(rec_file.read_text(encoding="utf-8"))["scheduler"] == "condor"
+    assert len(query_calls) == 2
+
+    # Automatic cluster resume stops immediately (1 call, not 4) on SubmissionStatusUnknownError exit 86.
+    calls_seen: list[list[str]] = []
+
+    def fake_resume_run(cmd, **kwargs):
+        calls_seen.append(list(cmd))
+        return SimpleNamespace(returncode=scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT)
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_resume_run)
+    monkeypatch.setattr(workflow, "_PAUSE", 0)
+    assert workflow._run_again(["-b", "signal", "dev"], str(tmp_path), 0, str(project)) is False
+    assert len(calls_seen) == 1
+
+
+def test_slurm_cli_exits_86_and_auto_resume_does_not_retry_unknown_receipt(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+    import subprocess
+    import sys
+
+    from raser.lifecycle import workflow
+
+    exp = project / "signal"
+    exp.mkdir(parents=True)
+    template = Path(__file__).parents[2] / "src" / "raser" / "templates" / "HPK-Si-PiN" / "signal" / "config.json"
+    shutil.copyfile(template, exp / "config.json")
+
+    fake_bin = tmp_path / "fake_bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "sbatch_calls.log"
+    fake_sbatch = fake_bin / "sbatch"
+    fake_sbatch.write_text(
+        f'#!/bin/bash\necho "$*" >> "{trace}"\nprintf "901;site\\n"\nexit 3\n',
+        encoding="utf-8",
+    )
+    fake_sbatch.chmod(0o755)
+    fake_squeue = fake_bin / "squeue"
+    fake_squeue.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    fake_squeue.chmod(0o755)
+
+    # Pre-seed a ready field node stub via sitecustomize so CLI reaches sbatch directly.
+    stub_dir = tmp_path / "stub_py"
+    stub_dir.mkdir()
+    ready_node = tmp_path / "fake_field_node"
+    ready_node.mkdir()
+    (stub_dir / "sitecustomize.py").write_text(
+        "from pathlib import Path\n"
+        "from raser.stages import field\n"
+        f"field.SHARED.ready = lambda options, files: Path({str(ready_node)!r})\n"
+        "field.SHARED.snapshot_of = None\n",
+        encoding="utf-8",
+    )
+
+    src_dir = str(Path(__file__).parents[2] / "src")
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(project))
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("PYTHONPATH", f"{stub_dir}:{src_dir}")
+    monkeypatch.setattr(workflow, "_PAUSE", 0)
+
+    # 1. Direct CLI exits with code 86 on unknown sbatch receipt.
+    cli_res = subprocess.run(
+        [sys.executable, "-m", "raser.cli.raser", "-b", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert cli_res.returncode == scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT
+    assert "Cluster submission status unknown" in cli_res.stderr
+    assert cli_res.stderr.count("check the cluster queue before retrying") == 1
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+    # 2. Automatic cluster resume (_run_again) stops after 1 attempt (not 4).
+    trace.unlink()
+    ok = workflow._run_again(
+        ["-b", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1"],
+        str(tmp_path),
+        0,
+        str(project),
+    )
+    assert ok is False
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1

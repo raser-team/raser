@@ -871,11 +871,27 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) has no views.
         if generation:
             _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed, snapshots=snapshots)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere, refused, root=root, held=held, snapshots=snapshots)
+        unknown_status: list[bool] = []
+        failed = _run_points(
+            workflow,
+            kwargs,
+            todo,
+            label,
+            elsewhere,
+            refused,
+            root=root,
+            held=held,
+            snapshots=snapshots,
+            unknown_status=unknown_status,
+        )
     finally:
         _close(held)
     if failed:
-        raise SystemExit("\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed]))
+        summary = "\n".join([f"{len(failed)} of {len(todo)} points failed:", *failed])
+        if unknown_status:
+            print(summary, file=sys.stderr)
+            raise SystemExit(scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT)
+        raise SystemExit(summary)
     if generation and _active_generation(root, generation):
         if whole:
             if workflow.analysis:
@@ -1100,7 +1116,18 @@ def _refusal_fails(kwargs) -> bool:
     return not kwargs.get("generation") and not (kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"))
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None, held=None, snapshots=None) -> list:
+def _run_points(
+    workflow,
+    kwargs,
+    todo,
+    label,
+    elsewhere,
+    refused=(),
+    root=None,
+    held=None,
+    snapshots=None,
+    unknown_status: list[bool] | None = None,
+) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
@@ -1267,6 +1294,10 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None,
             except Exception as error:
                 if len(todo) == 1:
                     raise
+                if unknown_status is not None and isinstance(
+                    error, scheduler.SubmissionStatusUnknownError
+                ):
+                    unknown_status.append(True)
                 # The points do not depend on each other: the rest still run.
                 traceback.print_exc()
                 failed.append(f"  {folder}: {error!r}")
@@ -3749,8 +3780,15 @@ def _run_again(words, cwd, depth, project, env_overrides=None) -> bool:
         if attempt:
             time.sleep(_PAUSE)
         started = subprocess.run([sys.executable, "-m", "raser.cli.raser", *words], cwd=cwd, env=environment, check=False)
-        if getattr(started, "returncode", 0) == 0:
+        code = getattr(started, "returncode", 0)
+        if code == 0:
             return True
+        if code == scheduler.SUBMISSION_STATUS_UNKNOWN_EXIT:
+            print(
+                "not starting the command again: cluster submission status is unknown; "
+                "check the cluster queue before running the command again"
+            )
+            return False
     print(f"the command did not start again in {_STARTS} tries: give it again when the jobs it waits for are done")
     return False
 
