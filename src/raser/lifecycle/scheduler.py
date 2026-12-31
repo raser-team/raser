@@ -1,15 +1,17 @@
-"""IHEP cluster job planning and submission."""
+"""Cluster job planning, batch submission, and liveness querying."""
 
 from __future__ import annotations
 
 import getpass
-import hashlib
 import grp
+import hashlib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
@@ -41,6 +43,63 @@ _WORKER_BIND_VARIABLES = (
     "RASER_SIF_EXTRA_BINDS",
 )
 
+# The most bytes of a job's name, with room for ".job", ".sub", ".out" and the
+# ".<process>" condor and hep_sub add.
+_NAME_BYTES = 200
+_MEMORY_MB_PER_TIER = 8000
+_QUERY_TIMEOUT_S = 120
+
+_AUTO_DETECT_ORDER: tuple[tuple[str, str], ...] = (
+    ("hep_sub", "hep_sub"),
+    ("condor_submit", "condor"),
+)
+_ALLOWED_CONDOR_FLAVOURS = frozenset(
+    {
+        "espresso",
+        "microcentury",
+        "longlunch",
+        "workday",
+        "tomorrow",
+        "testmatch",
+        "nextweek",
+    }
+)
+# Guaranteed common walltime limits across IHEP site groups (seconds).
+_HEP_SUB_WALLTIME_CAPS: tuple[tuple[str, int], ...] = (
+    ("test", 300),
+    ("short", 1800),
+    ("mid", 360000),
+    ("long", 2592000),
+)
+# Standard HTCondor JobFlavour upper bounds (seconds).
+_CONDOR_FLAVOUR_WALLTIME_CAPS: tuple[tuple[str, int], ...] = (
+    ("espresso", 1200),
+    ("microcentury", 3600),
+    ("longlunch", 7200),
+    ("workday", 28800),
+    ("tomorrow", 86400),
+    ("testmatch", 259200),
+    ("nextweek", 604800),
+)
+
+_POSITIVE_INT_RE = re.compile(r"^[1-9][0-9]*$")
+_WALLTIME_UNIT_RE = re.compile(r"^([1-9][0-9]*)([smhdSMHD])$")
+_WALLTIME_HMS_RE = re.compile(r"^([0-9]+):([0-5][0-9]):([0-5][0-9])$")
+_WALLTIME_DHMS_RE = re.compile(r"^([0-9]+)-([0-1]?[0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])$")
+_QUEUE_DIRECTIVE_RE = re.compile(r"^queue\b", re.IGNORECASE)
+_GETENV_DIRECTIVE_RE = re.compile(r"^getenv\s*=", re.IGNORECASE)
+_PROC_TOKEN_RE = re.compile(r"^\d+\.\d+$")
+_DIGITS_RE = re.compile(r"^\d+$")
+_WALLTIME_UNITS_S = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+@dataclass(frozen=True)
+class ClusterResources:
+    cpus: int
+    memory_mb: int
+    walltime_s: int | None = None
+    walltime_raw: str | None = None
+
 
 @dataclass(frozen=True)
 class ClusterJobPlan:
@@ -52,7 +111,7 @@ class ClusterJobPlan:
     job_id: str | None = None  # what the scheduler named the job, once submitted
 
     def as_dict(self) -> dict:
-        result = {
+        result: dict[str, object] = {
             "job_file": str(self.job_file),
             "worker_command": list(self.worker_command),
             "submit_command": list(self.submit_command),
@@ -62,6 +121,42 @@ class ClusterJobPlan:
         if self.submit_description is not None:
             result["submit_description"] = self.submit_description
         return result
+
+
+@dataclass(frozen=True)
+class ClusterBatchPlan:
+    job_file: Path
+    shared_worker_command: tuple[str, ...]
+    indices: tuple[int, ...]
+    index_mode: str
+    submit_command: tuple[str, ...]
+    submit_file: Path | None = None
+    submit_description: str | None = None
+    job_ids: dict[int, str | None] = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        result: dict[str, object] = {
+            "job_file": str(self.job_file),
+            "shared_worker_command": list(self.shared_worker_command),
+            "indices": list(self.indices),
+            "index_mode": self.index_mode,
+            "submit_command": list(self.submit_command),
+        }
+        if self.submit_file is not None:
+            result["submit_file"] = str(self.submit_file)
+        if self.submit_description is not None:
+            result["submit_description"] = self.submit_description
+        return result
+
+
+@dataclass(frozen=True)
+class LiveJobs:
+    clusters: frozenset[str]
+    procs: frozenset[str]
+
+    def contains(self, job_id: str) -> bool:
+        text = str(job_id)
+        return text in self.procs if "." in text else text in self.clusters
 
 
 def job_dir(destination_subfolder):
@@ -74,13 +169,160 @@ def _tokens(command: str | Sequence[str]) -> tuple[str, ...]:
     )
 
 
-def worker_script(worker_command: Sequence[str], route: str | None) -> str:
-    """Return a job script that activates the route again on the worker."""
+def _clip_name(name: str) -> str:
+    encoded = name.encode("utf-8")
+    if len(encoded) <= _NAME_BYTES:
+        return name
+    # A folder allows 255 bytes in a name: the start of the command and a
+    # digest of all of it, which keeps two long commands apart.
+    digest = hashlib.sha256(encoded).hexdigest()[:16]
+    prefix = encoded[: _NAME_BYTES - 17].decode("utf-8", errors="ignore")
+    return f"{prefix}_{digest}"
+
+
+def resolve_scheduler() -> str:
+    """Resolve the active cluster scheduler backend from RASER_SCHEDULER."""
+    raw = os.environ.get("RASER_SCHEDULER")
+    scheduler = raw.strip() if raw is not None else ""
+    if not scheduler:
+        return "hep_sub"
+    if scheduler in ("hep_sub", "condor"):
+        return scheduler
+    if scheduler == "auto":
+        for executable, backend in _AUTO_DETECT_ORDER:
+            if shutil.which(executable) is not None:
+                return backend
+        programs = ", ".join(executable for executable, _ in _AUTO_DETECT_ORDER)
+        raise ValueError(
+            f"Cannot auto-detect a cluster scheduler: none of {programs} found in PATH; "
+            "set RASER_SCHEDULER explicitly"
+        )
+    raise ValueError(f"Unknown scheduler: {scheduler}")
+
+
+def _parse_walltime_seconds(raw: str) -> int:
+    if match := _WALLTIME_UNIT_RE.fullmatch(raw):
+        seconds = int(match.group(1)) * _WALLTIME_UNITS_S[match.group(2).lower()]
+    elif match := _WALLTIME_HMS_RE.fullmatch(raw):
+        seconds = (
+            int(match.group(1)) * 3600
+            + int(match.group(2)) * 60
+            + int(match.group(3))
+        )
+    elif match := _WALLTIME_DHMS_RE.fullmatch(raw):
+        seconds = (
+            int(match.group(1)) * 86400
+            + int(match.group(2)) * 3600
+            + int(match.group(3)) * 60
+            + int(match.group(4))
+        )
+    else:
+        seconds = 0
+    if seconds <= 0:
+        raise ValueError(
+            f"Invalid RASER_CLUSTER_WALLTIME: {raw!r}; "
+            "expected duration like 30m, 2h, 1d, or HH:MM:SS"
+        )
+    return seconds
+
+
+def cluster_resources(batch_level: int) -> ClusterResources:
+    """Parse per-job CPU, memory, and walltime requests from batch_level and env."""
+    if type(batch_level) is not int or batch_level <= 0:
+        raise ValueError("Batch memory level must be positive")
+
+    cpus_raw = os.environ.get("RASER_CLUSTER_CPUS", "").strip()
+    if not cpus_raw:
+        cpus = 1
+    elif _POSITIVE_INT_RE.fullmatch(cpus_raw):
+        cpus = int(cpus_raw)
+    else:
+        raise ValueError(
+            f"Invalid RASER_CLUSTER_CPUS: {cpus_raw!r}; expected a positive integer"
+        )
+
+    mem_raw = os.environ.get("RASER_CLUSTER_MEMORY_MB", "").strip()
+    if not mem_raw:
+        memory_mb = _MEMORY_MB_PER_TIER * batch_level
+    elif _POSITIVE_INT_RE.fullmatch(mem_raw):
+        memory_mb = int(mem_raw)
+    else:
+        raise ValueError(
+            f"Invalid RASER_CLUSTER_MEMORY_MB: {mem_raw!r}; "
+            "expected a positive integer (MB)"
+        )
+
+    wt_raw = os.environ.get("RASER_CLUSTER_WALLTIME", "").strip()
+    if not wt_raw:
+        return ClusterResources(cpus=cpus, memory_mb=memory_mb)
+    return ClusterResources(
+        cpus=cpus,
+        memory_mb=memory_mb,
+        walltime_s=_parse_walltime_seconds(wt_raw),
+        walltime_raw=wt_raw,
+    )
+
+
+def _map_walltime_tier(
+    walltime_s: int,
+    walltime_raw: str | None,
+    caps: tuple[tuple[str, int], ...],
+    exceed_label: str,
+) -> str:
+    for tier, limit_s in caps:
+        if walltime_s <= limit_s:
+            return tier
+    display = walltime_raw if walltime_raw is not None else str(walltime_s)
+    raise ValueError(f"RASER_CLUSTER_WALLTIME exceeds {exceed_label}: {display!r}")
+
+
+def _condor_flavour(resources: ClusterResources) -> str | None:
+    if "RASER_CONDOR_JOB_FLAVOUR" in os.environ:
+        flavour = os.environ["RASER_CONDOR_JOB_FLAVOUR"].strip()
+        if not flavour:
+            return None
+        if flavour not in _ALLOWED_CONDOR_FLAVOURS:
+            raise ValueError(f"Unknown HTCondor job flavour: {flavour}")
+        return flavour
+    if resources.walltime_s is not None:
+        return _map_walltime_tier(
+            resources.walltime_s,
+            resources.walltime_raw,
+            _CONDOR_FLAVOUR_WALLTIME_CAPS,
+            "HTCondor JobFlavour maximum (604800 s / 7 d)",
+        )
+    return "workday"
+
+
+def _condor_extra_lines() -> tuple[tuple[str, ...], bool]:
+    raw = os.environ.get("RASER_CONDOR_EXTRA", "")
+    if not raw.strip():
+        return (), False
+    lines: list[str] = []
+    sets_getenv = False
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _QUEUE_DIRECTIVE_RE.match(stripped):
+            raise ValueError("RASER_CONDOR_EXTRA must not contain a queue directive")
+        if _GETENV_DIRECTIVE_RE.match(stripped):
+            sets_getenv = True
+        lines.append(stripped)
+    return tuple(lines), sets_getenv
+
+
+def _worker_preamble_lines(route: str | None) -> list[str]:
     setup = f"env/setup_cvmfs.sh {shlex.quote(route)}" if route else "env/setup.sh"
     project = os.environ.get("RASER_PROJECT_PATH")
     components = resolved_component_path_env(os.environ.get("RASER_COMPONENT_PATH"))
-    lines = [
-        "#!/bin/bash",
+    emission_cache = os.environ.get("RASER_EMISSION_CACHE", "").strip()
+    emission_cache_abs = (
+        str((calling_folder() / Path(emission_cache).expanduser()).absolute())
+        if emission_cache
+        else None
+    )
+    return [
         "# Generated by raser for a cluster worker, which runs without X11.",
         'raser_x11_sources=(/tmp/.X11-unix /tmp/.X11-unix/ "$HOME/.Xauthority"',
         '    "${XDG_RUNTIME_DIR:-}"',
@@ -101,6 +343,11 @@ def worker_script(worker_command: Sequence[str], route: str | None) -> str:
             if components
             else []
         ),
+        *(
+            [f"export RASER_EMISSION_CACHE={shlex.quote(emission_cache_abs)}"]
+            if emission_cache_abs is not None
+            else []
+        ),
         "for raser_bind_name in " + " ".join(_WORKER_BIND_VARIABLES) + "; do",
         '    [ -n "${!raser_bind_name}" ] || continue',
         '    IFS=, read -r -a raser_binds <<< "${!raser_bind_name}"',
@@ -115,84 +362,177 @@ def worker_script(worker_command: Sequence[str], route: str | None) -> str:
         "done",
         # From a source tree the worker sets up its environment there before
         # returning to the submission folder; installed as a package it starts
-        # in that folder directly, in the environment hep_sub hands on.
+        # in that folder directly, in the environment the scheduler hands on.
         *(
             [f"cd {shlex.quote(str(REPO_ROOT))} || exit 1", f". {setup} || exit $?"]
             if REPO_ROOT is not None
             else []
         ),
         f"cd {shlex.quote(os.getcwd())} || exit 1",
-        shlex.join(worker_command),
     ]
+
+
+def worker_script(worker_command: Sequence[str], route: str | None) -> str:
+    """Return a job script that activates the route again on the worker."""
+    return "\n".join(
+        [
+            "#!/bin/bash",
+            *_worker_preamble_lines(route),
+            shlex.join(worker_command),
+        ]
+    )
+
+
+def batch_worker_script(plan: ClusterBatchPlan, route: str | None) -> str:
+    """Return a shared parameterized script that resolves the job index before setup."""
+    if plan.index_mode == "direct":
+        capture_lines = [
+            "raser_job_index=${1:?missing job index}",
+            '[[ "$raser_job_index" =~ ^[0-9]+$ ]] || { echo "invalid job index: $raser_job_index" >&2; exit 2; }',
+            "set --",
+        ]
+    elif plan.index_mode == "proc_id":
+        count = len(plan.indices)
+        contiguous = all(
+            b - a == 1 for a, b in zip(plan.indices, plan.indices[1:])
+        )
+        capture_lines = [
+            "raser_proc_id=${1:?missing ProcId}",
+            f'[[ "$raser_proc_id" =~ ^[0-9]+$ ]] && [ "$raser_proc_id" -lt {count} ] '
+            '|| { echo "invalid ProcId: $raser_proc_id" >&2; exit 2; }',
+        ]
+        if contiguous:
+            capture_lines.append(
+                f"raser_job_index=$(({plan.indices[0]} + 10#$raser_proc_id))"
+            )
+        else:
+            joined = " ".join(str(index) for index in plan.indices)
+            capture_lines.extend(
+                [
+                    f"raser_job_indices=({joined})",
+                    "raser_job_index=${raser_job_indices[10#$raser_proc_id]}",
+                ]
+            )
+        capture_lines.append("set --")
+    else:
+        raise ValueError(f"Unknown batch index mode: {plan.index_mode!r}")
+
+    return "\n".join(
+        [
+            "#!/bin/bash",
+            *capture_lines,
+            *_worker_preamble_lines(route),
+            shlex.join(plan.shared_worker_command) + ' --job-index "$raser_job_index"',
+        ]
+    )
+
+
+def _hep_sub_command(
+    directory: Path,
+    job_file: Path,
+    resources: ClusterResources,
+    *,
+    group: str | None = None,
+    batch_count: int | None = None,
+) -> tuple[str, ...]:
+    group_name = group or grp.getgrgid(os.stat(".").st_gid)[0]
+    parts: list[str] = [
+        "hep_sub",
+        "-o",
+        str(directory),
+        "-e",
+        str(directory),
+        str(job_file),
+        "-mem",
+        str(resources.memory_mb),
+        "-g",
+        group_name,
+    ]
+    if resources.cpus > 1:
+        parts.extend(["-cpu", str(resources.cpus)])
+    if resources.walltime_s is not None:
+        tier = _map_walltime_tier(
+            resources.walltime_s,
+            resources.walltime_raw,
+            _HEP_SUB_WALLTIME_CAPS,
+            "hep_sub maximum (2592000 s / 30 d)",
+        )
+        parts.extend(["-wt", tier])
+    if batch_count is not None:
+        parts.extend(["-n", str(batch_count), "-argu", "%{ProcId}"])
+    return tuple(parts)
+
+
+def _condor_submit_lines(
+    *,
+    directory: Path,
+    job_file: Path,
+    base_name: str,
+    resources: ClusterResources,
+    indices: tuple[int, ...] | None = None,
+) -> str:
+    flavour = _condor_flavour(resources)
+    extra_lines, sets_getenv = _condor_extra_lines()
+    abs_dir = directory.resolve()
+    abs_job = job_file.resolve()
+    lines = [f"executable = {abs_job}"]
+    if indices is None:
+        lines.extend(
+            [
+                f"output = {abs_dir / f'{base_name}.out'}",
+                f"error = {abs_dir / f'{base_name}.err'}",
+                f"log = {abs_dir / f'{base_name}.log'}",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "arguments = $(job_index)",
+                f"output = {abs_dir / f'{base_name}.job_$(job_index).$(ClusterId).out'}",
+                f"error = {abs_dir / f'{base_name}.job_$(job_index).$(ClusterId).err'}",
+                f"log = {abs_dir / f'{base_name}.$(ClusterId).log'}",
+            ]
+        )
+    lines.extend(
+        [
+            f"request_cpus = {resources.cpus}",
+            f"request_memory = {resources.memory_mb}",
+        ]
+    )
+    if not sets_getenv:
+        lines.append("getenv = True")
+    if flavour is not None:
+        lines.append(f'+JobFlavour = "{flavour}"')
+    lines.extend(extra_lines)
+    if indices is None:
+        lines.append("queue")
+    else:
+        lines.append("queue job_index from (")
+        lines.extend(str(index) for index in indices)
+        lines.append(")")
     return "\n".join(lines)
 
 
-# The most bytes of a job's name, with room for ".job", ".sub", ".out" and the
-# ".<process>" condor and hep_sub add.
-_NAME_BYTES = 200
-
-
-def plan_job(destination_subfolder, command, batch_level, *, group=None):
-    if batch_level <= 0:
-        raise ValueError("Batch memory level must be positive")
+def plan_job(destination_subfolder, command, batch_level, *, group=None) -> ClusterJobPlan:
+    resources = cluster_resources(batch_level)
     command_tokens = _tokens(command)
     if not command_tokens:
         raise ValueError("Batch worker command must contain tokens")
-    memory_mb = 8000 * batch_level
+    scheduler = resolve_scheduler()
     directory = job_dir(destination_subfolder)
-    command_name = "_".join(command_tokens).replace("/", "_")
-    if len(command_name.encode()) > _NAME_BYTES:
-        # A folder allows 255 bytes in a name: the start of the command and a
-        # digest of all of it, which keeps two long commands apart.
-        digest = hashlib.sha256(command_name.encode()).hexdigest()[:16]
-        command_name = f"{command_name.encode()[:_NAME_BYTES - 17].decode(errors='ignore')}_{digest}"
+    command_name = _clip_name("_".join(command_tokens).replace("/", "_"))
     job_file = directory / f"{command_name}.job"
     worker = ("raser", *command_tokens)
-    scheduler = os.environ.get("RASER_SCHEDULER", "hep_sub")
     if scheduler == "hep_sub":
-        group_name = group or grp.getgrgid(os.stat(".").st_gid)[0]
-        submit: tuple[str, ...] = (
-            "hep_sub",
-            "-o",
-            str(directory),
-            "-e",
-            str(directory),
-            str(job_file),
-            "-mem",
-            str(memory_mb),
-            "-g",
-            group_name,
-        )
+        submit = _hep_sub_command(directory, job_file, resources, group=group)
         return ClusterJobPlan(job_file, worker, submit)
-    if scheduler != "condor":
-        raise ValueError(f"Unknown scheduler: {scheduler}")
 
-    flavour = os.environ.get("RASER_CONDOR_JOB_FLAVOUR", "workday")
-    allowed_flavours = {
-        "espresso",
-        "microcentury",
-        "longlunch",
-        "workday",
-        "tomorrow",
-        "testmatch",
-        "nextweek",
-    }
-    if flavour not in allowed_flavours:
-        raise ValueError(f"Unknown HTCondor job flavour: {flavour}")
     submit_file = directory / f"{command_name}.sub"
-    absolute_directory = directory.resolve()
-    absolute_job_file = job_file.resolve()
-    submit_description = "\n".join(
-        (
-            f"executable = {absolute_job_file}",
-            f"output = {absolute_directory / f'{command_name}.out'}",
-            f"error = {absolute_directory / f'{command_name}.err'}",
-            f"log = {absolute_directory / f'{command_name}.log'}",
-            f"request_memory = {memory_mb}",
-            "getenv = True",
-            f'+JobFlavour = "{flavour}"',
-            "queue",
-        )
+    submit_description = _condor_submit_lines(
+        directory=directory,
+        job_file=job_file,
+        base_name=command_name,
+        resources=resources,
     )
     submit = ("condor_submit", str(submit_file))
     return ClusterJobPlan(
@@ -204,24 +544,135 @@ def plan_job(destination_subfolder, command, batch_level, *, group=None):
     )
 
 
-def main(destination_subfolder, command, batch_level, is_test=False):
+def plan_batch(
+    destination_subfolder,
+    shared_command,
+    indices: Sequence[int],
+    batch_level: int,
+    *,
+    group=None,
+) -> ClusterBatchPlan:
+    resources = cluster_resources(batch_level)
+    shared_tokens = _tokens(shared_command)
+    if not shared_tokens:
+        raise ValueError("Batch worker command must contain tokens")
+    if any(
+        token == "--job-index" or token.startswith("--job-index=")
+        for token in shared_tokens
+    ):
+        raise ValueError("Batch shared command must not contain --job-index")
+    ordered = tuple(indices)
+    if (
+        not ordered
+        or any(type(index) is not int or index < 0 for index in ordered)
+        or len(set(ordered)) != len(ordered)
+    ):
+        raise ValueError("Batch job indices must be unique non-negative integers")
+
+    scheduler = resolve_scheduler()
+    directory = job_dir(destination_subfolder)
+    base = "_".join(shared_tokens).replace("/", "_")
+    idx_digest = hashlib.sha256(
+        ",".join(str(index) for index in ordered).encode("utf-8")
+    ).hexdigest()[:12]
+    batch_name = _clip_name(f"{base}_batch_{idx_digest}")
+    job_file = directory / f"{batch_name}.job"
+    shared_worker = ("raser", *shared_tokens)
+    if scheduler == "hep_sub":
+        submit = _hep_sub_command(
+            directory,
+            job_file,
+            resources,
+            group=group,
+            batch_count=len(ordered),
+        )
+        return ClusterBatchPlan(
+            job_file=job_file,
+            shared_worker_command=shared_worker,
+            indices=ordered,
+            index_mode="proc_id",
+            submit_command=submit,
+        )
+
+    submit_file = directory / f"{batch_name}.sub"
+    submit_description = _condor_submit_lines(
+        directory=directory,
+        job_file=job_file,
+        base_name=batch_name,
+        resources=resources,
+        indices=ordered,
+    )
+    submit = ("condor_submit", str(submit_file))
+    return ClusterBatchPlan(
+        job_file=job_file,
+        shared_worker_command=shared_worker,
+        indices=ordered,
+        index_mode="direct",
+        submit_command=submit,
+        submit_file=submit_file,
+        submit_description=submit_description,
+    )
+
+
+def _preview_plan(
+    job_file: Path,
+    script: str,
+    submit_command: tuple[str, ...],
+    submit_file: Path | None,
+    submit_description: str | None,
+) -> None:
+    print(f"# {job_file}")
+    print(script)
+    if submit_file is not None and submit_description is not None:
+        print(f"# {submit_file}")
+        print(submit_description)
+    print(shlex.join(submit_command))
+
+
+def main(destination_subfolder, command, batch_level, is_test=False) -> ClusterJobPlan:
     plan = plan_job(destination_subfolder, command, batch_level)
     script = worker_script(
         plan.worker_command, os.environ.get("RASER_ENV_ROUTE") or None
     )
     if is_test:
-        print(f"# {plan.job_file}")
-        print(script)
-        if plan.submit_file is not None and plan.submit_description is not None:
-            print(f"# {plan.submit_file}")
-            print(plan.submit_description)
-        print(shlex.join(plan.submit_command))
+        _preview_plan(
+            plan.job_file,
+            script,
+            plan.submit_command,
+            plan.submit_file,
+            plan.submit_description,
+        )
         return plan
     gen_job(plan.job_file, script)
     if plan.submit_file is not None and plan.submit_description is not None:
         plan.submit_file.parent.mkdir(parents=True, exist_ok=True)
         plan.submit_file.write_text(plan.submit_description + "\n", encoding="utf-8")
     return replace(plan, job_id=submit_job(plan))
+
+
+def main_batch(
+    destination_subfolder,
+    shared_command,
+    indices: Sequence[int],
+    batch_level: int,
+    is_test: bool = False,
+) -> ClusterBatchPlan:
+    plan = plan_batch(destination_subfolder, shared_command, indices, batch_level)
+    script = batch_worker_script(plan, os.environ.get("RASER_ENV_ROUTE") or None)
+    if is_test:
+        _preview_plan(
+            plan.job_file,
+            script,
+            plan.submit_command,
+            plan.submit_file,
+            plan.submit_description,
+        )
+        return plan
+    gen_job(plan.job_file, script)
+    if plan.submit_file is not None and plan.submit_description is not None:
+        plan.submit_file.parent.mkdir(parents=True, exist_ok=True)
+        plan.submit_file.write_text(plan.submit_description + "\n", encoding="utf-8")
+    return replace(plan, job_ids=submit_batch(plan))
 
 
 def gen_job(jobfile_name, run_code):
@@ -232,38 +683,86 @@ def gen_job(jobfile_name, run_code):
     return path
 
 
-def submit_job(plan: ClusterJobPlan) -> str | None:
-    """Submit the job; what the scheduler named it, or None when it is not
-    known: queued for the host, or not in what the scheduler printed."""
+def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
     queue = os.environ.get("RASER_SUBMIT_QUEUE")
     if queue:
         # The SIF has no scheduler client; raser() on the host submits the queue.
         queue_path = calling_folder() / Path(queue).expanduser()
+        queue_path.parent.mkdir(parents=True, exist_ok=True)
         with open(queue_path, "a", encoding="utf-8") as stream:
-            stream.write(shlex.join(plan.submit_command) + "\n")
+            stream.write(shlex.join(submit_command) + "\n")
         return None
-    result = subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        submit_command, shell=False, check=True, capture_output=True, text=True
+    )
     print(result.stdout, end="")
     named = re.search(r"submitted to cluster (\d+)", result.stdout)
     return named.group(1) if named else None
 
 
-def job_alive(job_id) -> bool | None:
-    """Whether the scheduler still holds the job `job_id`; None when it
-    cannot be asked."""
-    if os.environ.get("RASER_SCHEDULER", "hep_sub") == "hep_sub":
+def submit_job(plan: ClusterJobPlan) -> str | None:
+    """Submit a single job; return its cluster ID or None if queued/unmatched."""
+    return _submit_cluster_command(plan.submit_command)
+
+
+def submit_batch(plan: ClusterBatchPlan) -> dict[int, str | None]:
+    """Submit a batch of indexed jobs in one call; return index -> ClusterId.ProcId."""
+    cluster_id = _submit_cluster_command(plan.submit_command)
+    if cluster_id is None:
+        return {index: None for index in plan.indices}
+    return {
+        index: f"{cluster_id}.{proc_id}"
+        for proc_id, index in enumerate(plan.indices)
+    }
+
+
+def _parse_live_jobs(stdout: str) -> LiveJobs:
+    clusters: set[str] = set()
+    procs: set[str] = set()
+    for line in stdout.splitlines():
+        words = line.split()
+        if not words:
+            continue
+        first = words[0]
+        if _PROC_TOKEN_RE.fullmatch(first):
+            procs.add(first)
+            clusters.add(first.split(".", 1)[0])
+        elif len(words) == 2 and _DIGITS_RE.fullmatch(first) and _DIGITS_RE.fullmatch(words[1]):
+            procs.add(f"{first}.{words[1]}")
+            clusters.add(first)
+        elif len(words) == 1 and _DIGITS_RE.fullmatch(first):
+            clusters.add(first)
+    return LiveJobs(clusters=frozenset(clusters), procs=frozenset(procs))
+
+
+def alive_jobs() -> LiveJobs | None:
+    """Return a snapshot of all live cluster jobs for the current user, or None on error."""
+    try:
+        scheduler = resolve_scheduler()
+    except ValueError:
+        return None
+    if scheduler == "hep_sub":
         command = ["hep_q", "-u", getpass.getuser()]
     else:
-        command = ["condor_q", str(job_id), "-af", "ClusterId"]
+        command = ["condor_q", "-af", "ClusterId", "ProcId"]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=_QUERY_TIMEOUT_S
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    rows = [line.split() for line in result.stdout.splitlines()]
-    held = {words[0].split(".")[0] for words in rows if words and words[0][:1].isdigit()}
-    return str(job_id) in held
+    return _parse_live_jobs(result.stdout)
+
+
+def job_alive(job_id, *, live: LiveJobs | None = None) -> bool | None:
+    """Whether the scheduler still holds the job `job_id`; None when it
+    cannot be asked."""
+    snapshot = alive_jobs() if live is None else live
+    if snapshot is None:
+        return None
+    return snapshot.contains(str(job_id))
 
 
 def run_cmd(command, is_test=False):

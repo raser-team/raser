@@ -18,7 +18,12 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RASER_PROJECT_PATH", "project")
     monkeypatch.delenv("RASER_SCHEDULER", raising=False)
+    monkeypatch.delenv("RASER_CLUSTER_CPUS", raising=False)
+    monkeypatch.delenv("RASER_CLUSTER_MEMORY_MB", raising=False)
+    monkeypatch.delenv("RASER_CLUSTER_WALLTIME", raising=False)
     monkeypatch.delenv("RASER_CONDOR_JOB_FLAVOUR", raising=False)
+    monkeypatch.delenv("RASER_CONDOR_EXTRA", raising=False)
+    monkeypatch.delenv("RASER_EMISSION_CACHE", raising=False)
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.delenv("RASER_ENV_ROUTE", raising=False)
     return tmp_path / "project"
@@ -271,3 +276,475 @@ def test_source_tree_sif_raser_exec_returns_to_submission_cwd_and_keeps_componen
     lines = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     assert Path(lines["CWD"]) == submission
     assert lines["COMP"] == custom_components
+
+
+def test_resolve_scheduler_auto_priority_and_errors(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert scheduler.resolve_scheduler() == "hep_sub"
+    monkeypatch.setenv("RASER_SCHEDULER", "   ")
+    assert scheduler.resolve_scheduler() == "hep_sub"
+    monkeypatch.setenv("RASER_SCHEDULER", " condor ")
+    assert scheduler.resolve_scheduler() == "condor"
+
+    monkeypatch.setenv("RASER_SCHEDULER", "auto")
+    monkeypatch.setattr(
+        scheduler.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in {"hep_sub", "condor_submit"} else None,
+    )
+    assert scheduler.resolve_scheduler() == "hep_sub"
+
+    monkeypatch.setattr(
+        scheduler.shutil,
+        "which",
+        lambda name: "/usr/bin/condor_submit" if name == "condor_submit" else None,
+    )
+    assert scheduler.resolve_scheduler() == "condor"
+
+    monkeypatch.setattr(scheduler.shutil, "which", lambda name: None)
+    with pytest.raises(
+        ValueError,
+        match="Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit found in PATH",
+    ):
+        scheduler.resolve_scheduler()
+
+    monkeypatch.setenv("RASER_SCHEDULER", "CONDOR")
+    with pytest.raises(ValueError, match="Unknown scheduler: CONDOR"):
+        scheduler.resolve_scheduler()
+
+
+def test_cluster_resources_parsing_and_validation(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert scheduler.cluster_resources(2) == scheduler.ClusterResources(
+        cpus=1, memory_mb=16000, walltime_s=None, walltime_raw=None
+    )
+
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", " 4 ")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", " 12000 ")
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", " 1-02:30:15 ")
+    assert scheduler.cluster_resources(1) == scheduler.ClusterResources(
+        cpus=4, memory_mb=12000, walltime_s=95415, walltime_raw="1-02:30:15"
+    )
+    # batch_level validation still applies even when RASER_CLUSTER_MEMORY_MB overrides memory
+    for bad_level in (0, -1, True):
+        with pytest.raises(ValueError, match="Batch memory level must be positive"):
+            scheduler.cluster_resources(bad_level)  # type: ignore[arg-type]
+
+    monkeypatch.delenv("RASER_CLUSTER_MEMORY_MB", raising=False)
+    monkeypatch.delenv("RASER_CLUSTER_CPUS", raising=False)
+    for raw, expected_s in (
+        ("45s", 45),
+        ("30m", 1800),
+        ("2H", 7200),
+        ("3d", 259200),
+        ("00:05:30", 330),
+        ("100:00:00", 360000),
+        ("0-00:01:00", 60),
+    ):
+        monkeypatch.setenv("RASER_CLUSTER_WALLTIME", raw)
+        res = scheduler.cluster_resources(1)
+        assert res.walltime_s == expected_s
+        assert res.walltime_raw == raw
+
+    for bad_cpus in ("0", "-2", "+4", "1.5", "abc", "\u0662"):
+        monkeypatch.setenv("RASER_CLUSTER_CPUS", bad_cpus)
+        with pytest.raises(ValueError, match="Invalid RASER_CLUSTER_CPUS"):
+            scheduler.cluster_resources(1)
+    monkeypatch.delenv("RASER_CLUSTER_CPUS", raising=False)
+
+    for bad_mem in ("0", "-100", "+8000", "8G"):
+        monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", bad_mem)
+        with pytest.raises(ValueError, match="Invalid RASER_CLUSTER_MEMORY_MB"):
+            scheduler.cluster_resources(1)
+    monkeypatch.delenv("RASER_CLUSTER_MEMORY_MB", raising=False)
+
+    for bad_wt in ("0s", "00:00:00", "0-00:00:00", "01:60:00", "1-24:00:00", "1.5h", "-5m", "soon"):
+        monkeypatch.setenv("RASER_CLUSTER_WALLTIME", bad_wt)
+        with pytest.raises(ValueError, match="Invalid RASER_CLUSTER_WALLTIME"):
+            scheduler.cluster_resources(1)
+
+
+@pytest.mark.parametrize(
+    ("walltime", "expected_tier"),
+    [
+        ("300s", "test"),
+        ("301s", "short"),
+        ("1800s", "short"),
+        ("1801s", "mid"),
+        ("360000s", "mid"),
+        ("360001s", "long"),
+        ("2592000s", "long"),
+    ],
+)
+def test_hep_sub_plan_job_and_batch_argument_order_and_walltime_tiers(
+    project: Path, monkeypatch: pytest.MonkeyPatch, walltime: str, expected_tier: str
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "4")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "12000")
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", walltime)
+
+    single = scheduler.plan_job("signal", COMMAND, 1, group="atlas")
+    jobs_dir = str(project / "signal" / "jobs")
+    assert single.submit_command == (
+        "hep_sub",
+        "-o",
+        jobs_dir,
+        "-e",
+        jobs_dir,
+        str(single.job_file),
+        "-mem",
+        "12000",
+        "-g",
+        "atlas",
+        "-cpu",
+        "4",
+        "-wt",
+        expected_tier,
+    )
+
+    batch = scheduler.plan_batch("signal", COMMAND, [2, 5, 9], 1, group="atlas")
+    assert batch.index_mode == "proc_id"
+    assert batch.indices == (2, 5, 9)
+    assert batch.submit_file is None and batch.submit_description is None
+    assert batch.submit_command == (
+        "hep_sub",
+        "-o",
+        jobs_dir,
+        "-e",
+        jobs_dir,
+        str(batch.job_file),
+        "-mem",
+        "12000",
+        "-g",
+        "atlas",
+        "-cpu",
+        "4",
+        "-wt",
+        expected_tier,
+        "-n",
+        "3",
+        "-argu",
+        "%{ProcId}",
+    )
+    assert batch.as_dict() == {
+        "job_file": str(batch.job_file),
+        "shared_worker_command": ["raser", *COMMAND],
+        "indices": [2, 5, 9],
+        "index_mode": "proc_id",
+        "submit_command": list(batch.submit_command),
+    }
+
+
+def test_hep_sub_walltime_exceeded_and_default_cpus_omitted(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    plan = scheduler.plan_job("signal", COMMAND, 1, group="atlas")
+    assert "-cpu" not in plan.submit_command
+    assert "-wt" not in plan.submit_command
+
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", "2592001s")
+    with pytest.raises(
+        ValueError,
+        match=r"RASER_CLUSTER_WALLTIME exceeds hep_sub maximum \(2592000 s / 30 d\): '2592001s'",
+    ):
+        scheduler.plan_job("signal", COMMAND, 1, group="atlas")
+
+
+def test_condor_resources_walltime_flavour_omission_and_extra_directives(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "4")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "10000")
+
+    # Walltime maps upward to JobFlavour when RASER_CONDOR_JOB_FLAVOUR is unset.
+    for raw, flavour in (
+        ("1200s", "espresso"),
+        ("1201s", "microcentury"),
+        ("7200s", "longlunch"),
+        ("28800s", "workday"),
+        ("86400s", "tomorrow"),
+        ("259200s", "testmatch"),
+        ("604800s", "nextweek"),
+    ):
+        monkeypatch.setenv("RASER_CLUSTER_WALLTIME", raw)
+        desc = _description(scheduler.plan_job("signal", COMMAND, 1))
+        assert desc["request_cpus"] == "4"
+        assert desc["request_memory"] == "10000"
+        assert desc["getenv"] == "True"
+        assert desc["+JobFlavour"] == f'"{flavour}"'
+
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", "604801s")
+    with pytest.raises(
+        ValueError,
+        match=r"RASER_CLUSTER_WALLTIME exceeds HTCondor JobFlavour maximum \(604800 s / 7 d\): '604801s'",
+    ):
+        scheduler.plan_job("signal", COMMAND, 1)
+
+    # Explicit empty RASER_CONDOR_JOB_FLAVOUR omits +JobFlavour (non-CERN HTCondor)
+    # and skips the JobFlavour cap check while still checking walltime format.
+    monkeypatch.setenv("RASER_CONDOR_JOB_FLAVOUR", "")
+    monkeypatch.setenv(
+        "RASER_CONDOR_EXTRA",
+        "# site classads\r\n  +RequestRuntime = 3600  \r\n\r\nGetEnv = False\n+Project = \"raser\"",
+    )
+    batch = scheduler.plan_batch("signal", COMMAND, [2, 5, 9], 1)
+    assert batch.index_mode == "direct"
+    assert batch.submit_description is not None
+    lines = batch.submit_description.splitlines()
+    assert "+JobFlavour" not in batch.submit_description
+    assert "getenv = True" not in lines
+    assert "GetEnv = False" in lines
+    assert "+RequestRuntime = 3600" in lines
+    assert '+Project = "raser"' in lines
+    assert "arguments = $(job_index)" in lines
+    assert any(line.startswith("output = ") and ".job_$(job_index).$(ClusterId).out" in line for line in lines)
+    assert any(line.startswith("error = ") and ".job_$(job_index).$(ClusterId).err" in line for line in lines)
+    assert any(line.startswith("log = ") and ".$(ClusterId).log" in line for line in lines)
+    assert lines[-5:] == ["queue job_index from (", "2", "5", "9", ")"]
+
+    # Reject queue directive in RASER_CONDOR_EXTRA
+    monkeypatch.setenv("RASER_CONDOR_EXTRA", "+A = 1\nQUEUE 2\n")
+    with pytest.raises(ValueError, match="must not contain a queue directive"):
+        scheduler.plan_job("signal", COMMAND, 1)
+
+
+def test_plan_batch_validation_and_long_name_clipping(project: Path) -> None:
+    with pytest.raises(ValueError, match="Batch worker command must contain tokens"):
+        scheduler.plan_batch("signal", [], [0, 1], 1)
+    for bad_cmd in (["signal", "--job-index", "0"], ["signal", "--job-index=0"]):
+        with pytest.raises(ValueError, match="must not contain --job-index"):
+            scheduler.plan_batch("signal", bad_cmd, [0, 1], 1)
+    for bad_indices in ([], [-1, 0], [0, 0], [True, 2]):
+        with pytest.raises(ValueError, match="unique non-negative integers"):
+            scheduler.plan_batch("signal", COMMAND, bad_indices, 1)  # type: ignore[arg-type]
+
+    slices = ",".join(f"current.I_{pad},readout.I_{pad}" for pad in range(24))
+    long_cmd = ["cflm", "/exp/seed_1", "--job-slices", slices]
+    a = scheduler.plan_batch("cflm", long_cmd, [0, 1, 2], 1, group="atlas")
+    b = scheduler.plan_batch("cflm", long_cmd, [0, 2, 3], 1, group="atlas")
+    assert len(a.job_file.stem.encode("utf-8")) <= 200
+    assert len(a.job_file.name.encode("utf-8")) <= 255
+    assert a.job_file != b.job_file
+
+
+def test_batch_worker_script_execution_protects_setup_args_maps_indices_and_exports_emission_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import subprocess
+
+    repo = tmp_path / "repo"
+    (repo / "env").mkdir(parents=True)
+    # Fail loudly if $1 leaks into `. env/setup.sh`!
+    (repo / "env" / "setup.sh").write_text(
+        'if [ "$#" -ne 0 ]; then echo "LEAKED_ARGS=$*" >&2; exit 99; fi\n',
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_raser = fake_bin / "raser"
+    fake_raser.write_text(
+        '#!/bin/bash\n'
+        'echo "ARGS=$*"\n'
+        'echo "CACHE=$RASER_EMISSION_CACHE"\n'
+        'echo "CLUSTER=$RASER_CLUSTER_JOB"\n',
+        encoding="utf-8",
+    )
+    fake_raser.chmod(0o755)
+
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(scheduler, "REPO_ROOT", repo)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "proj")
+    monkeypatch.setenv("RASER_EMISSION_CACHE", "shared/emission_cache")
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("RASER_", "APPTAINER", "SINGULARITY"))
+    }
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+
+    def run_script(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+        path = tmp_path / "run.job"
+        path.write_text(script + "\n", encoding="utf-8")
+        path.chmod(0o755)
+        return subprocess.run(
+            ["/bin/bash", str(path), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    expected_cache = str((work / "shared" / "emission_cache").absolute())
+
+    # 1. condor direct mode
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    direct_plan = scheduler.plan_batch("signal", COMMAND, [2, 7], 1)
+    direct_script = scheduler.batch_worker_script(direct_plan, None)
+    ok = run_script(direct_script, "7")
+    assert ok.returncode == 0, ok.stderr
+    assert "ARGS=signal run --job-index 7" in ok.stdout
+    assert f"CACHE={expected_cache}" in ok.stdout
+    assert "CLUSTER=1" in ok.stdout
+    assert run_script(direct_script).returncode != 0
+    assert run_script(direct_script, "abc").returncode == 2
+    assert run_script(direct_script, "-1").returncode == 2
+
+    # 2. hep_sub proc_id contiguous mode (including base-10 check for leading-zero "08")
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    contig_plan = scheduler.plan_batch("signal", COMMAND, list(range(5, 15)), 1, group="atlas")
+    contig_script = scheduler.batch_worker_script(contig_plan, None)
+    for proc_arg, expected_idx in (("0", 5), ("2", 7), ("08", 13)):
+        res = run_script(contig_script, proc_arg)
+        assert res.returncode == 0, res.stderr
+        assert f"ARGS=signal run --job-index {expected_idx}" in res.stdout
+    assert run_script(contig_script, "10").returncode == 2
+    assert run_script(contig_script, "bad").returncode == 2
+
+    # 3. hep_sub proc_id sparse mode
+    sparse_indices = [2, 5, 9, 10, 14]
+    sparse_plan = scheduler.plan_batch("signal", COMMAND, sparse_indices, 1, group="atlas")
+    sparse_script = scheduler.batch_worker_script(sparse_plan, None)
+    for pos, expected_idx in enumerate(sparse_indices):
+        res = run_script(sparse_script, str(pos))
+        assert res.returncode == 0, res.stderr
+        assert f"ARGS=signal run --job-index {expected_idx}" in res.stdout
+    assert run_script(sparse_script, str(len(sparse_indices))).returncode == 2
+
+    # 4. unknown index_mode rejected
+    bad_plan = scheduler.ClusterBatchPlan(
+        job_file=tmp_path / "x.job",
+        shared_worker_command=("raser", "signal"),
+        indices=(0, 1),
+        index_mode="bogus",
+        submit_command=("echo",),
+    )
+    with pytest.raises(ValueError, match="Unknown batch index mode: 'bogus'"):
+        scheduler.batch_worker_script(bad_plan, None)
+
+
+def test_main_batch_submission_test_mode_and_host_queue(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    commands: list[tuple[str, ...]] = []
+
+    def fake_run(command, **kwargs):
+        commands.append(tuple(command))
+        return SimpleNamespace(stdout="3 job(s) submitted to cluster 90123.\n")
+
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_run)
+
+    # Preview mode writes nothing and calls nothing.
+    preview = scheduler.main_batch("signal", COMMAND, [1, 4, 7], 1, is_test=True)
+    out = capsys.readouterr().out
+    assert not project.exists()
+    assert commands == []
+    assert preview.job_ids == {}
+    assert f"# {preview.job_file}" in out
+    assert f"# {preview.submit_file}" in out
+    assert "condor_submit " in out
+
+    # Real submission writes executable .job and .sub and maps ClusterId.ProcId in index order.
+    plan = scheduler.main_batch("signal", COMMAND, [1, 4, 7], 1, is_test=False)
+    assert plan.job_file.is_file()
+    assert (plan.job_file.stat().st_mode & 0o111) != 0
+    assert plan.submit_file is not None and plan.submit_file.is_file()
+    assert commands == [("condor_submit", str(plan.submit_file))]
+    assert plan.job_ids == {1: "90123.0", 4: "90123.1", 7: "90123.2"}
+
+    # Host submit queue appends one batch command and returns None job IDs.
+    queue_file = project / "submit.queue"
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(queue_file))
+    commands.clear()
+    queued = scheduler.main_batch("signal", COMMAND, [1, 4, 7], 1, is_test=False)
+    assert commands == []
+    assert queued.job_ids == {1: None, 4: None, 7: None}
+    assert queue_file.read_text(encoding="utf-8").splitlines() == [
+        shlex.join(queued.submit_command)
+    ]
+
+
+def test_alive_jobs_parses_hep_q_and_condor_q_formats_and_handles_failures(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Real hep_q -u output with trailing summary line and malformed lines.
+    hep_q_out = (
+        "-- Schedd: schedd06.ihep.ac.cn : <10.0.0.1:9618>\n"
+        " ID        OWNER   SUBMITTED     RUN_TIME ST PRI SIZE CMD\n"
+        "  85284262.0 fucx  12/31 01:00 0+00:00:05 R  0   12.0 job.sh 0\n"
+        "  85284262.2 fucx  12/31 01:00 0+00:00:00 I  0   0.0  job.sh 2\n"
+        "  123.0.1    fucx  malformed\n"
+        "  123abc     fucx  malformed\n"
+        "19 jobs; 0 completed, 0 removed, 18 idle, 1 running, 0 held, 0 suspended\n"
+    )
+    seen_cmd: list[list[str]] = []
+
+    def run_hep_q(cmd, **kwargs):
+        seen_cmd.append(list(cmd))
+        assert kwargs.get("timeout") == 120
+        return SimpleNamespace(returncode=0, stdout=hep_q_out)
+
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    monkeypatch.setattr(scheduler.subprocess, "run", run_hep_q)
+    live = scheduler.alive_jobs()
+    assert live is not None
+    assert seen_cmd[0][:2] == ["hep_q", "-u"]
+    assert live.contains("85284262") is True
+    assert live.contains("85284262.0") is True
+    assert live.contains("85284262.1") is False
+    assert live.contains("85284262.2") is True
+    assert live.contains("19") is False
+    assert live.contains("123") is False
+
+    # Passing live snapshot into job_alive does not invoke subprocess again.
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda *a, **k: pytest.fail("should reuse live snapshot")
+    )
+    assert scheduler.job_alive("85284262.0", live=live) is True
+    assert scheduler.job_alive("85284262.1", live=live) is False
+
+    # Real condor_q -af ClusterId ProcId output plus single-column cluster ID compatibility.
+    condor_q_out = "987654 0\n987654 2\n555555\n"
+    seen_cmd.clear()
+
+    def run_condor_q(cmd, **kwargs):
+        seen_cmd.append(list(cmd))
+        return SimpleNamespace(returncode=0, stdout=condor_q_out)
+
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setattr(scheduler.subprocess, "run", run_condor_q)
+    condor_live = scheduler.alive_jobs()
+    assert condor_live is not None
+    assert seen_cmd == [["condor_q", "-af", "ClusterId", "ProcId"]]
+    assert condor_live.contains("987654") is True
+    assert condor_live.contains("987654.0") is True
+    assert condor_live.contains("987654.1") is False
+    assert condor_live.contains("987654.2") is True
+    assert condor_live.contains("555555") is True
+    assert condor_live.contains("555555.0") is False
+
+    # Failure cases return None.
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="")
+    )
+    assert scheduler.alive_jobs() is None
+    assert scheduler.job_alive("987654") is None
+
+    def raise_timeout(*a, **k):
+        raise scheduler.subprocess.TimeoutExpired(cmd="condor_q", timeout=120)
+
+    monkeypatch.setattr(scheduler.subprocess, "run", raise_timeout)
+    assert scheduler.alive_jobs() is None
+
+    monkeypatch.setenv("RASER_SCHEDULER", "auto")
+    monkeypatch.setattr(scheduler.shutil, "which", lambda name: None)
+    assert scheduler.alive_jobs() is None
