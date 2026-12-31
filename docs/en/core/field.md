@@ -276,7 +276,7 @@ where:
 - $\langle N_D\rangle$, $\langle\mu_H\rangle$: averages of the compensating donor concentration and Hall mobility across the three measurements; $\mu_{\text{drift}}$: zero-field hole mobility from `Material("SiC").cal_mobility`, $\text{cm}^2/(\text{V}\cdot\text{s})$;
 - $p$: free hole concentration obtained by incomplete ionization from `free_holes("SiC", "Al", N_A, N_D, T)` in [model.md](model.md), $\text{cm}^{-3}$; $T$: device temperature, K.
 
-Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
+Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation.
 
 ### Analytic Fields
 

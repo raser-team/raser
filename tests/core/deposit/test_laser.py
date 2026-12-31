@@ -115,7 +115,7 @@ def test_pairs_of_a_fully_absorbed_pulse_are_its_photons() -> None:
 def test_weak_pulse_keeps_its_pairs() -> None:
     # 1 fJ at 1064 nm is 5356 photons; silicon 50 um thick absorbs
     # 1 - exp(-974 /m * 50 um) = 4.75 % of them
-    laser = _laser("LA01IR_top_Si", pulse_energy=1e-15)
+    laser = _laser("LA01IR_top_Si", (100.0, 100.0, 50.0), pulse_energy=1e-15)
 
     assert sum(laser.ionized_pairs) == pytest.approx(255.0, rel=2e-3)
 
@@ -132,10 +132,64 @@ def test_absorbed_light_makes_its_pairs_near_the_face_it_enters() -> None:
 
 def test_light_beside_the_detector_makes_no_pairs() -> None:
     # the focus on the edge x = 0 of the detector: half of the spot is outside
-    whole = sum(_laser("LA01IR_top_Si").ionized_pairs)
-    half = sum(_laser("LA01IR_top_Si", fx_rel=0.0).ionized_pairs)
+    size = (100.0, 100.0, 50.0)
+    whole = sum(_laser("LA01IR_top_Si", size).ionized_pairs)
+    half = sum(_laser("LA01IR_top_Si", size, fx_rel=0.0).ionized_pairs)
 
     assert half == pytest.approx(whole / 2)
+
+
+@pytest.mark.parametrize("direction", ["top", "bottom", "edge"])
+def test_a_beam_wider_than_the_detector_fills_it(direction: str) -> None:
+    # 100 times as wide as the detector, the beam is flat over its face: the
+    # light on the face is the fluence at the axis, 4 ln2 / (π FWHM²) of the
+    # photons, and its pairs are spread evenly
+    size = (35.0, 35.0, 30.0)
+    fwhm = 3500.0
+    laser = _laser("LA01IR_top_Si", size, direction=direction, spacial_FWHM=fwhm, fx_rel=0.5, fy_rel=0.5, fz_rel=0.5)
+    places = np.array(laser.track_position)[:, :3] / size
+
+    depth = size[0] if direction == "edge" else size[2]
+    photons = laser.pulse_energy / (H_C / 1.064e-6)
+    on_face = photons * 4 * math.log(2) / (math.pi * fwhm**2) * np.prod(size) / depth
+    assert sum(laser.ionized_pairs) == pytest.approx(on_face * -math.expm1(-laser.alpha * depth * 1e-6), rel=1e-3)
+    assert places.min() >= 0 and places.max() <= 1
+    # over 35 um of path the light falls by 3 %, the pairs by half of it
+    for axis in range(3):
+        share, _ = np.histogram(places[:, axis], bins=5, range=(0, 1))
+        assert share / len(places) == pytest.approx(np.full(5, 0.2), rel=5e-2)
+
+
+@pytest.mark.parametrize("beam", [{"alpha": 974.0, "beta_2": 0.0}, {"alpha": 0.0}], ids=["one photon", "two photons"])
+@pytest.mark.parametrize("fwhm", [20.0, 35.0, 70.0])
+def test_a_pixel_keeps_the_part_of_the_spot_between_its_faces(fwhm: float, beam: dict) -> None:
+    # a parallel beam on the middle of a pixel 35 um wide: along x and along y
+    # the pixel keeps erf(17.5 um / (σ sqrt2)) of the pairs, and of these the
+    # part within 7 um of the axis is erf(7 um / (σ sqrt2)) over that. Two
+    # photons make pairs as the square of the light, with σ smaller by sqrt2
+    changes = {**beam, "direction": "top", "spacial_FWHM": fwhm, "l_Rayleigh": 1e6, "fx_rel": 0.5, "fy_rel": 0.5}
+    pixel = _tpa((35.0, 35.0, 30.0), **changes)
+    whole = _tpa((1000.0, 1000.0, 30.0), **changes)
+    sigma = fwhm / math.sqrt(8 * math.log(2)) / (1.0 if beam["alpha"] else math.sqrt(2))
+    kept = math.erf(17.5 / sigma / math.sqrt(2))
+    x = np.array(pixel.track_position)[:, 0]
+
+    assert sum(pixel.ionized_pairs) == pytest.approx(kept**2 * sum(whole.ionized_pairs), rel=1e-6)
+    if fwhm > 20.0:  # at 20 um the 32 cells of the cross section all lie in the pixel
+        assert np.mean(abs(x - 17.5) < 7.0) == pytest.approx(math.erf(7.0 / sigma / math.sqrt(2)) / kept, abs=5e-3)
+
+
+def test_pairs_of_a_spot_cut_by_the_side_faces_follow_the_gaussian() -> None:
+    # the axis is 10 um from the face x = 0 and far from the other faces: half
+    # of the light has x > 10 um, and of the other half what has x > 0 is kept
+    laser = _laser("LA01IR_top_Si", (100.0, 200.0, 50.0), spacial_FWHM=20.0, fx_rel=0.1, fy_rel=0.5)
+    sigma = 20.0 / math.sqrt(8 * math.log(2))
+    kept = (1 + math.erf(10.0 / sigma / math.sqrt(2))) / 2
+    whole = laser.pulse_energy / (H_C / 1.064e-6) * -math.expm1(-laser.alpha * 50e-6)
+    x = np.array(laser.track_position)[:, 0]
+
+    assert sum(laser.ionized_pairs) == pytest.approx(kept * whole, rel=1e-3)
+    assert np.mean(x < 10.0) == pytest.approx(1 - 0.5 / kept, abs=2e-3)
 
 
 def test_no_group_holds_more_pairs_than_the_laser_file_allows() -> None:
@@ -492,6 +546,18 @@ def test_picture_box_stays_inside_the_detector() -> None:
     assert high[0] > 0.0
     assert np.all(low >= 0.0)
     assert np.all(high <= 50.0)
+
+
+@pytest.mark.parametrize("direction", ["top", "bottom", "edge"])
+@pytest.mark.parametrize("place", [-0.4, 1.4])
+def test_picture_of_a_beam_beside_the_detector_shows_the_side_nearest_to_it(direction: str, place: float) -> None:
+    # the axis is 20 um beside the detector, farther than twice the radius of the beam
+    laser = _laser("LA01IR_top_Si", direction=direction, spacial_FWHM=10.0, fx_rel=0.5, fy_rel=place, fz_rel=0.5)
+    low, high = laser._drawn_box()
+    width = 2 * math.sqrt(laser._w_squared(np.linspace(0, 50.0, 400)).max())
+
+    assert (low[1], high[1]) == pytest.approx((0.0, width) if place < 0 else (50.0 - width, 50.0), rel=1e-6)
+    assert np.all(low < high)
 
 
 def test_picture_box_runs_along_x_for_light_from_the_edge() -> None:
