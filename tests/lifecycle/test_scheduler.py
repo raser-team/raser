@@ -2169,9 +2169,9 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
     assert json.loads(rec0_p.read_text(encoding="utf-8"))["status"] == "unknown"
     assert json.loads((folder_part / "batch" / f"first_1.{gen}.submitted").read_text(encoding="utf-8"))["job"] == "903_1"
 
-    # 3. Submitter replacement and finishing worker deletion serialize via _record_lock(folder):
+    # 3. Submitter replacement and finishing worker deletion serialize via _submitted_lock(folder, tag):
     #    even when a worker begins cleanup while the submitter is about to call os.replace(),
-    #    the worker waits for _record_lock and unlinks the replaced record cleanly (both sliced & unsliced).
+    #    the worker waits for _submitted_lock and unlinks the replaced record cleanly (both sliced & unsliced).
     import threading
 
     for rc in (0, 3):
@@ -2195,7 +2195,7 @@ def test_slurm_transient_read_error_preserves_intent_and_interleaved_finish_clea
                 worker_thread.append(t)
                 t.start()
                 assert worker_started.wait(timeout=5)
-                # While we hold _record_lock, worker cannot finish unlinking yet.
+                # While we hold _submitted_lock, worker cannot finish unlinking yet.
                 assert not worker_done.wait(timeout=0.05)
             return real_replace(src, dst)
 
