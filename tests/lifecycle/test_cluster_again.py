@@ -1404,7 +1404,45 @@ def test_unlocked_not_submitted_refreshes_cross_point_and_preserves_mid_query_re
     monkeypatch.setattr(scheduler, "alive_jobs", replace_during_query)
     assert workflow._not_submitted(same, [0], ["first"], "r", False) == []
     assert json.loads((same / "batch" / "first_0.r.submitted").read_text())["job"] == "501.1"
-    assert "was replaced (501.1) while checking the cluster" in capsys.readouterr().out
+    assert "folder is not locked; left as it is" in capsys.readouterr().out
+
+    # Even without concurrent replacement, locked=False refuses to unlink or auto-resubmit dead records.
+    dead_unlocked = tmp_path / "d_unlocked"
+    (dead_unlocked / "batch").mkdir(parents=True)
+    workflow._note_submitted(dead_unlocked, 0, ["first"], "600.0", None, "r")
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset(), procs=frozenset()),
+    )
+    assert workflow._not_submitted(dead_unlocked, [0], ["first"], "r", False) == []
+    assert json.loads((dead_unlocked / "batch" / "first_0.r.submitted").read_text())["job"] == "600.0"
+
+    # _start does not read run.json when caller supplies both _generation and _run_id.
+    corrupt = tmp_path / "corrupt_start"
+    corrupt.mkdir()
+    (corrupt / "run.json").write_text("{", encoding="utf-8")
+    called_jobs: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        workflow.jobs,
+        "run_indexed_jobs",
+        lambda *args, **kwargs: called_jobs.append(args),
+    )
+    workflow._start(
+        TOY,
+        {
+            "_generation": "g1",
+            "_run_id": None,
+            "_entry_command_prefix": ("toy",),
+            "jobs": 1,
+            "batch": True,
+            "mem": 1,
+        },
+        corrupt,
+        [0],
+        True,
+    )
+    assert len(called_jobs) == 1
 
 
 def test_cross_point_run_points_shares_one_alive_query_in_steady_state(

@@ -765,6 +765,53 @@ def test_alive_jobs_parses_hep_q_and_condor_q_formats_and_handles_failures(
     assert parsed.contains("١٢.٣") is False
 
 
+def test_real_bad_utf8_scheduler_output_returns_none_on_query_and_raises_unknown_status_on_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from raser.lifecycle import jobs
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for cmd_name, payload in (
+        ("condor_q", r"100 0\377\n100 1\n"),
+        ("condor_submit", r"\377"),
+    ):
+        exe = fake_bin / cmd_name
+        exe.write_text(f"#!/bin/bash\nprintf '{payload}'\n", encoding="utf-8")
+        exe.chmod(0o755)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "proj"))
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+
+    # Corrupt UTF-8 bytes from condor_q must yield None (uncertain), never an empty LiveJobs.
+    assert scheduler.alive_jobs() is None
+
+    # Corrupt UTF-8 bytes from condor_submit (exit 0) must surface an unknown-status RuntimeError.
+    for count in (1, 2):
+        with pytest.raises(
+            RuntimeError,
+            match=r"Cluster submission status unknown.*check the cluster queue",
+        ):
+            jobs.run_indexed_jobs(
+                ["signal"], [], count, use_cluster=True, mem=1, destination="signal"
+            )
+
+    # Unexpected ValueError inside subprocess.run wraps as RuntimeError, not config ValueError.
+    monkeypatch.setattr(
+        scheduler.subprocess,
+        "run",
+        lambda *a, **k: (_ for _ in ()).throw(ValueError("bad submit")),
+    )
+    for count in (1, 2):
+        with pytest.raises(RuntimeError, match="Cluster accepted indices"):
+            jobs.run_indexed_jobs(
+                ["signal"], [], count, use_cluster=True, mem=1, destination="signal"
+            )
+
+
 def test_worker_scripts_preserve_non_cern_scheduler_env_and_depth_under_getenv_false(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

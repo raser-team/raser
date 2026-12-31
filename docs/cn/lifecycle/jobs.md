@@ -72,7 +72,7 @@ raser signal HPK-Si-PiN -s 2 --seed 1
 warning: <锁文件> cannot be locked here (No locks available): nothing keeps another command off it
 ```
 
-原因是实验目录所在的网络文件系统不支持文件锁，并发写入失去保护。此时需人工避免同时向同一实验发起写命令；可以用 `raser status` 或 `--dry-run` 查看进度。`raser status` 仅在成功取得运行目录锁并重读确认记录仍指向同一个已离开集群的作业时才删除提交记录（锁繁忙、文件系统不支持锁或记录已被替换为新作业时保留原记录，且尚未就绪的共享环节仍报 `waiting`）。对有视图代的运行，即使运行目录锁降级未持有，命令在清理旧标记/目录、过滤提交记录、写入 `run.json` 与启动或提交作业前仍会在视图锁下核对当前代是否仍是活跃代；若已被新命令接管，则立即打印接管提示并停止，且未持运行目录锁时绝不删除别的代的提交记录，也不在重读发现当前代记录已消失或被新作业替换时盲目删除，防止无锁并发下删掉新代或同代刚写出的活作业记录、将 `run.json` 倒回旧代或重复提交。
+原因是实验目录所在的网络文件系统不支持文件锁，并发写入失去保护。此时需人工避免同时向同一实验发起写命令；可以用 `raser status` 或 `--dry-run` 查看进度。`raser status` 仅在成功取得运行目录锁并重读确认记录仍指向同一个已离开集群的作业时才删除提交记录（锁繁忙、文件系统不支持锁或记录已被替换为新作业时保留原记录，且尚未就绪的共享环节仍报 `waiting`）。对有视图代的运行，即使运行目录锁降级未持有，命令在清理旧标记/目录、过滤提交记录、写入 `run.json` 与启动或提交作业前仍会在视图锁下核对当前代是否仍是活跃代；若已被新命令接管，则立即打印接管提示并停止，且未持运行目录锁时绝不删除别的代或当前代的提交记录（也不会凭阴性查询结果自动删除并重提），防止无锁并发下删掉新代或同代刚写出的活作业记录、将 `run.json` 倒回旧代或重复提交。
 
 Gmsh 网格缓存目录的锁见[`stages/field`](../stages/field.md#gmsh-网格准备指纹与发布ensure_gmsh_mesh)。
 
@@ -129,7 +129,7 @@ queue job_index from (
   RuntimeError: Cluster queued indices []; failed indices [0, 1]
   ```
 
-  看链式引发的原始异常（如调度器临时拒绝、作业数超配额、组权限或队列文件路径不可写），排除故障后重跑命令。若整批提交已被调度器接受，但写入个别提交记录回调时发生 `Exception`（如磁盘满），程序仍会继续尝试记录其余已接受的索引，并在结束后抛出 `RuntimeError: Cluster <accepted|queued> indices <全部索引>, recorded indices <已记录索引>, but failed to record indices [<失败索引 (作业号)>]`（链式附带首个底层异常），避免将其误报为整批未接受。在直接提交模式下，**同代续跑**（带 `--seed-folder` 与 `--generation`）或复用同一 `run_id` 的无视图运行（如 `raser field`）会跳过此前已留有有效提交记录的作业；对有视图实验直接重跑原命令则会建立新代、复用已完成的节点并重提未完成作业（见下文）。
+  看链式引发的原始异常（如调度器临时拒绝、作业数超配额、组权限或队列文件路径不可写），排除故障后重跑命令。若调度器输出无法按 UTF-8 解码，则抛出 `RuntimeError: Cluster submission status unknown for indices <全部索引> (scheduler output could not be decoded); check the cluster queue before retrying`，提示先核查集群队列是否已受理再决定是否重试。若整批提交已被调度器接受，但写入个别提交记录回调时发生 `Exception`（如磁盘满），程序仍会继续尝试记录其余已接受的索引，并在结束后抛出 `RuntimeError: Cluster <accepted|queued> indices <全部索引>, recorded indices <已记录索引>, but failed to record indices [<失败索引 (作业号)>]`（链式附带首个底层异常），避免将其误报为整批未接受；重试前应先按报错中列出的真实作业号核查集群队列，避免重复提交该失败索引。在直接提交模式下，**同代续跑**（带 `--seed-folder` 与 `--generation`）或复用同一 `run_id` 的无视图运行（如 `raser field`）会跳过此前已留有有效提交记录的作业；对有视图实验直接重跑原命令则会建立新代、复用已完成的节点并重提未完成作业（见下文）。
 
 在不含调度器客户端的 SIF 容器内运行时，宿主机封装函数设置 `RASER_SUBMIT_QUEUE` 指向临时队列文件。该变量非空时，程序把每个扫描点的提交命令（多作业合并为 1 条批提交命令）追加写入队列文件；仅当容器内命令以退出码 `0` 结束时，宿主机才逐行提交队列文件（若因等待未就绪前置等原因非零退出，宿主机不自动提交）。写队列时拿不到集群作业号，所以主运行跳过记录自身原命令 `"command"`（等待中的共享场记录仍按既有逻辑保留外部 `waiting` 条目），并在提交前打印：
 
@@ -230,7 +230,7 @@ not starting raser ...: 8 starts deep
   <位置>: jobs <作业号列表> wait for <依赖说明>; run the command again when it is done
   ```
 
-  要读的器件场还没求解完，或另一个扫描点要算的上游节点还没写好。命令跳过这些作业。`-b` 直接提交时，这个扫描点只在等器件场、命令已记进场作业的等待列表的，打印的是 `<位置>: jobs <作业号列表> wait for <依赖说明>; they start again by themselves when it is done`，不记失败，场作业跑完后自动重拉本命令；在等另一个扫描点的上游节点的，记入失败列表，那个作业算完后通常会自动重拉本实验命令；另一条命令正在求解同一个场的，本命令没有记进它的等待列表，记入失败列表，场算完后不会自动重拉本命令。其余情形（本地运行、用宿主机提交队列、达到递归上限、本地另一进程占锁）都记入失败列表，等前置作业完成后再运行原命令即可。
+  要读的器件场还没求解完，或另一个扫描点要算的上游节点还没写好。命令跳过这些作业。`-b` 直接提交时，若等待的器件场已记进场作业的等待列表，或等待的另一个扫描点上游节点已在本次运行中安排提交（其作业算完后会自动重拉本实验命令），打印的是 `<位置>: jobs <作业号列表> wait for <依赖说明>; they start again by themselves when it is done`，**不记入失败列表**；另一条命令正在求解同一个场的，本命令没有记进它的等待列表，记入失败列表，场算完后不会自动重拉本命令。其余情形（本地运行、用宿主机提交队列、达到递归上限、本地另一进程占锁）都记入失败列表，等前置作业完成后再运行原命令即可。
 
 ## 规则
 
@@ -278,13 +278,13 @@ not starting raser ...: 8 starts deep
 
 对每个扫描点，按以下顺序执行（有代时，在清理标记或旧运行目录、写 `run.json` 与启动作业前均在 `views_lock` 下核对 `generation_active(root, generation)`；写 `run.json` 时亦在 `_waiting_lock` 内复核；若当前代已非活跃代，打印 `<实验目录>: <代> is no longer the run of <种子标签>: a newer command took it over; nothing to go on with` 并立即中止调度，后续也不再分析或发布视图）：
 
-1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出，打印等待提示并记入 `failed`。
+1. **筛出等待前置的作业**：要读的器件场不可用，或另一个扫描点要算的上游还没写好时，把这些作业从待跑列表中移出并打印等待提示；仅当无法由本次提交的场作业或同次运行已安排的上游扫描点自动重拉时才记入 `failed`。
 2. **记下续跑信息与过滤已提交作业**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，跳过这一步；`-b` 且 `RASER_SUBMIT_QUEUE` 未设或为空时，仅当同次运行有其他扫描点在 `before` 中等待本目录上游环节时记下去掉内部续跑参数的原命令词与 `os.getcwd()`，再调用 `_not_submitted` 过滤待跑作业：
    - 这次运行有代或 `run_id` 且持有该运行目录锁（`_lock(_folder_lock(folder), ...)` 返回非 `None` 句柄）时，先删掉 `batch/` 里名字不以 `.<这一代或 run_id>.submitted` 结尾的全部提交记录（别的代的，和名字不带代号的旧格式），每条打印 `<记录名> was submitted for another run: its job is submitted again`；未持运行目录锁时跳过这一步，不删其他代的记录；
    - 按记录中的 `"slices"` 列表（兼容无 `"slices"` 的旧格式按文件名前缀匹配）先一次性预读当前目录全部待跑作业的候选记录：没有匹配记录的作业保留；
    - 列出候选记录后，在 `is_file()` 或 `read_text()` 时所有匹配候选记录均消失（`FileNotFoundError`）的，打印 `job <作业号>: its record went while it was read; not submitted this time`，这次不提交；
    - 环境变量 `RASER_CLUSTER_JOB` 非空时直接跳过；
-   - 未设 `RASER_CLUSTER_JOB` 时，在整次 `_run_points` 遍历中于首次需要核对记录时懒调用 `scheduler.alive_jobs()` 获取 `LiveJobs` 快照并在各点各作业间复用（若后续扫描点出现未命中早先快照的作业，在该点全部记录已预读的前提下刷新 `alive_jobs()` 一次，绝不凭早于本目录预读的旧快照判定死亡）；对记录中的 `"job"` 调 `live.contains(job)` 判定存活：未持目录锁（`locked=False`）时在删除死亡记录前再次重读该文件，若已消失或被替换为新作业号则绝不删除且不重提；确认死亡时，若该作业全部覆盖记录均已消失且无活记录/不确定记录，打印 `is no more on the cluster: it failed and is submitted again`、删除死记录并保留重提，若仍有其他覆盖记录在轨或不确定则只删除该死记录并打印 `is no more on the cluster; removing stale record`；快照为 `None`（调度器无法查询）时打印 `the scheduler cannot be asked; left as it is` 并跳过；仍在集群中时静默跳过；
+   - 未设 `RASER_CLUSTER_JOB` 时，在整次 `_run_points` 遍历中于首次需要核对记录时懒调用 `scheduler.alive_jobs()` 获取 `LiveJobs` 快照并在各点各作业间复用（若后续扫描点出现未命中早先快照的作业，在该点全部记录已预读的前提下刷新 `alive_jobs()` 一次，绝不凭早于本目录预读的旧快照判定死亡）；对记录中的 `"job"` 调 `live.contains(job)` 判定存活：未持目录锁（`locked=False`）时遇到阴性结果绝不删除记录也不自动重提，打印提示保留原记录以防无锁并发删掉新提交的活作业；持锁确认死亡时，若该作业全部覆盖记录均已消失且无活记录/不确定记录，打印 `is no more on the cluster: it failed and is submitted again`、删除死记录并保留重提，若仍有其他覆盖记录在轨或不确定则只删除该死记录并打印 `is no more on the cluster; removing stale record`；快照为 `None`（调度器无法查询）时打印 `the scheduler cannot be asked; left as it is` 并跳过；仍在集群中时静默跳过；
    - 独立地，`raser status` 在检查每个含未完成且未持锁作业的目录前同样先一次性预读该目录全部候选提交记录，常态跨目录复用 `scheduler.alive_jobs()` 快照（无待核对记录时零次调用），并在以下三种情形按需刷新以防误删活作业：① 某目录出现早先快照未命中的作业时刷新一次；② `_settled` 检测到目录并发切代重读时清空旧快照；③ `_on_cluster` 在目录锁内发现记录已被替换为新作业号时刷新复查。仅当成功取得运行目录锁且重读仍指向同一死作业时才删除记录，否则保留记录（仍可报 `failed`，共享环节未就绪时则报 `waiting`）；
    - 循环结束后若有作业因已提交被跳过，打印 `<位置>: jobs <已跳过作业号升序列表> are submitted already`；
    - 调用 `_not_submitted` 返回后再次核对 `generation_active`，若已非活跃代则立即停止，不覆写 `run.json` 也不提交；随后写出本轮 `run.json`，若过滤后没有作业可跑则进入下一个扫描点。
@@ -293,7 +293,7 @@ not starting raser ...: 8 starts deep
    - **独立子进程模式（`single and not alone`）**：拼出作业的子命令词，调用 `_own_process` 转调 `jobs._run_local_job(words, <作业日志>)`。`_run_local_job` 用当前 Python 解释器以 `subprocess.Popen(..., stdout=PIPE, stderr=STDOUT, text=True, bufsize=1)` 行缓冲转发输出到终端与日志。退出码非零时调用 `jobs.last_line(log)`（先取非空行，无文件为 `"no log"`、全空为 `"an empty log"`，逆序找首个匹配 `_RAISED` 的行，未命中取末行），抛出 `RuntimeError(f"the job failed: {jobs.last_line(log)} ({log})")`。
    - **本地进程池或集群模式（`not single`）**：`-b` 且 `RASER_SUBMIT_QUEUE` 非空时，先打印宿主机队列提示行。随后调用 `jobs.run_indexed_jobs(..., count=len(left), use_cluster=kwargs["batch"], mem=kwargs["mem"], destination=<应用的实验为 "."，其余为命令首词>, indices=left, ...)`：
      - `use_cluster=False` 时，仅 1 个作业直接调用 `_run_local_job(..., workers=1)`；多个作业时启动 `ProcessPoolExecutor(max_workers=min(len(plan.commands), available_cpus(fallback=4)))` 并行执行 `_run_local_job`。全部任务结束后若有异常，为每个带日志的失败作业拼出 `\n  job <index>: <last_line(log)> (<log>)`，抛出 `RuntimeError`（链接首个底层异常）。
-     - `use_cluster=True` 时，仅 `1` 个待运行作业调用 `scheduler.main(destination, plan.commands[0], mem, is_test=False)`，有 `2` 个及以上待运行作业时调用 `scheduler.main_batch(destination, (*command_prefix, *tail), list(numbers), mem, is_test=False)` 单次批量提交。规划阶段配置校验抛出的非 `UnicodeError` 类 `ValueError` 直接原样向外传播；落盘或执行提交命令抛出的其他异常（含 `UnicodeError`）按 `RASER_SUBMIT_QUEUE` 是否非空选 `"queued"` 或 `"accepted"` 包装为 `RuntimeError(f"Cluster {submission_state} indices []; failed indices {list(numbers)}")`（链接底层异常）。提交成功后按 `job_id` / `result.job_ids` 逐个调用 `submitted(index, job_id)` 写提交记录；若个别记录写入抛 `Exception`，继续尝试记录其余已接受索引，全部尝试后抛出 `RuntimeError` 报告全部已接受索引、已记录索引与失败索引（含对应作业号，链接首个异常；`BaseException` 如 `KeyboardInterrupt` 原样传播）。
+     - `use_cluster=True` 时，仅 `1` 个待运行作业调用 `scheduler.main(destination, plan.commands[0], mem, is_test=False)`，有 `2` 个及以上待运行作业时调用 `scheduler.main_batch(destination, (*command_prefix, *tail), list(numbers), mem, is_test=False)` 单次批量提交。规划阶段配置校验抛出的 `ValueError` 直接原样向外传播；落盘或执行提交命令抛出的异常均由外层包装为 `RuntimeError`（其中调度器输出 UTF-8 解码失败报状态未知并提示先查集群队列，其余按 `RASER_SUBMIT_QUEUE` 是否非空选 `"queued"` 或 `"accepted"` 报 `RuntimeError(f"Cluster {submission_state} indices []; failed indices {list(numbers)}")`，链接底层异常）。提交成功后按 `job_id` / `result.job_ids` 逐个调用 `submitted(index, job_id)` 写提交记录；若个别记录写入抛 `Exception`，继续尝试记录其余已接受索引，全部尝试后抛出 `RuntimeError` 报告全部已接受索引、已记录索引与失败索引（含对应作业号，链接首个异常；`BaseException` 如 `KeyboardInterrupt` 原样传播）。
 4. **多点错误汇总**：`_start` 抛出 `Exception` 时，若只有一个扫描点，立即重抛；若有多个，打印异常回溯，把 `f"  {folder}: {error!r}"` 追加到 `failed`，继续处理其余扫描点。
 
 ### 集群脚本生成、提交与状态查询
@@ -327,10 +327,10 @@ not starting raser ...: 8 starts deep
 5. **落盘与提交（`scheduler.main`、`main_batch`、`gen_job`、`submit_job`、`submit_batch`）**：
    - `main(destination_subfolder, command, batch_level, is_test=False)` 与 `main_batch(destination_subfolder, shared_command, indices, batch_level, is_test=False)` 在 `is_test=True` 时按固定格式向标准输出打印 `# <job_file>`、脚本正文、（若有 `submit_file`）`# <submit_file>` 与描述正文，以及 `shlex.join(submit_command)`，返回计划且不写盘也不提交；
    - `is_test=False` 时由 `gen_job` 创建父目录、以 UTF-8 写出 `.job`（末尾附换行）并设权限 `0o755`；有 `submit_file` 时以 UTF-8 写出 `submit_description + "\n"` 到 `.sub`；
-   - `submit_job(plan)` / `submit_batch(plan)` 检查 `RASER_SUBMIT_QUEUE`：非空时按 `calling_folder() / Path(queue).expanduser()` 解析队列路径（父目录不存在时创建），以追加模式写入 `shlex.join(plan.submit_command) + "\n"`，单作业返回 `None`、批提交返回 `{idx: None for idx in plan.indices}`；未设时执行 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")`，原样打印 `result.stdout`，用 `re.search(r"submitted to cluster (\d+)", result.stdout)` 取首个匹配 `ClusterId`：单作业返回该 `ClusterId`（未匹配为 `None`），批提交返回 `{idx: f"{cluster_id}.{pos}" for pos, idx in enumerate(plan.indices)}`（未匹配时各项为 `None`）；`main` 与 `main_batch` 均通过 `dataclasses.replace` 返回带回填作业号的新计划对象（`ClusterBatchPlan` 为浅冻结 dataclass，其 `job_ids` 仍为可变 `dict`）。
+   - `submit_job(plan)` / `submit_batch(plan)` 检查 `RASER_SUBMIT_QUEUE`：非空时按 `calling_folder() / Path(queue).expanduser()` 解析队列路径（父目录不存在时创建），以追加模式写入 `shlex.join(plan.submit_command) + "\n"`，单作业返回 `None`、批提交返回 `{idx: None for idx in plan.indices}`；未设时执行 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True, encoding="utf-8")`（输出 UTF-8 解码失败或其他执行期 `ValueError` 包装为 `RuntimeError`），原样打印 `result.stdout`，用 `re.search(r"submitted to cluster (\d+)", result.stdout)` 取首个匹配 `ClusterId`：单作业返回该 `ClusterId`（未匹配为 `None`），批提交返回 `{idx: f"{cluster_id}.{pos}" for pos, idx in enumerate(plan.indices)}`（未匹配时各项为 `None`）；`main` 与 `main_batch` 均通过 `dataclasses.replace` 返回带回填作业号的新计划对象（`ClusterBatchPlan` 为浅冻结 dataclass，其 `job_ids` 仍为可变 `dict`）。
 6. **原子写提交记录（`workflow._note_submitted`）**：`job is None` 或 `not names` 时直接返回。否则拼出 JSON 行 `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <代或 null>, "slices": [...]}`（无视图代时附带 `"run_id"`）加换行，记录名由 `_submitted(<运行目录>, <作业号>, <首环节>, <代或 run_id>)` 给出（见上文；`--seed` 限定在 $[0, 2^{63}-1]$ 保证文件名及临时文件 `<记录名>.<pid>.part` 始终低于 `NAME_MAX = 255` 字节）；先写临时文件再经 `os.replace(part, path)` 整体换上。
 7. **批量查询集群作业存活（`scheduler.alive_jobs`、`job_alive`）**：
-   - `alive_jobs()` 按 `resolve_scheduler()` 选 `["hep_q", "-u", getpass.getuser()]` 或 `["condor_q", "-af", "ClusterId", "ProcId"]`，以 `encoding="utf-8", errors="replace", timeout=120` 执行子进程。解析后端、获取用户名或执行子进程抛出 `OSError`、`KeyError`、`ValueError`（如 `"auto"` 探测失败）或 `subprocess.TimeoutExpired`，或返回码非 `0` 时返回 `None`；
+   - `alive_jobs()` 按 `resolve_scheduler()` 选 `["hep_q", "-u", getpass.getuser()]` 或 `["condor_q", "-af", "ClusterId", "ProcId"]`，以严格 UTF-8（`encoding="utf-8"`）与 `timeout=120` 执行子进程。解析后端、获取用户名、执行子进程或严格 UTF-8 解码抛出 `OSError`、`KeyError`、`ValueError`（含 `UnicodeDecodeError` 与 `"auto"` 探测失败）或 `subprocess.TimeoutExpired`，或返回码非 `0` 时返回 `None`（绝不把损坏输出当成空队列误判死亡）；
    - 否则逐行拆词解析（不按作业状态列过滤；跳过空行、表头、`19 jobs; ...` 汇总行及非法格式如 `123.0.1`、`123abc` 与非 ASCII 数字）：
      - 首词严格匹配 `^[0-9]+\.[0-9]+$`（如 `hep_q` 输出的 `85284262.0`）：把完整值加入 `procs`，点前部分加入 `clusters`；
      - 整行恰为两词且均匹配 `^[0-9]+$`（`condor_q -af ClusterId ProcId` 输出）：把 `<c>.<p>` 加入 `procs`，`<c>` 加入 `clusters`；
@@ -349,7 +349,7 @@ not starting raser ...: 8 starts deep
    - 程序读取当前递归深度 `depth = int(os.environ.get("RASER_RESUBMIT_DEPTH", "0"))`。读取等待列表和移除等待项时，程序再次核对运行标识。标识已经变化时，旧作业停止处理，保留新运行的等待列表。
    - **外部等待命令**：逐条读出等待列表的命令词：若旧条目缺少 `"generation"` 键则打印提示并跳过；`depth >= 8` 时打印 `not starting raser <words>: <depth> starts deep`；否则把等待条目里记录的 `RASER_CALL_PATH`、`RASER_COMPONENT_PATH` 及 `scheduler_env` 合并为 `overrides`，连同 `entry.get("project")` 一起调用 `_run_again(words, entry["cwd"], depth, entry.get("project"), env_overrides=overrides or None)`，返回 `True` 后把该条目从等待列表移除；
    - **本实验命令**：记有原命令时，先检查 `depth >= <链上环节的个数>`，满足时打印 `not starting the command again: <depth> starts deep, as many as the slices of the chain` 并返回；否则调用 `_run_again(<原命令词>, <原工作目录>, depth, <当前 RASER_PROJECT_PATH>)`；
-   - `_run_again(words, cwd, depth, project, env_overrides=None)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，`project` 非空时把 `RASER_PROJECT_PATH` 置为它，为空时从环境中去掉 `RASER_PROJECT_PATH`，对 `env_overrides` 中的键非空时设为该值、为空时从环境中去掉，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
+   - `_run_again(words, cwd, depth, project, env_overrides=None)` 打印 `starting the command again: raser <words>`，在子进程环境中把 `RASER_RESUBMIT_DEPTH` 置为 `str(depth + 1)`，`project` 非 `None` 时把 `RASER_PROJECT_PATH` 置为 `str(project)`、为 `None` 时从环境中去掉 `RASER_PROJECT_PATH`，对 `env_overrides` 中的键非 `None` 时设为 `str(value)`（显式空串 `""` 保留）、为 `None` 时从环境中去掉，循环 `attempt` $\in \{0, 1, 2, 3\}$：非首次尝试前 `time.sleep(30)`，以 `cwd` 启动 `raser` 子进程（`check=False`），返回码为 `0` 立即返回 `True`；`4` 次全非零则打印 `the command did not start again in 4 tries: give it again when the jobs it waits for are done` 并返回 `False`。
 
 ## 软件实现
 

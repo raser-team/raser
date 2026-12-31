@@ -735,15 +735,22 @@ def _submit_cluster_command(submit_command: tuple[str, ...]) -> str | None:
         with open(queue_path, "a", encoding="utf-8") as stream:
             stream.write(shlex.join(submit_command) + "\n")
         return None
-    result = subprocess.run(
-        submit_command,
-        shell=False,
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    try:
+        result = subprocess.run(
+            submit_command,
+            shell=False,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(
+            "Scheduler submission output could not be decoded as UTF-8; "
+            "check the cluster queue before retrying"
+        ) from exc
+    except ValueError as exc:
+        raise RuntimeError(f"Cluster submission failed: {exc}") from exc
     print(result.stdout, end="")
     named = re.search(r"submitted to cluster (\d+)", result.stdout)
     return named.group(1) if named else None
@@ -797,7 +804,6 @@ def alive_jobs() -> LiveJobs | None:
             capture_output=True,
             text=True,
             encoding="utf-8",
-            errors="replace",
             timeout=_QUERY_TIMEOUT_S,
         )
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):

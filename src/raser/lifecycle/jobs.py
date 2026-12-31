@@ -161,11 +161,16 @@ def run_indexed_jobs(
             except ValueError as exc:
                 if isinstance(exc, UnicodeError):
                     raise RuntimeError(
-                        f"Cluster {submission_state} indices []; "
-                        f"failed indices {numbers_list}"
+                        f"Cluster submission status unknown for indices {numbers_list} "
+                        "(scheduler output could not be decoded); check the cluster queue before retrying"
                     ) from exc
                 raise
             except Exception as exc:
+                if isinstance(exc.__cause__, UnicodeError):
+                    raise RuntimeError(
+                        f"Cluster submission status unknown for indices {numbers_list} "
+                        "(scheduler output could not be decoded); check the cluster queue before retrying"
+                    ) from exc
                 raise RuntimeError(
                     f"Cluster {submission_state} indices []; "
                     f"failed indices {numbers_list}"
@@ -191,11 +196,16 @@ def run_indexed_jobs(
         except ValueError as exc:
             if isinstance(exc, UnicodeError):
                 raise RuntimeError(
-                    f"Cluster {submission_state} indices []; "
-                    f"failed indices {numbers_list}"
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    "(scheduler output could not be decoded); check the cluster queue before retrying"
                 ) from exc
             raise
         except Exception as exc:
+            if isinstance(exc.__cause__, UnicodeError):
+                raise RuntimeError(
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    "(scheduler output could not be decoded); check the cluster queue before retrying"
+                ) from exc
             raise RuntimeError(
                 f"Cluster {submission_state} indices []; "
                 f"failed indices {numbers_list}"

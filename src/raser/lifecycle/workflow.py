@@ -2370,7 +2370,11 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
     single = kwargs.get("jobs") is None and not kwargs["batch"]
     # A job is of the generation or run_id of the run that started it: run.json
     # may point to a newer run by the time a job waiting in the queue starts.
-    current = _read(Path(folder) / "run.json")
+    current = (
+        {}
+        if ("_generation" in kwargs and "_run_id" in kwargs)
+        else _read(Path(folder) / "run.json")
+    )
     generation = kwargs["_generation"] if "_generation" in kwargs else current.get("generation")
     run_id = kwargs["_run_id"] if "_run_id" in kwargs else current.get("run_id")
     if single and alone:
@@ -3574,32 +3578,19 @@ def _not_submitted(
                 uncertain_any = True
             else:
                 alive_any = True
-        disappeared_now = False
-        confirmed_dead: list[tuple[Path, str]] = []
+        if dead_records and not locked:
+            # Without the folder lock, another submitter can replace a record at any moment
+            # before unlink(), so never delete or auto-resubmit on a negative query result.
+            for path, job in dead_records:
+                print(
+                    f"{folder}: job {index} ({job}) is no more on the cluster, "
+                    f"but the folder is not locked; left as it is "
+                    f"(remove {path} manually after confirming no concurrent submission)"
+                )
+            uncertain_any = True
+            dead_records = []
+        will_resubmit = bool(dead_records) and not alive_any and not uncertain_any
         for path, job in dead_records:
-            if not locked:
-                # Without the folder lock, re-verify the record did not disappear or get
-                # replaced by a live submission during the scheduler query before unlinking.
-                try:
-                    current = json.loads(path.read_text()).get("job")
-                except FileNotFoundError:
-                    disappeared_now = True
-                    continue
-                if current != job:
-                    print(
-                        f"{folder}: job {index} ({job}): its record was replaced ({current}) "
-                        "while checking the cluster; left as it is"
-                    )
-                    uncertain_any = True
-                    continue
-            confirmed_dead.append((path, job))
-        will_resubmit = (
-            bool(confirmed_dead)
-            and not alive_any
-            and not uncertain_any
-            and not disappeared_now
-        )
-        for path, job in confirmed_dead:
             if will_resubmit:
                 print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
             else:
@@ -3607,9 +3598,6 @@ def _not_submitted(
             path.unlink(missing_ok=True)
         if will_resubmit:
             kept.append(index)
-        elif disappeared_now and not alive_any and not uncertain_any:
-            print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
-            gone.append(index)
     if already := sorted(set(left) - set(kept) - set(gone)):
         print(f"{folder}: jobs {already} are submitted already")
     return kept

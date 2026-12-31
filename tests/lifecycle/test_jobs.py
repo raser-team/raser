@@ -164,7 +164,8 @@ def test_cluster_submission_wraps_runtime_errors_and_propagates_value_errors(
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.setattr(scheduler, "main_batch", fail_unicode)
     with pytest.raises(
-        RuntimeError, match=r"Cluster accepted indices \[\]; failed indices \[0, 1, 2\]"
+        RuntimeError,
+        match=r"Cluster submission status unknown for indices \[0, 1, 2\].*check the cluster queue",
     ):
         jobs.run_indexed_jobs(
             ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
