@@ -1,6 +1,6 @@
 # 作业、日志、锁、断点续跑与集群提交
 
-`src/raser/lifecycle/jobs.py`、`src/raser/lifecycle/scheduler.py` 与 `src/raser/lifecycle/workflow.py` 的作业调度部分承接 [命令行接口（`raser`）](../cli.md) 分发的实验命令和 [仿真链与环节入口（`stages`）](../stages/README.md) 的环节命令。[实验、扫描点与种子](experiments.md) 展开扫描点、[片与重跑](slices.md) 定下哪些节点要新算之后，这三个模块接手执行：先求解还没有的器件场，再按本地进程或 `hep_sub`/HTCondor 集群调度器拆分并启动编号作业，写作业日志和提交记录，并在中断、失败或前置作业完成后续跑。单个作业按依赖顺序运行各环节；写好的节点供下游环节读取，供 `raser status` 查看进度，供后续运行复用。
+`src/raser/lifecycle/jobs.py`、`src/raser/lifecycle/scheduler.py` 与 `src/raser/lifecycle/workflow.py` 的作业调度部分承接 [命令行接口（`raser`）](../cli.md) 分发的实验命令和 [仿真链与环节入口（`stages`）](../stages/README.md) 的环节命令。[实验、扫描点与种子](experiments.md) 展开扫描点、[片与重跑](slices.md) 定下哪些节点要新算之后，这三个模块接手执行：先求解还没有的器件场，再按本地进程或 `hep_sub`/HTCondor/Slurm 集群调度器拆分并启动编号作业，写作业日志和提交记录，并在中断、失败或前置作业完成后续跑。单个作业按依赖顺序运行各环节；写好的节点供下游环节读取，供 `raser status` 查看进度，供后续运行复用。
 
 ## 行为
 
@@ -78,7 +78,7 @@ Gmsh 网格缓存目录的锁见[`stages/field`](../stages/field.md#gmsh-网格�
 
 ### 集群提交与宿主机提交队列
 
-传入 `-b`（`--batch`）时，主命令把待运行作业交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。一个扫描点仅有 `1` 个待运行作业时，主命令写出单作业脚本 `<command_name>.job`（权限 `0o755`）并单次提交；有 `2` 个及以上待运行作业时，主命令合并写出 **1 份共享参数化脚本** `<batch_name>.job`（权限 `0o755`），通过单次调度器批量提交以同一个 `ClusterId` 启动全部作业（每个待运行索引对应一个独立的 `ProcId`）。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，未设 `RASER_CLUSTER_MEMORY_MB` 时向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存；设了 `RASER_CLUSTER_MEMORY_MB` 时直接以该正整数（单位 $\text{MB}$）覆写申请内存。每作业核数由 `RASER_CLUSTER_CPUS` 指定（默认 `1`），墙钟上限可由 `RASER_CLUSTER_WALLTIME` 指定并自动映射到对应后端。顶层 `-t`（`--test`）在与 `-b` 同时给出时生效（`-b` 写在子命令前作全局选项或写在子命令后都算），只检查并预览提交信息（多作业时预览 1 份共享批脚本、可选 `.sub` 与 1 条批提交命令），不写脚本也不提交；不带 `-b` 单独给出时报错退出。
+传入 `-b`（`--batch`）时，主命令把待运行作业交给 `RASER_SCHEDULER` 指定的集群调度器提交；省略 `-s` 时提交作业 `0`。一个扫描点仅有 `1` 个待运行作业时，主命令写出单作业脚本 `<command_name>.job`（权限 `0o755`）并单次提交；有 `2` 个及以上待运行作业时，主命令合并写出 **1 份共享参数化脚本** `<batch_name>.job`（权限 `0o755`），通过单次调度器批量提交以同一个作业簇号启动全部作业（`hep_sub`/HTCondor 按 `ClusterId.ProcId` 追踪，Slurm 作业数组按 `JobId_TaskId` 追踪）。`-b` 写在子命令前作全局选项时可连写为 `-b`、`-bb`、`-bbb` 等，内存档位取 $\max(\text{-mem},\, \text{全局 } \texttt{b} \text{ 的个数})$，未设 `RASER_CLUSTER_MEMORY_MB` 时向调度器申请 $8000 \times \text{档位}\ \text{MB}$ 内存；设了 `RASER_CLUSTER_MEMORY_MB` 时直接以该正整数（单位 $\text{MB}$）覆写申请内存。每作业核数由 `RASER_CLUSTER_CPUS` 指定（默认 `1`），墙钟上限可由 `RASER_CLUSTER_WALLTIME` 指定并自动映射到对应后端。顶层 `-t`（`--test`）在与 `-b` 同时给出时生效（`-b` 写在子命令前作全局选项或写在子命令后都算），只检查并预览提交信息（多作业时预览 1 份共享批脚本、可选 `.sub` 与 1 条批提交命令），不写脚本也不提交；不带 `-b` 单独给出时报错退出。
 
 作业脚本与提交文件放在 `<实验>/jobs/`，路径解析见 [公共基础设施（`supports`）](../supports/README.md)。脚本开头清理登录节点的 X11 环境变量与容器 X11 挂载项、导出 `RASER_CLUSTER_JOB=1` 与规划时的绝对目录环境变量（详见下文规则与接口表）；从源码树运行时，脚本先 `cd` 到仓库根目录激活 `env/setup_cvmfs.sh <路线名>`（未设 `RASER_ENV_ROUTE` 时执行 `env/setup.sh`），再切回提交时的当前工作目录执行命令；以 Python 包安装运行时，直接 `cd` 到提交时的当前工作目录，沿用调度器环境。
 
@@ -108,16 +108,31 @@ queue job_index from (
 
 单作业 `.sub` 不写 `arguments`，日志为 `<command_name>.out`/`.err`/`.log`，末尾为 `queue`。非 CERN 的 HTCondor 站点（如 DESY NAF、Fermilab 或高校集群）可显式设置 `RASER_CONDOR_JOB_FLAVOUR=""` 省略 `+JobFlavour` 行，并用 `RASER_CONDOR_EXTRA` 追加站点专有 ClassAd（如 `+RequestRuntime = 3600`）。
 
+在 `slurm` 后端下，不生成 `.sub` 文件，直接调用 `sbatch --parsable` 提交 `<command_name>.job`（单作业）或带 `--array=<压缩索引表>` 的共享 `<batch_name>.job`（多作业）：
+
+```text
+sbatch --parsable --job-name=<batch_name> \
+  --output=/.../HPK-Si-PiN/signal/jobs/<batch_name>.job_%a.%A.out \
+  --error=/.../HPK-Si-PiN/signal/jobs/<batch_name>.job_%a.%A.err \
+  --cpus-per-task=1 --mem=16000M [--time=...] \
+  [--partition=...] [--account=...] [--qos=...] \
+  --array=0-1 [RASER_SLURM_EXTRA...] /.../HPK-Si-PiN/signal/jobs/<batch_name>.job
+```
+
+共享批脚本直接从 `$SLURM_ARRAY_TASK_ID` 读取真实 `--job-index`；Slurm 自动向工作节点导出 `SLURM_CPUS_PER_TASK`，与 `raser.supports.process.available_cpus()` 协同控制单作业内部并发度。
+
 配置校验失败或集群提交出错时，程序按触发点报错（配置校验产生的 `ValueError` 直接抛出，不经外层包成 `RuntimeError`）：
 
 - **`-mem` 为 `0` 或负数**：抛出 `ValueError: Indexed job memory level must be positive`（直接调用 `scheduler.plan_job` 或 `scheduler.plan_batch` 时为 `ValueError: Batch memory level must be positive`）。把 `-mem` 改为正整数即可。
-- **`RASER_SCHEDULER` 非法或 `"auto"` 探测失败**：取值不在 `"hep_sub"`、`"condor"`、`"auto"` 中时抛出 `ValueError: Unknown scheduler: <值>`；设为 `"auto"` 但 `PATH` 中既无 `hep_sub` 也无 `condor_submit` 时抛出 `ValueError: Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit found in PATH; set RASER_SCHEDULER explicitly`。
+- **`RASER_SCHEDULER` 非法或 `"auto"` 探测失败**：取值不在 `"hep_sub"`、`"condor"`、`"slurm"`、`"auto"` 中时抛出 `ValueError: Unknown scheduler: <值>`；设为 `"auto"` 但 `PATH` 中既无 `hep_sub`、也无 `condor_submit` 与 `sbatch` 时抛出 `ValueError: Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit, sbatch found in PATH; set RASER_SCHEDULER explicitly`。
 - **`RASER_CLUSTER_CPUS` 不是正整数**：抛出 `ValueError: Invalid RASER_CLUSTER_CPUS: <值!r>; expected a positive integer`。
 - **`RASER_CLUSTER_MEMORY_MB` 不是正整数**：抛出 `ValueError: Invalid RASER_CLUSTER_MEMORY_MB: <值!r>; expected a positive integer (MB)`。
-- **`RASER_CLUSTER_WALLTIME` 格式非法或超出映射上限**：格式非法或总秒数 $\le 0$ 时抛出 `ValueError: Invalid RASER_CLUSTER_WALLTIME: <值!r>; expected duration like 30m, 2h, 1d, or HH:MM:SS`；超出 `hep_sub` 最大档（`2592000 s` / `30 d`）时抛出 `ValueError: RASER_CLUSTER_WALLTIME exceeds hep_sub maximum (2592000 s / 30 d): <值!r>`；在 `condor` 未显式设置 `RASER_CONDOR_JOB_FLAVOUR` 时超出 `JobFlavour` 最大档（`604800 s` / `7 d`）时抛出 `ValueError: RASER_CLUSTER_WALLTIME exceeds HTCondor JobFlavour maximum (604800 s / 7 d): <值!r>`（显式设了 `RASER_CONDOR_JOB_FLAVOUR`，包括置空 `""` 时，仍校验 `RASER_CLUSTER_WALLTIME` 格式，但不触发 `JobFlavour` 上限校验）。
+- **`RASER_CLUSTER_WALLTIME` 格式非法或超出映射上限**：格式非法或总秒数 $\le 0$ 时抛出 `ValueError: Invalid RASER_CLUSTER_WALLTIME: <值!r>; expected duration like 30m, 2h, 1d, or HH:MM:SS`；超出 `hep_sub` 最大档（`2592000 s` / `30 d`）时抛出 `ValueError: RASER_CLUSTER_WALLTIME exceeds hep_sub maximum (2592000 s / 30 d): <值!r>`；在 `condor` 未显式设置 `RASER_CONDOR_JOB_FLAVOUR` 时超出 `JobFlavour` 最大档（`604800 s` / `7 d`）时抛出 `ValueError: RASER_CLUSTER_WALLTIME exceeds HTCondor JobFlavour maximum (604800 s / 7 d): <值!r>`（显式设了 `RASER_CONDOR_JOB_FLAVOUR`，包括置空 `""` 时，仍校验 `RASER_CLUSTER_WALLTIME` 格式，但不触发 `JobFlavour` 上限校验）；`slurm` 直接格式化精确的 `--time=HH:MM:SS` 或 `--time=D-HH:MM:SS`，不做档位截断。
 - **`RASER_CONDOR_JOB_FLAVOUR` 非空且不在允许取值内**：抛出 `ValueError: Unknown HTCondor job flavour: <值>`（允许值见下文接口表，或显式置为 `""` 省略 `+JobFlavour`）。
 - **`RASER_CONDOR_EXTRA` 包含 `queue` 指令行**：抛出 `ValueError: RASER_CONDOR_EXTRA must not contain a queue directive`。
-- **集群提交失败**：落盘或调用 `hep_sub`/`condor_submit` 返回非零（或写队列文件失败）时，抛出：
+- **`RASER_SLURM_PARTITION` / `RASER_SLURM_ACCOUNT` / `RASER_SLURM_QOS` 含空白字符**：抛出 `ValueError: Invalid <变量名>: <值!r>; must not contain whitespace`。
+- **`RASER_SLURM_EXTRA` 引号不匹配或包含 `--array` / `-a` / `--clusters` / `-M`**：引号非法时抛出 `ValueError: Invalid RASER_SLURM_EXTRA: <原因>`；任一词区分大小写匹配 `^(--array(=|$)|-a)` 时抛出 `ValueError: RASER_SLURM_EXTRA must not contain --array/-a`；匹配 `^(--clusters?(=|$)|-M)` 时抛出 `ValueError: RASER_SLURM_EXTRA must not contain --clusters/-M`。
+- **集群提交失败**：落盘或调用 `hep_sub`/`condor_submit`/`sbatch` 返回非零（或写队列文件失败）时，抛出：
 
   ```text
   RuntimeError: Cluster accepted indices []; failed indices [0, 1]
@@ -141,7 +156,7 @@ the jobs go to the queue the host submits: a job that waits for others is not st
 
 ### 提交记录与集群自动续跑
 
-直接向调度器提交、并从调度器标准输出中匹配到 `submitted to cluster (\d+)` 后，主命令为每个作业的本次提交原子写出一份提交记录 `batch/<首环节>_<作业号>.<代>.submitted`（按本次提交的首个环节命名，使互不重叠的分片提交各自留档，同时避免多通道作业按环节重复写大量文件），名字里带这次运行的那一代；单作业提交记录 `"job"` 为 `"<ClusterId>"`，批量提交按提交索引次序记录精确的 `"<ClusterId>.<ProcId>"`（如 `"123456.0"`、`"123456.1"`），使同批单个 `ProcId` 失败退出时能精确识别并单独补提；记录同时包含提交时间、这一代以及本次提交涵盖的环节列表 `"slices"`（兼容不带 `"slices"` 的旧版按环节记录与不带 `.ProcId` 的旧版作业号）。没有视图代的运行（如 `raser field` 或为别的实验补算的场）分配独立的运行标识 `run_id`，记录为 `batch/<首环节>_<作业号>.<run_id>.submitted`，内容里 `"generation"` 为 `null` 并附加 `"run_id"`：
+直接向调度器提交并取得作业号后，主命令为每个作业的本次提交原子写出一份提交记录 `batch/<首环节>_<作业号>.<代>.submitted`（按本次提交的首个环节命名，使互不重叠的分片提交各自留档，同时避免多通道作业按环节重复写大量文件），名字里带这次运行的那一代；单作业提交记录 `"job"` 为 `"<ClusterId>"`（Slurm 为 `"<JobId>"`），批量提交按提交索引记录精确的每任务标识——`hep_sub`/HTCondor 为 `"<ClusterId>.<ProcId>"`（如 `"123456.0"`、`"123456.1"`），Slurm 为 `"<JobId>_<job_index>"`（如 `"4800102_1"`、`"4800102_4"`）——使同批单个任务失败退出时能精确识别并单独补提；记录同时包含提交时间、这一代以及本次提交涵盖的环节列表 `"slices"`（兼容不带 `"slices"` 的旧版按环节记录与不带子任务后缀的旧版作业号）。没有视图代的运行（如 `raser field` 或为别的实验补算的场）分配独立的运行标识 `run_id`，记录为 `batch/<首环节>_<作业号>.<run_id>.submitted`，内容里 `"generation"` 为 `null` 并附加 `"run_id"`：
 
 ```json
 {"job": "123456.0", "time": "2026-11-22 04:30:00", "generation": ".seed_1.20261122_043000_3fa2c1", "slices": ["deposit", "current", "readout"]}
@@ -151,7 +166,7 @@ the jobs go to the queue the host submits: a job that waits for others is not st
 
 集群作业脚本导出了 `RASER_CLUSTER_JOB=1`。集群作业在本次执行中新算完了至少一个所请求的环节时，退出前按顺序自动重新拉起等待它的命令：
 
-1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。命令所在的 project（`RASER_PROJECT_PATH`）、命令所在目录（`RASER_CALL_PATH`）、组件搜索路径（`RASER_COMPONENT_PATH`）以及调度与缓存环境快照（`scheduler_env`：`RASER_SCHEDULER`、`RASER_CLUSTER_CPUS`、`RASER_CLUSTER_MEMORY_MB`、`RASER_CLUSTER_WALLTIME`、`RASER_CONDOR_JOB_FLAVOUR`、`RASER_CONDOR_EXTRA`、`RASER_EMISSION_CACHE`）也一并记下。场作业跑完后在原工作目录、原 project、原命令所在目录与原调度设置下重启该命令，不沿用场作业自己的 project、调用目录、组件路径或资源配置；记下时未设的键在重启时也会从子进程环境中移除（显式置空的 `RASER_CONDOR_JOB_FLAVOUR=""` 保持为空串）。退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。等待列表写在 `run.json` 所指的场运行记录里；命令往列表里添加、场作业从列表里移除，都先拿场文件夹旁的一把锁（拿不到就等），在锁里经 `run.json` 软链接定位实际目标文件重读列表再写回，两边不会互相覆盖；场重跑时这次没有命令要等的，原有的等待列表照留。`run.<代>.json`/`run.<run_id>.json`、`run.json` 软链接和 `config.json` 都先写进同目录的临时文件，再整体替换原文件或原链接，同时读它的命令或作业看到的是旧记录或新记录，读不到写了一半的，新写入也绝不改写旧代或旧 `run_id` 的独立记录文件。
+1. **外部等待命令**：例如实验在 `-b` 模式下触发了还没有的器件场求解（见 [场求解环节（`stages/field`）](../stages/field.md)），这个实验的命令和工作目录记为等待场作业的命令。命令所在的 project（`RASER_PROJECT_PATH`）、命令所在目录（`RASER_CALL_PATH`）、组件搜索路径（`RASER_COMPONENT_PATH`）以及调度与缓存环境快照（`scheduler_env`：`RASER_SCHEDULER`、`RASER_CLUSTER_CPUS`、`RASER_CLUSTER_MEMORY_MB`、`RASER_CLUSTER_WALLTIME`、`RASER_CONDOR_JOB_FLAVOUR`、`RASER_CONDOR_EXTRA`、`RASER_SLURM_PARTITION`、`RASER_SLURM_ACCOUNT`、`RASER_SLURM_QOS`、`RASER_SLURM_EXTRA`、`RASER_EMISSION_CACHE`）也一并记下。场作业跑完后在原工作目录、原 project、原命令所在目录与原调度设置下重启该命令，不沿用场作业自己的 project、调用目录、组件路径或资源配置；记下时未设的键在重启时也会从子进程环境中移除（显式置空的 `RASER_CONDOR_JOB_FLAVOUR=""` 保持为空串）。退出码为 `0` 后把它从等待列表中移除。递归深度上限为 `8` 层。等待列表写在 `run.json` 所指的场运行记录里；命令往列表里添加、场作业从列表里移除，都先拿场文件夹旁的一把锁（拿不到就等），在锁里经 `run.json` 软链接定位实际目标文件重读列表再写回，两边不会互相覆盖；场重跑时这次没有命令要等的，原有的等待列表照留。`run.<代>.json`/`run.<run_id>.json`、`run.json` 软链接和 `config.json` 都先写进同目录的临时文件，再整体替换原文件或原链接，同时读它的命令或作业看到的是旧记录或新记录，读不到写了一半的，新写入也绝不改写旧代或旧 `run_id` 的独立记录文件。
 2. **本实验命令**：`-b` 直接提交时，仅当同次运行中有其他扫描点在 `before` 中等待该目录的上游环节时，主命令才记下原命令和工作目录（没有下游点等待的独立批作业不记原命令，避免每个完工的集群作业重复拉起完整 CLI）。用于跨扫描点共用的上游节点算完后，自动提交等待它的下游扫描点。命令在记录的工作目录、作业自己的 project 下重启，成功重启后由重启方完成汇总发布、不再重复执行分析。递归深度上限等于链上环节的个数。
 
 每次自动拉起前打印 `starting the command again: raser <命令>`，并把子进程环境变量 `RASER_RESUBMIT_DEPTH` 加 `1`。为应对同时结束的另一作业还占着锁，每次拉起最多尝试 `4` 次，相邻两次之间等待 `30 s`。自动拉起运行在集群节点上，`RASER_CLUSTER_JOB=1` 仍有效，因此已有提交记录的作业直接跳过，只提交此前没提交过的作业。
@@ -170,7 +185,7 @@ not starting raser ...: 8 starts deep
 
 中断或失败后，原样重跑同一条命令（带同一个 `--seed`）即可续跑：已算完的节点按指纹复用，写到一半的节点带 `.part`，只有正式名字的节点算作结果。代码版本和节点记录的不一致时，只给一条提示，结果照常复用。
 
-再次运行时，已提交到集群、还没算完的作业按调度器的回答分别处置。在登录节点重跑 `-b`（每次 `_run_points` 遍历，例如同代续跑或共享 `run_id` 重跑）或运行 `raser status`（每次 `status.run`）时，程序会先读出当前目录的全部候选提交记录，再于首次遇到待核对记录时批量查询一次调度器（`hep_sub` 调用 `hep_q -u <当前用户>`，`condor` 调用 `condor_q -af ClusterId ProcId`，单次查询超时 `120 s`），并在无并发变更且全量命中的常态下复用这份快照（无待核对记录时零次调用；若后续目录中出现旧快照未命中的作业、发生并发切代或替换提交，则刷新快照一次以防误删新提交的活作业；多个独立 `execute` 调用如多组共享场各自持有独立快照）：
+再次运行时，已提交到集群、还没算完的作业按调度器的回答分别处置。在登录节点重跑 `-b`（每次 `_run_points` 遍历，例如同代续跑或共享 `run_id` 重跑）或运行 `raser status`（每次 `status.run`）时，程序会先读出当前目录的全部候选提交记录，再于首次遇到待核对记录时批量查询一次调度器（`hep_sub` 调用 `hep_q -u <当前用户>`，`condor` 调用 `condor_q -af ClusterId ProcId`，`slurm` 调用 `squeue -u <当前用户> -h -r -o %i`，单次查询超时 `120 s`），并在无并发变更且全量命中的常态下复用这份快照（无待核对记录时零次调用；若后续目录中出现旧快照未命中的作业、发生并发切代或替换提交，则刷新快照一次以防误删新提交的活作业；多个独立 `execute` 调用如多组共享场各自持有独立快照）：
 
 | 作业的情况 | 本地再运行 | 登录节点 `-b` 再运行 | 集群节点自动续跑 |
 | --- | --- | --- | --- |
@@ -206,7 +221,7 @@ not starting raser ...: 8 starts deep
   <位置>: job 0 (123456.0) is no more on the cluster: it failed and is submitted again
   ```
 
-  调度器确认集群上已无该作业（单作业记录显示 `123456`，批提交记录显示 `123456.0`），而它没有算完。程序已删掉旧提交记录并重新提交，重提后仍复用已算完的上游节点。到 `<实验>/jobs/` 查看上次作业的 `.out`/`.err` 排查原因，例如被内存限制杀掉时调高 `-mem` 或 `RASER_CLUSTER_MEMORY_MB`。
+  调度器确认集群上已无该作业（单作业记录显示 `123456`，批提交记录显示 `123456.0` 或 Slurm 的 `4800102_0`），而它没有算完。程序已删掉旧提交记录并重新提交，重提后仍复用已算完的上游节点。到 `<实验>/jobs/` 查看上次作业的 `.out`/`.err` 排查原因，例如被内存限制杀掉时调高 `-mem` 或 `RASER_CLUSTER_MEMORY_MB`。
 
 - **调度器无法查询**：
 
@@ -214,7 +229,7 @@ not starting raser ...: 8 starts deep
   <位置>: job 0 (123456): the scheduler cannot be asked; left as it is
   ```
 
-  调度器配置非法或自动探测失败，或调用 `hep_q`、`condor_q` 报错、找不到命令或超过 `120 s` 时，程序保留提交记录，保持原状。切到有调度器客户端的登录节点、核对 `RASER_SCHEDULER`，待调度器恢复后再跑；已人工确认该作业结束时，删掉它的提交记录后重跑。
+  调度器配置非法或自动探测失败，或调用 `hep_q`、`condor_q`、`squeue` 报错、找不到命令或超过 `120 s` 时，程序保留提交记录，保持原状。切到有调度器客户端的登录节点、核对 `RASER_SCHEDULER`，待调度器恢复后再跑；已人工确认该作业结束时，删掉它的提交记录后重跑。
 
 - **读记录时记录已被删**：
 
@@ -248,8 +263,8 @@ not starting raser ...: 8 starts deep
 | `_ALLOWED_CONDOR_FLAVOURS` | `{"espresso", "microcentury", "longlunch", "workday", "tomorrow", "testmatch", "nextweek"}` | 无 | `scheduler.py`，`condor` 后端允许的 `+JobFlavour` 取值 |
 | `hep_sub` 墙钟上限表 | `test: 300`, `short: 1800`, `mid: 360000`, `long: 2592000` | $\text{s}$ | `scheduler.py`，`RASER_CLUSTER_WALLTIME` 按闭区间 `<=` 向上映射到 `hep_sub -wt` 的各档秒数上限（全站各组共用保底值） |
 | `condor` 墙钟档位上限表 | `espresso: 1200`, `microcentury: 3600`, `longlunch: 7200`, `workday: 28800`, `tomorrow: 86400`, `testmatch: 259200`, `nextweek: 604800` | $\text{s}$ | `scheduler.py`，未显式设置 `RASER_CONDOR_JOB_FLAVOUR` 时按闭区间 `<=` 把 `RASER_CLUSTER_WALLTIME` 映射到 `+JobFlavour` 的各档秒数上限 |
-| 集群作业号正则 | `submitted to cluster (\d+)` | 无 | `scheduler.py` `submit_job`/`submit_batch`，从调度器标准输出提取集群 `ClusterId` |
-| 调度器查询超时 | `120` | $\text{s}$ | `scheduler.py` `alive_jobs` 中 `timeout=120`，单次调用 `hep_q` 或 `condor_q` 的超时 |
+| 集群作业号正则 | `submitted to cluster (\d+)`（`hep_sub`/`condor`）；`^([0-9]+)(?:;[^\s;]+)?$`（`slurm`） | 无 | `scheduler.py` `submit_job`/`submit_batch`，从调度器标准输出提取集群 `ClusterId` 或 `sbatch --parsable` 返回的 `JobId` |
+| 调度器查询超时 | `120` | $\text{s}$ | `scheduler.py` `alive_jobs` 中 `timeout=120`，单次调用 `hep_q`、`condor_q` 或 `squeue` 的超时 |
 | `_WORKER_UNSET` | `("DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "APPTAINERENV_DISPLAY", "APPTAINERENV_XAUTHORITY", "SINGULARITYENV_DISPLAY", "SINGULARITYENV_XAUTHORITY")` | 无 | `scheduler.py`，作业脚本开头用 `unset` 清除的 `7` 个显示环境变量 |
 | `_WORKER_BIND_VARIABLES` | `("APPTAINER_BIND", "APPTAINER_BINDPATH", "SINGULARITY_BIND", "SINGULARITY_BINDPATH", "BINDPATH", "RASER_SIF_BIND", "RASER_SIF_EXTRA_BINDS")` | 无 | `scheduler.py`，作业脚本中滤掉 X11 挂载项的 `7` 个容器绑定环境变量 |
 | `JOB_ENDED` | `"raser: the job ran its slices"` | 无 | `workflow.py`，作业跑完请求的环节后打印的正常结束行前缀 |
@@ -301,7 +316,7 @@ not starting raser ...: 8 starts deep
 
 1. **校验与生成作业计划（`jobs.plan_indexed_jobs`）**：检查 `count > 0`（否则抛 `ValueError("Indexed job count must be positive")`）与 `mem > 0`（否则抛 `ValueError("Indexed job memory level must be positive")`）。按 `range(count)`（`indices is None` 时）或 `indices` 为每个编号拼接 `(*command_prefix, *tail, "--job-index", str(index))`，返回 `IndexedJobPlan`；`jobs.run_indexed_jobs` 带 `dry_run=True` 时直接返回这份计划。辅助函数 `jobs.command_tail(argv, command_prefix, remove_options)` 去掉匹配的前缀、`remove_options`（含 `--opt val` 与 `--opt=val` 两种写法）以及 `-b`、`--batch`、`--dry-run`。
 2. **解析调度器与资源（`scheduler.resolve_scheduler`、`cluster_resources`）**：
-   - `resolve_scheduler()` 读取 `RASER_SCHEDULER`（先 `.strip()`，未设或纯空白时默认 `"hep_sub"`，区分大小写）：为 `"hep_sub"` 或 `"condor"` 时直接返回；为 `"auto"` 时按 `shutil.which` 依次探测 `hep_sub` → `condor_submit` 并映射为对应后端名，均未找到时抛 `ValueError("Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit found in PATH; set RASER_SCHEDULER explicitly")`；其他值抛 `ValueError(f"Unknown scheduler: {scheduler}")`；
+   - `resolve_scheduler()` 读取 `RASER_SCHEDULER`（先 `.strip()`，未设或纯空白时默认 `"hep_sub"`，区分大小写）：为 `"hep_sub"`、`"condor"` 或 `"slurm"` 时直接返回；为 `"auto"` 时按 `shutil.which` 依次探测 `hep_sub` → `condor_submit` → `sbatch` 并映射为对应后端名，均未找到时抛 `ValueError("Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit, sbatch found in PATH; set RASER_SCHEDULER explicitly")`；其他值抛 `ValueError(f"Unknown scheduler: {scheduler}")`；
    - `cluster_resources(batch_level)` 先校验 `type(batch_level) is int and batch_level > 0`（否则抛 `ValueError("Batch memory level must be positive")`；命令行在顶层全局 `-b` 与 `-mem` 归并前先校验 `-mem > 0`，即使设了 `RASER_CLUSTER_MEMORY_MB` 仍执行此校验），再返回冻结 dataclass `ClusterResources(cpus, memory_mb, walltime_s=None, walltime_raw=None)`：
      - `cpus`：读 `RASER_CLUSTER_CPUS` 并 `.strip()`，未设或为空时取 `1`；非空时须匹配 ASCII 正整数 `^[1-9][0-9]*$`（拒绝 `0`、负号、`+` 与非 ASCII 数字），否则抛 `ValueError(f"Invalid RASER_CLUSTER_CPUS: {raw!r}; expected a positive integer")`；
      - `memory_mb`：读 `RASER_CLUSTER_MEMORY_MB` 并 `.strip()`，未设或为空时取 `8000 * batch_level`；非空时须匹配 `^[1-9][0-9]*$` 并直接覆写内存（$\text{MB}$），否则抛 `ValueError(f"Invalid RASER_CLUSTER_MEMORY_MB: {raw!r}; expected a positive integer (MB)")`；
@@ -311,33 +326,37 @@ not starting raser ...: 8 starts deep
    - 单作业 `plan_job(destination_subfolder, command, batch_level, *, group=None)`：校验 `_tokens(command)` 非空（否则抛 `ValueError("Batch worker command must contain tokens")`）并调用 `cluster_resources(batch_level)` 与 `resolve_scheduler()`；令 `command_name = _clip_name("_".join(command_tokens).replace("/", "_"))`、`job_file = directory / f"{command_name}.job"`、`worker = ("raser", *command_tokens)`：
      - `"hep_sub"`：取 `group_name = group or grp.getgrgid(os.stat(".").st_gid)[0]`，按固定顺序拼出 `("hep_sub", "-o", str(directory), "-e", str(directory), str(job_file), "-mem", str(memory_mb), "-g", group_name)`，随后在 `cpus > 1` 时追加 `("-cpu", str(cpus))`，在 `walltime_s is not None` 时按 `hep_sub` 墙钟上限表闭区间 `<=` 向上映射追加 `("-wt", tier)`（超 `2592000 s` 抛 `ValueError`，`<值!r>` 为 `walltime_raw`），返回 `ClusterJobPlan`；
      - `"condor"`：按规则解析 `+JobFlavour`——当 `"RASER_CONDOR_JOB_FLAVOUR" in os.environ` 时取 `.strip()`：为空串则省略 `+JobFlavour`（不触发 `walltime_s` 档位上限校验），非空则区分大小写校验在 `_ALLOWED_CONDOR_FLAVOURS` 内（否则抛 `ValueError(f"Unknown HTCondor job flavour: {flavour}")`）；当该键未设于环境时，若 `walltime_s is not None` 则按 `condor` 墙钟上限表闭区间 `<=` 向上映射（超 `604800 s` 抛 `ValueError`，`<值!r>` 为 `walltime_raw`），否则取 `"workday"`。同时解析 `RASER_CONDOR_EXTRA`：`splitlines()` 兼容 `\r\n`/`\n`，逐行 `.strip()` 后跳过空行与 `#` 开头行；任意行忽略大小写匹配 `^queue\b` 时抛 `ValueError("RASER_CONDOR_EXTRA must not contain a queue directive")`；若存在行忽略大小写匹配 `^getenv\s*=` 则不再追加默认 `getenv = True`，过滤并去首尾空白后的全部附加行按原顺序追加在 `queue` 行前（不做其他键去重）。令 `submit_file = directory / f"{command_name}.sub"`、`submit_command = ("condor_submit", str(submit_file))`，用 `directory.resolve()` 与 `job_file.resolve()` 构造不含末尾换行的 `submit_description`（含绝对路径 `executable`/`output`/`error`/`log`、`request_cpus = <cpus>`、`request_memory = <memory_mb>`、默认 `getenv = True`、可选 `+JobFlavour`、可选附加行及 `queue`），返回 `ClusterJobPlan`；
+     - `"slurm"`：忽略 `group` 参数且不调用 `grp.getgrgid`，不生成 `.sub` 文件（`submit_file=None`、`submit_description=None`）。读取 `RASER_SLURM_PARTITION`、`RASER_SLURM_ACCOUNT`、`RASER_SLURM_QOS`（先 `.strip()` 得 `val`，为空则省略；非空但含任意空白字符时抛 `ValueError(f"Invalid {name}: {val!r}; must not contain whitespace")`），并用 `shlex.split(raw, comments=True)` 解析非空 `RASER_SLURM_EXTRA`（引号错误抛 `ValueError(f"Invalid RASER_SLURM_EXTRA: {exc}")`；任一词区分大小写匹配 `^(--array(=|$)|-a)` 时抛 `ValueError("RASER_SLURM_EXTRA must not contain --array/-a")`；匹配 `^(--clusters?(=|$)|-M)` 时抛 `ValueError("RASER_SLURM_EXTRA must not contain --clusters/-M")`——防止跨集群提交与默认 `squeue` 查询集群不一致；其余选项如 `-A`、`--export` 等不拦截、不去重，按原顺序透传）。用 `directory.resolve()` 与 `job_file.resolve()` 按固定顺序拼出 `("sbatch", "--parsable", f"--job-name={command_name}", f"--output={abs_dir}/{command_name}.%j.out", f"--error={abs_dir}/{command_name}.%j.err", f"--cpus-per-task={cpus}", f"--mem={memory_mb}M")`；若 `walltime_s is not None` 追加两位补零的 `--time=HH:MM:SS`（`< 86400 s`，如 `2h` → `02:00:00`）或天数不补零的 `--time=D-HH:MM:SS`（`>= 86400 s`，如 `36h` → `1-12:00:00`）；随后依次追加可选 `--partition=...`、`--account=...`、`--qos=...`、`RASER_SLURM_EXTRA` 词项，末尾为 `str(abs_job)`，返回 `ClusterJobPlan`；
    - 批量作业 `plan_batch(destination_subfolder, shared_command, indices, batch_level, *, group=None)`：校验 `shared_tokens = _tokens(shared_command)` 非空（否则抛 `ValueError("Batch worker command must contain tokens")`）且不含 `--job-index` 或 `--job-index=` 前缀词（否则抛 `ValueError("Batch shared command must not contain --job-index")`）；校验 `indices` 非空、每项满足 `type(idx) is int and idx >= 0` 且互不重复（否则抛 `ValueError("Batch job indices must be unique non-negative integers")`），保留传入顺序 `ordered = tuple(indices)`（直接调用时允许仅含 1 个索引）；其余资源与调度器校验同 `plan_job`。令 `base = "_".join(shared_tokens).replace("/", "_")`、`idx_digest = sha256(",".join(map(str, ordered)).encode("utf-8")).hexdigest()[:12]`、`batch_name = _clip_name(f"{base}_batch_{idx_digest}")`、`job_file = directory / f"{batch_name}.job"`、`shared_worker = ("raser", *shared_tokens)`，初始 `job_ids={}`：
      - `"hep_sub"`：在单作业相同顺序的资源参数（含可选 `-cpu`、`-wt`）末尾追加 `("-n", str(len(ordered)), "-argu", "%{ProcId}")`，返回 `ClusterBatchPlan(..., index_mode="proc_id")`；
-     - `"condor"`：令 `submit_file = directory / f"{batch_name}.sub"`、`submit_command = ("condor_submit", str(submit_file))`，构造不含末尾换行的 `submit_description`（含绝对路径 `executable`、`arguments = $(job_index)`、`output = .../<batch_name>.job_$(job_index).$(ClusterId).out`、`error = .../<batch_name>.job_$(job_index).$(ClusterId).err`、`log = .../<batch_name>.$(ClusterId).log`、与单作业相同的资源/环境/额外行，以及 `queue job_index from (\n<按 ordered 逐行写出索引>\n)`），返回 `ClusterBatchPlan(..., index_mode="direct")`。
+     - `"condor"`：令 `submit_file = directory / f"{batch_name}.sub"`、`submit_command = ("condor_submit", str(submit_file))`，构造不含末尾换行的 `submit_description`（含绝对路径 `executable`、`arguments = $(job_index)`、`output = .../<batch_name>.job_$(job_index).$(ClusterId).out`、`error = .../<batch_name>.job_$(job_index).$(ClusterId).err`、`log = .../<batch_name>.$(ClusterId).log`、与单作业相同的资源/环境/额外行，以及 `queue job_index from (\n<按 ordered 逐行写出索引>\n)`），返回 `ClusterBatchPlan(..., index_mode="direct")`；
+     - `"slurm"`：同样忽略 `group` 参数且不调用 `grp.getgrgid`，不生成 `.sub` 文件（`submit_file=None`、`submit_description=None`）。将 `sorted(ordered)` 压缩为连续区间与逗号分隔的 Slurm 数组串（如 `(1, 4, 5, 6, 9)` → `"1,4-6,9"`，相邻仅 `2` 个元素 `(0, 1)` → `"0-1"`），按与单作业相同的固定顺序拼出 `sbatch --parsable` 命令，作业名与日志模板改为 `f"--job-name={batch_name}"`、`f"--output={abs_dir}/{batch_name}.job_%a.%A.out"` 与 `f"--error={abs_dir}/{batch_name}.job_%a.%A.err"`，在可选 `--partition`/`--account`/`--qos` 之后、`RASER_SLURM_EXTRA` 与 `str(abs_job)` 之前插入 `f"--array={spec}"`，返回 `ClusterBatchPlan(..., index_mode="slurm_array")`。
 4. **生成工作节点脚本（`scheduler.worker_script`、`batch_worker_script`）**：
    - `worker_script(worker_command, route: str | None)` 与 `batch_worker_script(plan: ClusterBatchPlan, route: str | None)` 均由调用方（如 `main`/`main_batch`）显式传入 `route = os.environ.get("RASER_ENV_ROUTE") or None`，函数内不直接重读 `RASER_ENV_ROUTE`；返回字符串均不含末尾换行（由 `gen_job` 统一加 `\n`），所有路径与命令均经 `shlex.quote`/`shlex.join` 转义，命令前不加 `exec`；
-   - 批脚本 `batch_worker_script` 在 `#!/bin/bash` 后、执行环境初始化前立即捕获并校验 `$1` 为 `raser_job_index` 并执行 `set --` 清空位置参数（防止不带参数的 `. env/setup.sh` 误将作业号或 `ProcId` 当成自身位置参数读取或改写；未知 `index_mode` 抛 `ValueError(f"Unknown batch index mode: {plan.index_mode!r}")`）：
+   - 批脚本 `batch_worker_script` 在 `#!/bin/bash` 后、执行环境初始化前立即捕获并校验任务索引（按 `index_mode` 从 `$1` 或 `$SLURM_ARRAY_TASK_ID` 读取）为 `raser_job_index` 并执行 `set --` 清空位置参数（防止不带参数的 `. env/setup.sh` 误将位置参数读入或改写；未知 `index_mode` 抛 `ValueError(f"Unknown batch index mode: {plan.index_mode!r}")`）：
      - `"direct"`（`condor`）：`raser_job_index=${1:?missing job index}`，以 `[[ "$raser_job_index" =~ ^[0-9]+$ ]] || { echo "invalid job index: $raser_job_index" >&2; exit 2; }` 校验，随后 `set --`；
      - `"proc_id"`（`hep_sub`）：`raser_proc_id=${1:?missing ProcId}`，校验 `[[ "$raser_proc_id" =~ ^[0-9]+$ ]] && [ "$raser_proc_id" -lt <N> ] || { echo "invalid ProcId: $raser_proc_id" >&2; exit 2; }`；若 `plan.indices` 为步长 `1` 的连续区间（含单元素）且末项 $\le 2^{62}$ 则写 `raser_job_index=$((<start> + 10#$raser_proc_id))`，否则写 `raser_job_indices=(<空格分隔索引>)` 与 `raser_job_index=${raser_job_indices[10#$raser_proc_id]}`，随后 `set --`；
+     - `"slurm_array"`（`slurm`）：`raser_job_index=${SLURM_ARRAY_TASK_ID:?missing SLURM_ARRAY_TASK_ID}`，以 `[[ "$raser_job_index" =~ ^[0-9]+$ ]] || { echo "invalid SLURM_ARRAY_TASK_ID: $raser_job_index" >&2; exit 2; }` 校验，随后 `set --`；
    - 共用前导环境准备：
      - 记录 `raser_x11_sources`（`/tmp/.X11-unix`、`/tmp/.X11-unix/`、`$HOME/.Xauthority`、`${XDG_RUNTIME_DIR:-}`、`${XAUTHORITY:-}`、`${APPTAINERENV_XAUTHORITY:-}`、`${SINGULARITYENV_XAUTHORITY:-}`）；
-     - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，导出 `RASER_CLUSTER_JOB=1` 与 `RASER_CALL_PATH=<calling_folder().absolute()>`；若当前环境设了非空的 `RASER_PROJECT_PATH`、`RASER_COMPONENT_PATH`，分别导出 `project_root().absolute()` 与 `resolved_component_path_env(...)`；同时导出 `scheduler_env_snapshot()` 中的非 `None` 项（含解析为绝对路径的 `RASER_EMISSION_CACHE`、解析后的 `RASER_SCHEDULER`、`RASER_CLUSTER_CPUS`、`RASER_CLUSTER_MEMORY_MB`、`RASER_CLUSTER_WALLTIME`、环境变量中显式存在的 `RASER_CONDOR_JOB_FLAVOUR`（含空串 `""`）与非空 `RASER_CONDOR_EXTRA`）以及非空的 `RASER_RESUBMIT_DEPTH`，使 `getenv = False` 下工作节点自动续跑不丢失调度上下文与递归深度；
+     - 执行 `unset` 清除 `_WORKER_UNSET` 中的 `7` 个变量，导出 `RASER_CLUSTER_JOB=1` 与 `RASER_CALL_PATH=<calling_folder().absolute()>`；若当前环境设了非空的 `RASER_PROJECT_PATH`、`RASER_COMPONENT_PATH`，分别导出 `project_root().absolute()` 与 `resolved_component_path_env(...)`；同时按 `scheduler_env_snapshot()` 返回顺序以 `export KEY=<shlex.quote(val)>` 导出其中非 `None` 项——`scheduler_env_snapshot()` 无论当前后端为何，统一返回含 `11` 个键的 `dict[str, str | None]`：`RASER_SCHEDULER`（去空白非空时调用 `resolve_scheduler()`，失败则保留去空白原值，空白为 `None`）、`RASER_CLUSTER_CPUS`/`RASER_CLUSTER_MEMORY_MB`/`RASER_CLUSTER_WALLTIME`/`RASER_SLURM_PARTITION`/`RASER_SLURM_ACCOUNT`/`RASER_SLURM_QOS`（`.strip() or None`）、`RASER_CONDOR_JOB_FLAVOUR`（键存在于 `os.environ` 时取 `.strip()` 含 `""`，否则 `None`）、`RASER_CONDOR_EXTRA`/`RASER_SLURM_EXTRA`（`.strip()` 非空时保留原串，否则 `None`）及 `RASER_EMISSION_CACHE`（`.strip()` 非空时按 `calling_folder()` 解析为绝对路径，否则 `None`）——并导出非空的 `RASER_RESUBMIT_DEPTH`，使 `getenv = False` 或 `--export=NONE` 下工作节点自动续跑不丢失调度上下文与递归深度；
      - 过滤 `_WORKER_BIND_VARIABLES` 中源路径 `${raser_bind%%:*}` 命中 `raser_x11_sources` 的项后重新导出；
      - `REPO_ROOT is not None`（源码树）时，先 `cd <REPO_ROOT> || exit 1` 并按传入的 `route` 执行 `. env/setup_cvmfs.sh <route> || exit $?`（`route` 非空）或 `. env/setup.sh || exit $?`（`route` 为 `None` 或空）；无论是否为源码树，执行命令前均切回提交目录 `cd <os.getcwd()> || exit 1`；
    - 末尾执行命令：单作业脚本执行 `shlex.join(worker_command)`；批脚本执行 `shlex.join(plan.shared_worker_command) + ' --job-index "$raser_job_index"'`。
 5. **落盘与提交（`scheduler.main`、`main_batch`、`gen_job`、`submit_job`、`submit_batch`）**：
    - `main(destination_subfolder, command, batch_level, is_test=False)` 与 `main_batch(destination_subfolder, shared_command, indices, batch_level, is_test=False)` 在 `is_test=True` 时按固定格式向标准输出打印 `# <job_file>`、脚本正文、（若有 `submit_file`）`# <submit_file>` 与描述正文，以及 `shlex.join(submit_command)`，返回计划且不写盘也不提交；
    - `is_test=False` 时由 `gen_job` 创建父目录、以 UTF-8 写出 `.job`（末尾附换行）并设权限 `0o755`；有 `submit_file` 时以 UTF-8 写出 `submit_description + "\n"` 到 `.sub`；
-   - `submit_job(plan)` / `submit_batch(plan)` 检查 `RASER_SUBMIT_QUEUE`：非空时按 `calling_folder() / Path(queue).expanduser()` 解析队列路径（父目录不存在时创建），以追加模式写入 `shlex.join(plan.submit_command) + "\n"`，单作业返回 `None`、批提交返回 `{idx: None for idx in plan.indices}`；未设时执行 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True, encoding="utf-8")`（输出 UTF-8 解码失败或其他执行期 `ValueError` 包装为 `RuntimeError`），原样打印 `result.stdout`，用 `re.search(r"submitted to cluster (\d+)", result.stdout)` 取首个匹配 `ClusterId`：单作业返回该 `ClusterId`（未匹配为 `None`），批提交返回 `{idx: f"{cluster_id}.{pos}" for pos, idx in enumerate(plan.indices)}`（未匹配时各项为 `None`）；`main` 与 `main_batch` 均通过 `dataclasses.replace` 返回带回填作业号的新计划对象（`ClusterBatchPlan` 为浅冻结 dataclass，其 `job_ids` 仍为可变 `dict`）。
+   - `submit_job(plan)` / `submit_batch(plan)` 检查 `RASER_SUBMIT_QUEUE`：非空时按 `calling_folder() / Path(queue).expanduser()` 解析队列路径（父目录不存在时创建），以追加模式写入 `shlex.join(plan.submit_command) + "\n"`，单作业返回 `None`、批提交返回 `{idx: None for idx in plan.indices}`；未设时执行 `subprocess.run(plan.submit_command, shell=False, check=True, capture_output=True, text=True, encoding="utf-8")`（输出 UTF-8 解码失败或其他执行期 `ValueError` 包装为 `RuntimeError`），原样打印 `result.stdout`；当 `plan.submit_command[0] == "sbatch"` 时取最后一个去首尾空白后匹配 `^([0-9]+)(?:;[^\s;]+)?$` 的行提取 `JobId`，否则用 `re.search(r"submitted to cluster (\d+)", result.stdout)` 取首个匹配 `ClusterId`。单作业返回该 `ClusterId`/`JobId`（未匹配为 `None`）；批提交在未匹配时各项返回 `None`，匹配成功时对 `plan.index_mode == "slurm_array"` 返回 `{idx: f"{job_id}_{idx}" for idx in plan.indices}`，否则返回 `{idx: f"{cluster_id}.{pos}" for pos, idx in enumerate(plan.indices)}`；`main` 与 `main_batch` 均通过 `dataclasses.replace` 返回带回填作业号的新计划对象（`ClusterBatchPlan` 为浅冻结 dataclass，其 `job_ids` 仍为可变 `dict`）。
 6. **原子写提交记录（`workflow._note_submitted`）**：`job is None` 或 `not names` 时直接返回。否则拼出 JSON 行 `{"job": <job>, "time": "<YYYY-MM-DD HH:MM:SS>", "generation": <代或 null>, "slices": [...]}`（无视图代时附带 `"run_id"`）加换行，记录名由 `_submitted(<运行目录>, <作业号>, <首环节>, <代或 run_id>)` 给出（见上文；`--seed` 限定在 $[0, 2^{63}-1]$ 保证文件名及临时文件 `<记录名>.<pid>.part` 始终低于 `NAME_MAX = 255` 字节）；先写临时文件再经 `os.replace(part, path)` 整体换上。
 7. **批量查询集群作业存活（`scheduler.alive_jobs`、`job_alive`）**：
-   - `alive_jobs()` 按 `resolve_scheduler()` 选 `["hep_q", "-u", getpass.getuser()]` 或 `["condor_q", "-af", "ClusterId", "ProcId"]`，以严格 UTF-8（`encoding="utf-8"`）与 `timeout=120` 执行子进程。解析后端、获取用户名、执行子进程或严格 UTF-8 解码抛出 `OSError`、`KeyError`、`ValueError`（含 `UnicodeDecodeError` 与 `"auto"` 探测失败）或 `subprocess.TimeoutExpired`，或返回码非 `0` 时返回 `None`（绝不把损坏输出当成空队列误判死亡）；
+   - `alive_jobs()` 按 `resolve_scheduler()` 选 `["hep_q", "-u", getpass.getuser()]`、`["condor_q", "-af", "ClusterId", "ProcId"]` 或 `["squeue", "-u", getpass.getuser(), "-h", "-r", "-o", "%i"]`，以严格 UTF-8（`encoding="utf-8"`）与 `timeout=120` 执行子进程。解析后端、获取用户名、执行子进程或严格 UTF-8 解码抛出 `OSError`、`KeyError`、`ValueError`（含 `UnicodeDecodeError` 与 `"auto"` 探测失败）或 `subprocess.TimeoutExpired`，或返回码非 `0` 时返回 `None`（绝不把损坏输出当成空队列误判死亡）；
    - 否则逐行拆词解析（不按作业状态列过滤；跳过空行、表头、`19 jobs; ...` 汇总行及非法格式如 `123.0.1`、`123abc` 与非 ASCII 数字）：
      - 首词严格匹配 `^[0-9]+\.[0-9]+$`（如 `hep_q` 输出的 `85284262.0`）：把完整值加入 `procs`，点前部分加入 `clusters`；
+     - 整行恰为一词且匹配 `^[0-9]+_[0-9]+$`（`squeue -h -r -o %i` 输出的数组任务如 `4800102_4`）：把完整值加入 `procs`，下划线前部分加入 `clusters`；
      - 整行恰为两词且均匹配 `^[0-9]+$`（`condor_q -af ClusterId ProcId` 输出）：把 `<c>.<p>` 加入 `procs`，`<c>` 加入 `clusters`；
-     - 整行恰为一词且匹配 `^[0-9]+$`（兼容单列纯 `ClusterId` 输出）：加入 `clusters`；
+     - 整行恰为一词且匹配 `^[0-9]+$`（兼容单列纯 `ClusterId` 或 Slurm 单作业 `JobId`）：加入 `clusters`；
      - 其余行一律忽略，最终返回冻结 dataclass `LiveJobs(clusters=frozenset(...), procs=frozenset(...))`；
-   - `LiveJobs.contains(job_id)`：若 `str(job_id)` 含 `"."` 则查 `str(job_id) in self.procs`，否则查 `str(job_id) in self.clusters`；
+   - `LiveJobs.contains(job_id)`：若 `str(job_id)` 含 `"."` 或 `"_"` 则查 `str(job_id) in self.procs`，否则查 `str(job_id) in self.clusters`；
    - `job_alive(job_id, *, live=None)`：未传入 `live` 时先调一次 `alive_jobs()`，快照为 `None` 返回 `None`，否则返回 `live.contains(str(job_id))`。
 
 ### 单作业执行与集群自动续跑
@@ -357,7 +376,7 @@ not starting raser ...: 8 starts deep
 ### 模块与函数分工
 
 - `src/raser/lifecycle/jobs.py`：编号作业的计划构建、命令行尾参数清理与本地/集群批量派发。`command_tail` 剥离命令前缀、`--batch`/`--dry-run` 及指定选项；`plan_indexed_jobs` 校验作业数与内存档位，生成 `IndexedJobPlan`；`_run_local_job` 与 `last_line` 负责子进程执行、终端与日志双写，以及跳过 C++ 尾行提取 Python 异常摘要；`run_indexed_jobs` 按 `use_cluster` 经 `scheduler.main`（单作业）或 `scheduler.main_batch`（多作业批量）提交集群，或经 `ProcessPoolExecutor` 本地并行执行，并汇总失败作业。
-- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、后端与资源解析、单作业/批量脚本生成、调度器提交与批量快照在轨状态查询（常态每轮至多 1 次外部调度器调用）。`resolve_scheduler`、`cluster_resources` 与 `scheduler_env_snapshot` 解析后端、资源并捕获续跑环境快照；`job_dir` 定位 `<实验>/jobs/`；`plan_job`/`plan_batch` 组装单作业与批量计划；`worker_script`/`batch_worker_script`/`gen_job` 生成并写出工作节点脚本；`submit_job`/`submit_batch` 处理宿主机队列或调用调度器；`main`/`main_batch` 统筹规划、预览、写盘与提交；`alive_jobs`/`job_alive` 执行批量在轨状态查询与 `ClusterId.ProcId`/旧 `ClusterId` 匹配；`run_cmd` 提供通用外部命令的预览与执行。
+- `src/raser/lifecycle/scheduler.py`：集群作业目录定位、后端与资源解析、单作业/批量脚本生成、调度器提交与批量快照在轨状态查询（常态每轮至多 1 次外部调度器调用）。`resolve_scheduler`、`cluster_resources` 与 `scheduler_env_snapshot` 解析后端、资源并捕获续跑环境快照；`job_dir` 定位 `<实验>/jobs/`；`plan_job`/`plan_batch` 组装单作业与批量计划；`worker_script`/`batch_worker_script`/`gen_job` 生成并写出工作节点脚本；`submit_job`/`submit_batch` 处理宿主机队列或调用调度器；`main`/`main_batch` 统筹规划、预览、写盘与提交；`alive_jobs`/`job_alive` 执行批量在轨状态查询与 `ClusterId.ProcId`/`JobId_TaskId`/旧单作业 ID 匹配；`run_cmd` 提供通用外部命令的预览与执行。
 - `src/raser/lifecycle/workflow.py`（作业调度、锁、日志与续跑部分）：`Running` 与 `_lock` 实现非阻塞文件锁；`_make_shared` 与 `make_shared` 去重触发还没有的器件场求解；`_start`、`_logged`（`_Both`）、`_own_process` 实现三路启动；`_run_job` 运行单个作业并打印 `JOB_ENDED`；`_note_submitted` 与 `_not_submitted` 管理提交记录的原子写入与登录节点重提判定；`_start_again`、`_run_again` 与 `waited_for_by` 实现集群自动重拉与外部等待列表。
 
 ### 核心数据结构
@@ -370,13 +389,13 @@ not starting raser ...: 8 starts deep
 | `IndexedJobPlan` | `jobs.py` | `memory_level` | `int` | 档（`8000 MB`） | 集群作业申请的内存档位（`as_dict()` 导出以上四个字段） |
 | `ClusterJobPlan` | `scheduler.py` | `job_file` | `Path` | 无 | 生成的可执行集群脚本 `<command_name>.job` 路径 |
 | `ClusterJobPlan` | `scheduler.py` | `worker_command` | `tuple[str, ...]` | 无 | 工作节点执行的 `("raser", *command_tokens)` 命令词 |
-| `ClusterJobPlan` | `scheduler.py` | `submit_command` | `tuple[str, ...]` | 无 | 调度器提交命令词（`hep_sub ...` 或 `condor_submit ...`） |
-| `ClusterJobPlan` | `scheduler.py` | `submit_file` | `Path \| None` | 无 | HTCondor 的 `<command_name>.sub` 路径（`hep_sub` 为 `None`） |
-| `ClusterJobPlan` | `scheduler.py` | `submit_description` | `str \| None` | 无 | `.sub` 文件正文（`hep_sub` 为 `None`） |
+| `ClusterJobPlan` | `scheduler.py` | `submit_command` | `tuple[str, ...]` | 无 | 调度器提交命令词（`hep_sub ...`、`condor_submit ...` 或 `sbatch ...`） |
+| `ClusterJobPlan` | `scheduler.py` | `submit_file` | `Path \| None` | 无 | HTCondor 的 `<command_name>.sub` 路径（`hep_sub` 与 `slurm` 为 `None`） |
+| `ClusterJobPlan` | `scheduler.py` | `submit_description` | `str \| None` | 无 | `.sub` 文件正文（`hep_sub` 与 `slurm` 为 `None`） |
 | `ClusterJobPlan` | `scheduler.py` | `job_id` | `str \| None` | 无 | 调度器返回的集群作业号（未提交、入队或未匹配时为 `None`；`as_dict()` 略去此字段） |
 | `ClusterResources` | `scheduler.py` | `cpus`, `memory_mb`, `walltime_s`, `walltime_raw` | `int`, `int`, `int \| None`, `str \| None` | 核、$\text{MB}$、$\text{s}$、无 | 冻结 dataclass；解析后的单作业资源请求（`walltime_raw` 保留去首尾空白的原始时长字符串供超上限报错展示） |
-| `ClusterBatchPlan` | `scheduler.py` | `job_file`, `shared_worker_command`, `indices`, `index_mode`, `submit_command`, `submit_file`, `submit_description`, `job_ids` | `Path`, `tuple[str, ...]`, `tuple[int, ...]`, `str`, `tuple[str, ...]`, `Path \| None`, `str \| None`, `dict[int, str \| None]` | 无 | 浅冻结 dataclass；多作业批量提交计划与逐作业号映射（`index_mode` 为 `"direct"` 或 `"proc_id"`；未提交前 `job_ids` 为 `{}`，提交后经 `replace` 回填为 `"<ClusterId>.<ProcId>"` 或 `None`，`job_ids` 字典内容仍可变；`as_dict()` 将 `Path` 转 `str`、`tuple` 转 `list`，导出除 `job_ids` 外的非 `None` 字段） |
-| `LiveJobs` | `scheduler.py` | `clusters`, `procs` | `frozenset[str]`, `frozenset[str]` | 无 | 单次 `alive_jobs()` 得到的在轨集群号与 `ClusterId.ProcId` 集合，提供 `contains(job_id)` |
+| `ClusterBatchPlan` | `scheduler.py` | `job_file`, `shared_worker_command`, `indices`, `index_mode`, `submit_command`, `submit_file`, `submit_description`, `job_ids` | `Path`, `tuple[str, ...]`, `tuple[int, ...]`, `str`, `tuple[str, ...]`, `Path \| None`, `str \| None`, `dict[int, str \| None]` | 无 | 浅冻结 dataclass；多作业批量提交计划与逐作业号映射（`index_mode` 为 `"direct"`、`"proc_id"` 或 `"slurm_array"`；未提交前 `job_ids` 为 `{}`，提交后经 `replace` 回填为 `"<ClusterId>.<ProcId>"`、`"<JobId>_<job_index>"` 或 `None`，`job_ids` 字典内容仍可变；`as_dict()` 将 `Path` 转 `str`、`tuple` 转 `list`，导出除 `job_ids` 外的非 `None` 字段） |
+| `LiveJobs` | `scheduler.py` | `clusters`, `procs` | `frozenset[str]`, `frozenset[str]` | 无 | 单次 `alive_jobs()` 得到的在轨集群/作业号与 `ClusterId.ProcId`/`JobId_TaskId` 集合，提供 `contains(job_id)` |
 | `Running` | `workflow.py` | 继承 `SystemExit` | 异常类 | 无 | 锁被其他进程持有时抛出，只输出一行占用提示就退出 |
 | `_Both` | `workflow.py` | `stream`, `log` | 文本流 | 无 | 当前进程模式下同时写终端流与作业日志的双写代理 |
 
@@ -394,12 +413,16 @@ not starting raser ...: 8 starts deep
 | `-b`, `--batch`（顶层全局选项） | `0`（计数） | 档（`8000 MB`） | 写在子命令前，可连写为 `-b`、`-bb`、`-bbb` 等；开启集群提交，内存档位取 $\max(\text{-mem},\, \text{计数})$ |
 | `-mem` | `1` | 档（`8000 MB`） | 每个集群作业申请的内存档位，须为正整数；未设 `RASER_CLUSTER_MEMORY_MB` 时实际申请 $8000 \times \text{档位}\ \text{MB}$ |
 | `-t`, `--test`（顶层全局选项） | 关 | 无 | 只能写在子命令前，与 `-b`/`--batch` 同时给出时生效（`-b` 写在子命令前后都算）：只检查并预览提交信息，不写脚本也不提交；不带 `-b` 单独给出时报错退出 |
-| `RASER_SCHEDULER` | `"hep_sub"` | 无 | 集群调度器后端：`"hep_sub"`（调用 `hep_sub`/`hep_q`）、`"condor"`（调用 `condor_submit`/`condor_q`）或 `"auto"`（按 `PATH` 中 `hep_sub` → `condor_submit` 顺序自动识别；未设或为空时按 `"hep_sub"` 处理） |
-| `RASER_CLUSTER_CPUS` | `"1"` | 核 | 每个集群作业申请的 CPU 核数，须为正整数；`hep_sub` 在大于 `1` 时传 `-cpu <核数>`，`condor` 写入 `request_cpus = <核数>` |
+| `RASER_SCHEDULER` | `"hep_sub"` | 无 | 集群调度器后端：`"hep_sub"`（调用 `hep_sub`/`hep_q`）、`"condor"`（调用 `condor_submit`/`condor_q`）、`"slurm"`（调用 `sbatch`/`squeue`）或 `"auto"`（按 `PATH` 中 `hep_sub` → `condor_submit` → `sbatch` 顺序自动识别；未设或为空时按 `"hep_sub"` 处理） |
+| `RASER_CLUSTER_CPUS` | `"1"` | 核 | 每个集群作业申请的 CPU 核数，须为正整数；`hep_sub` 在大于 `1` 时传 `-cpu <核数>`，`condor` 写入 `request_cpus = <核数>`，`slurm` 传 `--cpus-per-task=<核数>` |
 | `RASER_CLUSTER_MEMORY_MB` | 未设置 | $\text{MB}$ | 每个集群作业申请的精确内存（正整数，单位 $\text{MB}$）；设了非空值时覆盖 `-mem` / `-b` 档位的 $8000 \times \text{档位}\ \text{MB}$ |
-| `RASER_CLUSTER_WALLTIME` | 未设置 | 时长 | 每个集群作业的墙钟上限，接受 `<正整数><s\|m\|h\|d>`、`HH:MM:SS` 或 `D-HH:MM:SS`；`hep_sub` 向上映射到 `-wt test/short/mid/long`，`condor` 在未显式设置 `RASER_CONDOR_JOB_FLAVOUR` 时向上映射到 `7` 档 `+JobFlavour` |
+| `RASER_CLUSTER_WALLTIME` | 未设置 | 时长 | 每个集群作业的墙钟上限，接受 `<正整数><s\|m\|h\|d>`、`HH:MM:SS` 或 `D-HH:MM:SS`；`hep_sub` 向上映射到 `-wt test/short/mid/long`，`condor` 在未显式设置 `RASER_CONDOR_JOB_FLAVOUR` 时向上映射到 `7` 档 `+JobFlavour`，`slurm` 直接格式化为精确的 `--time=HH:MM:SS` 或 `--time=D-HH:MM:SS` |
 | `RASER_CONDOR_JOB_FLAVOUR` | `"workday"` | 无 | 只在 `RASER_SCHEDULER=condor`（或 `"auto"` 命中 `condor`）时生效：未设置且未设 `RASER_CLUSTER_WALLTIME` 时默认 `"workday"`；显式置为空字符串 `""` 时省略 `+JobFlavour`（适配非 CERN 站点）；显式设非空值时优先级高于 `RASER_CLUSTER_WALLTIME`，允许值为 `"espresso"`、`"microcentury"`、`"longlunch"`、`"workday"`、`"tomorrow"`、`"testmatch"`、`"nextweek"` |
 | `RASER_CONDOR_EXTRA` | 未设置 | 无 | 只在 `condor` 后端生效：按换行拆分、逐行去首尾空白并跳过空行与 `#` 注释行后的附加 `.sub` 行，按原顺序插入 `queue` 指令前；禁止包含 `queue` 行；若其中显式设置了 `getenv = ...` 则不再追加默认 `getenv = True` |
+| `RASER_SLURM_PARTITION` | 未设置 | 无 | 只在 `slurm` 后端生效：指定分区 `--partition=<值>`（去首尾空白，非空时禁止含空白字符） |
+| `RASER_SLURM_ACCOUNT` | 未设置 | 无 | 只在 `slurm` 后端生效：指定计费账户 `--account=<值>`（去首尾空白，非空时禁止含空白字符） |
+| `RASER_SLURM_QOS` | 未设置 | 无 | 只在 `slurm` 后端生效：指定服务质量 `--qos=<值>`（去首尾空白，非空时禁止含空白字符） |
+| `RASER_SLURM_EXTRA` | 未设置 | 无 | 只在 `slurm` 后端生效：经 `shlex.split(raw, comments=True)` 解析的附加 `sbatch` 命令行参数（如 `--constraint=el9 --gres=gpu:1`），插入作业脚本路径前；禁止包含 `--array`/`-a` 或 `--clusters`/`-M` 参数 |
 | `RASER_EMISSION_CACHE` | 未设置 | 路径 | 共享出射块缓存根目录（见 [沉积环节](../stages/deposit.md)）；非空时由集群作业脚本按命令所在目录解析为绝对路径导出 |
 | `RASER_ENV_ROUTE` | 未设置 | 无 | 只在从源码树提交集群作业时读取：非空（如 `conda`、`ubuntu`、`el9`）则脚本执行 `. env/setup_cvmfs.sh <路线名>`，未设或为空则执行 `. env/setup.sh` |
 | `RASER_SUBMIT_QUEUE` | 未设置 | 无 | 宿主机提交队列文件路径（SIF 路线由 `env/setup.sh` 的 `raser` 封装自动设置）；相对路径按命令所在目录解析；非空时把提交命令追加写入该文件，由宿主机提交，并跳过原命令的记录 |
@@ -412,10 +435,10 @@ not starting raser ...: 8 starts deep
 
 - **节点**：作业把各环节的结果写进 `<实验>/nodes/<环节>/<节点号>/`；写到一半的节点带 `.part` 后缀，写完才改成正式的名字。每个节点单独加锁。节点与 `node.json` 见 [片与重跑](slices.md)。
 - **作业日志**：每个作业一份纯文本日志，记录标准输出与标准错误（当前进程模式只含 Python 层的输出与回溯）。作业跑完请求的环节后，末尾打印 `raser: the job ran its slices: <逗号分隔的环节名>`；本地作业失败时由 `jobs.last_line` 读出摘要。
-- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<首环节>_<作业号>.<代>.submitted`（无视图代的运行为 `batch/<首环节>_<作业号>.<run_id>.submitted`，旧版无标识格式为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（单作业为 `"<ClusterId>"`，批提交为 `"<ClusterId>.<ProcId>"`）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）、`"generation"`（代或 `null`，有 `run_id` 时另含 `"run_id"`）与 `"slices"`（本次提交覆盖的环节列表）。写入时经同目录 `<记录名>.<pid>.part` 原子替换；作业算完所请求的环节后删自己这一代/`run_id` 的记录；切代命令、登录节点与 `raser status` 的清理规则见上文。
-- **`<实验>/jobs/<command_name>.job` 与 `<batch_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`），清理 X11 环境并导出绝对路径变量，激活环境并切回提交目录后执行 `raser`（批脚本根据传入参数解析真实 `--job-index`）。
+- **提交记录**：集群直接提交并取得作业号后写出的 JSON，`batch/<首环节>_<作业号>.<代>.submitted`（无视图代的运行为 `batch/<首环节>_<作业号>.<run_id>.submitted`，旧版无标识格式为 `batch/<环节>_<作业号>.submitted`），含 `"job"`（单作业为 `"<ClusterId>"`/`"<JobId>"`，批提交为 `"<ClusterId>.<ProcId>"` 或 Slurm `"<JobId>_<job_index>"`）、`"time"`（本地时间，格式 `YYYY-MM-DD HH:MM:SS`）、`"generation"`（代或 `null`，有 `run_id` 时另含 `"run_id"`）与 `"slices"`（本次提交覆盖的环节列表）。写入时经同目录 `<记录名>.<pid>.part` 原子替换；作业算完所请求的环节后删自己这一代/`run_id` 的记录；切代命令、登录节点与 `raser status` 的清理规则见上文。
+- **`<实验>/jobs/<command_name>.job` 与 `<batch_name>.job`**：`scheduler.gen_job` 写出的 UTF-8 可执行 bash 脚本（权限 `0o755`），清理 X11 环境并导出绝对路径变量，激活环境并切回提交目录后执行 `raser`（批脚本根据传入参数或 `$SLURM_ARRAY_TASK_ID` 解析真实 `--job-index`）。
 - **`<实验>/jobs/<command_name>.sub` 与 `<batch_name>.sub`**：只在 `condor` 后端由 `scheduler.main` / `main_batch` 写出的 UTF-8 HTCondor 提交描述，记录绝对路径、核数/内存请求、`getenv`、可选 `+JobFlavour`、可选附加行与 `queue`（多作业为 `queue job_index from (...)`）。
-- **`<实验>/jobs/<command_name>.out`/`.err`/`.log` 与 `<batch_name>` 批日志**：集群作业的标准输出、标准错误及调度器事件日志（纯文本）。`hep_sub` 按 `-o`/`-e` 在 `<jobs目录>` 下写出带 `ClusterId.ProcId` 的 `.out`/`.err`；`condor` 单作业写出 `<command_name>.out`/`.err`/`.log`，批作业按作业号与集群号写出 `<batch_name>.job_<index>.<ClusterId>.out`/`.err` 与共享事件日志 `<batch_name>.<ClusterId>.log`。
+- **`<实验>/jobs/<command_name>.out`/`.err`/`.log` 与 `<batch_name>` 批日志**：集群作业的标准输出、标准错误及调度器事件日志（纯文本）。`hep_sub` 按 `-o`/`-e` 在 `<jobs目录>` 下写出带 `ClusterId.ProcId` 的 `.out`/`.err`；`condor` 单作业写出 `<command_name>.out`/`.err`/`.log`，批作业按作业号与集群号写出 `<batch_name>.job_<index>.<ClusterId>.out`/`.err` 与共享事件日志 `<batch_name>.<ClusterId>.log`；`slurm` 单作业写出 `<command_name>.<JobId>.out`/`.err`，批数组作业写出 `<batch_name>.job_<index>.<ArrayJobId>.out`/`.err`。
 - **`RASER_SUBMIT_QUEUE` 指向的队列文件**：`scheduler.submit_job` / `submit_batch` 追加写入的 UTF-8 文本，每行一条经 `shlex.join` 转义的调度器提交命令，供宿主机 `raser` 封装函数在容器退出后逐行提交。
 
 `config.json` 与 `points.json` 见 [实验、扫描点与种子](experiments.md) 和 [片与重跑](slices.md)。

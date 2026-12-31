@@ -131,7 +131,7 @@ $$\text{seed}_{\text{slice}} = 1 + \left(\operatorname{SeedSequence}\!\left(\tex
   ...
 ```
 
-在登录节点带 `-b` 重跑命令时，程序向集群调度器（`hep_q` 或 `condor_q`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错或超时无法查询，打印 `the scheduler cannot be asked; left as it is` 并保持原状。
+在登录节点带 `-b` 重跑命令时，程序向集群调度器（`hep_q`、`condor_q` 或 `squeue`，超时 `120` $\text{s}$）查询已提交作业的存活状态：若作业仍在集群中，打印 `are submitted already` 并跳过；若作业在集群中已消失且未完成，打印 `is no more on the cluster: it failed and is submitted again` 并自动重新提交；若调度器报错或超时无法查询，打印 `the scheduler cannot be asked; left as it is` 并保持原状。
 
 ## 规则
 

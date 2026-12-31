@@ -23,6 +23,10 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("RASER_CLUSTER_WALLTIME", raising=False)
     monkeypatch.delenv("RASER_CONDOR_JOB_FLAVOUR", raising=False)
     monkeypatch.delenv("RASER_CONDOR_EXTRA", raising=False)
+    monkeypatch.delenv("RASER_SLURM_PARTITION", raising=False)
+    monkeypatch.delenv("RASER_SLURM_ACCOUNT", raising=False)
+    monkeypatch.delenv("RASER_SLURM_QOS", raising=False)
+    monkeypatch.delenv("RASER_SLURM_EXTRA", raising=False)
     monkeypatch.delenv("RASER_EMISSION_CACHE", raising=False)
     monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
     monkeypatch.delenv("RASER_ENV_ROUTE", raising=False)
@@ -80,7 +84,12 @@ def test_condor_flavour_is_the_requested_one_and_unknown_ones_stop_before_writin
 
 @pytest.mark.parametrize(
     ("setting", "program"),
-    [(None, "hep_sub"), ("hep_sub", "hep_sub"), ("condor", "condor_submit")],
+    [
+        (None, "hep_sub"),
+        ("hep_sub", "hep_sub"),
+        ("condor", "condor_submit"),
+        ("slurm", "sbatch"),
+    ],
 )
 def test_scheduler_setting_selects_the_submit_program(
     project: Path,
@@ -287,25 +296,41 @@ def test_resolve_scheduler_auto_priority_and_errors(
     monkeypatch.setenv("RASER_SCHEDULER", " condor ")
     assert scheduler.resolve_scheduler() == "condor"
 
+    monkeypatch.setenv("RASER_SCHEDULER", " slurm ")
+    assert scheduler.resolve_scheduler() == "slurm"
+
     monkeypatch.setenv("RASER_SCHEDULER", "auto")
     monkeypatch.setattr(
         scheduler.shutil,
         "which",
-        lambda name: f"/usr/bin/{name}" if name in {"hep_sub", "condor_submit"} else None,
+        lambda name: (
+            f"/usr/bin/{name}"
+            if name in {"hep_sub", "condor_submit", "sbatch"}
+            else None
+        ),
     )
     assert scheduler.resolve_scheduler() == "hep_sub"
 
     monkeypatch.setattr(
         scheduler.shutil,
         "which",
-        lambda name: "/usr/bin/condor_submit" if name == "condor_submit" else None,
+        lambda name: (
+            f"/usr/bin/{name}" if name in {"condor_submit", "sbatch"} else None
+        ),
     )
     assert scheduler.resolve_scheduler() == "condor"
+
+    monkeypatch.setattr(
+        scheduler.shutil,
+        "which",
+        lambda name: "/usr/bin/sbatch" if name == "sbatch" else None,
+    )
+    assert scheduler.resolve_scheduler() == "slurm"
 
     monkeypatch.setattr(scheduler.shutil, "which", lambda name: None)
     with pytest.raises(
         ValueError,
-        match="Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit found in PATH",
+        match="Cannot auto-detect a cluster scheduler: none of hep_sub, condor_submit, sbatch found in PATH",
     ):
         scheduler.resolve_scheduler()
 
@@ -907,3 +932,342 @@ def test_batch_worker_script_large_64bit_contiguous_indices_avoid_bash_overflow(
         check=True,
     )
     assert f"ARGS=signal run --job-index {2**63}" in res.stdout
+
+
+def test_slurm_plan_job_and_batch_options_walltime_array_and_validation(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(
+        scheduler.grp,
+        "getgrgid",
+        lambda _gid: (_ for _ in ()).throw(AssertionError("slurm must not call grp.getgrgid")),
+    )
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "4")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "12000")
+    monkeypatch.setenv("RASER_SLURM_PARTITION", " cpu ")
+    monkeypatch.setenv("RASER_SLURM_ACCOUNT", " ihepai ")
+    monkeypatch.setenv("RASER_SLURM_QOS", " cpudebug ")
+    monkeypatch.setenv(
+        "RASER_SLURM_EXTRA",
+        '-A altacct --constraint="el9" --export=NONE # inline comment',
+    )
+
+    jobs_dir = (project / "signal" / "jobs").resolve()
+
+    for raw_wt, expected_time in (
+        ("45s", "00:00:45"),
+        ("2h", "02:00:00"),
+        ("23:59:59", "23:59:59"),
+        ("1d", "1-00:00:00"),
+        ("36h", "1-12:00:00"),
+        ("10d", "10-00:00:00"),
+    ):
+        monkeypatch.setenv("RASER_CLUSTER_WALLTIME", raw_wt)
+        single = scheduler.plan_job("signal", COMMAND, 1, group="ignored")
+        assert single.submit_file is None
+        assert single.submit_description is None
+        stem = single.job_file.stem
+        assert single.submit_command == (
+            "sbatch",
+            "--parsable",
+            f"--job-name={stem}",
+            f"--output={jobs_dir / f'{stem}.%j.out'}",
+            f"--error={jobs_dir / f'{stem}.%j.err'}",
+            "--cpus-per-task=4",
+            "--mem=12000M",
+            f"--time={expected_time}",
+            "--partition=cpu",
+            "--account=ihepai",
+            "--qos=cpudebug",
+            "-A",
+            "altacct",
+            "--constraint=el9",
+            "--export=NONE",
+            str(single.job_file.resolve()),
+        )
+
+    for indices, expected_spec in (
+        ([0, 1], "0-1"),
+        ([9, 4, 5, 6, 1], "1,4-6,9"),
+        ([4], "4"),
+        ([0, 2, 4], "0,2,4"),
+    ):
+        batch = scheduler.plan_batch("signal", COMMAND, indices, 1, group="ignored")
+        assert batch.index_mode == "slurm_array"
+        assert batch.submit_file is None
+        assert batch.submit_description is None
+        stem = batch.job_file.stem
+        assert batch.submit_command == (
+            "sbatch",
+            "--parsable",
+            f"--job-name={stem}",
+            f"--output={jobs_dir / f'{stem}.job_%a.%A.out'}",
+            f"--error={jobs_dir / f'{stem}.job_%a.%A.err'}",
+            "--cpus-per-task=4",
+            "--mem=12000M",
+            "--time=10-00:00:00",
+            "--partition=cpu",
+            "--account=ihepai",
+            "--qos=cpudebug",
+            f"--array={expected_spec}",
+            "-A",
+            "altacct",
+            "--constraint=el9",
+            "--export=NONE",
+            str(batch.job_file.resolve()),
+        )
+
+    # Whitespace inside partition/account/qos is rejected with stripped value in message.
+    for var_name in ("RASER_SLURM_PARTITION", "RASER_SLURM_ACCOUNT", "RASER_SLURM_QOS"):
+        monkeypatch.setenv(var_name, " cpu debug ")
+        with pytest.raises(
+            ValueError,
+            match=rf"Invalid {var_name}: 'cpu debug'; must not contain whitespace",
+        ):
+            scheduler.plan_job("signal", COMMAND, 1)
+        monkeypatch.delenv(var_name, raising=False)
+
+    # Unmatched quotes and --array/-a in RASER_SLURM_EXTRA are rejected.
+    monkeypatch.setenv("RASER_SLURM_EXTRA", '--constraint="unclosed')
+    with pytest.raises(ValueError, match="Invalid RASER_SLURM_EXTRA:"):
+        scheduler.plan_job("signal", COMMAND, 1)
+
+    for bad_extra in ("--array=0-3", "--array 0-3", "-a 0-3", "--gres=gpu:1 -a0-3"):
+        monkeypatch.setenv("RASER_SLURM_EXTRA", bad_extra)
+        with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain --array/-a"):
+            scheduler.plan_batch("signal", COMMAND, [0, 1], 1)
+
+    for bad_cluster_extra in ("--clusters=other", "--clusters other", "--cluster=other", "-M other", "-Mother"):
+        monkeypatch.setenv("RASER_SLURM_EXTRA", bad_cluster_extra)
+        with pytest.raises(ValueError, match="RASER_SLURM_EXTRA must not contain --clusters/-M"):
+            scheduler.plan_job("signal", COMMAND, 1)
+
+
+def test_slurm_batch_worker_script_execution_and_export_none_resume_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import subprocess
+    import sys
+
+    repo = tmp_path / "repo"
+    (repo / "env").mkdir(parents=True)
+    (repo / "env" / "setup.sh").write_text(
+        'if [ "$#" -ne 0 ]; then echo "LEAKED_ARGS=$*" >&2; exit 99; fi\n',
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_raser = fake_bin / "raser"
+    fake_raser.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "keys = ('RASER_SCHEDULER', 'RASER_CLUSTER_CPUS', 'RASER_CLUSTER_MEMORY_MB', "
+        "'RASER_CLUSTER_WALLTIME', 'RASER_SLURM_PARTITION', 'RASER_SLURM_ACCOUNT', "
+        "'RASER_SLURM_QOS', 'RASER_SLURM_EXTRA', 'RASER_RESUBMIT_DEPTH', "
+        "'RASER_EMISSION_CACHE', 'RASER_CLUSTER_JOB')\n"
+        "print(json.dumps({'argv': sys.argv[1:], 'env': {k: os.environ.get(k) for k in keys}}))\n",
+        encoding="utf-8",
+    )
+    fake_raser.chmod(0o755)
+
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(scheduler, "REPO_ROOT", repo)
+    monkeypatch.setenv("RASER_PROJECT_PATH", "proj")
+    monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "2")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "4000")
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", "30m")
+    monkeypatch.setenv("RASER_SLURM_PARTITION", " cpu ")
+    monkeypatch.setenv("RASER_SLURM_ACCOUNT", "ihepai")
+    monkeypatch.setenv("RASER_SLURM_QOS", "cpudebug")
+    monkeypatch.setenv("RASER_SLURM_EXTRA", "--export=NONE --constraint=el9")
+    monkeypatch.setenv("RASER_RESUBMIT_DEPTH", "2")
+    monkeypatch.setenv("RASER_EMISSION_CACHE", "em_cache")
+
+    plan = scheduler.plan_batch("signal", COMMAND, [1, 4, 9], 1)
+    script = scheduler.batch_worker_script(plan, None)
+    script_path = scheduler.gen_job(tmp_path / "slurm_batch.job", script)
+
+    base_env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    # Valid SLURM_ARRAY_TASK_ID (even with stray positional arg cleared by set --)
+    ok = subprocess.run(
+        ["/bin/bash", str(script_path), "stray_arg"],
+        env={**base_env, "SLURM_ARRAY_TASK_ID": "4"},
+        capture_output=True,
+        text=True,
+    )
+    assert ok.returncode == 0, ok.stderr
+    payload = json.loads(ok.stdout)
+    assert payload["argv"] == ["signal", "run", "--job-index", "4"]
+    assert payload["env"] == {
+        "RASER_SCHEDULER": "slurm",
+        "RASER_CLUSTER_CPUS": "2",
+        "RASER_CLUSTER_MEMORY_MB": "4000",
+        "RASER_CLUSTER_WALLTIME": "30m",
+        "RASER_SLURM_PARTITION": "cpu",
+        "RASER_SLURM_ACCOUNT": "ihepai",
+        "RASER_SLURM_QOS": "cpudebug",
+        "RASER_SLURM_EXTRA": "--export=NONE --constraint=el9",
+        "RASER_RESUBMIT_DEPTH": "2",
+        "RASER_EMISSION_CACHE": str((work / "em_cache").absolute()),
+        "RASER_CLUSTER_JOB": "1",
+    }
+
+    # Missing or non-numeric SLURM_ARRAY_TASK_ID rejected before setup.sh
+    missing = subprocess.run(
+        ["/bin/bash", str(script_path)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert missing.returncode != 0
+    assert "missing SLURM_ARRAY_TASK_ID" in missing.stderr
+
+    for bad_tid in ("abc", "-1", "4_1"):
+        bad = subprocess.run(
+            ["/bin/bash", str(script_path)],
+            env={**base_env, "SLURM_ARRAY_TASK_ID": bad_tid},
+            capture_output=True,
+            text=True,
+        )
+        assert bad.returncode == 2
+        assert f"invalid SLURM_ARRAY_TASK_ID: {bad_tid}" in bad.stderr
+
+
+def test_slurm_main_submission_parsable_formats_preview_and_host_queue(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    commands: list[tuple[str, ...]] = []
+    outputs = iter(
+        [
+            "4800102\n",
+            "info: qos applied\n4800103;hpc_cluster\n",
+            "plugin notice\n4800104;hpc_cluster\n",
+            "unexpected text without id\n",
+        ]
+    )
+
+    def fake_run(command, **kwargs):
+        commands.append(tuple(command))
+        return SimpleNamespace(stdout=next(outputs))
+
+    monkeypatch.setattr(scheduler.subprocess, "run", fake_run)
+
+    preview = scheduler.main_batch("signal", COMMAND, [9, 4, 1], 1, is_test=True)
+    out = capsys.readouterr().out
+    assert not project.exists()
+    assert commands == []
+    assert preview.job_ids == {}
+    assert f"# {preview.job_file}" in out
+    assert "sbatch --parsable" in out
+    assert "--array=1,4,9" in out
+
+    single_plain = scheduler.main("signal", COMMAND, 1)
+    assert single_plain.job_id == "4800102"
+    assert single_plain.submit_file is None
+
+    single_cluster = scheduler.main("signal", COMMAND, 1)
+    assert single_cluster.job_id == "4800103"
+
+    batch = scheduler.main_batch("signal", COMMAND, [9, 4, 1], 1)
+    assert batch.job_ids == {9: "4800104_9", 4: "4800104_4", 1: "4800104_1"}
+    assert batch.job_file.is_file()
+    assert (batch.job_file.stat().st_mode & 0o111) != 0
+
+    unmatched = scheduler.main_batch("signal", COMMAND, [0, 1], 1)
+    assert unmatched.job_ids == {0: None, 1: None}
+
+    queue_file = project / "slurm.queue"
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", str(queue_file))
+    commands.clear()
+    queued = scheduler.main_batch("signal", COMMAND, [1, 4, 9], 1)
+    assert commands == []
+    assert queued.job_ids == {1: None, 4: None, 9: None}
+    assert queue_file.read_text(encoding="utf-8").splitlines() == [
+        shlex.join(queued.submit_command)
+    ]
+
+
+def test_slurm_alive_jobs_squeue_parsing_errors_and_env_snapshot(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    squeue_out = "4800102_1\n4800102_4\n4800103\n4800102_[1,4-6]\n4800102_1_2\n٤٨_١\n\n"
+    seen: list[list[str]] = []
+
+    def run_squeue(cmd, **kwargs):
+        seen.append(list(cmd))
+        assert kwargs.get("timeout") == 120
+        assert kwargs.get("encoding") == "utf-8"
+        return SimpleNamespace(returncode=0, stdout=squeue_out)
+
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(scheduler.getpass, "getuser", lambda: "fucx")
+    monkeypatch.setattr(scheduler.subprocess, "run", run_squeue)
+
+    live = scheduler.alive_jobs()
+    assert live is not None
+    assert seen == [["squeue", "-u", "fucx", "-h", "-r", "-o", "%i"]]
+    assert live.contains("4800102_1") is True
+    assert live.contains("4800102_4") is True
+    assert live.contains("4800102_2") is False
+    assert live.contains("4800102") is True
+    assert live.contains("4800103") is True
+    assert live.contains("4800103_0") is False
+    assert live.contains("٤٨_١") is False
+    assert scheduler.job_alive("4800102_4", live=live) is True
+    assert scheduler.job_alive("4800102_9", live=live) is False
+
+    # Non-zero exit and timeout return None.
+    monkeypatch.setattr(
+        scheduler.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stdout="")
+    )
+    assert scheduler.alive_jobs() is None
+
+    monkeypatch.setattr(
+        scheduler.subprocess,
+        "run",
+        lambda *a, **k: (_ for _ in ()).throw(
+            scheduler.subprocess.TimeoutExpired(cmd="squeue", timeout=120)
+        ),
+    )
+    assert scheduler.alive_jobs() is None
+
+    # Corrupt UTF-8 bytes from squeue -> None; from sbatch -> unknown-status RuntimeError.
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for exe_name, payload in (("squeue", r"4800102_1\377\n"), ("sbatch", r"\377")):
+        exe = fake_bin / exe_name
+        exe.write_text(f"#!/bin/bash\nprintf '{payload}'\n", encoding="utf-8")
+        exe.chmod(0o755)
+    monkeypatch.undo()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path / "proj"))
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+
+    assert scheduler.alive_jobs() is None
+    with pytest.raises(RuntimeError, match="could not be decoded as UTF-8"):
+        scheduler.main_batch("signal", COMMAND, [0, 1], 1)
+
+    # scheduler_env_snapshot always returns all 11 keys cleanly.
+    monkeypatch.setenv("RASER_SCHEDULER", "auto")
+    monkeypatch.setattr(scheduler.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("RASER_SLURM_PARTITION", "   ")
+    monkeypatch.setenv("RASER_SLURM_ACCOUNT", " ihepai ")
+    monkeypatch.delenv("RASER_SLURM_QOS", raising=False)
+    monkeypatch.setenv("RASER_SLURM_EXTRA", "  --gres=gpu:1  ")
+    snap = scheduler.scheduler_env_snapshot()
+    assert len(snap) == 11
+    assert snap["RASER_SCHEDULER"] == "auto"
+    assert snap["RASER_SLURM_PARTITION"] is None
+    assert snap["RASER_SLURM_ACCOUNT"] == "ihepai"
+    assert snap["RASER_SLURM_QOS"] is None
+    assert snap["RASER_SLURM_EXTRA"] == "  --gres=gpu:1  "

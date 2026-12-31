@@ -129,7 +129,7 @@ In multi-point experiments, the program first prepares shared nodes needed by th
   ...
 ```
 
-When rerunning a command with `-b` on a login node, the program queries the cluster scheduler (`hep_q` or `condor_q`, timeout `120` $\text{s}$) for the liveness of submitted jobs: if a job is still on the cluster, it prints `are submitted already` and skips it; if a job is no longer on the cluster and has not finished, it prints `is no more on the cluster: it failed and is submitted again` and automatically resubmits it; if the scheduler errors or times out so it cannot be queried, it prints `the scheduler cannot be asked; left as it is` and leaves it unchanged.
+When rerunning a command with `-b` on a login node, the program queries the cluster scheduler (`hep_q`, `condor_q`, or `squeue`, timeout `120` $\text{s}$) for the liveness of submitted jobs: if a job is still on the cluster, it prints `are submitted already` and skips it; if a job is no longer on the cluster and has not finished, it prints `is no more on the cluster: it failed and is submitted again` and automatically resubmits it; if the scheduler errors or times out so it cannot be queried, it prints `the scheduler cannot be asked; left as it is` and leaves it unchanged.
 
 ## Rules
 
