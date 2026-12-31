@@ -113,6 +113,7 @@ def _on_cluster(
     submitted_by_index: dict[int, list[tuple[str, Path]]] | None = None,
     parsed_cache: dict[Path, dict | None] | None = None,
     verdict_cache: dict[Path, str] | None = None,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
 ) -> str | None:
     """A job submitted for slice `name` in `generation` that has not run it:
     "submitted" while the cluster holds it; when it no more does, "failed",
@@ -126,6 +127,7 @@ def _on_cluster(
     records, _ = _submitted_from_index(candidates, (name,), generation, parsed_cache=parsed_cache)
     if not records:
         return None
+    cache = {} if live_cache is None else live_cache
     verdicts: list[str] = []
     for record, saved in records:
         if verdict_cache is not None and record in verdict_cache:
@@ -133,7 +135,10 @@ def _on_cluster(
             continue
         job = saved["job"]
         if job not in asked:
-            asked[job] = scheduler.job_alive(job)
+            if "live" not in cache:
+                cache["live"] = scheduler.alive_jobs()
+            live = cache["live"]
+            asked[job] = None if live is None else live.contains(job)
         if asked[job] is None:
             verdict = "uncertain"
         elif asked[job]:
@@ -147,7 +152,9 @@ def _on_cluster(
                     replacement = job
                 if replacement != job:
                     if replacement not in asked:
-                        asked[replacement] = scheduler.job_alive(replacement)
+                        fresh = scheduler.alive_jobs()
+                        cache["live"] = fresh
+                        asked[replacement] = None if fresh is None else fresh.contains(replacement)
                     if asked[replacement] is None:
                         verdict = "uncertain"
                     elif asked[replacement]:
@@ -174,18 +181,25 @@ class _Run(NamedTuple):
     states: dict[str, dict[str, list[int]]]
 
 
-def _settled(workflow, folder: Path, record: dict, view) -> _Run:
+def _settled(
+    workflow,
+    folder: Path,
+    record: dict,
+    view,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> _Run:
     """The run of `folder` from `record`; read again from the run.json there
     while another command switched its generation or run_id, at most
     GENERATION_READS reads in all. `view(record)` is why that run is out of
     date (None when it is not) and the `ready` of its shared slices."""
+    cache = {} if live_cache is None else live_cache
     reads = 1
     while True:
         why, ready = view(record)
         run = of_run(workflow, record.get("options") or {}, record.get("files"))
         # A run of an older raser, whose slices had other names, has no states.
         named = not run.slices or set(record.get("held_in", {})) == {piece.name for piece in run.slices}
-        states = _states(run, folder, record, ready) if named else {}
+        states = _states(run, folder, record, ready, live_cache=cache) if named else {}
         if reads == GENERATION_READS:
             return _Run(run, record, why, ready, states)
         try:
@@ -196,18 +210,31 @@ def _settled(workflow, folder: Path, record: dict, view) -> _Run:
         latest_tag = latest.get("generation") or latest.get("run_id")
         if not latest or latest_tag == tag:
             return _Run(run, record, why, ready, states)
+        cache.pop("live", None)
         record, reads = latest, reads + 1
 
 
-def folder_states(workflow, folder: Path, record: dict, ready=None) -> dict[str, dict[str, list[int]]]:
+def folder_states(
+    workflow,
+    folder: Path,
+    record: dict,
+    ready=None,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> dict[str, dict[str, list[int]]]:
     """Per slice (or "job" for a workflow without slices), the job indices in each state.
 
     `ready(piece)` is the node a shared slice takes for this point, None
     while it is not ready."""
-    return _settled(workflow, folder, record, lambda _: (None, ready)).states
+    return _settled(workflow, folder, record, lambda _: (None, ready), live_cache=live_cache).states
 
 
-def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, list[int]]]:
+def _states(
+    workflow,
+    folder: Path,
+    record: dict,
+    ready,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> dict[str, dict[str, list[int]]]:
     """folder_states of `record` as it is."""
     root = experiment_of(folder, workflow.seeds)
     label = folder.name if workflow.seeds else ""
@@ -215,6 +242,7 @@ def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, 
     pieces = workflow.slices or (None,)
     states: dict[str, dict[str, list[int]]] = {}
     asked: dict = {}
+    cache = {} if live_cache is None else live_cache
     tag = record.get("generation") or record.get("run_id")
     submitted_by_index: dict[int, list[tuple[str, Path]]] | None = None
     parsed_cache: dict[Path, dict | None] = {}
@@ -268,6 +296,7 @@ def _states(workflow, folder: Path, record: dict, ready) -> dict[str, dict[str, 
                         submitted_by_index=submitted_by_index,
                         parsed_cache=parsed_cache,
                         verdict_cache=verdict_cache,
+                        live_cache=cache,
                     )
                     or state
                 )
@@ -315,10 +344,19 @@ def _nodes(workflow, record: dict, ready, why: str | None, states=None) -> dict[
     return found
 
 
-def _folder_lines(workflow, folder: Path, record: dict, view, note: str = "") -> list[str]:
+def _folder_lines(
+    workflow,
+    folder: Path,
+    record: dict,
+    view,
+    note: str = "",
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> list[str]:
     """The lines of one seed or point folder: its slices, their jobs and their
     nodes. `view` as for _settled."""
-    workflow, record, why, ready, states = _settled(workflow, folder, record, view)
+    workflow, record, why, ready, states = _settled(
+        workflow, folder, record, view, live_cache=live_cache
+    )
     if not states:
         return [f"{folder}: out of date (recorded with the slices {sorted(record.get('held_in', {}))})" + note]
     lines = [f"{folder}:" + (f" out of date ({why})" if why else "") + note, *waited_for_by(record)]
@@ -346,13 +384,19 @@ def _ready(workflow, options, files):
     return lambda piece: piece.shared.ready(flat(workflow, options, stage_of(piece.name)), files)
 
 
-def _lines(workflow, root: Path, kwargs) -> list[str]:
+def _lines(
+    workflow,
+    root: Path,
+    kwargs,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> list[str]:
     config = read_config(workflow, root)
     # The points are read from what config.json asks now; each run folder is
     # read with the slices its own run.json chose.
     with component_directory(root):
         workflow = of_run(workflow, config.get("set", {}))
         _, points, asked = _points(workflow, kwargs, config, {})
+    cache = {} if live_cache is None else live_cache
     lines: list[str] = []
     for name in asked:
         options, files = points[name][:2]
@@ -367,7 +411,11 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
                 continue  # kept aside by a rerun
             # the code a run was made with does not make it out of date here
             lines += _folder_lines(
-                workflow, folder, record, lambda run: (_outdated(workflow, {**run, "commit": ""}, {**run, "commit": "", **now}), ready)
+                workflow,
+                folder,
+                record,
+                lambda run: (_outdated(workflow, {**run, "commit": ""}, {**run, "commit": "", **now}), ready),
+                live_cache=cache,
             )
         if len(lines) == before:
             lines.append(f"{run_folder(root, name)}: not started")
@@ -392,7 +440,7 @@ def _lines(workflow, root: Path, kwargs) -> list[str]:
         # Its device may be another than the one config.json names now: no
         # field is looked up for it, its record shows the node it read.
         lines += _folder_lines(
-            workflow, path.parent, record, lambda run: (None, None), note
+            workflow, path.parent, record, lambda run: (None, None), note, live_cache=cache
         )
     return lines
 
@@ -419,6 +467,7 @@ def experiments(target) -> list[Path]:
 
 
 def run(kwargs):
+    live_cache: dict[str, scheduler.LiveJobs | None] = {}
     for root in experiments(kwargs["experiment"]):
         config = json.loads((root / "config.json").read_text())
         words = config["workflow"].split()
@@ -426,7 +475,7 @@ def run(kwargs):
         project = active_project_root(workflow, root, kwargs)
         given = {"det_name": config.get("device"), "_device_of_config": True}
         with project_root_context(project, kwargs["_components_of"].get(words[0], ())), _device_of_run(workflow, given, root):
-            for line in _lines(workflow, root, given):
+            for line in _lines(workflow, root, given, live_cache=live_cache):
                 print(line)
     return 0
 

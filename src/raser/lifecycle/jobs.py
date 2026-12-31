@@ -149,26 +149,43 @@ def run_indexed_jobs(
     if use_cluster:
         from raser.lifecycle import scheduler
 
-        accepted: list[int] = []
-        failed: dict[int, Exception] = {}
-        for index, command in zip(numbers, plan.commands):
+        numbers_list = list(numbers)
+        submission_state = (
+            "queued" if os.environ.get("RASER_SUBMIT_QUEUE") else "accepted"
+        )
+        if len(numbers_list) == 1:
             try:
-                plan = scheduler.main(destination, command, mem, is_test=False)
+                single_result = scheduler.main(
+                    destination, plan.commands[0], mem, is_test=False
+                )
+            except ValueError:
+                raise
             except Exception as exc:
-                failed[index] = exc
-            else:
-                accepted.append(index)
-                if submitted is not None:  # (job index, what the scheduler named it)
-                    submitted(index, getattr(plan, "job_id", None))
-        if failed:
-            submission_state = (
-                "queued" if os.environ.get("RASER_SUBMIT_QUEUE") else "accepted"
+                raise RuntimeError(
+                    f"Cluster {submission_state} indices []; "
+                    f"failed indices {numbers_list}"
+                ) from exc
+            if submitted is not None:  # (job index, what the scheduler named it)
+                submitted(numbers_list[0], getattr(single_result, "job_id", None))
+            return single_result
+
+        shared_command = (*command_prefix, *tail)
+        try:
+            batch_result = scheduler.main_batch(
+                destination, shared_command, numbers_list, mem, is_test=False
             )
+        except ValueError:
+            raise
+        except Exception as exc:
             raise RuntimeError(
-                f"Cluster {submission_state} indices {accepted}; "
-                f"failed indices {list(failed)}"
-            ) from next(iter(failed.values()))
-        return plan
+                f"Cluster {submission_state} indices []; "
+                f"failed indices {numbers_list}"
+            ) from exc
+        if submitted is not None:
+            job_ids = getattr(batch_result, "job_ids", None) or {}
+            for index in numbers_list:
+                submitted(index, job_ids.get(index))
+        return batch_result
 
     # With log_folder, the log of job i is <log_folder>/job_<i>.log.
     logs = [None if log_folder is None else Path(log_folder) / f"job_{index}.log" for index in numbers]

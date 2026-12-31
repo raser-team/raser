@@ -814,7 +814,11 @@ def test_queued_field_job_stops_when_another_bias_is_submitted(
         )
 
     monkeypatch.setattr(scheduler, "main", fake_main)
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
     monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=fake_solve))
 
     assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
@@ -950,7 +954,11 @@ def test_field_job_finishing_before_record_switch_cannot_complete_the_next_bias(
         return SimpleNamespace(job_id=str(100 + len(submitted)))
 
     monkeypatch.setattr(scheduler, "main", submit)
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
     monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=lambda opts: solved.append(opts["voltage"])))
     assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
     write_record = workflow._write_record
@@ -1123,7 +1131,11 @@ def test_field_shared_batch_reuses_same_folder_when_only_threads_changes(
         return types.SimpleNamespace(job_id=str(100 + len(submitted)))
 
     monkeypatch.setattr(scheduler, "main", submit)
-    monkeypatch.setattr(scheduler, "job_alive", lambda _job_id: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
 
     assert main(["field", str(project / "signal"), "-b", "--threads", "16"]) == 0
     assert len(submitted) == 1

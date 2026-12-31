@@ -1107,6 +1107,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
         place for _, _, _, _, _, pt_before, _, _ in todo for _, place in pt_before
     }
     locked_list = [handle is not None for handle in held] if held is not None else [True] * len(todo)
+    live_cache: dict[str, scheduler.LiveJobs | None] = {}
     for (folder, left, stale, record, run_again, before, names, (shared, options, files)), folder_locked in zip(
         todo, locked_list, strict=True
     ):
@@ -1219,7 +1220,14 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
                     record.pop("command", None)
                     record.pop("cwd", None)
                 names_of = names.split(",") if workflow.slices else ["job"]
-                left = _not_submitted(folder, left, names_of, generation or record.get("run_id"), folder_locked)
+                left = _not_submitted(
+                    folder,
+                    left,
+                    names_of,
+                    generation or record.get("run_id"),
+                    folder_locked,
+                    live_cache=live_cache,
+                )
                 if not _check_active_generation(root, generation):
                     return failed
             active = (root, generation) if generation is not None else None
@@ -2329,22 +2337,31 @@ def _job_tail(workflow, kwargs, generation, run_id=None) -> list:
 
 def _preview(workflow, kwargs, folder, left) -> None:
     """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
-    the script, the description and the submit command of each, and submits
+    the script, the description and the submit command, and submits
     none of them."""
     record = _read(Path(folder) / "run.json")
     generation, run_id = record.get("generation"), record.get("run_id")
     destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
+    shared_tail = [*_job_tail(workflow, kwargs, generation, run_id), "--job-dir", str(folder)]
     plan = jobs.plan_indexed_jobs(
         kwargs["_entry_command_prefix"],
-        [*_job_tail(workflow, kwargs, generation, run_id), "--job-dir", str(folder)],
+        shared_tail,
         len(left),
         use_cluster=True,
         mem=kwargs["mem"],
         destination=destination,
         indices=left,
     )
-    for command in plan.commands:
-        scheduler.main(destination, command, kwargs["mem"], is_test=True)
+    if len(left) == 1:
+        scheduler.main(destination, plan.commands[0], kwargs["mem"], is_test=True)
+    else:
+        scheduler.main_batch(
+            destination,
+            (*kwargs["_entry_command_prefix"], *shared_tail),
+            list(left),
+            kwargs["mem"],
+            is_test=True,
+        )
 
 
 def _start(workflow, kwargs, folder, left, alone) -> None:
@@ -3491,20 +3508,28 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     os.replace(part, path)
 
 
-def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
+def _not_submitted(
+    folder,
+    left,
+    names,
+    generation,
+    locked=True,
+    *,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
     they would run in `generation`. The command of a generation, holding
     the folder, removes the records of the others and the old ones without
     one: their jobs are submitted again; when the folder lock could not be
     taken, other generations' records are left alone so a newer run's are
     never removed concurrently. A record that goes while it is
-    read is of a job that ended: not submitted this time. On the login node the scheduler is asked about each
-    other: one it no more holds failed, its record goes and it is submitted
+    read is of a job that ended: not submitted this time. On the login node the scheduler is asked once per pass:
+    one it no more holds failed, its record goes and it is submitted
     again; one it cannot be asked about stays as it is. A job on the cluster
     that starts the command again does not ask it."""
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
     by_index = _submitted_index(folder, generation, clean_foreign=bool(generation is not None and locked))
-    asked: dict = {}
+    cache = {} if live_cache is None else live_cache
     kept, gone = [], []
     for index in left:
         records, disappeared = _submitted_from_index(by_index.get(index, []), names, generation)
@@ -3517,16 +3542,18 @@ def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
             continue
         if on_cluster:
             continue
+        if "live" not in cache:
+            cache["live"] = scheduler.alive_jobs()
+        live = cache["live"]
         alive_any = False
         uncertain_any = False
         for path, saved in records:
             job = saved["job"]
-            if job not in asked:
-                asked[job] = scheduler.job_alive(job)
-            if asked[job] is False:
+            state = None if live is None else live.contains(job)
+            if state is False:
                 print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
                 path.unlink(missing_ok=True)
-            elif asked[job] is None:
+            elif state is None:
                 print(f"{folder}: job {index} ({job}): the scheduler cannot be asked; left as it is")
                 uncertain_any = True
             else:

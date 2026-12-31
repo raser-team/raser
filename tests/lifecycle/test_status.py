@@ -114,15 +114,31 @@ def test_a_job_submitted_to_the_cluster_is_submitted_failed_or_uncertain_as_the_
     tmp_path: Path, monkeypatch
 ) -> None:
     folder, record = _folder(tmp_path, 3)
-    for i, job in enumerate(("100", "101", "102")):
+    for i, job in enumerate(("100.0", "100.1", "102")):
         (folder / "batch" / f"deposit_{i}.submitted").write_text(json.dumps({"job": job}))
-    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: {"100": True, "101": False, "102": None}[job])
+    # Same cluster 100 has proc 0 alive and proc 1 dead; cluster 102 is alive.
+    monkeypatch.setattr(
+        status.scheduler,
+        "alive_jobs",
+        lambda: status.scheduler.LiveJobs(
+            clusters=frozenset({"100", "102"}), procs=frozenset({"100.0"})
+        ),
+    )
 
     states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
 
-    assert states["deposit"]["submitted"] == [0]
+    assert states["deposit"]["submitted"] == [0, 2]
     assert states["deposit"]["failed"] == [1] and not (folder / "batch" / "deposit_1.submitted").exists()
-    assert states["deposit"]["uncertain"] == [2] and (folder / "batch" / "deposit_2.submitted").exists()
+    assert (folder / "batch" / "deposit_0.submitted").exists()
+    assert (folder / "batch" / "deposit_2.submitted").exists()
+
+    # When the scheduler cannot be asked, surviving records become uncertain and stay on disk.
+    monkeypatch.setattr(status.scheduler, "alive_jobs", lambda: None)
+    uncertain_states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
+
+    assert uncertain_states["deposit"]["uncertain"] == [0, 2]
+    assert (folder / "batch" / "deposit_0.submitted").exists()
+    assert (folder / "batch" / "deposit_2.submitted").exists()
 
 
 def test_status_does_not_delete_a_replacement_submission_written_during_scheduler_query(
@@ -131,17 +147,21 @@ def test_status_does_not_delete_a_replacement_submission_written_during_schedule
     folder, record = _folder(tmp_path, 1)
     sub = folder / "batch" / "deposit_0.submitted"
     sub.write_text(json.dumps({"job": "101"}))
+    calls = 0
 
-    def alive(job: str) -> bool:
-        if job == "101":
+    def alive() -> status.scheduler.LiveJobs:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
             sub.write_text(json.dumps({"job": "202"}))
-            return False
-        return job == "202"
+            return status.scheduler.LiveJobs(clusters=frozenset(), procs=frozenset())
+        return status.scheduler.LiveJobs(clusters=frozenset({"202"}), procs=frozenset())
 
-    monkeypatch.setattr(status.scheduler, "job_alive", alive)
+    monkeypatch.setattr(status.scheduler, "alive_jobs", alive)
 
     states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
 
+    assert calls == 2
     assert states["deposit"]["submitted"] == [0]
     assert sub.exists() and json.loads(sub.read_text())["job"] == "202"
 
@@ -152,7 +172,11 @@ def test_status_leaves_dead_submission_record_when_folder_lock_is_unavailable(
     folder, record = _folder(tmp_path, 1)
     sub = folder / "batch" / "deposit_0.submitted"
     sub.write_text(json.dumps({"job": "101"}))
-    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: False)
+    monkeypatch.setattr(
+        status.scheduler,
+        "alive_jobs",
+        lambda: status.scheduler.LiveJobs(clusters=frozenset(), procs=frozenset()),
+    )
     monkeypatch.setattr(status, "_lock", lambda path, what, wait=False: None)
 
     states = status.folder_states(CHAIN, folder, record, ready=lambda piece: True)
@@ -211,7 +235,11 @@ def test_a_submitted_record_that_goes_while_status_reads_it_leaves_its_job_in_it
     folder, record = _folder(tmp_path, 2)
     for i in (0, 1):
         (folder / "batch" / f"deposit_{i}.submitted").write_text(json.dumps({"job": str(100 + i)}))
-    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        status.scheduler,
+        "alive_jobs",
+        lambda: status.scheduler.LiveJobs(clusters=frozenset({"100", "101"}), procs=frozenset()),
+    )
     read_text = Path.read_text
     gone: list[str] = []
 
@@ -435,18 +463,18 @@ def _submitted_once(tmp_path: Path, monkeypatch, workflow: Workflow, config: dic
     root.mkdir()
     (root / "config.json").write_text(json.dumps({"workflow": workflow.name, "scan": {}, **config}))
     queued: list[str] = []
-    queried: list[str] = []
+    queried: list[tuple[str, ...]] = []
 
     def submit(*args: Any, **kwargs: Any) -> SimpleNamespace:
         queued.append(str(100 + len(queued)))
         return SimpleNamespace(job_id=queued[-1])
 
-    def alive(job: str) -> bool:
-        queried.append(job)
-        return job in queued
+    def alive() -> status.scheduler.LiveJobs:
+        queried.append(tuple(queued))
+        return status.scheduler.LiveJobs(clusters=frozenset(queued), procs=frozenset())
 
     monkeypatch.setattr(status.scheduler, "main", submit)
-    monkeypatch.setattr(status.scheduler, "job_alive", alive)
+    monkeypatch.setattr(status.scheduler, "alive_jobs", alive)
     argv = ["-b", workflow.name, "--seed", "1"]
     kwargs = {"jobs": 1, "batch": True, "mem": 1, "seed": 1, "dry_run": False, "_entry_command_prefix": (workflow.name,), "_argv": argv}
 
@@ -490,7 +518,7 @@ def test_a_generation_switched_while_status_reads_shows_the_jobs_of_the_new_one(
 
     assert switched == [record.name] and not record.exists()
     assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
-    assert queried == [queued[-1]] == ["101"]  # the job of the new generation, asked once
+    assert queried == [("100", "101")]  # the scheduler was asked once, after the new generation took over
 
 
 def test_a_generation_that_keeps_switching_is_read_a_bounded_number_of_times(tmp_path: Path, monkeypatch) -> None:
@@ -498,7 +526,11 @@ def test_a_generation_that_keeps_switching_is_read_a_bounded_number_of_times(tmp
     record["generation"] = "gen_0"
     for i in (0, 1):
         (folder / "batch" / f"deposit_{i}.gen_0.submitted").write_text(json.dumps({"job": str(100 + i)}))
-    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        status.scheduler,
+        "alive_jobs",
+        lambda: status.scheduler.LiveJobs(clusters=frozenset({"100", "101"}), procs=frozenset()),
+    )
     reads: list[str] = []
 
     def switching(path: Path) -> dict:
@@ -553,7 +585,7 @@ def test_an_out_of_date_run_switched_to_one_of_the_config_is_read_as_the_new_one
     assert not any("out of date" in line for line in lines), lines
     assert not any(line.strip().startswith("second ") for line in lines), lines
     assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
-    assert queried == [queued[-1]]
+    assert queried == [("100", "101")]
 
 
 @pytest.mark.parametrize("filename", ["job_1.seed_1.A.lock", "job_1.lock", "job_1.log"])
@@ -659,19 +691,23 @@ def test_shared_submitted_record_reports_all_slices_consistently_in_one_query(
     assert len(submitted_files) == 1
     assert not (folder / "batch" / "job_0.log").exists()
 
-    asked: list[str] = []
+    asked: list[int] = []
 
-    def fake_alive(job: str) -> bool | None:
-        asked.append(job)
-        return alive
+    def fake_alive() -> status.scheduler.LiveJobs | None:
+        asked.append(1)
+        if alive is None:
+            return None
+        if alive:
+            return status.scheduler.LiveJobs(clusters=frozenset(queued), procs=frozenset())
+        return status.scheduler.LiveJobs(clusters=frozenset(), procs=frozenset())
 
-    monkeypatch.setattr(status.scheduler, "job_alive", fake_alive)
+    monkeypatch.setattr(status.scheduler, "alive_jobs", fake_alive)
     states = status.folder_states(two, folder, record, ready=lambda piece: True)
 
     assert states["first"][expected] == [0]
     assert states["second"][expected] == [0]
     assert states["second"]["waiting"] == []
-    assert asked == [queued[0]]
+    assert asked == [1]
     assert submitted_files[0].exists() is (not removed)
 
 
@@ -701,8 +737,18 @@ def test_submitted_scan_is_linear_in_batch_directory_for_status_and_resubmit(
     for i in range(n_jobs):
         workflow_module._note_submitted(folder, i, ["first", "second"], str(1000 + i), generation)
 
-    monkeypatch.setattr(status.scheduler, "job_alive", lambda job: True)
-    monkeypatch.setattr(workflow_module.scheduler, "job_alive", lambda job: True)
+    alive_calls: list[int] = []
+    live_snapshot = status.scheduler.LiveJobs(
+        clusters=frozenset(str(1000 + i) for i in range(n_jobs)),
+        procs=frozenset(),
+    )
+
+    def counting_alive() -> status.scheduler.LiveJobs:
+        alive_calls.append(1)
+        return live_snapshot
+
+    monkeypatch.setattr(status.scheduler, "alive_jobs", counting_alive)
+    monkeypatch.setattr(workflow_module.scheduler, "alive_jobs", counting_alive)
 
     real_scandir = os.scandir
     scans: list[int] = []
@@ -731,14 +777,18 @@ def test_submitted_scan_is_linear_in_batch_directory_for_status_and_resubmit(
     assert len(states["first"]["submitted"]) == n_jobs
     assert len(states["second"]["submitted"]) == n_jobs
     assert scans == [n_jobs]
+    assert len(alive_calls) == 1
 
     scans.clear()
+    alive_calls.clear()
     left = workflow_module._not_submitted(folder, list(range(n_jobs)), ["first", "second"], generation)
     assert left == []
     assert scans == [n_jobs]
+    assert len(alive_calls) == 1
 
-    # When every slice is already done, folder_states does not scan batch/ at all.
+    # When every slice is already done, folder_states does not scan batch/ or ask the scheduler at all.
     scans.clear()
+    alive_calls.clear()
     for i in range(n_jobs):
         mark(folder, i, "first").touch()
         mark(folder, i, "second").touch()
@@ -746,6 +796,32 @@ def test_submitted_scan_is_linear_in_batch_directory_for_status_and_resubmit(
     assert len(done_states["first"]["done"]) == n_jobs
     assert len(done_states["second"]["done"]) == n_jobs
     assert scans == []
+    assert alive_calls == []
+
+
+def test_status_refreshes_live_snapshot_when_generation_switches_mid_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a cached LiveJobs snapshot already exists from an earlier folder and a
+    concurrent command switches this folder's generation during status inspection,
+    _settled must invalidate the cached snapshot before re-reading so the newly
+    submitted generation's job is not misclassified as failed."""
+    toy = Workflow(name="toy", slices=(Slice("first", print),), device=False)
+    root, again, queued, queried = _submitted_once(tmp_path, monkeypatch, toy, {"set": {}})
+    folder = root / "runs" / "default" / "seed_1"
+    (record,) = (folder / "batch").glob("*.submitted")
+    stale_cache: dict[str, status.scheduler.LiveJobs | None] = {
+        "live": status.scheduler.LiveJobs(clusters=frozenset(queued), procs=frozenset())
+    }
+
+    with monkeypatch.context() as patched:
+        switched = _switched_on(patched, "read_text", record, again)
+        lines = status._lines(toy, root, {}, live_cache=stale_cache)
+
+    assert switched == [record.name]
+    assert _slice_line(lines, "first") == "first 0/1 done; submitted [0]"
+    assert queried == [("100", "101")]
+    assert len(list((folder / "batch").glob("*.submitted"))) == 1
 
 
 # Deliberate change: a run that config.json no longer asks for, or a field it
