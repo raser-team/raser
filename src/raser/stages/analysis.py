@@ -60,6 +60,8 @@ from raser.lifecycle.workflow import batches
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
+from raser.supports.components import component_directory
+from raser.supports.paths import project_root_context
 
 
 def components_of(jobs, name: str) -> dict[str, Any]:
@@ -104,6 +106,13 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 # POSITIONS_FORM (= RESULT_FORM + 1 = 15): multi-position points written by `write_point`
 #     additionally sum each position's own deposited energy and index `trigger_stages.trigger.level_V`
 #     by job (invalidating both historical form 12 and form 13 multi-position nodes).
+#     Lazily pre-screened timeres runs keep the same form because their upstream current/readout/digitizer
+#     node IDs already differ from unscreened runs; their result.json additionally records top-level
+#     `pre_screened`, per-slot `pre_screened_by` / `pre_screened_skipped` on `positions.<slot>`,
+#     `trigger_stages.single_trigger.<slot>`, `timing.false_hits.<other>`, and
+#     `timing.event_rates.positions.<slot>`, with `null` for unmeasured single-channel fields
+#     (`false_hits.<other>.candidates` / `expected` plus upper bounds, and
+#     `event_rates.positions.<slot>.S_hz` / `noise_share`).
 RESULT_FORM = 14
 POSITIONS_FORM = RESULT_FORM + 1
 
@@ -119,9 +128,18 @@ def positions(jobs):
     """
     names = {name for _, job_nodes in jobs for name in job_nodes}
     if not any(name.split(".")[0] == "current" for name in names):
-        root = jobs[0][0]
-        flow = workflow.WORKFLOWS[json.loads((Path(root) / "config.json").read_text())["workflow"]]
-        names = {piece.name for piece in workflow.of_run(flow, workflow.read_config(flow, root).get("set", {})).slices}
+        root = Path(jobs[0][0])
+        flow = workflow.WORKFLOWS[json.loads((root / "config.json").read_text())["workflow"]]
+        with (
+            project_root_context(workflow.active_project_root(flow, root)),
+            component_directory(root),
+        ):
+            names = {
+                piece.name
+                for piece in workflow.of_run(
+                    flow, workflow.read_config(flow, root).get("set", {})
+                ).slices
+            }
     return sorted(name.split(".", 1)[1] for name in names if name.startswith("current."))
 
 
@@ -264,6 +282,56 @@ def _device_files(components):
     return devices
 
 
+def _slice_pre_screening(experiment, job_nodes, position: str) -> tuple[str | None, int]:
+    """Read (pre_screened_by, pre_screened_skipped) recorded on current.<position>."""
+    name = slice_name("current", position)
+    cur_path = slice_file(experiment, job_nodes, name)
+    if cur_path.is_file():
+        with h5py.File(str(cur_path), "r") as file:
+            if "pre_screened_by" in file.attrs:
+                return (
+                    str(file.attrs["pre_screened_by"]),
+                    int(file.attrs.get("pre_screened_skipped", 0)),
+                )
+    record = cur_path.parent / "node.json"
+    if record.is_file():
+        notes = json.loads(record.read_text(encoding="utf-8")).get("notes") or {}
+        if "pre_screened_by" in notes:
+            return (
+                str(notes["pre_screened_by"]),
+                int(notes.get("pre_screened_skipped", 0)),
+            )
+    return None, 0
+
+
+def _pre_screened_of(jobs, found: list[str]) -> dict[str, tuple[str, int]]:
+    """Pre-screening metadata across the jobs of a point: position -> (by, total_skipped)."""
+    screened: dict[str, tuple[str, int]] = {}
+    for position in found:
+        name = slice_name("current", position)
+        modes: set[str | None] = set()
+        total_skipped = 0
+        for experiment, job_nodes in jobs:
+            if name not in job_nodes:
+                continue
+            cur_path = slice_file(experiment, job_nodes, name)
+            if not cur_path.is_file() and not (cur_path.parent / "node.json").is_file():
+                continue
+            by, skipped = _slice_pre_screening(experiment, job_nodes, position)
+            modes.add(by)
+            total_skipped += skipped
+        if len(modes) > 1:
+            raise ValueError(
+                f"{_where(position)}: its jobs mix pre-screened and unscreened currents: "
+                f"{sorted(modes, key=str)}"
+            )
+        if modes:
+            only = next(iter(modes))
+            if only is not None:
+                screened[position] = (only, total_skipped)
+    return screened
+
+
 def field_slot(experiment, job_nodes, position):
     """The device-table slot the field of `position` reads, from the upstream
     of its current node; None for a chain of one device, whose field is
@@ -275,6 +343,12 @@ def field_slot(experiment, job_nodes, position):
         )
     upstream = json.loads(record.read_text(encoding="utf-8"))["inputs"]["upstream"]
     fields = [name for name in upstream if name == "field" or name.startswith("field.")]
+    if len(fields) > 1 and position is not None:
+        screener, _ = _slice_pre_screening(experiment, job_nodes, position)
+        if screener is not None and screener != position:
+            screener_slot = field_slot(experiment, job_nodes, screener)
+            if screener_slot is not None:
+                fields = [name for name in fields if name != f"field.{screener_slot}"]
     if len(fields) != 1:
         raise ValueError(f"{record}: {_where(position)} reads {sorted(fields)} for its field, not one")
     field = fields[0]
@@ -706,7 +780,7 @@ def rate_of_events(jobs):
     return event_rate(source["inputs"]["components"]["source"], generated, fraction), recorded
 
 
-def pair_timing(jobs, times, amplitudes, folder, summaries):
+def pair_timing(jobs, times, amplitudes, folder, summaries, *, pre_screened=None):
     """What `core.analysis.pairs.pair_timing` gives for the events selected
     at every position of a point, read from the digitizer files of its jobs,
     and the picture pair_time_difference_<a>_<b> of each pair in `folder`.
@@ -715,6 +789,8 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
     times  : position -> what `event_times` gives for its selected events
     amplitudes : position -> the amplitude threshold [V] of its selection
     summaries  : what `deposit_summaries` gives of `jobs` at every position
+    pre_screened : optional position -> (by_position, skipped_count) mapping for
+               lazily pre-screened positions
     """
     found = sorted(times)
     trigger_logic = coincidence_of(jobs, found)
@@ -777,6 +853,19 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
         for position in found
     }
     per_event, recorded = rate_of_events(jobs)
+    deposit_hits = (
+        {
+            pos: {
+                (place, int(event))
+                for place, summary in enumerate(summaries)
+                for event, t in summary.earliest[pos].items()
+                if not np.isnan(t)
+            }
+            for pos in pre_screened
+        }
+        if pre_screened
+        else None
+    )
     result, differences = _core_pair_timing(
         times,
         selected,
@@ -786,6 +875,8 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
         per_event,
         recorded,
         trigger_logic,
+        pre_screened=pre_screened,
+        deposit_hits=deposit_hits,
     )
     for pair, (values, signal) in differences.items():
         plots.draw_pair_differences(
@@ -794,7 +885,7 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
     return result
 
 
-def _point_result(jobs, tables, position, events_path, pictures, summaries):
+def _point_result(jobs, tables, position, events_path, pictures, summaries, *, pre_screened=None):
     """The result of one position of a point and what it has no result of for
     too few events.
 
@@ -829,7 +920,9 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
         places.append(place)
     missed = None if position is None else [summaries[place].missed[position] for place in places]
     efficiencies, charges = event_collection(currents, no_drift=no_drift, missed=missed)
-    result = {}
+    result: dict[str, Any] = {}
+    if pre_screened is not None:
+        result["pre_screened_by"], result["pre_screened_skipped"] = pre_screened
     if tables:
         threshold, amplitude_threshold, fractions, edge = table_setting(tables[0][3])
         result["reconstruction"] = {
@@ -945,7 +1038,9 @@ def _stage_summary(count: int, generated: int, per_event: float | None) -> dict[
     return entry
 
 
-def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any]:
+def _write_trigger_stages(
+    jobs, found: list[str], folder: Path, *, pre_screened=None
+) -> dict[str, Any]:
     """Save pre-trigger, per-slot single-trigger, coincidence-trigger and
     actually-triggered (job, event) pairs into trigger_stages.h5 and return
     their counts, fractions and rates [Hz] for result.json."""
@@ -1029,9 +1124,18 @@ def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any
         out.create_dataset("before_trigger", data=_event_pairs_array(before))
         single_group = out.create_group("single_trigger")
         for pos in found:
-            single_group.create_dataset(pos, data=_event_pairs_array(single[pos]))
+            ds = single_group.create_dataset(pos, data=_event_pairs_array(single[pos]))
+            if pre_screened and pos in pre_screened:
+                ds.attrs["pre_screened_by"], ds.attrs["pre_screened_skipped"] = pre_screened[pos]
         out.create_dataset("coincidence_trigger", data=_event_pairs_array(coincidence))
         out.create_dataset("triggered", data=_event_pairs_array(triggered))
+
+    single_summary: dict[str, dict[str, Any]] = {}
+    for pos in found:
+        entry = _stage_summary(len(single[pos]), generated, per_event)
+        if pre_screened and pos in pre_screened:
+            entry["pre_screened_by"], entry["pre_screened_skipped"] = pre_screened[pos]
+        single_summary[pos] = entry
 
     summary: dict[str, Any] = {
         "generated_events": generated,
@@ -1042,9 +1146,7 @@ def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any
             "level_V": levels,
         },
         "before_trigger": _stage_summary(len(before), generated, per_event),
-        "single_trigger": {
-            pos: _stage_summary(len(single[pos]), generated, per_event) for pos in found
-        },
+        "single_trigger": single_summary,
         "coincidence_trigger": _stage_summary(len(coincidence), generated, per_event),
         "triggered": _stage_summary(len(triggered), generated, per_event),
     }
@@ -1134,24 +1236,40 @@ def write_point(jobs, folder):
         result, missing, _ = _point_result(jobs, tables[None], None, folder / "events.h5", folder / "plots", summaries)
         (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         return "; ".join(missing) or None
+    screened = _pre_screened_of(jobs, found)
     results, missing, times = {}, [], {}
     for position in found:
         result, absent, times[position] = _point_result(
-            jobs, tables[position], position, folder / f"events.{position}.h5", folder / "plots" / position, summaries
+            jobs,
+            tables[position],
+            position,
+            folder / f"events.{position}.h5",
+            folder / "plots" / position,
+            summaries,
+            pre_screened=screened.get(position),
         )
         results[position] = result
         missing += [f"{position}: {reason}" for reason in absent]
     coincidence_of(jobs, found)
     written: dict[str, Any] = {
         "positions": results,
-        "trigger_stages": _write_trigger_stages(jobs, found, folder),
+        "trigger_stages": _write_trigger_stages(
+            jobs, found, folder, pre_screened=screened
+        ),
     }
+    if screened:
+        written["pre_screened"] = {
+            pos: {"by": by, "skipped": skipped}
+            for pos, (by, skipped) in screened.items()
+        }
     if all(value is not None for value in times.values()):
         amplitudes = {
             position: results[position]["reconstruction"]["amplitude_threshold"] * 1e-3
             for position in found
         }
-        written["timing"] = pair_timing(jobs, times, amplitudes, folder / "plots", summaries)
+        written["timing"] = pair_timing(
+            jobs, times, amplitudes, folder / "plots", summaries, pre_screened=screened
+        )
     (folder / "result.json").write_text(json.dumps(written, indent=2) + "\n")
     return "; ".join(missing) or None
 

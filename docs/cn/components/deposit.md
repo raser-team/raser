@@ -273,7 +273,7 @@ G4SETUP = {
 | 常数名或固定项 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `WORLD_HALF_SIDE` | `25000` | `um` | `src/raser/core/deposit/simulate_deposits.py`，器件、周边物体与源未超出该范围时的 Geant4 世界立方体默认半边长 |
-| `EMISSION_BLOCK_DECAYS` | `1000000` | 衰变 | 每块全空间衰变次数 |
+| `EMISSION_BLOCK_DECAYS` | `200000` | 衰变 | 每块全空间衰变次数 |
 | Geant4 `"Diamond"` 密度 | `3.52` | `g/cm^3` | `src/raser/core/deposit/geant4/detector_construction.py`，用碳（`"G4_C"`）构建金刚石探测器材料时的固定密度（PDG 原子与核性质表，diamond） |
 | Geant4 `"SiC"` 密度与原子配比 | `3.211`，`50 : 50` | `g/cm^3`, 无量纲 | `src/raser/core/deposit/geant4/detector_construction.py`，构建碳化硅探测器材料时的固定密度与硅、碳原子数配比（4H-SiC 在 300 K 的密度，引自 Ioffe NSM 数据库 <https://www.ioffe.ru/SVA/NSM/Semicond/SiC/basic.html>，原始出处 Gomes de Mesquita (1967)） |
 | 放射性衰变时间阈值 | `1.0e60` | `year` | `src/raser/core/deposit/geant4/interaction.py`，传给 `SetTimeThresholdForRadioactiveDecay` 以允许任意长寿命核素衰变 |
@@ -336,7 +336,7 @@ G4SETUP = {
    - $E_{\text{pulse}}$：单脉冲能量 `pulse_energy`，`J`；
    - $E_{\text{ph}}$：单光子能量，`J`；
    - $\text{FWHM}_t$：激光脉冲时间半高全宽 `temporal_FWHM`，`s`。
-3. **等份额网格切分与沉积写出（`_add_groups`、`laser_deposits`）**：对每种生效的吸收机制，沿器件内光路总长 $L$（`"top"`、`"bottom"` 为 $l_z$，`"edge"` 为 $l_x$，单位 `um`）取 $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ 个采样点梯形积分得到累积对数曲线与总对数 $N_{\text{tot}}$。将横截面按 `4` 个等载流子份额同心环（无量纲归一化半径 $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$，$r = 0, 1, 2, 3$，单光子 $k=2$，双光子 $k=4$）和 `8` 个等角扇区（$\phi_m = (m + 0.5)\pi/4$，$m = 0, \dots, 7$）切分为 `32` 个横截面单元，沿光路按等份额切分为 $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ 层。每个单元中心放置一个携带 $N_{\text{tot}} / (32 N_{\text{slab}})$ 对电子-空穴的载流子群，产生时刻为 `central_time`（`s`），落在器件横向边界外的群被舍弃。`laser_deposits` 将所有群封装为事例 `0` 的 `Deposits`（每群沉积能量按 $N_{\text{group}}\,\varepsilon_{\text{pair}}\times 10^{-6}\ \text{MeV}$ 写入）。
+3. **等份额网格切分与沉积写出（`_add_groups`、`laser_deposits`）**：对每种生效的吸收机制，沿器件内光路总长 $L$（`"top"`、`"bottom"` 为 $l_z$，`"edge"` 为 $l_x$，单位 `um`）取 $\lceil 50 L / \min(L, l_R, 10^6/\alpha) \rceil + 1$ 个采样点梯形积分得到器件内的累积对数曲线与总对数 $N_{\text{tot}}$（器件外的光不计）。将横截面按 `4` 个等载流子份额同心环（无量纲归一化半径 $\rho_r = \sqrt{-\ln(1 - (r + 0.5)/4)/k}$，$r = 0, 1, 2, 3$，单光子 $k=2$，双光子 $k=4$）和 `8` 个等角扇区（$\phi_m = (m + 0.5)\pi/4$，$m = 0, \dots, 7$）切分为 `32` 个横截面单元，沿光路按等份额切分为 $N_{\text{slab}} = \lceil \max(N_{\text{tot}} / \text{pairs\_per\_group},\, \text{groups}) / 32 \rceil$ 层。每个单元中心放置一个携带 $N_{\text{tot}} / (32 N_{\text{slab}})$ 对电子-空穴的载流子群，产生时刻为 `central_time`（`s`）；只要有单元中心落在器件横向边界外，各群就改为散布在光路与器件的横截面上（见 [`core/deposit`](../core/deposit.md)“激光载流子群”第 4 步）。`laser_deposits` 将所有群封装为事例 `0` 的 `Deposits`（每群沉积能量按 $N_{\text{group}}\,\varepsilon_{\text{pair}}\times 10^{-6}\ \text{MeV}$ 写入）。
 
 ## 库里有哪些组件
 

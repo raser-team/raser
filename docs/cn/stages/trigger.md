@@ -70,7 +70,7 @@ raser trig [路径]
 
 ## 软件实现
 
-- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None, *, together=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`，`together` 为与本位置共定电平的全部位置（`chain.expand` 以 `together=True` 展开时给出，否则为 `None`）；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。
+- `src/raser/stages/trigger.py`：本环节的模块。`triggered(kwargs, position=None, *, together=None)` 用示波器自己的触发，多位置实验里一个位置一片：读本位置的 `digitizer.h5`，触发条件取 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels`，`together` 为与本位置共定电平的全部位置（`chain.expand` 以 `together=True` 展开时给出，否则为 `None`）；上游在这个位置没留下数字波形文件时，本片不写文件，记 0 个事例。`coincident(kwargs, positions)` 用独立触发设备，一片读各位置的 `digitizer.<位置>.h5`、写各位置的 `trigger.<位置>.h5`，设置取 `trigger.device` 的组件内容，没有这个组件时报错；整个位置没留下数字波形文件时，它的槽位在所有事例里都不命中；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值。两个函数都返回被记录的事例数。`screened_events(kwargs, screen_by, *, coincidence_positions=None)` 为惰性预筛提供触发事例集合：示波器模式读 `trigger.<screen_by>.h5`，独立符合设备模式复用 `core/trigger/job.py:slot_hit_events` 直接在 `digitizer.<screen_by>.h5` 上按同一槽位边沿与过阈逻辑求命中事例。
 - `src/raser/core/trigger/`：越过电平、边沿、码型、槽位之间的符合与写出，见[触发（`core/trigger`）](../core/trigger.md)。
 
 ## 接口
@@ -105,7 +105,7 @@ raser trig [路径]
 
 通道写成 `CH1`、`CH2`……，第 $n$ 通道是 `readout.h5` 属性 `electrodes` 里下标为 $n-1$ 的电极；电极多于一台设备的 `channels` 时，编号接着排到下一台。缺了必写的键时报错，指出缺的 `trigger.<键>`；这种触发不用的键写 `null` 与不写等价，写了值就报错。`device` 不为 `null` 时 `mode`、`source`、`slope`、`level_V`、`channels` 都不写，写了就报错：两种触发只能选一种。数字化器组件文件里仍写 `trigger` 时 `digitizer` 环节报错（见[数字化器组件](../components/digitizer.md#键的含义)）。
 
-本环节自身的设置写在 `config.json` 的 `trigger` 段里。它们是分析参数，修改配置后重新运行时，已测到的事例可以复用，只重做 `trigger` 及之后的环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，组件内的参数写在该槽位对象中。换设备时，将槽位改成新组件的名字或带新 `name` 的对象，并一并移除原来的覆盖键。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
+本环节自身的设置写在 `config.json` 的 `trigger` 段里。它们是分析参数，常规情况下修改配置后重新运行时，已测到的事例可以复用，只重做 `trigger` 及之后的环节；例外是启用[惰性预筛](../bench/timeres.md#惰性预筛)的 `timeres`（需要 `dut` 触发成符合时），`current.ref`、`readout.ref` 与 `digitizer.ref` 排在 `dut` 触发之后，因此修改 `trigger` 设置会同时重算这三个 `ref` 环节。独立触发设备的组件放在 `components/trigger/` 下，由槽位 `trigger.device` 选用，组件内的参数写在该槽位对象中。换设备时，将槽位改成新组件的名字或带新 `name` 的对象，并一并移除原来的覆盖键。公共运行参数见[命令行接口（`raser`）](../cli.md)，配置分段与扫描见[实验、扫描点与种子](../lifecycle/experiments.md)。
 
 ### 读写的文件
 

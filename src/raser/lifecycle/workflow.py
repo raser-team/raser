@@ -285,16 +285,21 @@ class Workflow:
         WORKFLOWS[self.name] = self
 
 
-def of_run(workflow, options):
+def of_run(workflow, options, files=None):
     """The slices a run already made has, from the options it was made with:
     a workflow whose stages a setting chooses takes the slices that setting
     gives, and the sections of the stages it leaves out are idle; the others
     keep their own. A workflow already resliced keeps the stages it left out
     idle while the new slices do not have them. A setting of the stages that
-    no new slice reads, though its section has slices, is idle too."""
+    no new slice reads, though its section has slices, is idle too.
+
+    When `files` (the component snapshots recorded in run.json) is given, it is
+    handed to `workflow.reslice` under `_files` so slice selection reads the
+    frozen component content instead of re-reading files from disk."""
     if workflow.reslice is None:
         return workflow
-    pieces = workflow.reslice(options)
+    reslice_options = {**options, "_files": files} if files is not None else options
+    pieces = workflow.reslice(reslice_options)
     if pieces is None:
         return workflow
     kept = {piece.name.split(".", 1)[0] for piece in pieces}
@@ -825,8 +830,9 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             "project": os.environ.get("RASER_PROJECT_PATH"),
             "call_path": str(calling_folder().absolute()),
             "component_path": os.environ.get("RASER_COMPONENT_PATH"),
+            "scheduler_env": scheduler.scheduler_env_snapshot(),
         }
-        elsewhere = _make_shared(
+        elsewhere, refused = _make_shared(
             workflow, {**kwargs, "_waiting": waiting} if kwargs["batch"] else kwargs, [need for *_, need in todo], root
         )
         snapshots = _shared_snapshot(workflow, todo)
@@ -865,7 +871,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
         # points of its own beside them (register=False) has no views.
         if generation:
             _write_points(workflow, kwargs, root, scan, asked, todo, generation, table=not resumed, snapshots=snapshots)
-        failed = _run_points(workflow, kwargs, todo, label, elsewhere, root=root, held=held, snapshots=snapshots)
+        failed = _run_points(workflow, kwargs, todo, label, elsewhere, refused, root=root, held=held, snapshots=snapshots)
     finally:
         _close(held)
     if failed:
@@ -892,6 +898,39 @@ def _table(root, generation=None) -> dict:
     )
 
 
+def _generation_files_by_view(root: Path, generation: str | None) -> dict[str, dict]:
+    """Map view name to frozen component snapshot (`record["files"]`) recorded
+    by `generation`, scanning `runs/` once."""
+    if not generation:
+        return {}
+    by_view: dict[str, dict] = {}
+    for depth in ("*/run.json", "*/*/run.json"):
+        for path in sorted((root / RUNS).glob(depth)):
+            record = _read(path)
+            if record.get("generation") != generation:
+                continue
+            view = record.get("view")
+            files = record.get("files")
+            if isinstance(view, str) and isinstance(files, dict) and view not in by_view:
+                by_view[view] = files
+    return by_view
+
+
+def _generation_files(root: Path, generation: str | None) -> dict | None:
+    """First frozen component snapshot (`record["files"]`) recorded by `generation`."""
+    if not generation:
+        return None
+    for depth in ("*/run.json", "*/*/run.json"):
+        for path in sorted((root / RUNS).glob(depth)):
+            record = _read(path)
+            if record.get("generation") != generation:
+                continue
+            files = record.get("files")
+            if isinstance(files, dict):
+                return files
+    return None
+
+
 def complete_points(root, generation=None, pieces=None) -> list[str]:
     """The points of points.json of `generation` (_table) whose jobs are all
     finished (_finished), by the nodes the table lists for them. `pieces`,
@@ -903,12 +942,24 @@ def complete_points(root, generation=None, pieces=None) -> list[str]:
         return []  # no command ran yet
     base = WORKFLOWS[_read(root / "config.json")["workflow"]] if pieces is None else None
     settings = read_config(base, root).get("set", {}) if base else {}
+    reslices = base is not None and base.reslice is not None
+    files_by_view = _generation_files_by_view(root, generation) if reslices else {}
     done = []
     for name, row in table.items():
-        if base:
-            mine = of_run(base, {**settings, **row["values"]}).slices
-        else:
+        if base is None:
             mine = pieces
+        elif reslices:
+            with (
+                project_root_context(active_project_root(base, root)),
+                component_directory(root),
+            ):
+                mine = of_run(
+                    base,
+                    {**settings, **row["values"]},
+                    files_by_view.get(name),
+                ).slices
+        else:
+            mine = base.slices
         # a list over the jobs for the slices run job by job; one node, as of a field, is no job
         by_job = {piece: listed for piece, listed in row["nodes"].items() if isinstance(listed, list)}
         # a point of shared slices only, as of an app of a field, has no job: it is whole once they are;
@@ -1042,11 +1093,19 @@ def _check_active_generation(root, generation) -> bool:
     return False
 
 
-def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, snapshots=None) -> list:
+def _refusal_fails(kwargs) -> bool:
+    """Whether a point whose shared slice cannot be made fails the command.
+    Not one that a job started again: it would be tried again. Nor one whose
+    jobs the host submits: it submits none of a command that fails."""
+    return not kwargs.get("generation") and not (kwargs["batch"] and os.environ.get("RASER_SUBMIT_QUEUE"))
+
+
+def _run_points(workflow, kwargs, todo, label, elsewhere, refused=(), root=None, held=None, snapshots=None) -> list:
     """Start the jobs of every point of `todo`, in folders this command
     holds; what failed, a line each. `elsewhere` holds the keys of the shared
     slices another command is making: nothing starts this command again when
-    one of them is done."""
+    one of them is done. `refused` says, by key, why a shared slice cannot be
+    made: its points are left, the others run."""
     if snapshots is None:
         snapshots = _shared_snapshot(workflow, todo)
     failed: list = []
@@ -1057,6 +1116,7 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
         place for _, _, _, _, _, pt_before, _, _ in todo for _, place in pt_before
     }
     locked_list = [handle is not None for handle in held] if held is not None else [True] * len(todo)
+    live_cache: dict[str, scheduler.LiveJobs | None] = {}
     for (folder, left, stale, record, run_again, before, names, (shared, options, files)), folder_locked in zip(
         todo, locked_list, strict=True
     ):
@@ -1100,6 +1160,10 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
             for i in left
             if unready or any(not slices.mark(place, i, piece).exists() for piece, place in before)
         ]
+        if why := [refused[key] for piece in unready if (key := _shared_key(piece, options, files)) in refused]:
+            if _refusal_fails(kwargs):
+                failed.append(f"  {folder}: {why[0]}")
+            continue
         if waiting:
             left = [i for i in left if i not in waiting]
             needed = ", ".join(
@@ -1169,7 +1233,14 @@ def _run_points(workflow, kwargs, todo, label, elsewhere, root=None, held=None, 
                     record.pop("command", None)
                     record.pop("cwd", None)
                 names_of = names.split(",") if workflow.slices else ["job"]
-                left = _not_submitted(folder, left, names_of, generation or record.get("run_id"), folder_locked)
+                left = _not_submitted(
+                    folder,
+                    left,
+                    names_of,
+                    generation or record.get("run_id"),
+                    folder_locked,
+                    live_cache=live_cache,
+                )
                 if not _check_active_generation(root, generation):
                     return failed
             active = (root, generation) if generation is not None else None
@@ -1289,15 +1360,17 @@ def _shared_key(piece, options, files) -> str:
     return json.dumps([piece.name, {key: options.get(key) for key in piece.keys}, files.get("device")])
 
 
-def _make_shared(workflow, kwargs, needs, root) -> set[str]:
+def _make_shared(workflow, kwargs, needs, root) -> tuple[set[str], dict[str, str]]:
     """Make what the points share and is not ready, once for all the points
     that read the same of it; what is ready is taken as it is, and its owner
     brings its views up to date. `needs` holds, per point, (its shared slices,
     its options, its files). A shared slice that another command is making
     is left to it: the points wait. The keys of those are returned: nothing
-    of this command starts it again when the other one is done."""
+    of this command starts it again when the other one is done; and, by key,
+    why a shared slice cannot be made."""
     started = set()
     elsewhere: set[str] = set()
+    refused: dict[str, str] = {}
     for shared, options, files in needs:
         for piece in shared:
             same = _shared_key(piece, options, files)
@@ -1307,18 +1380,24 @@ def _make_shared(workflow, kwargs, needs, root) -> set[str]:
                 piece.shared.view_at(seen, files, place)
             elif same not in started:
                 started.add(same)
-                try:
-                    piece.shared.start(kwargs, seen, files)
-                except Running as running:  # another command makes it: the point waits
-                    print(f"{piece.name}: {running}")
-                    elsewhere.add(same)
-                    continue
-                if not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(seen, files) is None:
+                why = piece.shared.refused(seen, files)
+                if why is None:
+                    try:
+                        piece.shared.start(kwargs, seen, files)
+                    except Running as running:  # another command makes it: the point waits
+                        print(f"{piece.name}: {running}")
+                        elsewhere.add(same)
+                        continue
+                    why = piece.shared.refused(seen, files)
+                if why is not None:
+                    print(f"{piece.name}: {why}")
+                    refused[same] = why
+                elif not kwargs["batch"] and not kwargs["dry_run"] and piece.shared.ready(seen, files) is None:
                     raise RuntimeError(
                         f"{piece.name} was made in this process and is still not ready for a point of "
                         f"{root}: waiting would not help"
                     )
-    return elsewhere
+    return elsewhere, refused
 
 
 def make_shared(workflow, kwargs, root) -> None:
@@ -1341,10 +1420,13 @@ def make_shared(workflow, kwargs, root) -> None:
             for _, options, files in needs:
                 for piece in shared:
                     seen = flat(workflow, options, stage_of(piece.name))
-                    state = "ready" if piece.shared.ready(seen, files) is not None else "to be made"
+                    ready = piece.shared.ready(seen, files) is not None
+                    state = "ready" if ready else piece.shared.refused(seen, files) or "to be made"
                     print(f"{root}: {piece.name} {state} for {options}")
             return
-        _make_shared(workflow, kwargs, needs, root)
+        _, refused = _make_shared(workflow, kwargs, needs, root)
+    if refused and _refusal_fails(kwargs):
+        raise SystemExit("\n".join(refused.values()))
 
 
 def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, int]]]]:
@@ -1357,25 +1439,28 @@ def finished(workflow, kwargs, root) -> list[tuple[str, dict, list[tuple[Path, i
     if workflow.application and not kwargs.get("_application"):
         kwargs = {**kwargs, "_application": True}
     config = read_config(workflow, root)
-    workflow = of_run(workflow, config.get("set", {}))
-    with component_directory(root):
+    with (
+        project_root_context(active_project_root(workflow, root, kwargs)),
+        component_directory(root),
+    ):
+        workflow = of_run(workflow, config.get("set", {}))
         _, points, asked = _points(workflow, kwargs, config, {})
-    result = []
-    for name in asked:
-        options, files = points[name][:2]
-        now = json.loads(json.dumps({"options": options, "files": files}))
-        done = []
-        for path in sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json")):
-            old, label = _read(path), path.parent.name
-            # Each run folder is read with the stages its own run.json chose.
-            run = of_run(workflow, options_of_run(workflow, path.parent))
-            # A seed folder kept aside by a rerun is named seed_<n>_<time>.
-            kept = workflow.seeds and label.startswith("seed_") and label != f"seed_{old['seed']}"
-            any_code = {**old, "commit": ""}  # a finished run counts whatever its commit
-            if not kept and _outdated(run, any_code, {**any_code, **now}) is None:
-                marks = sorted((path.parent / "batch").glob("job_*.done"))
-                done += [(path.parent, int(mark.stem.split("_")[1])) for mark in marks]
-        result.append((name, options, done))
+        result = []
+        for name in asked:
+            options, files = points[name][:2]
+            now = json.loads(json.dumps({"options": options, "files": files}))
+            done = []
+            for path in sorted(run_folder(root, name).glob("*/run.json" if workflow.seeds else "run.json")):
+                old, label = _read(path), path.parent.name
+                # Each run folder is read with the stages its own run.json chose.
+                run = of_run(workflow, options_of_run(workflow, path.parent), old.get("files"))
+                # A seed folder kept aside by a rerun is named seed_<n>_<time>.
+                kept = workflow.seeds and label.startswith("seed_") and label != f"seed_{old['seed']}"
+                any_code = {**old, "commit": ""}  # a finished run counts whatever its commit
+                if not kept and _outdated(run, any_code, {**any_code, **now}) is None:
+                    marks = sorted((path.parent / "batch").glob("job_*.done"))
+                    done += [(path.parent, int(mark.stem.split("_")[1])) for mark in marks]
+            result.append((name, options, done))
     return result
 
 
@@ -1451,9 +1536,14 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
         raise ValueError(f"{root}: no points.json; run the experiment first")
     config = _read(root / "config.json")
     workflow = WORKFLOWS[config["workflow"]]
-    # The stages config.json asks now.
-    asked = read_config(workflow, root).get("set", {})
-    workflow = of_run(workflow, asked)
+    # The stages config.json asks now (or the frozen snapshot of `generation`).
+    with (
+        project_root_context(active_project_root(workflow, root)),
+        component_directory(root),
+    ):
+        asked = read_config(workflow, root).get("set", {})
+        if workflow.reslice is not None:
+            workflow = of_run(workflow, asked, _generation_files(root, generation))
 
     def own_of(flow) -> list:
         """The slices a run of `flow` runs itself."""
@@ -1482,13 +1572,17 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
     # The run folders of the experiment, each with the slices its run.json
     # chose: runs/<point>/<label>, or runs/<point> without seeds.
     runs = []
-    for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
-        record = _read(folder / "run.json")
-        if not record or (workflow.seeds and "seed" not in record):
-            continue
-        options = record.get("options", {})
-        flow = of_run(workflow, options)
-        runs.append((folder, record, options, flow, sign_of(flow)))
+    with (
+        project_root_context(active_project_root(workflow, root)),
+        component_directory(root),
+    ):
+        for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
+            record = _read(folder / "run.json")
+            if not record or (workflow.seeds and "seed" not in record):
+                continue
+            options = record.get("options", {})
+            flow = of_run(workflow, options, record.get("files"))
+            runs.append((folder, record, options, flow, sign_of(flow)))
 
     for run in runs:
         names += [piece.name for piece in own_of(run[3]) if piece.name not in names]
@@ -2267,22 +2361,31 @@ def _job_tail(workflow, kwargs, generation, run_id=None) -> list:
 
 def _preview(workflow, kwargs, folder, left) -> None:
     """What a test run (-t with -b) shows of the jobs `left` of a seed folder:
-    the script, the description and the submit command of each, and submits
+    the script, the description and the submit command, and submits
     none of them."""
     record = _read(Path(folder) / "run.json")
     generation, run_id = record.get("generation"), record.get("run_id")
     destination = "." if _is_application(workflow, kwargs) else workflow.words[0]
+    shared_tail = [*_job_tail(workflow, kwargs, generation, run_id), "--job-dir", str(folder)]
     plan = jobs.plan_indexed_jobs(
         kwargs["_entry_command_prefix"],
-        [*_job_tail(workflow, kwargs, generation, run_id), "--job-dir", str(folder)],
+        shared_tail,
         len(left),
         use_cluster=True,
         mem=kwargs["mem"],
         destination=destination,
         indices=left,
     )
-    for command in plan.commands:
-        scheduler.main(destination, command, kwargs["mem"], is_test=True)
+    if len(left) == 1:
+        scheduler.main(destination, plan.commands[0], kwargs["mem"], is_test=True)
+    else:
+        scheduler.main_batch(
+            destination,
+            (*kwargs["_entry_command_prefix"], *shared_tail),
+            list(left),
+            kwargs["mem"],
+            is_test=True,
+        )
 
 
 def _start(workflow, kwargs, folder, left, alone) -> None:
@@ -2290,7 +2393,11 @@ def _start(workflow, kwargs, folder, left, alone) -> None:
     single = kwargs.get("jobs") is None and not kwargs["batch"]
     # A job is of the generation or run_id of the run that started it: run.json
     # may point to a newer run by the time a job waiting in the queue starts.
-    current = _read(Path(folder) / "run.json")
+    current = (
+        {}
+        if ("_generation" in kwargs and "_run_id" in kwargs)
+        else _read(Path(folder) / "run.json")
+    )
     generation = kwargs["_generation"] if "_generation" in kwargs else current.get("generation")
     run_id = kwargs["_run_id"] if "_run_id" in kwargs else current.get("run_id")
     if single and alone:
@@ -2393,9 +2500,7 @@ def _run_one_job(workflow, kwargs, folder, index):
     current = _read(folder / "run.json")
     root = experiment_of(folder, workflow.seeds)
     belongs = bool(record) and _same_run(current, record)
-    if belongs:
-        workflow = of_run(workflow, record["options"])
-    if not belongs or not _of_generation(current, root, index, given, workflow.slices):
+    if not belongs:
         print(
             f"job {index} of {folder} was started for {given or run_id} and is no job of it there now "
             f"(run.json is of {current.get('generation') or current.get('run_id')}): "
@@ -2409,6 +2514,14 @@ def _run_one_job(workflow, kwargs, folder, index):
         component_directory(root),
         _device_of_run(workflow, kwargs, root),
     ):
+        workflow = of_run(workflow, record["options"], record.get("files"))
+        if not _of_generation(current, root, index, given, workflow.slices):
+            print(
+                f"job {index} of {folder} was started for {given or run_id} and is no job of it there now "
+                f"(run.json is of {current.get('generation') or current.get('run_id')}): "
+                "another command of the seed label took it over; the job does nothing"
+            )
+            return
         _run_one_job_in_project(workflow, kwargs, folder, index, record, root)
 
 
@@ -3365,6 +3478,7 @@ def _submitted_from_index(
             saved = parsed_cache[path]
         else:
             if not path.is_file():
+                gone = True
                 if parsed_cache is not None:
                     parsed_cache[path] = None
                 continue
@@ -3423,23 +3537,37 @@ def _note_submitted(folder, index, names, job, generation, run_id=None) -> None:
     os.replace(part, path)
 
 
-def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
+def _not_submitted(
+    folder,
+    left,
+    names,
+    generation,
+    locked=True,
+    *,
+    live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
     they would run in `generation`. The command of a generation, holding
     the folder, removes the records of the others and the old ones without
     one: their jobs are submitted again; when the folder lock could not be
     taken, other generations' records are left alone so a newer run's are
     never removed concurrently. A record that goes while it is
-    read is of a job that ended: not submitted this time. On the login node the scheduler is asked about each
-    other: one it no more holds failed, its record goes and it is submitted
+    read is of a job that ended: not submitted this time. On the login node the scheduler is asked once per pass:
+    one it no more holds failed, its record goes and it is submitted
     again; one it cannot be asked about stays as it is. A job on the cluster
     that starts the command again does not ask it."""
     on_cluster = bool(os.environ.get("RASER_CLUSTER_JOB"))
     by_index = _submitted_index(folder, generation, clean_foreign=bool(generation is not None and locked))
-    asked: dict = {}
+    cache = {} if live_cache is None else live_cache
+    # Eagerly read every candidate record in this folder before any scheduler query
+    # so every record checked against a fresh snapshot existed before the query ran.
+    entries = [
+        (index, *_submitted_from_index(by_index.get(index, []), names, generation))
+        for index in left
+    ]
+    snapshot_fresh = False
     kept, gone = [], []
-    for index in left:
-        records, disappeared = _submitted_from_index(by_index.get(index, []), names, generation)
+    for index, records, disappeared in entries:
         if disappeared and not records:
             print(f"{folder}: job {index}: its record went while it was read; not submitted this time")
             gone.append(index)
@@ -3449,21 +3577,49 @@ def _not_submitted(folder, left, names, generation, locked=True) -> list[int]:
             continue
         if on_cluster:
             continue
+        if "live" not in cache:
+            cache["live"] = scheduler.alive_jobs()
+            snapshot_fresh = True
+        live = cache["live"]
         alive_any = False
         uncertain_any = False
+        dead_records: list[tuple[Path, str]] = []
         for path, saved in records:
             job = saved["job"]
-            if job not in asked:
-                asked[job] = scheduler.job_alive(job)
-            if asked[job] is False:
-                print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
-                path.unlink(missing_ok=True)
-            elif asked[job] is None:
+            state = None if live is None else live.contains(job)
+            # Never declare a record dead from a snapshot taken before this folder's
+            # records were read (protects lockless concurrent submissions across points).
+            if state is False and not snapshot_fresh:
+                cache["live"] = scheduler.alive_jobs()
+                snapshot_fresh = True
+                live = cache["live"]
+                state = None if live is None else live.contains(job)
+            if state is False:
+                dead_records.append((path, job))
+            elif state is None:
                 print(f"{folder}: job {index} ({job}): the scheduler cannot be asked; left as it is")
                 uncertain_any = True
             else:
                 alive_any = True
-        if not alive_any and not uncertain_any:
+        if dead_records and not locked:
+            # Without the folder lock, another submitter can replace a record at any moment
+            # before unlink(), so never delete or auto-resubmit on a negative query result.
+            for path, job in dead_records:
+                print(
+                    f"{folder}: job {index} ({job}) is no more on the cluster, "
+                    f"but the folder is not locked; left as it is "
+                    f"(remove {path} manually after confirming no concurrent submission)"
+                )
+            uncertain_any = True
+            dead_records = []
+        will_resubmit = bool(dead_records) and not alive_any and not uncertain_any
+        for path, job in dead_records:
+            if will_resubmit:
+                print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
+            else:
+                print(f"{folder}: job {index} ({job}) is no more on the cluster; removing stale record")
+            path.unlink(missing_ok=True)
+        if will_resubmit:
             kept.append(index)
     if already := sorted(set(left) - set(kept) - set(gone)):
         print(f"{folder}: jobs {already} are submitted already")
@@ -3511,6 +3667,8 @@ def _start_again(workflow, record, folder, progress) -> bool:
                 )
                 if field in entry
             }
+            if isinstance(entry.get("scheduler_env"), dict):
+                overrides.update(entry["scheduler_env"])
             if _run_again(words, entry["cwd"], depth, entry.get("project"), env_overrides=overrides or None):
                 with _record_lock(folder):
                     link = folder / "run.json"

@@ -25,6 +25,7 @@
   },
   "readout": {
     "amplifier": "SantaCruz+Gali52+Termination50",
+    "small_signal": true,
     "sheet_resistance": null,
     "pre_window_ns": 15.0,
     "max_post_window_ns": 1000.0,

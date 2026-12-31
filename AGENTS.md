@@ -92,9 +92,8 @@ Keep changes small, explicit, and verifiable.
 
 ## ✅ Verification
 
-State observable success criteria before editing. Reproduce bugs before fixing
-them and add behavior-focused regression coverage. Run focused checks first,
-then the repository gates:
+Reproduce bugs before fixing them and add behavior-focused regression coverage.
+Run focused checks first, then the repository gates:
 
 ```bash
 make format

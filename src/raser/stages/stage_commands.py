@@ -19,6 +19,7 @@ from raser.lifecycle.workflow import execute
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.lifecycle.workflow import run_arguments
+from raser.supports.components import component_directory
 from raser.supports.paths import calling_folder
 from raser.supports.paths import fixed_calling_folder
 from raser.supports.paths import is_path_input
@@ -355,8 +356,9 @@ def run(stage, kwargs):
 
             return readout.draw(folder, device, kwargs)
     # The stages this command runs: those its config.json chooses.
-    config = read_config(workflow, folder)
-    workflow = of_run(workflow, config.get("set", {}))
+    with project_root_context(project, components), component_directory(folder):
+        config = read_config(workflow, folder)
+        workflow = of_run(workflow, config.get("set", {}))
     names = [piece.name for piece in workflow.slices]
     stages = {name.split(".")[0] for name in names} | (
         {"analysis"} if workflow.analysis else set()

@@ -63,6 +63,7 @@ def a_folder_of_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
     in, with the built-in templates as they are installed; whatever a bare
     name makes goes there. No test writes into the templates."""
     monkeypatch.delenv("RASER_CALL_PATH", raising=False)
+    monkeypatch.delenv("RASER_EMISSION_CACHE", raising=False)
     monkeypatch.chdir(tmp_path_factory.mktemp("here"))
     before = _digests(TEMPLATES_ROOT)
     yield

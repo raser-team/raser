@@ -215,7 +215,7 @@ def spatial_factor(spatial, carrier, x, y, z, spatial_seed=None):
     return factor
 
 
-def trap_rates(path, carriers, my_f, trapping, spatial_seed=None):
+def trap_rates(path, carriers, my_f, trapping, spatial_seed=None, *, rate_lookup=None):
     """Rate [1/s] each step of a path traps its carriers at, read at its start."""
     if not trapping.trap:
         return np.zeros(len(path) - 1)
@@ -226,8 +226,14 @@ def trap_rates(path, carriers, my_f, trapping, spatial_seed=None):
             f"has no {carrier} trapping rate; disable trapping or re-import the TCAD field "
             "with TrappingRate_n/TrappingRate_p in s^-1 or explicit `--tcad-trapping lifetime`"
         )
-    rate = my_f.get_trap_h if carriers > 0 else my_f.get_trap_e
-    rates = np.array([_non_negative_rate(rate(x, y, z), "trapping rates") for x, y, z, _ in path[:-1]])
+    if rate_lookup is not None:
+        rates = np.array(rate_lookup(path[:-1], carrier), dtype=np.float64, copy=True)
+        if not np.all(np.isfinite(rates) & (rates >= 0.0)):
+            bad = int(np.flatnonzero(~(np.isfinite(rates) & (rates >= 0.0)))[0])
+            _non_negative_rate(rates[bad], "trapping rates")
+    else:
+        rate = my_f.get_trap_h if carriers > 0 else my_f.get_trap_e
+        rates = np.array([_non_negative_rate(rate(x, y, z), "trapping rates") for x, y, z, _ in path[:-1]])
     if trapping.scale is not None:
         rates *= _non_negative_rate(trapping.scale[carrier], "trapping rate scale")
     if trapping.spatial is not None:
@@ -247,14 +253,14 @@ def _non_negative_rate(value, name):
     return float(number)
 
 
-def _step_losses(path, carriers, my_f, trapping, spatial_seed=None):
+def _step_losses(path, carriers, my_f, trapping, spatial_seed=None, *, rate_lookup=None):
     """Return the total loss rate times the duration for each step."""
     times = path[:, 3]
     with np.errstate(over="ignore"):
         dt = np.diff(times)
         if not np.all(np.isfinite(times)) or not np.all(np.isfinite(dt) & (dt >= 0.0)):
             raise ValueError("path timestamps must be finite and non-decreasing")
-        rates = trap_rates(path, carriers, my_f, trapping, spatial_seed)
+        rates = trap_rates(path, carriers, my_f, trapping, spatial_seed, rate_lookup=rate_lookup)
         if trapping.lifetime is not None:
             tau = _positive(trapping.lifetime[_carrier(carriers)], "carrier lifetime")
             rates += 1.0 / tau
@@ -263,9 +269,9 @@ def _step_losses(path, carriers, my_f, trapping, spatial_seed=None):
         return rates * dt
 
 
-def survivors_and_ends(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None):
+def survivors_and_ends(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None, rate_lookup=None):
     """Return signed (step average, step end) arrays of shape (points - 1,)."""
-    decay = _step_losses(path, carriers, my_f, trapping, spatial_seed)
+    decay = _step_losses(path, carriers, my_f, trapping, spatial_seed, rate_lookup=rate_lookup)
     if trapping.mode == "stochastic":
         return _stochastic_survivors(decay, carriers, rng=rng)
     with np.errstate(over="ignore"):
@@ -280,7 +286,7 @@ def survivors(path, carriers, my_f, trapping, *, rng=None, spatial_seed=None):
     return survivors_and_ends(path, carriers, my_f, trapping, rng=rng, spatial_seed=spatial_seed)[0]
 
 
-def survivors_at(path, carriers, my_f, trapping, step, fraction, *, spatial_seed=None):
+def survivors_at(path, carriers, my_f, trapping, step, fraction, *, spatial_seed=None, rate_lookup=None):
     """Carriers of a cluster not yet lost `fraction` of the way through step
     `step` of its path, as `survivors` does for `deterministic`."""
     if trapping.mode != "deterministic":
@@ -289,7 +295,7 @@ def survivors_at(path, carriers, my_f, trapping, step, fraction, *, spatial_seed
         raise IndexError(f"step {step} is out of range for a path with {len(path) - 1} steps")
     if not 0.0 <= fraction <= 1.0:
         raise ValueError(f"fraction must be in [0, 1], not {fraction!r}")
-    decay = _step_losses(path[: step + 2], carriers, my_f, trapping, spatial_seed)
+    decay = _step_losses(path[: step + 2], carriers, my_f, trapping, spatial_seed, rate_lookup=rate_lookup)
     partial = 0.0 if fraction == 0.0 else fraction * decay[-1]
     with np.errstate(over="ignore"):
         return carriers * np.exp(-(decay[:-1].sum() + partial))

@@ -23,6 +23,9 @@ class Shared:
     # (kwargs of the command, options, files) of a point: make it, in this
     # process or as jobs on the cluster when the command has -b
     start: Callable
+    # (options, files) of a point whose one is not ready -> why making it
+    # (again) would not make it ready, or None when it may
+    refused: Callable = lambda options, files: None
     # (options, files) of a point -> what tells one making of it from another,
     # as a digest of what it was made from; None when it is not ready. The
     # slices that read it run again when it changes.

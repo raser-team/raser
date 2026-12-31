@@ -36,7 +36,7 @@
 
 - `-b`: Submits jobs to the cluster queue; incompatible with drawing commands (`model --draw`, `device --draw`, `field --draw`, `deposit --draw`, `readout --draw`), exiting with an error when combined.
 - `-t`: Combined with `-b`, checks and previews submission details without actually submitting jobs; `-t` is written before the subcommand only (`raser -b -t signal HPK-Si-PiN`; `-b` may be before or after the subcommand), and after the subcommand it fails with `unrecognized arguments`; given without `-b` it fails with `-t/--test requires -b/--batch`, and it exits with an error when combined with the drawing commands above.
-- `-mem <tier>`: Written after the subcommand only; Combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
+- `-mem <tier>`: Written after the subcommand only; combined with `-b`, requests `8000 × <tier>` MB of memory per job (default `1`) unless overridden by `RASER_CLUSTER_MEMORY_MB` (still requiring a positive integer `-mem`); when `-bb`, `-bbb`, etc. are stacked, the tier is the larger of the count of `b` and `-mem`.
 - `--help`: Prints help for the top-level command or a subcommand and exits.
 - `--version`: Prints the current `raser` version number and exits.
 
