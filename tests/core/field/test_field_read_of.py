@@ -8,7 +8,8 @@ import pytest
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
 from raser.core.field import solver_section
-from raser.core.field.reading import changed
+from raser.core.field.reading import changed, noted
+from raser.core.model.recombination import SRH_LIFETIME
 
 pytestmark = pytest.mark.devsim
 
@@ -35,6 +36,8 @@ def test_what_a_solve_reads_is_known_before_it_solves_and_nothing_is_written(
     # the doping and the bias the file gives are what the field is solved from
     assert "doping" in found["read"]["keys"]
     assert found["read"]["keys"]["bias"]["voltage"] == 200.0
+    # so are the lifetimes of silicon, which the file does not give
+    assert found["read"]["attributes"]["srh_lifetime"] == noted(SRH_LIFETIME["Si"])
     assert json.loads(json.dumps(found)) == found
     assert os.listdir(tmp_path) == []
 
@@ -52,6 +55,26 @@ def test_the_solver_settings_of_the_device_file_are_among_what_a_solve_reads(tmp
     assert changed(without, Detector("HPK-Si-PiN", coarse)) == ["field"]
     assert changed(with_coarse, Detector("HPK-Si-PiN", coarse)) == []
     assert changed(with_coarse, Detector("HPK-Si-PiN", finer)) == ["field.solver"]
+
+
+@pytest.mark.parametrize("legacy, carrier", [("taun", "tau_n"), ("taup", "tau_p")])
+def test_equivalent_silicon_lifetime_inputs_share_a_field(
+    tmp_path, monkeypatch, legacy, carrier
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    device = device_json("HPK-Si-PiN")
+    old = {**device, "parameter": {"name": legacy, "value": 0.002}}
+    new = {**device, "srh_lifetime": {carrier: 0.002}}
+    reads = [
+        solver_section.read_of(_kwargs("HPK-Si-PiN", _files={"device": d}))["read"]
+        for d in (old, new)
+    ]
+    assert reads[0] == reads[1]
+    for d in (old, new):
+        assert changed(reads[0], Detector("HPK-Si-PiN", d)) == []
+    assert changed(reads[0], Detector("HPK-Si-PiN", device)) == ["srh_lifetime"]
+    other = {**new, "parameter": {"name": "T", "value": 290}}
+    assert "parameter" in changed(reads[0], Detector("HPK-Si-PiN", other))
 
 
 def test_the_read_of_a_device_covers_its_weighting_field_too(tmp_path, monkeypatch) -> None:

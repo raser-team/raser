@@ -46,6 +46,7 @@ def _read(device: dict[str, Any]) -> dict[str, Any]:
     reading.dimension
     reading.mobility_model
     reading.bandgap_narrowing
+    reading.srh_lifetime
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict.get("field", {}).get("solver")
     return reading.read
@@ -418,6 +419,51 @@ def test_a_field_whose_avalanche_was_summed_over_edges_is_solved_again(
         assert field.outdated({**options, "read": before}, options) is None
 
 
+# Deliberate change: find or outdated without the srh_lifetime rule, the rule
+# applied to silicon carbide too, or a solve that does not note the lifetimes.
+@pytest.mark.parametrize(
+    ("name", "refused"), [("HPK-Si-PiN", True), ("NJU-PiN", False)]
+)
+def test_a_silicon_field_that_does_not_say_its_lifetimes_is_solved_again(
+    project: Path, name: str, refused: bool
+) -> None:
+    device = device_json(name)
+    before = _read(device)
+    noted = before["attributes"].pop("srh_lifetime")
+    options: dict[str, Any] = {
+        "options": {"mode": "full", "irradiation_flux": None},
+        "files": {"device": device},
+    }
+    old = _node(project, device, read=before)
+    assert field.find(_settings(device), device) == (None if refused else old)
+    assert (field.outdated({**options, "read": before}, options) is not None) == refused
+
+    before["attributes"]["srh_lifetime"] = noted
+    new = _node(project, device, read=before)
+    assert new != old
+    assert field.outdated({**options, "read": before}, options) is None
+    if refused:
+        assert field.find(_settings(device), device) == new
+
+
+def test_lifetime_pairs_select_distinct_fields_even_with_the_same_sum(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    pairs = [(0.001, 0.007), (0.007, 0.001)]
+    for n, p in pairs * 2:
+        device = {**_device(), "srh_lifetime": {"tau_n": n, "tau_p": p}}
+        field.solve(_parsed(device, "-bias", "200"))
+    assert solved["reads"] == [200.0, 200.0]
+    root = project / "field"
+    table = json.loads((root / "points.json").read_text())
+    assert len({row["node"] for row in table.values()}) == 2
+    for n, p in pairs:
+        name = f"tau_n_{n}_tau_p_{p}_voltage_200"
+        assert table[name]["values"]["srh_lifetime"] == {"tau_n": n, "tau_p": p}
+        assert (root / "points" / name).samefile(root / "nodes" / table[name]["node"])
+    assert field.find(_settings(_device()), _device()) is None
+
+
 # Deliberate change: find without the `"bandgap_narrowing" not in read["attributes"]`
 # check, or solve/find ignoring the field/config.json bandgap_narrowing override.
 def test_a_devsim_node_is_the_field_of_the_bandgap_narrowing_it_was_solved_with(
@@ -773,7 +819,12 @@ def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_chan
     table = json.loads((project / "field" / "points.json").read_text())
     assert table == {
         "voltage_200": {
-            "values": {"voltage": 200, "irradiation_flux": 0, "mode": "full"},
+            "values": {
+                "voltage": 200,
+                "irradiation_flux": 0,
+                "mode": "full",
+                "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
+            },
             "node": first.name,
         }
     }
@@ -885,11 +936,13 @@ def test_the_field_settings_an_experiment_has_of_its_own_make_nodes_and_points_o
         "irradiation_flux": 0,
         "mode": "full",
         "drain_bias": 5,
+        "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
     }
     assert table["voltage_200"]["values"] == {
         "voltage": 200,
         "irradiation_flux": 0,
         "mode": "full",
+        "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
     }
 
 

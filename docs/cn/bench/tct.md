@@ -145,6 +145,7 @@ raser tct NJU-PiN
 | `deposit.laser.fy_rel` | `0.5` | 无量纲 | 激光焦点在器件 $y$ 方向的相对坐标，绝对位置 $y_{\text{focus}} = \text{fy\_rel}\cdot l_y$（$\mu\text{m}$） |
 | `deposit.laser.fz_rel` | `0.5`（扫描时写成列表，如 `[0.1, 0.3, 0.5, 0.7, 0.9]`） | 无量纲 | 激光焦点在器件深度 $z$ 方向的相对坐标，绝对位置 $z_{\text{focus}} = \text{fz\_rel}\cdot l_z$（$\mu\text{m}$） |
 | `field.voltage` | `null`（取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
+| `field.device.srh_lifetime.tau_n`、`field.device.srh_lifetime.tau_p` | 省略 | s | 硅器件可分别设置或[扫描电子和空穴寿命](../stages/field.md)。 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 设为 `true` 时使用[小信号卷积](../stages/readout.md)，大脉冲经过非线性电路时可能出现偏差 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
