@@ -1279,10 +1279,16 @@ def _run_points(
                     generation or record.get("run_id"),
                     folder_locked,
                     live_cache=live_cache,
+                    is_done=(
+                        None
+                        if stale
+                        else (lambda idx: not _unfinished_indices(workflow, record, folder, [idx], names))
+                    ),
                 )
             if not stale and left:
                 remaining = _unfinished_indices(workflow, record, folder, left, names)
-                if done_now := [i for i in left if i not in set(remaining)]:
+                remaining_set = set(remaining)
+                if done_now := [i for i in left if i not in remaining_set]:
                     print(f"{folder}: jobs {done_now} are done already")
                 left = remaining
             if kwargs["batch"] and not os.environ.get("RASER_SUBMIT_QUEUE"):
@@ -3754,6 +3760,7 @@ def _not_submitted(
     locked=True,
     *,
     live_cache: dict[str, scheduler.LiveJobs | None] | None = None,
+    is_done: Callable[[int], bool] | None = None,
 ) -> list[int]:
     """The jobs of `left` to submit: not those already submitted for a slice
     they would run in `generation`. The command of a generation, holding
@@ -3847,7 +3854,11 @@ def _not_submitted(
             uncertain_any = True
             dead_records = []
         will_resubmit = bool(dead_records) and not alive_any and not uncertain_any
+        done_during_query = will_resubmit and is_done is not None and is_done(index)
         for path, job in dead_records:
+            if done_during_query:
+                path.unlink(missing_ok=True)
+                continue
             if will_resubmit:
                 print(f"{folder}: job {index} ({job}) is no more on the cluster: it failed and is submitted again")
             else:

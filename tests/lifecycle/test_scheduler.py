@@ -2736,3 +2736,120 @@ def test_stdout_broken_pipe_preserves_sbatch_unknown_status_error(
     assert len(recs) == 1
     saved = json.loads(recs[0].read_text(encoding="utf-8"))
     assert saved["status"] == "unknown" and saved["job"] is None
+
+
+@pytest.mark.parametrize("sliced", [True, False])
+def test_login_node_job_finishing_during_alive_jobs_prints_done_not_failed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sliced: bool,
+) -> None:
+    """When a job finishes while the login node is querying alive_jobs(),
+    _run_points must report `are done already` and submit only remaining
+    indices—never falsely printing `is no more on the cluster: it failed and
+    is submitted again`."""
+    from raser.lifecycle import workflow
+    from raser.lifecycle.slices import Slice
+    from raser.supports import seeding
+
+    for key in list(os.environ):
+        if key.startswith(("RASER_", "SLURM_", "SQUEUE_", "SBATCH_")):
+            monkeypatch.delenv(key, raising=False)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    trace = tmp_path / "trace"
+    sbatch = fake_bin / "sbatch"
+    sbatch.write_text(
+        '#!/bin/bash\n'
+        f'echo "$*" >> "{trace}"\n'
+        f'n=$(wc -l < "{trace}" | tr -d " ")\n'
+        'printf "%s;site\\n" "$((900 + n))"\n',
+        encoding="utf-8",
+    )
+    sbatch.chmod(0o755)
+
+    exp = tmp_path / "toy"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps({"workflow": "toy", "set": {}, "scan": {}}), encoding="utf-8")
+    folder = exp / "runs" / "default" / "seed_1"
+    if sliced:
+        flow = workflow.Workflow(
+            name="toy",
+            slices=(Slice("first", lambda opts: None), Slice("second", lambda opts: None)),
+            device=False,
+        )
+    else:
+        flow = workflow.Workflow(name="toy", job=lambda opts: None, device=False, seeds=True)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{fake_bin}:/usr/bin:/bin")
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.setenv("RASER_SCHEDULER", "slurm")
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+    monkeypatch.setattr(seeding, "seed_generators", lambda *a: None)
+
+    cfg = {
+        "jobs": 2,
+        "batch": True,
+        "mem": 1,
+        "seed": 1,
+        "dry_run": False,
+        "_entry_command_prefix": ("toy",),
+        "_argv": ["-b", "toy", "-s", "2", "--seed", "1"],
+    }
+    workflow.execute(flow, dict(cfg))
+    run_rec = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    gen = run_rec.get("generation")
+    run_id = run_rec.get("run_id")
+    tag = gen or run_id
+    prefix = "first" if sliced else "job"
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 1
+
+    # Remove job 1's submitted record; job 0 still has its .submitted record when
+    # _not_submitted eagerly reads it, then finishes DURING alive_jobs().
+    (folder / "batch" / f"{prefix}_1.{tag}.submitted").unlink()
+
+    def finish_job0_during_query() -> scheduler.LiveJobs:
+        job_kw: dict[str, object] = {"job_dir": str(folder), "job_index": 0}
+        if sliced:
+            job_kw["job_slices"] = "first,second"
+            job_kw["generation"] = gen
+        else:
+            job_kw["run_id"] = run_id
+        workflow._run_job(flow, job_kw)
+        return scheduler.LiveJobs(clusters=frozenset(), procs=frozenset(), scheduler="slurm")
+
+    monkeypatch.setattr(scheduler, "alive_jobs", finish_job0_during_query)
+    capsys.readouterr()
+    resume_kw = {**cfg, "seed_folder": "seed_1"}
+    if gen:
+        resume_kw["generation"] = gen
+    workflow.execute(flow, resume_kw)
+    out = capsys.readouterr().out
+
+    assert "is no more on the cluster: it failed and is submitted again" not in out
+    assert "are submitted already" not in out
+    assert "jobs [0] are done already" in out
+    calls = trace.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2
+    assert "--array=" not in calls[1]
+    second_script = Path(calls[1].split()[-1])
+    assert second_script.read_text(encoding="utf-8").splitlines()[-1].endswith("--job-index 1")
+    assert not (folder / "batch" / f"{prefix}_0.{tag}.submitted").exists()
+    assert (folder / "batch" / f"{prefix}_1.{tag}.submitted").is_file()
+
+    # Control: if job 1 genuinely vanished from the cluster WITHOUT finishing,
+    # login-node resume DOES print the failure notice and resubmits job 1.
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset(), procs=frozenset(), scheduler="slurm"),
+    )
+    capsys.readouterr()
+    workflow.execute(flow, resume_kw)
+    out_failed = capsys.readouterr().out
+    assert "is no more on the cluster: it failed and is submitted again" in out_failed
+    assert "are done already" not in out_failed
+    assert len(trace.read_text(encoding="utf-8").splitlines()) == 3
