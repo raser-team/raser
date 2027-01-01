@@ -299,6 +299,24 @@ Only the keys listed below are configurable in this stage; the relative swing th
 | Device file keys `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | Omitted (optional) | $\Omega$, $\text{pF}$ | Parallel resistance and capacitance of the undepleted layer in a standard device; must be given as a pair, otherwise read from the field |
 | Device file key `resistive_layer` | None (optional) | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Resistive-layer configuration block containing sheet resistance `sheet_resistance` (or Al-implantation parameters `implanted`, `thickness`, `anneal`), readout `strips` or `pads`, grounded contacts `grounded`, and optional dielectric `coupling` (`thickness`, `permittivity`) |
 
+### Cables by position (proposed, not implemented)
+
+The `+` operator in `amplifier` connects elements in order from device to load. This `readout` excerpt places a cable between the preamplifier and main amplifier on the DUT alone. The model and placement are illustrative.
+
+```json
+{
+  "ref.amplifier": "SantaCruz+Gali52+Termination50",
+  "dut.amplifier": {
+    "name": "SantaCruz+cable+Gali52+Termination50",
+    "cable": {"name": "Belden8259", "length_m": 1.0}
+  }
+}
+```
+
+- Each position uses its own complete circuit when specified. Other positions use the common `amplifier`, which may be omitted if every position has a circuit. Report the position name if its circuit is missing.
+- Place `cable` before the preamplifier, between stages or immediately before the load. The last element must be a load. Use `cable` for each occurrence in the sequence. Supply the parameters in order under `cable`, `cable_2`, and so on. Each needs a model `name` and a `length_m`. Give the length in metres for a single output or one length per local output name for multiple outputs. Lengths must be finite and nonnegative. Zero connects the terminals directly.
+- The existing `readout.cable` still applies to every position and retains the original calculation for a cable immediately before the load. Reject a non-null setting combined with an inline `cable` on the same circuit before solving. Record only the component order, parameters and component file digests used by each position. The waveform includes analogue propagation. The trigger accounts only for additional propagation after digitization.
+
 ### Files Read and Written
 
 - **Read: circuit files in the `<device_project>/field/nodes/<node_id>/` field node** (`<V>V.undepleted.json`, `weightingfield/<electrode>/Capacitance_<bias>V.json`). Standard devices read junction capacitance, undepleted-layer RC parameters, and strip-row inter-strip capacitances from these files; see [Field Solving and Loading (`core/field`)](../core/field.md) for formats.

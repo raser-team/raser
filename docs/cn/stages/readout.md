@@ -299,6 +299,24 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 器件文件键 `undepleted_resistance_ohm`、`undepleted_capacitance_pF` | 不写（可选） | $\Omega$, $\text{pF}$ | 常规器件未耗尽层并联电阻与电容，必须成对给出；不给时从场里读 |
 | 器件文件键 `resistive_layer` | 无（可选） | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 阻性层配置块，含方阻 `sheet_resistance`（或铝注入参数 `implanted`、`thickness`、`anneal`）、读出条 `strips` 或焊盘 `pads`、接地接触 `grounded` 及可选介质层 `coupling`（`thickness`、`permittivity`） |
 
+### 按位置连接电缆（设计，尚未实现）
+
+`amplifier` 中的 `+` 按器件到负载的顺序连接元件。下面的 `readout` 片段只在被测道的前放和主放之间加入一段电缆。型号和位置仅用于说明写法。
+
+```json
+{
+  "ref.amplifier": "SantaCruz+Gali52+Termination50",
+  "dut.amplifier": {
+    "name": "SantaCruz+cable+Gali52+Termination50",
+    "cable": {"name": "Belden8259", "length_m": 1.0}
+  }
+}
+```
+
+- 每个位置优先使用自己的完整电路，未指定的位置沿用公共 `amplifier`。所有位置都已指定时可以省略公共设置。缺少电路时报告位置名。
+- 把 `cable` 放在前放之前、两级之间或负载之前。最后一项必须是负载。每段都在连接顺序中写作 `cable`，参数按出现顺序分别写在 `cable`、`cable_2` 等对象下。每段都要指定型号 `name` 和长度 `length_m`。单输出直接填写米数，多输出按本位置的输出名逐一填写。长度必须有限且非负，零长度表示直接相连。
+- 旧配置的 `readout.cable` 仍对所有位置生效，沿用原有的负载前电缆算法。若它非空且同一电路又列出 `cable`，在求解前报告冲突。每个位置只记录实际使用的元件顺序、参数和组件文件摘要。模拟传播已包含在波形里，触发只计数字化之后的额外传播延时。
+
 ### 读写的文件
 
 - **读：`<器件 project>/field/nodes/<节点号>/` 场节点里的电路文件**（`<V>V.undepleted.json`、`weightingfield/<electrode>/Capacitance_<bias>V.json`）。常规器件从中取结电容、未耗尽层的 RC 参数和条形行的条间互容；格式见[场求解与加载（`core/field`）](../core/field.md)。
