@@ -117,6 +117,7 @@ RASER 画的每一张图，不论出自哪个环节、实验还是资产，也�
 | analysis | `amplitude` | 记录事例的幅度分布，虚线为幅度阈值 | 每个扫描点一张 |
 | analysis | `time_difference` | 每种定时方法的时刻减真实时刻的分布和截断高斯拟合，一种方法一幅 | 每个扫描点一张 |
 | analysis | `resolution_of_fraction` | 时间分辨随 CFD 分数 | 每个扫描点一张 |
+| analysis | `pair_time_difference_dut_ref` | S+B 末轮拟合窗口内的时间差直方图和拟合曲线 | 每个双道定时点一张 |
 | analysis | `pixel_residual` | 逐像素读出器件单团簇事例的团簇位置减真值，$x$、$y$ 各一幅，带截断高斯拟合 | 每个扫描点一张 |
 | analysis | `pixel_events`、`pixel_response`、`pixel_sharing` | 按真值所在像素：记录事例数、单团簇事例的平均团簇幅度与平均分享比例，一个像素一格 | 每个扫描点各一张 |
 | analysis | `drift_loss_depth` | 留有逐步漂移记录的点：各组载流子在每个深度箱里的损失数，纵轴写明损失的种类 | 每个扫描点一张，有记录且有损失时画 |

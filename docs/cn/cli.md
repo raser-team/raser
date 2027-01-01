@@ -24,17 +24,19 @@
 | `raser digitizer [路径]`（短命令 `digi`） | 在当前文件夹或给定路径的实验上跑到 `digitizer`（按示波器或数字化板的采样和量化把波形变成数字波形），缺的上游自动补上 | [stages/digitizer.md](stages/digitizer.md) |
 | `raser trigger [路径]`（短命令 `trig`） | 在当前文件夹或给定路径的实验上跑到 `trigger`（按真实触发设备的条件决定记录哪些事例），缺的上游自动补上 | [stages/trigger.md](stages/trigger.md) |
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |
+| `raser analysis NODE [--plot-dir DIR]` | 从已完成的双道分析节点重新拟合 S+B 时间差。默认另存到节点的 `fit/`，保留原结果。 | [stages/analysis.md](stages/analysis.md) |
+| `raser analysis --draw TARGET [--plot-dir DIR]` | 重绘双道 S+B 拟合直方图，导出汇总 CSV。阈值扫描只导出 CSV。默认更新 `plots/`。 | [stages/analysis.md](stages/analysis.md) |
 | `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <模板> <路径>` | 把内置模板 `<模板>` 的 `config.json` 原位复制成新 project `<路径>`，之后和模板互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，图片写入 `./model/<材料>/plots/`，`node.json` 保存在指纹节点根目录 `./model/<材料>/<M>/` | [core/model.md](core/model.md) |
 | `raser device --draw <器件>` | 画几何、电极、掺杂解析预览图（没有单对掺杂表达式或掺杂处处相同的器件只画几何），图片写入 `<project>/device_draw/plots/`，`node.json` 保存在指纹节点根目录 `<project>/device_draw/<D>/`；当前目录下没有 `./<器件>/` 时同 `field --draw` | [core/device.md](core/device.md) |
-| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/plots/`（`mesh.png`、`mesh_doping.png`；一维器件只有 `mesh_doping.png`），`node.json` 保存在指纹节点根目录 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出；环节命令里只有 `field`、`deposit` 和 `readout` 接受 `--draw` | [stages/field.md](stages/field.md) |
-| `raser field --draw NODE [--plot-dir DIR]` | 从可信的已解场目录或指向该目录的软链接重画单偏压图和多偏压对比图等。命令不会导入 `devsim` 或修改求解数据。默认在原处更新图片。只有重画已解场时才能使用 `--plot-dir` 另存图片。 | [stages/field.md](stages/field.md) |
+| `raser field --draw <器件>` | 画器件的网格和网格节点上的掺杂，图片写入 `<project>/field/mesh_check/plots/`（`mesh.png`、`mesh_doping.png`；一维器件只有 `mesh_doping.png`），`node.json` 保存在指纹节点根目录 `<project>/field/mesh_check/<P>/`，不求解；当前目录下没有 `./<器件>/` 时，名字是内置模板就先复制模板，其他器件按需创建绘图目录和网格缓存。指定器件文件（如 `./supplier/device.json`）时，网格检查节点与 Gmsh 网格资产同属 `<project>` 目录，不再向 `./<det_name>/plots/` 分裂输出。 | [stages/field.md](stages/field.md) |
+| `raser field --draw NODE [--plot-dir DIR]` | 从可信的已解场目录或指向该目录的软链接重画单偏压图和多偏压对比图等。命令不会导入 `devsim` 或修改求解数据。默认在原处更新图片。`field` 命令只在重画已解场时接受 `--plot-dir`。 | [stages/field.md](stages/field.md) |
 
 ## 全局选项
 
-- `-b`：把运行作业提交到集群队列；与绘图命令（`model --draw`、`device --draw`、`field --draw`、`deposit --draw`、`readout --draw`）不兼容，联用时报错退出。
+- `-b` 将作业提交到集群队列。绘图命令（`model --draw`、`device --draw`、`field --draw`、`deposit --draw`、`readout --draw`、`analysis --draw`）拒绝这个选项。
 - `-t`：与 `-b` 联用，只检查并预览提交信息，不真正提交作业；`-t` 只能写在子命令之前（`raser -b -t signal HPK-Si-PiN`，`-b` 在子命令前后都可以），写在子命令之后报 `unrecognized arguments`；不带 `-b` 单独给出时报 `-t/--test requires -b/--batch`，与上述绘图命令联用同样报错退出。
 - `-mem <档位>`：只能写在子命令之后；与 `-b` 联用，每个作业申请 `8000 × <档位>` MB 内存，默认 `1`；`-bb`、`-bbb` 连写时档位取 `b` 的个数和 `-mem` 中较大的一个。
 - `--help`：打印顶层或子命令的帮助信息并退出。
@@ -43,7 +45,7 @@
 ## 共用运行参数
 
 - `-s`：指定每个扫描点并行运行的作业数；`deposit` 至 `analysis` 的环节命令、`signal`、`timeres`、`tct`、`telescope`、`bmos`、`cflm`、`hbf`、`pimg` 接受，`field`、`hemt`、`status`、`new`、`model`、`device` 不接受。
-- `--seed`：适用命令与 `-s` 相同（`deposit --draw` 不接受）；指定整数随机种子，让仿真结果可重复；常规运行不给时以启动时间命名运行目录，并由 `secrets.randbits(31)` 随机选定主种子。
-- `--dry-run`：只打印将要运行的扫描点、环节和作业状态，不启动实际计算；`status`、`new`、`model`、`device` 不接受，与 `field --draw`、`deposit --draw` 或 `readout --draw` 联用时报错退出。
+- `--seed` 指定整数随机种子，适用命令与 `-s` 相同。`deposit --draw` 和 `analysis --draw` 不接受这两个选项。常规运行省略种子时，程序以启动时间命名运行目录，并用 `secrets.randbits(31)` 随机选定主种子。
+- `--dry-run` 仅打印扫描点、环节和作业状态，不启动实际计算。`status`、`new`、`model`、`device` 及上述绘图命令不接受这个选项。
 
 `config.json` 是实验设置的唯一来源，普通命令只读 `config.json`、不写回它；环节段里键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）。配置文件分段规则、扫描点展开与集群作业调度的细节见 [lifecycle/experiments.md](lifecycle/experiments.md) 和 [lifecycle/jobs.md](lifecycle/jobs.md)。

@@ -1,4 +1,5 @@
 import collections
+import csv
 import errno
 import hashlib
 import json
@@ -1396,6 +1397,44 @@ def test_each_position_takes_the_deposited_energy_of_its_own_deposits(tmp_path) 
     assert positions["ref"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.2), "std": pytest.approx(spread)}
     assert positions["dut"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.6), "std": pytest.approx(spread)}
 
+    folder = tmp_path / "out"
+    (folder / "node.json").write_text(json.dumps({"stage": "analysis", "state": "done"}))
+    redrawn = ana.redraw(folder, tmp_path / "elsewhere")
+    fitted = ana.saved_analysis(folder, None, fit=True)
+    with (fitted / "pair_events.csv").open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    assert [(r["event"], r["coincidence"], r["class"]) for r in rows] == [("0", "", "S"), ("1", "", "S")]
+    for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv", "fit_counts.csv", "fit_rounds.csv",
+                 "pair_time_difference_dut_ref.png"):
+        assert (redrawn / name).read_bytes() == (folder / "plots" / name).read_bytes()
+        assert (fitted / name).read_bytes() == (folder / "plots" / name).read_bytes()
+
+
+def test_saved_threshold_scan_matches_the_tables_of_normal_analysis(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "timeres"
+    seed, chain = _ref_dut_job(root / "seed_1")
+    points: list[tuple[str, dict[str, float], list, list]] = []
+    for name, level in (("low", -0.002), ("high", -0.004)):
+        job = {**chain, "trigger": name}
+        folder = seed / "nodes" / "trigger" / name
+        folder.mkdir(parents=True)
+        for slot in ("dut", "ref"):
+            with h5py.File(folder / f"trigger.{slot}.h5", "w") as file:
+                file.attrs.update(events_seen=2, mode="coincidence", require="all", slope="falling",
+                                  level_V=level if slot == "dut" else -0.003, coincidence_window_s=1e-8)
+                file["event"], file["trigger_time"] = [0, 1], [0.0, 0.0]
+                for column in ("seen_event", "slot_event", "coincidence_event"):
+                    file[column] = [0, 1]
+        points.append((name, {"trigger.device.level_V.dut": level}, [(seed, job)], []))
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda *args: points)
+    monkeypatch.setattr(ana, "complete_points", lambda *args: ["low", "high"])
+    ana.collect(root, _generation(root))
+    across = _generation(root, view=True) / "analysis"
+    redrawn = ana.redraw(across, tmp_path / "redrawn")
+    for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv"):
+        assert (redrawn / name).read_bytes() == (across / "plots" / name).read_bytes()
+
 
 # Deliberate change: the form of a point of several positions stays RESULT_FORM, so the node of summed
 # energies is reused.
@@ -1453,6 +1492,7 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     assert views[names[0]] != old_dir.resolve()
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
+        assert nodes.read(view)["inputs"]["coincidence_fit"] == 1
         assert _deposited_means(json.loads((view / "result.json").read_text())) == {
             "ref": pytest.approx(0.2), "dut": pytest.approx(0.6),
         }

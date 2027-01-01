@@ -48,6 +48,17 @@ _TEST = ("test", "-t/--test", bool)
 _DRY_RUN = ("dry_run", "--dry-run", bool)
 _MEM = ("mem", "-mem", lambda value: value is not None and value != 1)
 _DISALLOWED_DRAW_OPTIONS = {
+    "analysis": (
+        _BATCH,
+        _TEST,
+        _DRY_RUN,
+        ("jobs", "-s/--jobs", lambda v: v is not None),
+        ("seed", "--seed", lambda v: v is not None),
+        ("mem", "-mem", lambda v: v is not None),
+        ("seed_folder", "--seed-folder", lambda v: v is not None),
+        ("generation", "--generation", lambda v: v is not None),
+        ("run_id", "--run-id", lambda v: v is not None),
+    ),
     "field": (
         _BATCH,
         _TEST,
@@ -203,6 +214,13 @@ def _attach_stage_arguments(parser, stage: str) -> None:
         "'.' when config.json is in the current folder",
     )
     run_arguments(parser)
+    if stage == "analysis":
+        parser.add_argument(
+            "--draw", metavar="TARGET",
+            help="redraw a saved DUT/reference fit and export CSV tables (CSV only for a threshold scan)",
+        )
+        parser.add_argument("--plot-dir", metavar="DIR", help="output for a saved node (fit/) or --draw (plots/)")
+        parser.set_defaults(mem=None)
     if stage == "deposit":
         parser.add_argument(
             "--draw",
@@ -298,6 +316,29 @@ def _reject_chain_options(kwargs):
 def run(stage, kwargs):
     target = kwargs["target"]
     draw = kwargs.get("draw")
+    if stage == "analysis":
+        saved = calling_folder() / Path(target).expanduser() if target else Path.cwd()
+        if draw is not None or (saved / "node.json").is_file():
+            if draw == "":
+                raise SystemExit("raser analysis --draw: expected a target directory")
+            flags = disallowed_draw_flags(kwargs, "analysis")
+            if flags or (draw is not None and target is not None):
+                mode = "--draw" if draw is not None else "NODE"
+                raise SystemExit(f"raser analysis {mode}: does not support {', '.join(flags or [target])}")
+            from raser.stages import analysis
+
+            output = kwargs.get("plot_dir")
+            if output == "":
+                raise SystemExit("raser analysis --plot-dir: expected an output directory")
+            folder = calling_folder() / Path(draw).expanduser() if draw is not None else saved
+            destination = calling_folder() / Path(output).expanduser() if output else None
+            path = analysis.saved_analysis(folder, destination, fit=draw is None)
+            print(f"raser: wrote analysis outputs in {path}")
+            return
+        if kwargs.get("plot_dir") is not None:
+            raise SystemExit("raser analysis: --plot-dir requires --draw or a saved analysis node")
+        if kwargs.get("mem") is None:
+            kwargs["mem"] = 1
     if stage == "deposit":
         if draw:
             flags = disallowed_draw_flags(kwargs, "deposit")

@@ -4,6 +4,30 @@
 
 ## 行为
 
+### 从已保存的双道事例重新拟合
+
+`raser analysis timeres/analysis --plot-dir DIR` 直接使用一个已完成的被测道与参考道分析节点。程序每次都重新拟合两道时间差的 S+B 主峰，采用首次分析的同一算法。它不运行上游仿真或重建，也不修改原来的 `result.json` 和 HDF5 文件。省略 `--plot-dir` 时，输出写入节点的 `fit/`。给定实验目录时仍按实验设置执行和复用节点。加上 `--draw` 时只重绘已保存的拟合。
+
+程序按作业号和事例号核对 `trigger_stages.h5` 中的符合与记录清单、两道的 `events.*.h5` 及原有计数。`pair_events.csv` 逐条列出记录、双道选中、沉积分类和时间差（ps）。缺少一侧选中记录时保留该行，无法判断的分类留空。双道都选中且有有效时间差才进入拟合。寻找主峰和拟合都不使用 S/B 标签。`fit_rounds.csv` 的 `low_ps` 和 `high_ps` 是本轮实际使用的双道时间差下限和上限（ps），两端都计入。表中分列本轮的 S、B 数量、试算宽度、相对变化和停止原因。未能拟合的轮次保留窗口与事例数，试算宽度留空。两道独立触发时，逐事例表列出任一道记录的事例。没有配置触发器时，逐事例表只列出至少一道选中的事例，`coincidence` 留空。单道、纯 S 和纯 B 统计沿用原节点结果。旧算法只记录轮数，第六轮有结果也不能证明宽度已收敛。
+
+在 `pair_events.csv` 中，`coincidence=1` 表示两道通过符合，`both_selected=1` 表示两道都通过重建筛选。`class` 只按沉积分类，`dut_noise_only` 和 `ref_noise_only` 单列波形是否只有噪声。有沉积的噪声波形仍按有沉积处理。`CFD70_in_fit` 为 1 表示事例进入 CFD 70% 末轮窗口，0 表示有有效时间差但在窗口外。该方法没有收敛或该事例缺少有效时间差时留空。图例中每类的前一个数是末轮计数，后一个数是输入计数。重绘旧结果不会重建缺失的逐轮历史。
+
+首次双道分析的节点指纹包含拟合算法版本 `coincidence_fit`。升级后原实验会复用上游节点，重新生成双道分析节点。用已保存节点重复拟合时请使用独立输出目录，原节点的 `plots/` 留给 `--draw`。
+
+### 从已有结果重新绘图
+
+首次分析被测道与参考道时，程序自动输出拟合直方图和 CSV。使用 `raser analysis --draw TARGET` 可以重新生成这些文件。`TARGET` 可以是实验目录、已完成的分析节点或指向节点的软链接，例如 `timeres/analysis`。对于单点，程序读取 `node.json`、`result.json`、`events.dut.h5` 和 `events.ref.h5`，按作业号和事例号配对。程序直接读取已有计数、事例率和拟合参数，不执行仿真、重建或拟合。默认更新节点 `plots/` 下的同名文件，也可以用 `--plot-dir DIR` 另存。缺少文件或事例数不一致时，程序报错并保留原图。
+
+单点的 `pair_time_difference_dut_ref`（PNG 和 PDF）显示两道均选中且定时有效的事例。每道的 `truth` 是最早一次正能量沉积的时刻，没有正沉积时为 `NaN`。两道的 `truth` 都有效时计为 S，否则计为 B。横轴覆盖 S+B 末轮拟合窗口。直方图按 S 和 B 堆叠，橙色短线标出每个 B 的时间差，黑线表示该窗口的 S+B 截断高斯拟合。`fit_counts.csv` 分列输入和末轮的 S、B 数量。末轮包含窗口两端，合计须与 `window_events` 一致。
+
+单点和扫描都输出以下三张表。缺失的数值留空。输出目录不得为空字符串，也不能直接指定含 `node.json` 的节点根目录。
+
+- `selection.csv` 按本通道有无正沉积统计数字化、触发记录、单道选中、双道均选中的 S 和 B。`single_trigger` 只记录该道触发总数。当 `trigger_mode=coincidence` 且 `require=all` 时，`recorded` 表示通过双道符合触发的窗口。单道选中不保证另一道也选中。
+- `event_rates.csv` 分列单道和符合事例率。若 `timeres` [先用被测道预筛](../bench/timeres.md#惰性预筛)，参考道只处理被测道触发的窗口，无法计算参考道独立的 S 率。
+- `timing_resolution.csv` 列出各定时方法的单道真值残差及双道时间差的核心宽度、误差、拟合窗口和迭代轮数。双道分别列出 S、B 和 S+B。没有拟合时保留错误原因。
+
+对于阈值扫描，`raser analysis --draw scan/analysis` 按 `across` 节点保存的清单读取各点。独立保存的多个分析节点也可以放在同一目录下，使用 `raser analysis --draw scan`。此时程序读取目录下的全部直接子目录或节点链接，忽略没有节点的 `plots/` 和指定的图片输出目录。扫描只需各点的 `node.json` 和 `result.json`，只输出上述三张汇总表。各点必须共用沉积节点和两道的数字化节点，预筛选方向与跳过的窗口数也须相同。如果预筛选使参考道数字化节点随被测道电平变化，单个节点仍可绘图，程序拒绝将这些节点合并为一次阈值扫描。触发方式为 `coincidence`，`require` 为 `all`，符合时间窗、参考道电平和重建设置保持相同。每个点的被测道触发电平必须唯一，表中按实际电平（mV）升序排列。
+
 ### 运行
 
 `raser analysis [路径]` 在当前文件夹或给定路径的实验上跑到 `analysis`，缺的上游自动补上。`raser signal` 等测试命令跑完整条链，`analysis` 是最后一步。
@@ -29,7 +53,7 @@ raser analysis ./my-PiN/signal -s 2 --seed 1
 
 多位置实验按每个位置的沉积真值区分 **S** 和 **B**。该位置有正能量沉积步就是 S，否则就是 B；槽位的能量范围（`hits_slot`）只决定这个事例在该位置有没有 `current` 记录，不改 S/B。`digitizer` 的 `noise_only` 描述电极波形。有沉积但没有载流子进入漂移区时，波形可以全是噪声，这个窗仍是 S。`positions.<槽位>.timing.windows` 以数字化器在该位置写出的全部窗为分母，按 S、B 分别给 `windows`、`triggered`（触发记录了的）、`selected`（重建选中的）和 `unselected`（其余，含未触发的）；该位置一个窗也没触发时这些计数照写，`events.<位置>.h5` 写成各列长度为 `0` 的空表，顶层 `timing` 照算。选中 S 的 `truth` 取本位置正能量沉积步的最早时刻，B 的 `truth` 为 `NaN`。
 
-顶层 `timing` 按作业与事例号取所有位置 `selected` 的交集。`<槽位>.signal` 和 `<槽位>.noise_only` 分别统计配对中该位置的 S 和 B。`differences.<a>-<b>` 对每个定时通道按位置名顺序计算 $t_a-t_b$ 的 `S`（全部位置命中）、`B`（至少一处未命中）和 `S+B`（全部配对）三组核心宽度、`sigma68` 和拟合误差。`pair_time_difference_<a>_<b>` 叠加三组直方图，S 的曲线按末轮窗内事例数归一化。无有效时间差时标注 `no timing value`。
+顶层 `timing` 按作业与事例号取所有位置 `selected` 的交集。`<槽位>.signal` 和 `<槽位>.noise_only` 分别统计配对中该位置的 S 和 B。`differences.<a>-<b>` 对每个定时通道按位置名顺序计算 $t_a-t_b$ 的 `S`（全部位置命中）、`B`（至少一处未命中）和 `S+B`（全部配对）三组核心宽度、`sigma68` 和拟合误差。`dut-ref` 使用上述 S+B 拟合图。其他位置对的 `pair_time_difference_<a>_<b>` 叠加三组直方图，S 的曲线按末轮窗内事例数归一化。无有效时间差时标注 `no timing value`。
 
 B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、又被重建选中，概率按离散采样的上穿概率合成；相邻两采样的相关系数与基线均值的标准差按每个窗的长度取数字化文件 `noise_count`、`noise_correlation`、`noise_baseline_rms_V` 里那一行，触发取 `trigger.<位置>.h5` 的 `mode`、`source`、`slope`、`level_V`（缺一项，或理想数字化器的 `bits`、`lsb_V`、`offset_V` 不是 0、NaN、NaN，或信源通道超出电极数，都报错），期望的假 hit 数与实际数并列写在 `timing.false_hits.<槽位>`，式子见[统计分析（`core/analysis`）](../core/analysis.md#噪声假-hit)。
 
@@ -344,7 +368,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
 | --- | --- | --- | --- |
 | 不扫描时为 `analysis/plots/efficiency.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/efficiency.png`、`.pdf` | 收集效率样本数 $\ge 2$ | 收集效率样本里全部事例每进入漂移的对收集电荷（无增益时即电荷收集效率）的 `60` 箱直方图、均值黑色虚线；没有对进入漂移、记在 `left_out` 的事例不在图中；图例写事例数 `<N> events` 与均值 `mean <均值>` | 横轴 `Charge collection efficiency`（存在任一事例值大于 `1 + 10⁻⁶` 时为 `Collected charge per pair`，均无量纲），纵轴 `Events` |
 | 不扫描时为 `analysis/plots/amplitude.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/amplitude.png`、`.pdf` | 选中事例数 $\ge 2$ | 选中事例基线以上脉冲幅度的 `60` 箱直方图（箱取在幅度与阈值合起来的范围上）、`amplitude_threshold` 黑色虚线；图例写 `<n> of <N> events`（`<n>` 为选中数，`<N>` 为由 `trigger` 记录事例号、再由 `reconstruction` 写入 `reconstruction.h5` 的事例数）和阈值 `threshold <阈值> mV` | 横轴 `Amplitude [mV]`，纵轴 `Events` |
-| 不扫描时为 `analysis/plots/time_difference.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验每个位置的这张图在 `plots/<位置>/` 下，$\Delta t$ 每对位置另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，每个子图叠画 S + B（各位置都选中的事例）、S、B 三条分布（图例写各自事例数和落在横轴之外的个数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
+| 不扫描时为 `analysis/plots/time_difference.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/time_difference.png`、`.pdf` | `timing.times` 全部算出 | 最多 `3 × 4` 子图展示 `ToA`、`CoG` 与前 `10` 个 `CFD*` 通道相对 `truth` 的时间差分布（`mean ± 8 * sigma` 分 `64` 箱）、末轮拟合窗口阴影与黑色截断高斯拟合曲线；每幅小标题写通道名，左上角写 `sigma68`、`sigma` 与窗内事例数；多位置定时实验每个位置的这张图在 `plots/<位置>/` 下，$\Delta t$ 每对位置另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，`dut-ref` 显示 S+B 末轮窗口内的 64 箱直方图及其拟合，其他位置对叠加 S + B（各位置都选中的事例）、S、B 三条分布（图例写各自事例数和落在横轴之外的个数），拟合曲线画 S 的，相对 `truth` 的分布只用 S | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
 | 不扫描时为 `analysis/plots/resolution_of_fraction.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/resolution_of_fraction.png`、`.pdf` | `timing.times` 全部算出 | 各 `CFD*` 通道的截断高斯拟合 `sigma`（黑色实心圆，带误差棒）与 `sigma68`（黑色空心方块）随恒比比例变化 | 横轴 `CFD fraction`（无量纲），纵轴 `Time resolution [ps]` |
 | 不扫描时为 `analysis/plots/landau_<量>.png`、`.pdf`、`.root`，扫描时为 `points/<点名>/analysis/plots/landau_<量>.png`、`.pdf`、`.root` | 对应量的有限值有展宽 | `<量>` 取 `charge`、`area`、`amplitude`、`tot`（`ToT` 的图）：`100` 箱直方图；朗道拟合优化成功时加 ROOT 朗道拟合曲线并标明 `MPV` 与尺度宽度 $\xi$ 及各自误差，否则标 `no Landau fit` | 横轴依次为 `Collected charge [fC]`、`Pulse area [mV ns]`、`Amplitude [mV]`、`ToT [ns]`，纵轴 `Events` |
 | 不扫描时为 `analysis/plots/binned_time_difference.png`、`.pdf`、`.root`，扫描时为 `points/<点名>/analysis/plots/binned_time_difference.png`、`.pdf`、`.root` | 至少一个定时通道有效样本 $\ge 20$ 且高斯拟合成功 | 调用 `WaveformStatistics.time_resolution_fit` 绘制各定时通道 `time - truth` 分箱直方图（`CFD*` 取 `[2%, 98%]` 分位 `30` 箱，其余 `100` 箱）与 ROOT `'gaus'` 拟合曲线 | 横轴 `<通道名> - truth [ps]`，纵轴 `Events` |
