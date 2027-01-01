@@ -172,14 +172,14 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 `-s 3` requests three jobs with master seed `1`. Each job keeps 10,000 events with an energy deposit in at least one device. The DUT (−300 V) must cross +9.17 mV on a rising edge and the reference (+80 V) must cross −11.3 mV on a falling edge in the same event. There is no additional cable or limit on the time between the two triggers.
 
-After the jobs and analysis finish, run the following commands in the same directory. The first repeats the fit of the time difference using the saved triggers and reconstructed events. It writes the plots and the per-event table `pair_events.csv` to `refit/`. The second only redraws the saved fit. The same commands apply to single analysis points with positions `dut` and `ref` for other devices. See [Statistical Analysis](../stages/analysis.md) for the inputs and tables.
+Check progress with `raser status ./SICAR-1.4-PiN`. See [Jobs and cluster submission](../lifecycle/jobs.md) for batch settings. Once the jobs finish and `timeres/analysis/result.json` exists in the project, run the following commands in the same directory. The first repeats the fit of the time difference using the saved triggers and reconstructed events. It writes the plots and the per-event table `pair_events.csv` to `refit/`. The second only redraws the saved fit. The same commands apply to single analysis points with positions `dut` and `ref` for other devices. See [Statistical Analysis](../stages/analysis.md) for the inputs and tables.
 
 ```bash
 raser analysis SICAR-1.4-PiN/timeres/analysis --plot-dir refit
 raser analysis --draw SICAR-1.4-PiN/timeres/analysis --plot-dir saved
 ```
 
-Reusing an output directory replaces files with the same names. To change the thresholds, edit `trigger.device.level_V` in `SICAR-1.4-PiN/timeres/config.json` and repeat the `timeres` submission command above.
+Reusing an output directory replaces files with the same names. To preserve the original project, start with the preview command in another empty directory. To change the thresholds, edit `trigger.device.level_V` in `SICAR-1.4-PiN/timeres/config.json` and repeat the `timeres` submission command above.
 
 **Per-device settings (design, not implemented).** The `timeres` experiment class defines the device list, with the command line selecting the DUT and `HPK-Si-LGAD` as the default reference. Each listed device has its own set of settings for bias voltage, irradiation fluence, amplifier chain, trigger threshold, and reconstruction threshold.
 

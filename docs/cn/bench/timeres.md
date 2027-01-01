@@ -172,14 +172,14 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 `-s 3` 指定三个作业，主种子为 `1`。每个作业记录任一器件有能量沉积的 10 000 个事例。被测道（−300 V）上穿 +9.17 mV、参考道（+80 V）下穿 −11.3 mV，且两道在同一事例内都触发时才记录符合。示例没有额外电缆，也不限制两次触发的时间差。
 
-作业和分析完成后，可在原目录中用以下命令重新拟合双道时间差。程序沿用原来的触发与重建结果，将图和逐事例表 `pair_events.csv` 写入 `refit/`。加上 `--draw` 只重绘已保存的拟合。其他器件的 `dut` 和 `ref` 双位置单点分析也使用这两条命令，输入文件和输出表见[统计分析](../stages/analysis.md)。
+请用 `raser status ./SICAR-1.4-PiN` 查看作业进度，集群设置见[作业与集群提交](../lifecycle/jobs.md)。作业完成并生成 `timeres/analysis/result.json` 后，可在原目录中用以下命令重新拟合双道时间差。程序沿用原来的触发与重建结果，将图和逐事例表 `pair_events.csv` 写入 `refit/`。加上 `--draw` 只重绘已保存的拟合。其他器件的 `dut` 和 `ref` 双位置单点分析也使用这两条命令，输入文件和输出表见[统计分析](../stages/analysis.md)。
 
 ```bash
 raser analysis SICAR-1.4-PiN/timeres/analysis --plot-dir refit
 raser analysis --draw SICAR-1.4-PiN/timeres/analysis --plot-dir saved
 ```
 
-重复使用输出目录会覆盖同名结果。调整阈值时，请修改 `SICAR-1.4-PiN/timeres/config.json` 中的 `trigger.device.level_V`，然后重新执行上面的 `timeres` 提交命令。
+重复使用输出目录会覆盖同名结果。若要保留原项目，请在另一个空目录中先执行预览命令。调整阈值时，请修改 `SICAR-1.4-PiN/timeres/config.json` 中的 `trigger.device.level_V`，然后重新执行上面的 `timeres` 提交命令。
 
 **各器件的设置（设计，当前未实现）。** 器件列表写在 `timeres` 实验类里，命令行给定被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里的每块器件分别设置偏压、辐照注量、放大器链、触发阈值和重建阈值，每块器件各有一组配置。
 
