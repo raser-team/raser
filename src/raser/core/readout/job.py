@@ -438,7 +438,7 @@ def write_waveforms(
 
     # Keep the output locked throughout the job, including while ngspice starts.
     pre_window = before * currents.dt
-    with h5py.File(str(waveforms_path), "w") as file:
+    with h5py.File(str(waveforms_path), "w", track_order=True) as file:
         _create_waveforms_in_file(
             file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
         )

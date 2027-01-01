@@ -79,7 +79,7 @@ def _check_layout(file, path):
 def create_waveforms(path, electrodes, dt, pre_window, circuit_values=None, pulse_edge=None):
     """Write a new file of no event yet: its electrodes, dt [s], pre_window
     [s], and what append_waveforms writes as circuit values and pulse_edge."""
-    with h5py.File(os.fspath(path), "w") as file:
+    with h5py.File(os.fspath(path), "w", track_order=True) as file:
         _create_waveforms_in_file(file, electrodes, dt, pre_window, circuit_values, pulse_edge)
 
 
