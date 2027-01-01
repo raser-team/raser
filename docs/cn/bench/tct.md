@@ -147,6 +147,7 @@ raser tct NJU-PiN
 | `field.voltage` | `null`（取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 设为 `true` 时使用[小信号卷积](../stages/readout.md)，大脉冲经过非线性电路时可能出现偏差 |
+| `readout.amplifier_temperature_K` | 省略 | $\text{K}$ | 放大级与末级负载的[电阻热噪声温度](../stages/readout.md)。支持调温时默认采用本槽位的器件温度。含 `SantaCruz` 的电路沿用原电路温度，请省略此项 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 器件的阻性层方阻 |
 | `readout.pre_window_ns` | `15.0` | $\text{ns}$ | 前段（基线段）的长度，在电流窗前补这么长的零电流段，见 [读出环节](../stages/readout.md) |
 | `readout.max_post_window_ns` | `25.0` | $\text{ns}$ | 后段长度的上限，后段取放大器链回落时间与它中较小的一个；示例取 `25.0`，使 `samples_0.png` 聚焦激光脉冲（约 `0–4 ns`）及其前后基线噪声 |

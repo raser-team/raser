@@ -124,7 +124,7 @@ R1 in 0 50
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`，`ngspice` 频域噪声分析的起始频率下限（上限为奈奎斯特频率 $0.5 / \Delta t$） |
 | `PER_DECADE` | `50` | 点/十倍频程 | `src/raser/core/readout/spice.py`，`ngspice` `noise` 分析每十倍频程的采样频率点数 |
-| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/spice.py` 写进噪声网表的电路温度，适用于前端放大器和终端。器件电阻取器件文件的 `temperature` |
+| 电路基准温度 | `27`（`300.15`） | `°C`（`K`） | MNA 和 `ngspice` 都按照此温度与电阻的 `dtemp` 计算热噪声。[前端温度](../stages/readout.md)只调整放大级和末级负载中有噪电阻的 `dtemp`。器件电阻使用器件文件的 `temperature`。 |
 | `RECORD` | `256` | 倍 | `src/raser/core/readout/spectral_noise.py`，`noise_from_spectrum` 合成时域高斯噪声时的频域记录长度相对于波形时间箱数的倍数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`，保存输出通道波形及停止条形行局部电路扩展的电压摆幅占当事例最大通道摆幅的比例阈值 |
 | 脉冲方向探测参数 | 探针电容 `1e-12`、注入电荷 `1e-15`、`dt = 10e-12`、`2000` 箱（第 `5` 箱注入） | `F`, `C`, `s`, 箱 | `src/raser/core/readout/pulse_edge.py`，`chain_sign` 测试放大器链同相或反相的固定探针输入 |
@@ -225,7 +225,7 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 
 ### 频域噪声分析与时域合成（`spice.py`、`job.py`、`spectral_noise.py`）
 
-1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 用器件文件的 `temperature` 求器件电阻的噪声，前端和终端取 `27 °C`，并执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
+1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**。只有 `noise_seed` 为整数时，程序才叠加噪声。程序选取 `circuit.alike` 每个对称组的中间通道 `group[len(group) // 2]`。对于 MNA 支持的线性电路（如探测器只含电容时的 `ABCStar+Termination50`），程序直接求解频域响应。其余电路由 `ngspice -b` 求解，在第一个感应电流源两端设置 `I1 <from> <to> dc 0 ac 1`，执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`。两种方法都从 1 kHz 到奈奎斯特频率 `0.5/dt`，每十倍频程取 50 个点，输出单边电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
 2. **频带功率积分与目标分布定义（`band_power`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$；参考构造中的复高斯谱标准差 $\sigma_k$ 为：
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    其中：
@@ -281,7 +281,7 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 
 论文给出成形级的增益为 `4.5`，本组件没有采用：`E5` 取 `4.5` 时整个通道的增益是 `134 mV/fC`，高于论文的 `85 mV/fC`，从论文看不出差在哪里。`E5` 几乎不影响等效噪声电荷，但以伏特表示的阈值随它成比例变化。
 
-文件不含成形级前的交流耦合（论文没有给值）、芯片装上模块后增加的噪声，以及温度、偏置、辐照引起的变化。放大器的噪声固定按 `27 °C` 计算，器件文件的 `temperature` 只改变器件电阻的噪声。
+文件没有模拟成形级前的交流耦合、芯片装上模块后增加的噪声，以及偏置或辐照引起的变化。模型在 `27 °C` 下确定 `Rn` 和 `Rp`，论文没有注明图 20 的测量温度。计算电阻热噪声时，前端默认与传感器同温，也可以用 [`readout.amplifier_temperature_K`](../stages/readout.md) 单独指定温度。在 `ABCStar+Termination50` 中，温度设置影响 `ABCStar` 的 `Rn`、`Rp`、`Rf`、`R1`、`R2`、`Rs` 和负载的 `R1`。`Ro1` 和 `Ro2` 标有 `noisy=0`，不产生热噪声。模型保持增益不变，未模拟晶体管跨导随温度的变化。
 
 图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"ABCStar"`，图存为 `./afe/ABCStar/plots/schematic.png`。
 

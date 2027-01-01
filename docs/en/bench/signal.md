@@ -184,7 +184,7 @@ The configuration keys users can set in `signal` are listed below (see [Simulati
 All other parameters (default Geant4 world half-side `WORLD_HALF_SIDE = 25000 um`,
 material mean ionization energy `PAIR_ENERGY_EV` and Fano factor `FANO_FACTOR`,
 drift time-window and time-step profiles `t_bin`/`delta_t`, thermal diffusion flag `diffusion = True`,
-`ngspice` frequency-domain noise start frequency `1e3 Hz` and front-end temperature of `27 °C`, minimum saved waveform swing ratio `PART_EDGE = 1e-3`,
+`ngspice` frequency-domain noise start frequency `1e3 Hz`, minimum saved waveform swing ratio `PART_EDGE = 1e-3`,
 initial truncated-Gaussian fit window `median ± 8 * MAD`, minimum sample count `MINIMUM_EVENTS = 20`, and maximum iteration rounds `ROUNDS = 6`) are hardcoded in the source code.
 
 ## Outputs

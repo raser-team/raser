@@ -147,7 +147,7 @@ $$v_{\text{noise}}[m] = \frac{1}{N_{\text{rec}}} \sum_{n=0}^{N_{\text{rec}}-1} \
 - **Wood–Chan 循环嵌入**：当非零内频格占比不低于 $95\%$ 时，一次性以 $N_{\text{rec}}$ 点 `irfft` 求出归一化精确自协方差 $R_{\text{int}}$，依次尝试不小于 $2 n_{\text{bin}}, 4 n_{\text{bin}}, 8 n_{\text{bin}}$ 的偶数快速 FFT 长度 $M$（$M < N_{\text{rec}}/2$）的对称循环延拓。当循环特征值 $\lambda \ge 0$（或极微小浮点舍入负值 $\ge -10^{-14}\lambda_{\max}$ 且截零后重构的前 $n_{\text{bin}}$ 个滞后误差不超过 $10^{-13} R_{\text{int}}[0]$）时采用，每次抽样仅需一次 $M$ 点 `irfft`；
 - **切比雪夫频域分组展开**：对含阻带（如砖墙滤波）、长电缆高频截断、窄带谱线或循环嵌入出现负特征值的任意非负谱，将非零内频格归入粗 FFT 网格 $q \in \{0, \dots, M/2\}$（取满足快速长度的偶数 $M$），将中心化后的相位余量 $\mathrm{e}^{\mathrm{i}\theta_k u_m}$ 按 Jacobi–Anger 切比雪夫级数展开至截断误差 $2|J_D(\Theta)| < 10^{-15}$，在各活跃粗格上由归一化切比雪夫矩构造必为半正定的实对称协方差矩阵 $C^{(q)} = G H^{(q)} G^{\mathsf{T}}$ 并取其唯一对称半正定平方根 $C^{(q)1/2} = V \Lambda_+^{1/2} V^{\mathsf{T}}$（消除不同 LAPACK 实现间特征向量符号与简并子空间取向差异），抽样时对每个活跃粗格抽取 $D$ 组复标准正态并经批处理 $M$ 点 `irfft` 与切比雪夫基加权求和还原时域波形。
 
-频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）；前端放大器和终端取电路温度（$27\ ^\circ\text{C}$）；频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power`、`prepare_noise_plan`、`noise_from_bin_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（热噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
+频域噪声谱由 `spice.py` 的 `output_noise_spectrum` 与 `job.py` 的 `noise_spectra` 在频段 $10^3\ \text{Hz}$（`LOWEST_NOISE_HZ`）至 $0.5 / \Delta t$ 上求解。器件等效电路的电阻取器件文件的 `temperature`（K），生成电阻行时就写进行内（见[器件场](field.md)的器件电路参数）。对支持调温的放大器链，读出环节默认采用本槽位的器件温度，显式设置 `readout.amplifier_temperature_K` 时采用指定值。`chain_at` 通过 `dtemp` 调整前端与终端有噪电阻的温度，只改变热噪声 $4k_B T/R$ 中的 $T$，保持元件值和增益不变。频带功率积分与时域随机合成由 `spectral_noise.py` 的 `band_power`、`prepare_noise_plan`、`noise_from_bin_power` 与 `noise_from_spectrum` 实现。`write_waveforms` 的 `noise_seed` 是必给参数，由环节传入 `readout` 自己的种子（热噪声），这个种子进 `readout` 节点的指纹；为整数时叠加噪声，为 `None` 时输出无噪声波形。导体热噪声与频域传输噪声分析见文献 [2, 4, 5]，由单边功率谱密度经复高斯频谱逆变换生成平稳高斯噪声时序的方法见文献 [6]。
 
 ### 等效噪声电荷
 
@@ -281,7 +281,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `PART_EDGE` | `1e-3` | 无量纲 | `job.py`，存储输出通道波形及停止条形行局部电路扩展的摆幅占当事例最大摆幅的比例阈值 |
 | `PER_DECADE` | `50` | 点/十倍频程 | `spice.py`，噪声分析每十倍频程的对数采样频率点数 |
 | 前置静默箱点 `(t, I)` | `(dt / 2, 0)` | $\text{s}$, $\text{A}$ | `spice.py`，`_current_sources` 在每个 PWL 电流源开头添加的零电流锚点 |
-| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 写进网表的小信号源幅值与电路温度 `.temp`（前端放大器和终端的温度）；器件电阻的 `dtemp` 相对它计 |
+| 噪声分析交流源与温度 | `dc 0 ac 1`, `27` | $\text{A}$, $^\circ\text{C}$ | `spice.py`，`write_noise_netlist` 写进网表的小信号源幅值与电路温度 `.temp`；各电阻的 `dtemp` 相对它计，没有 `dtemp` 的电阻就在这个温度 |
 | `RECORD` | `256` | 无量纲 | `spectral_noise.py`，`noise_from_spectrum` 频域合成记录长度相对于波形箱数 `bins` 的倍数 |
 | `NO_ANSWER_V` | `1e-9` | $\text{V}$ | `pulse_edge.py`，`chain_sign` 判定放大器链对探针电荷有响应的最小输出摆幅阈值 |
 | `chain_sign` 探针参数 | `dt = 10e-12`, `bins = 2000`, 第 `5` 箱注入 `1e-15` $\text{C}$, 电容 `1e-12` $\text{F}$ | $\text{s}$, 箱, $\text{C}$, $\text{F}$ | `pulse_edge.py`，测试放大器链净极性的单电极平板探针输入 |
@@ -317,7 +317,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - 写出 `.subckt <name> <in> [<out>]`。遍历 `stage["elements"]`：
      - 含 `"model"` 时写出 `X_<designator> <nodes...> <model>`；
      - 含 `"gain"` 时写出 `E_<designator> <between...> <follows...> <gain:.9g>`；
-     - 其余元件检查匹配的物理量键（`"ohm"`、`"farad"`、`"henry"`、`"volt"`）：若匹配数不等于 `1`，抛出 `ValueError("Element <designator> of <name> has to carry one of ['ohm', 'farad', 'henry', 'volt'], a gain or a model, not ...")`；若带有 `"noiseless": True` 但物理量不是 `"ohm"`，抛出 `ValueError("Element <designator> of <name> is noiseless: only a resistor can be")`。写出 `<LETTER>_<designator> <first> <second> <value:.9g>[ noisy=0]`。
+     - 其余元件检查匹配的物理量键（`"ohm"`、`"farad"`、`"henry"`、`"volt"`）：若匹配数不等于 `1`，抛出 `ValueError("Element <designator> of <name> has to carry one of ['ohm', 'farad', 'henry', 'volt'], a gain or a model, not ...")`；若带有 `"noiseless": True` 但物理量不是 `"ohm"`，抛出 `ValueError("Element <designator> of <name> is noiseless: only a resistor can be")`。写出 `<LETTER>_<designator> <first> <second> <value:.9g>[ noisy=0][ dtemp=<dtemp:.17g>]`。
    - 末尾写出 `.ends <name>`。
 4. **拼接完整瞬态网表（`_chain`、`_current_sources`、`_transient`、`write_netlist`）**：`write_netlist` 先调用 `_current_sources` 生成电流源行（其校验先于阶段名校验执行），再调用 `_chain` 生成放大级、负载与器件电路行，电流源行接在 `circuit.lines` 之后。`solve` 和 `output_noise_spectrum` 各自只组装一次电路。若需要 `ngspice`，程序复用选择求解器时已组装的电路，追加对应的源和控制命令。
    - **校验阶段名**：在 `_chain(chain, circuit)` 中，若 `"load" in chain["stages"]`，抛出 `ValueError('A stage cannot be named "load"')`。
@@ -438,7 +438,7 @@ $\sigma_V$ 由 `total_noise` 计算，从 `LOWEST_NOISE_HZ` 积到噪声谱的�
 ### 模块与函数分工
 
 - `cable.py`：负责读出线缆组件的读取与频域损耗。`read_cable` 读取 `afe/<线缆名>.json` 并校验 `impedance_ohm`、`velocity_factor`、`attenuation_db_per_m`、`source` 四个键；`read_cable_snapshot` 另对文件字节流算 SHA-256 摘要，返回 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进）；`component_of_snapshot` 把快照还原为 `CableComponent`；`cable_of` 校验 `readout.cable` 与 `length_m` 并构造 `Cable`；`loss_coefficients` 由两个频率处的衰减解出 $a_s$、$a_d$；`attenuation_db_per_m`、`transfer_factor` 与 `through_cable` 给出单位长度衰减、频域传递因子与时域波形。
-- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析、元件数值覆写与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`afe_element_value` 与 `set_afe_element_value` 按 `<级名>.<元件名>`（末级负载可用其 `.cir` 文件名词干或 `"load"`）读写快照中对应元件唯一的国际单位制数值；`finite` 与 `amplifier_overrides` 校验有限数值并按 `readout.amplifier.<级>.<元件>` 经 `set_afe_element_value` 覆盖子电路元件值（元件值为 `None`/JSON `null` 时经 `afe_element_value` 校验地址后保留组件默认值）；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
+- `circuit.py`：负责前端放大器 SPICE 子电路文件的解析、元件数值覆写与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`afe_element_value` 与 `set_afe_element_value` 按 `<级名>.<元件名>`（末级负载可用其 `.cir` 文件名词干或 `"load"`）读写快照中对应元件唯一的国际单位制数值；`finite` 与 `amplifier_overrides` 校验有限数值并按 `readout.amplifier.<级>.<元件>` 经 `set_afe_element_value` 覆盖子电路元件值（元件值为 `None`/JSON `null` 时经 `afe_element_value` 校验地址后保留组件默认值）；`chain_at` 在放大器链副本上给每个有噪电阻的 `dtemp` 加上目标温度与 300.15 K 的差值，保留 `noisy=0` 的电阻不变。目标温度和换算后的电阻绝对温度都须为有限正数，否则抛出 `ValueError`。若任一主子电路含 `X` 实例或外部有非注释内容，`from_device=True` 时返回整条原链，显式调温时抛出 `ValueError`。`subcircuit` 将子电路字典转换为 SPICE `.subckt` 文本。
 - `linear_mna.py` 负责线性电路的矩阵装配、瞬态卷积、端口导纳与电阻热噪声计算。
 - `spice.py`：负责拼接完整网表、选择求解器并按需驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
 - `spectral_noise.py`：`fft_bin_edges` 生成扩展记录频格边界，`power_spectrum` 校验并平方单边幅度谱，`band_power` 直接积分各格功率，`total_noise` 给出整个谱的均方根，`prepare_noise_plan` 构建端点快路径、Wood–Chan 循环嵌入或对称平方根切比雪夫频域分组的不可变抽样计划，`noise_from_bin_power` 与 `noise_from_spectrum` 生成与式 (10)–(13) 分布等价的时域平稳高斯噪声波形。
@@ -472,7 +472,7 @@ $\sigma_V$ 由 `total_noise` 计算，从 `LOWEST_NOISE_HZ` 积到噪声谱的�
 | `bias.electrode` | 无（必选） | 无 | 施加偏置电压的电极名称（其余电极接地），由 `collected_charge_sign` 读取 |
 | `bias.voltage` | 无（必选） | $\text{V}$ | 偏置电压，与 `bias.electrode` 共同决定读出电极收集电子（`-1`）或空穴（`+1`） |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；长度为 `1` 时扩展到全部输出通道，否则长度须等于 `len(circuit.outputs)` |
-| `temperature` | 无（仿真链必选） | $\text{K}$ | 器件工作温度，用于噪声网表中的器件电阻 |
+| `temperature` | 无（仿真链必选） | $\text{K}$ | 器件电阻的工作温度，也是支持调温的前端的默认温度 |
 | `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | 见 [field.md](field.md) | $\text{pF}$, $\Omega$ | 由 [field.md](field.md) 的 `circuit_parameters.py` 读取以构建传入本包的 `DeviceCircuit` 与 `circuit_values`（写入 `readout.h5` 的 `device_circuit` 属性） |
 
 ### 组件文件的键

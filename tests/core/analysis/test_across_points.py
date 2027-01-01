@@ -52,6 +52,10 @@ def test_points_hold_both_resolutions_of_each_quantity_that_has_one(tmp_path) ->
 def test_scan_axis_label_and_gain_collection_label() -> None:
     assert scan_axis_label("field.voltage") == "Reverse bias [V]"
     assert scan_axis_label("readout.sheet_resistance") == "Sheet resistance [Ω]"
+    assert (
+        scan_axis_label("readout.amplifier_temperature_K")
+        == "Amplifier temperature [K]"
+    )
     assert scan_axis_label("custom.option") == "custom.option"
     assert collection_label([0.91, 0.94]) == "Charge collection efficiency"
     assert collection_label([4.68, 6.665]) == "Collected charge per pair"

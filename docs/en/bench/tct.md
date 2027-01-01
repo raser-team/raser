@@ -147,6 +147,7 @@ The configuration keys users can set in `tct` are listed below (see [Energy Depo
 | `field.voltage` | `null` (uses the bias from the device file) | $\text{V}$ | Reverse bias voltage of the device under test |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | None | Front-end amplifier and termination load component chain joined by `+` |
 | `readout.small_signal` | Omitted (default `false`) | None | Set to `true` for [small-signal convolution](../stages/readout.md). Large pulses may show deviations in nonlinear circuits |
+| `readout.amplifier_temperature_K` | Omitted | $\text{K}$ | [Resistor noise temperature](../stages/readout.md) of the amplifier stages and load. Supported chains default to the device temperature for this slot. Omit for chains containing `SantaCruz` to keep their circuit temperature |
 | `readout.sheet_resistance` | `null` (uses sheet resistance of the resistive layer in the device file) | $\Omega$ | Overrides the resistive-layer sheet resistance for devices containing `resistive_layer` |
 | `readout.pre_window_ns` | `15.0` | $\text{ns}$ | Length of the pre-window (baseline segment): a segment of zero current this long is added before the current window, see [Readout stage](../stages/readout.md) |
 | `readout.max_post_window_ns` | `25.0` | $\text{ns}$ | Upper bound of the post-window length: the post-window is the smaller of the settling time of the amplifier chain and this bound; the example uses `25.0` so that `samples_0.png` focuses on the laser pulse (about `0–4 ns`) and the baseline noise before and after it |
