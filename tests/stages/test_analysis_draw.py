@@ -377,12 +377,27 @@ def test_redraw_checks_signal_and_background_in_saved_pair_fit(tmp_path, monkeyp
     assert "B times" not in [t.get_text() for t in axes[-1].get_legend().get_texts()]
 
 
+@pytest.mark.parametrize("counts", [{}, {"S": 4}, {"S": 4, "B": 2}, {"S": 6, "B": 1}])
+def test_new_node_requires_consistent_single_trigger_counts(tmp_path, counts):
+    node = _node(tmp_path / "node")
+    record = json.loads((node / "node.json").read_text())
+    record["inputs"]["single_trigger_counts"] = 1
+    (node / "node.json").write_text(json.dumps(record))
+    result = json.loads((node / "result.json").read_text())
+    result["trigger_stages"]["single_trigger"]["dut"].update(counts)
+    result["trigger_stages"]["single_trigger"]["ref"].update(S=5, B=1)
+    (node / "result.json").write_text(json.dumps(result))
+    with pytest.raises(ValueError, match="single-trigger.*dut"):
+        analysis.redraw(node)
+
+
 def test_scan_orders_actual_levels_and_uses_only_json(tmp_path):
     scan = tmp_path / "scan"
     scan.mkdir()
     low = _node(scan / "low")
     high = _node(scan / "high", 0.008)
     result = json.loads((low / "result.json").read_text())
+    result["trigger_stages"]["single_trigger"]["dut"].update(S=4, B=3)
     result["timing"]["differences"]["dut-ref"]["S+B"]["CFD70"] = {
         "sigma": 50e-12,
         "sigma_error": 4e-12,
@@ -399,6 +414,12 @@ def test_scan_orders_actual_levels_and_uses_only_json(tmp_path):
     }
     rows = [r for r in _rows(output, "selection") if r["channel"] == "dut"]
     assert [float(r["dut_mV"]) for r in rows if r["stage"] == "recorded"] == [4.0, 8.0]
+    assert [
+        (r["total"], r["S"], r["B"]) for r in rows if r["stage"] == "single_trigger"
+    ] == [
+        ("7", "4", "3"),
+        ("7", "", ""),
+    ]
     assert [(r["total"], r["S"], r["B"]) for r in rows[2:4]] == [
         ("5", "3", "2"),
         ("3", "2", "1"),

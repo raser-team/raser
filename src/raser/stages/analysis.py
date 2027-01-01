@@ -978,9 +978,15 @@ def _write_tables(results, folder):
                 cut = position["reconstruction"]["amplitude_threshold"]
                 s, b = (channel["windows"][kind] for kind in ("S", "B"))
                 joint = timing[slot]
+                crossings = stages["single_trigger"][slot]
                 for step, ns, nb, total in (
                     ("digitized", s["windows"], b["windows"], s["windows"] + b["windows"]),
-                    ("single_trigger", None, None, stages["single_trigger"][slot]["events"]),
+                    (
+                        "single_trigger",
+                        crossings.get("S"),
+                        crossings.get("B"),
+                        crossings["events"],
+                    ),
                     ("recorded", s["triggered"], b["triggered"], channel["events"]),
                     ("selected", s["selected"], b["selected"], channel["selected"]),
                     ("both_selected", joint["signal"], joint["noise_only"], joint["signal"] + joint["noise_only"]),
@@ -1290,9 +1296,28 @@ def _saved_point(folder):
     result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
     if set(result.get("positions", {})) != {"dut", "ref"} or "timing" not in result:
         raise ValueError(f"{folder}: expected DUT and reference timing results")
-    for position in result["positions"].values():
+    for slot, position in result["positions"].items():
         timing = position["timing"]
         s, b = (timing["windows"][kind] for kind in ("S", "B"))
+        crossings = result["trigger_stages"]["single_trigger"][slot]
+        if (
+            record.get("inputs", {}).get("single_trigger_counts")
+            or "S" in crossings
+            or "B" in crossings
+        ):
+            for kind in ("S", "B"):
+                count = crossings.get(kind)
+                if (
+                    type(count) is not int
+                    or not 0 <= count <= timing["windows"][kind]["windows"]
+                ):
+                    raise ValueError(
+                        f"{folder}: invalid {kind} single-trigger count for {slot}"
+                    )
+            if crossings["S"] + crossings["B"] != crossings["events"]:
+                raise ValueError(
+                    f"{folder}: inconsistent single-trigger counts for {slot}"
+                )
         for cell in (s, b):
             if not 0 <= cell["selected"] <= cell["triggered"] <= cell["windows"]:
                 raise ValueError(f"{folder}: inconsistent window counts")
@@ -1427,7 +1452,7 @@ def _stage_summary(count: int, generated: int, per_event: float | None) -> dict[
 
 
 def _write_trigger_stages(
-    jobs, found: list[str], folder: Path, *, pre_screened=None
+    jobs, found: list[str], folder: Path, summaries, *, pre_screened=None
 ) -> dict[str, Any]:
     """Save pre-trigger, per-slot single-trigger, coincidence-trigger and
     actually-triggered (job, event) pairs into trigger_stages.h5 and return
@@ -1521,6 +1546,13 @@ def _write_trigger_stages(
     single_summary: dict[str, dict[str, Any]] = {}
     for pos in found:
         entry = _stage_summary(len(single[pos]), generated, per_event)
+        # A trace can contain only noise despite a positive deposit at this position.
+        background = sum(
+            math.isnan(summaries[job].earliest[pos][event])
+            for job, event in single[pos]
+        )
+        entry["S"] = len(single[pos]) - background
+        entry["B"] = background
         if pre_screened and pos in pre_screened:
             entry["pre_screened_by"], entry["pre_screened_skipped"] = pre_screened[pos]
         single_summary[pos] = entry
@@ -1642,7 +1674,7 @@ def write_point(jobs, folder):
     written: dict[str, Any] = {
         "positions": results,
         "trigger_stages": _write_trigger_stages(
-            jobs, found, folder, pre_screened=screened
+            jobs, found, folder, summaries, pre_screened=screened
         ),
     }
     if screened:
@@ -1761,6 +1793,8 @@ def collect(
         if point_form is None:
             point_form = POSITIONS_FORM if slots else RESULT_FORM
         inputs = {"slice": "analysis", "form": point_form, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+        if slots:
+            inputs["single_trigger_counts"] = 1
         if slots == ["dut", "ref"]:
             inputs["coincidence_fit"] = 1
         if settings is not None:

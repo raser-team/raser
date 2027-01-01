@@ -698,6 +698,21 @@ def _coincidence_point(folder, level_b=-0.002, source=None, window_s=1e-8):
     return seed, nodes
 
 
+def test_single_triggers_use_positive_deposits_per_job(tmp_path):
+    jobs = [_coincidence_point(tmp_path / name) for name in ("first", "second")]
+    # b triggers on 0 and 2 in each job. Only the first job has a positive
+    # deposit at b in event 2, whose digitized trace contains noise alone.
+    for index, (seed, chain) in enumerate(jobs):
+        with h5py.File(_positioned_slice(seed, chain, "deposit"), "r+") as data:
+            data["detector"][:] = [b"a", b"a", b"b" if index == 0 else b"a", b"a"]
+            data.attrs["edep_min.b"] = 0.2  # 0.1 MeV falls below the cut but counts as S.
+    write_point(jobs, tmp_path / "out")
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    singles = result["trigger_stages"]["single_trigger"]
+    assert (singles["b"]["S"], singles["b"]["B"], singles["b"]["events"]) == (1, 3, 4)
+    assert (singles["a"]["S"], singles["a"]["B"], singles["a"]["events"]) == (5, 1, 6)
+
+
 def test_missing_recorded_trigger_in_a_shared_node_is_an_error(tmp_path) -> None:
     job = _coincidence_point(tmp_path)
     folder, nodes = job
@@ -1493,6 +1508,7 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
         assert nodes.read(view)["inputs"]["coincidence_fit"] == 1
+        assert nodes.read(view)["inputs"]["single_trigger_counts"] == 1
         assert _deposited_means(json.loads((view / "result.json").read_text())) == {
             "ref": pytest.approx(0.2), "dut": pytest.approx(0.6),
         }
@@ -1590,4 +1606,4 @@ def test_trigger_stages_require_the_generated_count(tmp_path):
     with h5py.File(_positioned_slice(job[0], job[1], "deposit"), "r+") as data:
         del data.attrs["generated_events"]
     with pytest.raises(KeyError, match="generated_events"):
-        ana._write_trigger_stages([job], [], tmp_path)
+        ana._write_trigger_stages([job], [], tmp_path, [])
