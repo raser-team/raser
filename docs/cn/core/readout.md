@@ -188,6 +188,36 @@ $$A_j = 8.686\,(a_s \sqrt{f_j} + a_d f_j) \quad (j = 1, 2) \tag{16}$$
 
 例子：Belden 8259（RG58，$Z_0 = 50\ \Omega$，$\text{VF} = 0.66$）产品数据表给出 $100\ \text{MHz}$ 处衰减为 $17.7\ \text{dB}/100\ \text{m}$、$1000\ \text{MHz}$ 处为 $74.8\ \text{dB}/100\ \text{m}$，由式 (16) 解得 $a_s = 1.72\times 10^{-6}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1/2}$、$a_d = 3.17\times 10^{-11}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1}$；回算 $400\ \text{MHz}$ 为 $40.9\ \text{dB}/100\ \text{m}$，与数据表 $40.7\ \text{dB}/100\ \text{m}$（$12.4\ \text{dB}/100\ \text{ft}$）相符。其单位长度参数为 $L' = 2.53\times 10^{-7}\ \text{H/m}$、$C' = 101\ \text{pF/m}$（数据表 $30.8\ \text{pF/ft}$，一致），$1\ \text{m}$ 纯延迟为 $5.05\ \text{ns}$（`ngspice` 实测 $5.06\ \text{ns}$）。见文献 [7]。10 pF 器件经 1 m 线缆直连 50 Ω 负载时，5 ps 分箱、衰减时间为 1 ns 的指数脉冲在陡峭前沿到达处的无损线电压误差约为参考峰值的 1.7×10⁻⁴（参考解使用稠密 PWL 和 `dt/32` 最大步长）。
 
+### 电缆作为电路中的一级（核心噪声谱）
+
+以下频域关系适用于线性电路和非线性器件在直流工作点的小信号分析。对每段电缆，在实际连接的两个节点之间使用式 (14)–(16) 的参数。以该段特性阻抗 $Z_0$ 为参考，令 $a_1,a_2$ 为两端入射功率波，$b_1,b_2$ 为出射功率波。对 $f\geq0$，单程传输系数为 $p=H_r(f)\exp(-2\pi\mathrm{i} f\tau_r)$。在两端联立求解
+
+$$
+b_1=p\,a_2+n_1,\qquad b_2=p\,a_1+n_2.
+$$
+
+端口失配引起的反射每次通过电缆都乘一次 $p$。器件、放大器及负载产生的噪声从各自的节点进入电路。前放之前的电缆改变器件看到的输入阻抗。以单向的 `Gali52` 模型为例，主放前的电缆传输前放信号和噪声，主放自身的输出噪声不经过这段线。电缆移到主放之后，主放的输出噪声也经过电缆。两种情况下都按负载所在节点的响应计算负载噪声。
+
+每段均匀无源电缆沿用电路温度 $T=300.15\,\mathrm K$（27 °C）计算热噪声 [4,5]。在上述匹配参考下，两端自身发出的噪声波互不相关，各自的单边功率谱密度为 $k_\mathrm{B}T(1-|p|^2)$，单位为 $\mathrm{W/Hz}$。各段独立。零长度表示直接相连，既无传播延时也无附加噪声。
+
+在 `core/readout` 中，`noise_spectra` 按 `stages` 的顺序处理各段 `Cable`，按每个输出的线长分别求谱。以流入电缆的电流为正，入射波和出射波分别为
+
+$$
+a=\frac{V+Z_0 I}{2\sqrt{Z_0}},\qquad b=\frac{V-Z_0 I}{2\sqrt{Z_0}}.
+$$
+
+因此，线性求解器在两端的 $V-Z_0 I$ 方程中分别加入 $2\sqrt{Z_0}\,n_i$，其单边电压噪声功率谱密度为 $4 Z_0 k_\mathrm{B} T(1-|p|^2)$，单位为 $\mathrm{V^2/Hz}$。
+
+含晶体管的电路由 `ngspice` 逐频点计算。谐振回路按当前分析频率 $f>0$ 设置，直流工作点单独求解。令 $A=-\ln|p|$，在无损传输线上串联匹配的 T 型衰减器，两臂各为 $Z_0\tanh(A/2)$，中间对地电阻为 $Z_0/\sinh A$。传输线承担全部相移。每臂并联一个并联谐振回路，中间支路串联一个串联谐振回路，都在当前频率谐振，取 $L=Z_0/(2\pi f)$、$C=1/(2\pi f Z_0)$。这样直流直接通过，三个电阻在分析频率提供所需损耗与热噪声，无需再加入 $n_i$。无损时只使用传输线。两种求解器都不再对输出谱额外施加线损。
+
+为避免大衰减下对地电阻过小影响直流工作点，电容位于对地支路的输入端，电阻位于地端。`ngspice` 将衰减器等分为串联的匹配衰减器，每段的电压传输系数至少为双精度机器精度的平方根。传输线仍只计算一次相移。若该段电缆在最高分析频点的电压传输系数已下溢为零，程序抛出 `ValueError`。
+
+核心函数 `named_chain(amplifier, outputs=...)` 接受[读出配置草案](../stages/readout.md#按位置连接电缆设计尚未实现)中单个位置的 `amplifier` 对象，`outputs` 提供该位置的实际输出名。调用 `noise_spectra(chain, circuit, lowest_hz, highest_hz)` 时，`chain` 是返回的电路，`circuit` 是器件等效电路，频率上下限满足 $0<f_\mathrm{min}<f_\mathrm{max}<\infty$。函数返回频率序列（Hz）和按 `circuit.outputs` 排列的单边电压噪声幅度谱密度（V/√Hz），数组形状为 `(输出数, 频点数)`。电缆长度不全、含负值或组件损耗系数为负时，计算会报错。
+
+这项功能仅用于核心噪声谱计算。实验命令还不能读取这套位置配置，也不能据此生成逐事例波形。原有 `readout.cable` 仍使用上一节的算法。
+
+单频校验取等温的 $50\,\Omega$ 源和负载。令 $G=|p|^2$，以 $k_\mathrm{B}TZ_0$ 为单位，负载两端的电压噪声功率谱中，源、电缆和负载分别贡献 $G$、$1-G$ 和 $1$，总和为 $2$。用 1 m Belden 8259 在 1 GHz 的插入损耗构造匹配的电阻 T 型衰减器，可以独立核对这三项。该校验只涉及匹配条件下的单频噪声功率。
+
 ### 输出脉冲的极性
 
 读出通道输出电压脉冲相对静态基线的偏离方向（向上为正脉冲 `"rising"`，向下为负脉冲 `"falling"`）由读出电极收集的载流子电荷符号与前端放大器链的净传递极性共同决定。相对背电极处于高电势的读出电极收集电子（负电荷），处于低电势的读出电极收集空穴（正电荷）；放大器链对正输入电荷产生正响应或反相产生负响应，两者符号相乘给出输出脉冲极性：
@@ -408,7 +438,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 - `spice.py`：负责拼接完整网表、选择求解器并按需驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。
 - `spectral_noise.py`：`fft_bin_edges` 生成扩展记录频格边界，`power_spectrum` 校验并平方单边幅度谱，`band_power` 直接积分各格功率，`prepare_noise_plan` 构建端点快路径、Wood–Chan 循环嵌入或对称平方根切比雪夫频域分组的不可变抽样计划，`noise_from_bin_power` 与 `noise_from_spectrum` 生成与式 (10)–(13) 分布等价的时域平稳高斯噪声波形。
 - `pulse_edge.py`：负责判定各读出通道的输出脉冲极性。`collected_charge_sign` 由器件偏压判定收集载流子符号，`chain_sign` 用 $1\ \text{pF}$ 平板探针电路测定放大器链同相或反相，`pulse_edges` 返回各通道的 `"rising"` 或 `"falling"` 列表。
-- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`_small_signals` 分批计算小信号卷积，`write_waveforms` 选择求解方式并完成通道筛选、独立随机流噪声叠加与写出；可选参数 `min_duration_s`（默认 `0.0`，单位 $\text{s}$）为 `ceil_step` 设定最低标准窗长，配合 `strict_min_duration=True` 时若本作业实际最长漂移所需窗长超出该预设档位则抛出 `ValueError`（绝不静默截断）。
+- `job.py`：负责单作业从感应电流文件到读出波形文件的批处理调度。`_solve` 与 `_solve_part` 执行单事例全电路或条形行局部自适应扩展求解，电路各级均无 `Cable` 时，`noise_spectra` 按 `circuit.alike` 复用对称通道噪声谱，`_small_signals` 分批计算小信号卷积，`write_waveforms` 选择求解方式并完成通道筛选、独立随机流噪声叠加与写出；可选参数 `min_duration_s`（默认 `0.0`，单位 $\text{s}$）为 `ceil_step` 设定最低标准窗长，配合 `strict_min_duration=True` 时若本作业实际最长漂移所需窗长超出该预设档位则抛出 `ValueError`（绝不静默截断）。
 - `waveforms.py`：定义 `EventWaveforms`、`Waveforms` 数据类及 `_check_layout`、`create_waveforms`（写文件头和空数据集，`write_waveforms` 一开始就调用，电流文件不含事例时文件也在）、`append_waveforms`、`read_waveforms`、`read_windows`、`read_circuit_values`，负责 `readout.h5` 的稀疏追加写入与读取（其中 `read_circuit_values` 命令行不回读，留作脚本与测试读取器件电路取值），以及 `write_noise_spectra`、`read_noise_spectra`：写入与读回各输出在电缆之后的噪声幅度谱密度（数据集 `noise_frequency`、`noise_density`），供数字化给未命中的事例抽纯噪声。`create_waveforms`、`append_waveforms` 和 `write_noise_spectra` 的 `path` 参数只接受文件路径。
 - `schematic.py`：提供 `read_hints_text`、`read_hints`、`validate_stage`、`arrange`、`layout`、`value_text` 与 `draw`，支持直接基于内存 `.cir` 文本与预解析 `stage`/`hints` 校验排布并绘制原理图，不二次读盘；`draw` 可选 `ports` 参数用真实端口名映射节点替代原理图通用的 `in`/`out` 标签。
 - `network.py`：计算阻性层网络对点冲击的响应，并将结果写入文件。`NETWORK_DT_S`、`NETWORK_BINS` 与 `NETWORK_CHARGE_C` 给出默认时间箱宽度、箱数与注入电荷量；`impulse_point` 与 `scan_points` 解析 `--at` 单点坐标并生成中线扫描点数组；`impulse_response(my_d, circuit, chain, points_um, dt=10e-12, bins=2000, charge=1e-15)` 逐点将各 RC 格点份额作为首箱矩形脉冲电流调用 `spice.solve`，按 `circuit.outputs` 顺序返回形状 `(points, outputs, bins)` 的输出电压（$\text{V}$）；`write_network_file` 将冲击点、输出电压与电路参数写出 `network.h5`；`admittance(circuit, frequencies_hz)` 对每个读出端口加 $1\ \text{V}$ 交流小信号、其余端口交流接地、感应电流源开路，按式 (8) 返回形状 `(frequencies, outputs, outputs)` 的复数导纳矩阵（$\text{S}$）；命令行噪声谱不调 `admittance`，噪声按各通道自身谱独立抽取，该函数留作脚本与测试接口。
@@ -418,7 +448,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 ### 核心数据结构
 
 - `CableComponent`（`cable.py`）：冻结数据类，包含名称 `name`、特性阻抗 `impedance_ohm`（$\Omega$）、传播速度 `velocity`（$\text{m/s}$）、趋肤效应损耗系数 `skin`（$\text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1/2}$）与介质损耗系数 `dielectric`（$\text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1}$）；`read_cable_snapshot` 返回的快照字典为 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}`。
-- 子电路与放大器链字典（`circuit.py`）：`read_subcircuit` 返回 `{"ports": {"in": <str>, Optional["out"]: <str>}, "elements": {<designator>: <dict>}, Optional["models"]: list[str]}`，其中电阻值键 `"ohm"` 单位为 $\Omega$、电容值键 `"farad"` 单位为 $\text{F}$、电感值键 `"henry"` 单位为 $\text{H}$、直流电压源键 `"volt"` 单位为 $\text{V}$、压控电压源键 `"gain"` 无量纲；`read_chain` 与 `named_chain` 返回 `{"stages": {<name>: <stage_dict>}, "load": <load_dict>}`；`read_afe` 返回 `{"name": <str>, "sha256": {<part>: <hex_str>}, "stages": ..., "load": ...}` 供生命周期 `files["afe"]` 记入 `node.json`。
+- 子电路与放大器链字典（`circuit.py`）：`read_subcircuit` 返回 `{"ports": {"in": <str>, Optional["out"]: <str>}, "elements": {<designator>: <dict>}, Optional["models"]: list[str]}`，其中电阻值键 `"ohm"` 单位为 $\Omega$、电容值键 `"farad"` 单位为 $\text{F}$、电感值键 `"henry"` 单位为 $\text{H}$、直流电压源键 `"volt"` 单位为 $\text{V}$、压控电压源键 `"gain"` 无量纲；`read_chain` 与 `named_chain` 返回 `{"stages": {<name>: <stage_dict>}, "load": <load_dict>}`，其中 `named_chain` 的电缆级用 `Cable` 实例表示；`read_afe` 返回 `{"name": <str>, "sha256": {<part>: <hex_str>}, "stages": ..., "load": ...}` 供生命周期 `files["afe"]` 记入 `node.json`。
 - `DeviceCircuit`（定义于 `src/raser/core/field/device_circuit.py`，见 [field.md](field.md)）：冻结数据类，包含器件 SPICE 元件行元组 `lines: tuple[str, ...]`、感应电流源节点对映射 `sources: dict[str, tuple[str, str]]`、读出通道输出节点映射 `outputs: dict[str, str]` 以及共享噪声谱的对称输出通道分组 `alike: tuple[tuple[str, ...], ...]`。
 - `EventWaveforms`（`waveforms.py`）：单事例读出波形记录，包含事例编号 `event: int`（无量纲）、首个时间箱左边界时刻 `t0: float`（$\text{s}$）、存储通道的时间箱中心输出电压矩阵 `voltage: np.ndarray`（形状 `(stored_electrodes, bins)`，`float64`，$\text{V}$）以及与 `voltage` 各行对应的通道名称列表 `electrodes: list[str] | None`（写入时若为 `None` 表示包含文件的全部 `electrodes`）。
 - `Waveforms`（`waveforms.py`）：`read_waveforms` 返回的整文件波形容器，包含全部输出通道名称列表 `electrodes: list[str]`、时间箱宽度 `dt: float`（$\text{s}$）、事例波形列表 `events: list[EventWaveforms]` 与 `electrodes` 顺序对应的脉冲边沿方向列表 `pulse_edge: list[str]`（每项为 `"rising"` 或 `"falling"`），以及前段长度 `pre_window: float`（$\text{s}$）。

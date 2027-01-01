@@ -12,6 +12,8 @@ from pathlib import Path
 
 from raser.supports.paths import component_path
 
+from .cable import Cable, cable_of
+
 # what an element is, by the quantity it carries: the letter SPICE knows it by
 KINDS = {"ohm": "R", "farad": "C", "henry": "L", "volt": "V"}
 QUANTITIES = {letter: quantity for quantity, letter in KINDS.items()}
@@ -130,8 +132,12 @@ def read_chain_texts(parts):
     *stage_items, load_item = list(parts)
     stages: dict = {}
     for place, (part_name, text, source) in enumerate(stage_items, start=1):
-        stage = read_subcircuit_text(part_name, text, source=source)
-        if "out" not in stage["ports"]:
+        stage = (
+            text
+            if isinstance(text, Cable)
+            else read_subcircuit_text(part_name, text, source=source)
+        )
+        if not isinstance(stage, Cable) and "out" not in stage["ports"]:
             raise ValueError(
                 f"{source} has no output: it can only be the load, the last of "
                 f"the chain, not its part {place} of {len(parts)}"
@@ -173,12 +179,60 @@ def chain_paths(name):
     return [(part, component_path("afe", f"{part}.cir")) for part in parts]
 
 
-def named_chain(name):
+def named_chain(name, *, outputs=()):
     """Chain, as spice.solve takes it, that a name puts together: the names
     of its stages from the device to the load, joined by "+", the last one the
     load, such as Gali52+Gali52+Termination50. Each is a SPICE file among the
-    afe components."""
-    return read_chain([path for _, path in chain_paths(name)])
+    afe components. For noise analysis an amplifier object can also
+    specify inline cable sections, resolved against actual output names."""
+    if not isinstance(name, dict):
+        return read_chain([path for _, path in chain_paths(name)])
+    settings = dict(name)
+    sequence = settings.pop("name", None)
+    if not isinstance(sequence, str) or not sequence:
+        raise ValueError("readout.amplifier needs a nonempty name")
+    parts = sequence.split("+")
+    if parts[-1] == "cable":
+        raise ValueError("A cable must precede the load")
+    items: list[tuple] = []
+    number = 0
+    outputs = tuple(outputs)
+    for part in parts:
+        if part != "cable":
+            path = component_path("afe", f"{part}.cir")
+            items.append((part, path.read_text(encoding="utf-8"), path))
+            continue
+        number += 1
+        key = "cable" if number == 1 else f"cable_{number}"
+        section = settings.pop(key, None)
+        if not isinstance(section, dict) or set(section) != {"name", "length_m"}:
+            raise ValueError(f"{key} needs a name and length_m")
+        if not isinstance(section["name"], str) or not section["name"]:
+            raise ValueError(f"{key} needs a nonempty component name")
+        lengths = section["length_m"]
+        if len(outputs) == 1 and not isinstance(lengths, dict):
+            lengths = {outputs[0]: lengths}
+        if not outputs or not isinstance(lengths, dict):
+            raise ValueError(f"{key}.length_m needs a length per output")
+        line = cable_of({"cable": {**section, "length_m": lengths}}, key, outputs)
+        items.append((part, line, key))
+    chain = read_chain_texts(items)
+    for stage, elements in settings.items():
+        if (
+            not isinstance(elements, dict)
+            or not elements
+            or isinstance(chain["stages"].get(stage), Cable)
+        ):
+            raise ValueError(f"Invalid amplifier setting {stage}")
+        amplifier_overrides(
+            chain,
+            sequence,
+            {
+                f"readout.amplifier.{stage}.{key}": value
+                for key, value in elements.items()
+            },
+        )
+    return chain
 
 
 def read_afe(name):
@@ -239,10 +293,14 @@ def _locate_afe_element(afe, steps, address, amplifier_name=None):
         elements = afe["load"]["elements"]
         place = f"the load {load_stem}" if load_stem else "the load"
     elif stage_name in afe["stages"]:
-        elements = afe["stages"][stage_name]["elements"]
+        stage = afe["stages"][stage_name]
+        if isinstance(stage, Cable):
+            raise ValueError(f"{label}: a cable has no adjustable SPICE elements")
+        elements = stage["elements"]
         place = f"the stage {stage_name}"
     else:
-        stages = ", ".join([*afe["stages"], *([load_stem] if load_stem else [])])
+        names = [k for k, v in afe["stages"].items() if not isinstance(v, Cable)]
+        stages = ", ".join([*names, *([load_stem] if load_stem else [])])
         raise ValueError(
             f"{label}: the chain has the stages {stages}, not {stage_name}"
         )

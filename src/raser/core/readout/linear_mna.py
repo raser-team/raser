@@ -7,6 +7,7 @@ from scipy import constants, fft, linalg, sparse
 
 from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 
+from .cable import loss_exponent
 from .circuit import spice_number
 
 MAX_TRANSIENT_ORDER = 1024
@@ -113,9 +114,18 @@ def _matrix(entries, size, *, ground=False):
     ).tocsc()
 
 
-def assemble(lines, outputs, *, ports=False):
+def assemble(lines, outputs, *, ports=False, line_losses=None):
     """Return None for a deck outside the supported linear SPICE subset.
     The circuit alone may instead be clamped by ideal port voltage sources."""
+    losses = {}
+    for tag, values in (line_losses or {}).items():
+        if (
+            tag.lower() in losses
+            or len(values) != 2
+            or not all(0 <= value < math.inf for value in values)
+        ):
+            raise ValueError(f"Invalid or duplicate line loss for {tag}")
+        losses[tag.lower()] = values
     parts = []
     nodes: dict = {"0": 0}
     for row in _elements(lines):
@@ -152,7 +162,11 @@ def assemble(lines, outputs, *, ports=False):
         if kind == "r" and values[0] <= 0:
             return None
         pins = [nodes.setdefault(n, len(nodes)) for n in row[1:end]]
+        if kind == "t" and row[0] in losses:
+            values.extend(losses.pop(row[0]))
         parts.append((kind, pins, values, args))
+    if losses:
+        raise ValueError(f"Unknown transmission lines for loss: {sorted(losses)}")
     out = [nodes.setdefault(_node(n), len(nodes)) for n in outputs]
     # One extra unknown per branch with an imposed voltage relation.
     branches = sum(2 if k == "t" else int(k in "lev") for k, *_ in parts)
@@ -188,14 +202,14 @@ def assemble(lines, outputs, *, ports=False):
             dc[a] -= value
         elif kind == "t":
             # V - Z I is V + Z I from the far end one flight earlier.
-            z, delay = values
+            z, delay, *loss = values
             if z <= 0 or delay <= 0:
                 raise ValueError("A line needs positive impedance and delay")
             for j, (p, n) in enumerate(((a, b), other)):
                 k, far = branch + j, branch + 1 - j
                 voltage(k, p, n)
                 g.append((k, k, -z))
-                delays[far] = delay
+                delays[far] = (delay, z, *(loss or (0.0, 0.0)))
                 waves.extend(((far, p, 1), (far, n, -1), (far, k, z)))
             branch += 2
         else:
@@ -235,8 +249,18 @@ class Circuit:
         self.nodes, self.g, self.c, self.dc = nodes, g, c, dc
         self.out, self.noise = out, noise
         self.ends = np.array(list(delays), dtype=int)
-        self.delay = np.array(list(delays.values()))
+        self.delay, self.impedance, self.skin, self.dielectric = (
+            np.asarray(list(delays.values()), dtype=float).reshape(-1, 4).T
+        )
+        self.lossy = bool(self.skin.any() or self.dielectric.any())
         self.waves = waves
+
+    def _propagation(self, frequencies):
+        f = np.asarray(frequencies)[..., None]
+        exponent = 2j * np.pi * f * self.delay
+        if self.lossy:
+            exponent += loss_exponent(self.skin, self.dielectric, f)
+        return np.exp(-exponent)
 
     def _ac(self, frequencies, outputs):
         """Adjoint transfer from all injections to selected outputs.
@@ -250,7 +274,7 @@ class Circuit:
                 matrix = self.g + s * self.c
                 if self.ends.size:
                     phase = np.ones(size, dtype=complex)
-                    phase[self.ends] = np.exp(-s * self.delay)
+                    phase[self.ends] = self._propagation(frequency)
                     matrix -= sparse.diags(phase) @ self.waves
                 try:
                     lu = sparse.linalg.splu(matrix.T.tocsc())
@@ -274,7 +298,8 @@ class Circuit:
             matrix = g + s * c
             if self.ends.size:
                 matrix[:, self.ends] -= (
-                    np.exp(-s * self.delay[:, None]) * self.waves[self.ends].toarray()
+                    self._propagation(frequencies[block])[:, :, None]
+                    * self.waves[self.ends].toarray()
                 )
             try:
                 z = np.linalg.solve(matrix.transpose(0, 2, 1), rhs[None])
@@ -295,11 +320,25 @@ class Circuit:
     def spectrum(self, frequencies, indices):
         outputs = [self.out[i] for i in indices]
         result = np.zeros((len(outputs), len(frequencies)))
-        if not self.noise:
+        if not self.noise and not self.lossy:
             return result
-        a, b, power = map(np.asarray, zip(*self.noise))
+        if self.noise:
+            a, b, power = map(np.asarray, zip(*self.noise))
         for block, group, z in self._ac(frequencies, outputs):
-            psd = np.dot(abs(z[:, :, a] - z[:, :, b]) ** 2, power)
+            psd = np.zeros(z.shape[:2])
+            if self.noise:
+                psd = np.dot(abs(z[:, :, a] - z[:, :, b]) ** 2, power)
+            if self.lossy:
+                # Each independent emitted power wave drives V - Z0 I
+                # with twice its voltage, hence a factor of 4 Z0 in V²/Hz.
+                loss = loss_exponent(
+                    self.skin, self.dielectric, frequencies[block, None]
+                )
+                kt = constants.Boltzmann * (CIRCUIT_TEMPERATURE_C + 273.15)
+                emitted = 4 * kt * self.impedance * -np.expm1(-2 * loss.real)
+                psd += np.sum(
+                    abs(z[:, :, self.ends]) ** 2 * emitted[:, None, :], axis=2
+                )
             result[group, block] = np.sqrt(psd).T
         if not np.isfinite(result).all():
             raise RuntimeError("Nonfinite linear noise spectrum")
@@ -308,6 +347,10 @@ class Circuit:
     def transient(self, sources, dt, currents):
         """Current rows [A] to output rows [V, or A for a short].
         Return None before dense allocation when ngspice must take over."""
+        if self.lossy:
+            raise ValueError(
+                "Frequency-dependent cable losses require a noise analysis"
+            )
         bins = currents.shape[1]
         active = np.flatnonzero(currents.any(axis=1))
         size = self.g.shape[0]

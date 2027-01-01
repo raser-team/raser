@@ -14,7 +14,7 @@ from raser.core.current.currents import read_currents
 from raser.supports import process
 from raser.supports.steps import ceil_step
 
-from .cable import through_cable
+from .cable import Cable, through_cable
 from .spectral_noise import (
     NoisePlan,
     band_power,
@@ -211,11 +211,17 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     spice.output_noise_spectrum gives it, shape (outputs, frequencies) in
     the order of circuit.outputs, with the frequencies: the outputs of one
     group of circuit.alike take the spectrum of the middle one of the
-    group, the others their own. Each spectrum analysed takes the whole
-    circuit."""
+    group, the others their own. Inline cables can break this symmetry,
+    so each output gets its own spectrum then. Each analysis uses the whole circuit."""
     outputs = list(circuit.outputs)
     taken = {output: output for output in outputs}
-    for group in circuit.alike:
+    # Different section lengths can break the symmetry of a row.
+    groups = (
+        ()
+        if any(isinstance(stage, Cable) for stage in chain["stages"].values())
+        else circuit.alike
+    )
+    for group in groups:
         for output in group:
             taken[output] = group[len(group) // 2]
     analysed = list(dict.fromkeys(taken[output] for output in outputs))
@@ -294,6 +300,8 @@ def write_waveforms(
     those the event hit, its charge or the crosstalk of it. An event without
     current stores none, and no noise.
     """
+    if any(isinstance(stage, Cable) for stage in chain["stages"].values()):
+        raise ValueError("Inline cables are supported for noise spectra only")
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
     for name, duration in (

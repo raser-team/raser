@@ -1,16 +1,18 @@
 import dataclasses
 import math
+import subprocess
 
 import numpy as np
 import pytest
+from scipy.constants import Boltzmann
 from scipy.integrate import quad
 from scipy.optimize import brentq
 from scipy.special import erf
 
 from raser.core.current.currents import EventCurrents, append_currents
-from raser.core.field.device_circuit import DeviceCircuit
+from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C, DeviceCircuit
 from raser.core.readout import cable as cable_mod
-from raser.core.readout import job
+from raser.core.readout import job, linear_mna, spice
 from raser.core.readout.cable import (
     SPEED_OF_LIGHT,
     Cable,
@@ -20,12 +22,20 @@ from raser.core.readout.cable import (
     through_cable,
     transfer_factor,
 )
+from raser.core.readout.circuit import (
+    afe_element_value,
+    amplifier_overrides,
+    named_chain,
+    read_subcircuit_text,
+    set_afe_element_value,
+)
 from raser.core.readout.job import LOWEST_NOISE_HZ, noise_spectra, write_waveforms
 from raser.core.readout.spectral_noise import noise_from_spectrum
 from raser.core.readout.spice import solve
 from raser.core.readout.waveforms import (
     EventWaveforms,
     append_waveforms,
+    read_noise_spectra,
     read_waveforms,
 )
 
@@ -69,6 +79,439 @@ def test_loss_coefficients_of_the_data_sheet_give_back_400_mhz():
     # and the transfer factor loses that many dB in a metre
     modulus = abs(transfer_factor(BELDEN, 1.0, 400e6))
     assert -20 * math.log10(modulus) == pytest.approx(0.409, abs=0.001)
+
+
+def _matched_pad_at_one_ghz():
+    # Independent one-frequency reference: a symmetric resistive T pad
+    # with the specified insertion loss, matched on both sides. Phase
+    # cannot change these powers.
+    z = BELDEN.impedance_ohm
+    gain = 10 ** (-0.748 / 20)  # 1 m, Belden 8259 data sheet at 1 GHz
+    arm = z * (1 - gain) / (1 + gain)
+    shunt = 2 * z * gain / (1 - gain**2)
+    return [f"R1 in b {arm}", f"R2 b 0 {shunt}", f"R3 b out {arm}"]
+
+
+def test_matched_cable_noise_at_one_ghz(tmp_path, record_property):
+    # Keep every resistor when isolating the noise of one group.
+    z = BELDEN.impedance_ohm
+    groups = {
+        "source": [f"Rsource in 0 {z}"],
+        "line": _matched_pad_at_one_ghz(),
+        "load": [f"Rload out 0 {z}"],
+    }
+
+    def density(only=None):
+        lines = [
+            row if only is None or group == only else row + " noisy=0"
+            for group, rows in groups.items()
+            for row in rows
+        ]
+        circuit = linear_mna.assemble(lines, ["out"])
+        assert circuit is not None
+        return circuit.spectrum(np.array([1e9]), [0])[0, 0] ** 2
+
+    # One matched resistor alone contributes kT Z [V^2/Hz] at the load.
+    unit = Boltzmann * (CIRCUIT_TEMPERATURE_C + 273.15) * z
+    power = abs(transfer_factor(BELDEN, 1.0, 1e9)) ** 2
+    for group, expected in (("source", power), ("line", 1 - power), ("load", 1)):
+        ratio = density(group) / unit
+        assert ratio == pytest.approx(expected)
+        record_property(f"{group}_over_kTZ", ratio)
+    equilibrium = density()
+    assert equilibrium / unit == pytest.approx(2)
+
+    # Compare with the existing terminal-cable setting, which applies
+    # loss to the complete noise spectrum stored for noise-only events.
+    currents = tmp_path / "currents.h5"
+    out = tmp_path / "readout.h5"
+    event = EventCurrents(7, 0.0, np.zeros((1, 10)), np.zeros(1), 0.0)
+    append_currents(currents, ["top"], DT_S, event)
+    write_waveforms(
+        currents,
+        out,
+        {"stages": {}, "load": LOAD},
+        SOURCE_ON_50_OHM,
+        5,
+        Cable(BELDEN, {"top": 1.0}),
+        pulse_edge=["falling"],
+        pre_window_s=0.0,
+        post_window_s=0.0,
+    )
+    frequencies, spectra = read_noise_spectra(out)
+    (at_ghz,) = np.flatnonzero(np.isclose(frequencies, 1e9))
+    legacy_ratio = spectra[0, at_ghz] / math.sqrt(equilibrium)
+    assert legacy_ratio == pytest.approx(math.sqrt(power))
+    record_property("legacy_asd_over_equilibrium", legacy_ratio)
+
+
+def test_matched_pad_before_and_after_gali52(record_property):
+    # The Gali52 model has matched, unilateral ports. In front, the pad
+    # presents the same thermal source. Behind, it attenuates the excess
+    # output noise above the equilibrium of the two matched terminations.
+    rows = [".subckt pad in out", *_matched_pad_at_one_ghz(), ".ends pad"]
+    pad = {"pad": read_subcircuit_text("pad", "\n".join(rows))}
+    chain = named_chain("Gali52+Termination50")
+    amp = chain["stages"]
+
+    def power(stages):
+        f, spectra = noise_spectra(
+            {**chain, "stages": stages}, SOURCE_ON_50_OHM, 1e9, 1e10
+        )
+        assert f[0] == pytest.approx(1e9)
+        return spectra[0, 0] ** 2
+
+    reference = power(amp)
+    before = power({**pad, **amp})
+    after = power({**amp, **pad})
+    thermal = 2 * Boltzmann * (CIRCUIT_TEMPERATURE_C + 273.15) * 50
+    assert reference > thermal
+    assert before / reference == pytest.approx(1)
+    gain = abs(transfer_factor(BELDEN, 1.0, 1e9)) ** 2
+    assert (after - thermal) / (reference - thermal) == pytest.approx(gain)
+    record_property("pre_amp_asd_ratio", math.sqrt(before / reference))
+    record_property("post_amp_asd_ratio", math.sqrt(after / reference))
+
+
+def test_inline_noise_follows_position_and_matches_the_passive_reference(
+    record_property,
+):
+    chain = named_chain("Gali52+Termination50")
+    amp = chain["stages"]
+    section = {"cable": Cable(BELDEN, {"top": 1.0})}
+    pad = {
+        "pad": read_subcircuit_text(
+            "pad",
+            "\n".join([".subckt pad in out", *_matched_pad_at_one_ghz(), ".ends pad"]),
+        )
+    }
+
+    def psd(stages):
+        f, asd = noise_spectra({**chain, "stages": stages}, SOURCE_ON_50_OHM, 1e9, 2e9)
+        return f, asd[0] ** 2
+
+    f, bare = psd(amp)
+    _, thermal = psd(section)
+    np.testing.assert_allclose(thermal, 2 * Boltzmann * 300.15 * 50, rtol=1e-10)
+    _, before = psd({**section, **amp})
+    _, after = psd({**amp, **section})
+    np.testing.assert_allclose(before, bare, rtol=1e-10)
+    np.testing.assert_allclose(
+        after,
+        thermal + abs(transfer_factor(BELDEN, 1.0, f)) ** 2 * (bare - thermal),
+        rtol=1e-10,
+    )
+    assert after[0] / psd({**amp, **pad})[1][0] == pytest.approx(1)
+    record_property("inline_matched_asd_V_per_sqrt_Hz", math.sqrt(thermal[0]))
+    record_property("inline_pre_amp_asd_ratio", math.sqrt(before[0] / bare[0]))
+    record_property("inline_post_amp_asd_ratio", math.sqrt(after[0] / bare[0]))
+    split = {
+        "cable": Cable(BELDEN, {"top": 0.3}),
+        "cable_2": Cable(BELDEN, {"top": 0.7}),
+    }
+    np.testing.assert_allclose(psd({**amp, **split})[1], after, rtol=1e-10)
+    zero = {"cable": Cable(BELDEN, {"top": 0.0})}
+    np.testing.assert_array_equal(psd({**amp, **zero})[1], bare)
+
+
+@pytest.mark.parametrize("channels", [1, 32])
+def test_inline_line_noise_with_quiet_ends_and_reflections(channels):
+    # Quiet mismatched ends isolate emission in each direction and all returns.
+    names = [f"p{k}" for k in range(channels)]
+    source = DeviceCircuit(
+        tuple(f"Rs{k} {n} 0 100 noisy=0" for k, n in enumerate(names)),
+        {n: (n, "0") for n in names},
+        {n: n for n in names},
+    )
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 25 noisy=0\n.ends")
+    chain = {
+        "stages": {"cable": Cable(BELDEN, dict.fromkeys(names, 1.0))},
+        "load": load,
+    }
+    f, asd = noise_spectra(chain, source, 1e6, 1e10)
+    p = transfer_factor(BELDEN, 1, f) * np.exp(-2j * np.pi * f * ONE_METRE_S)
+    source_r, load_r = 1 / 3, -1 / 3
+    expected = Boltzmann * 300.15 * 50 * (1 - abs(p) ** 2)
+    expected *= (1 + load_r) ** 2 * (1 + abs(source_r * p) ** 2)
+    expected /= abs(1 - source_r * load_r * p**2) ** 2
+    np.testing.assert_allclose(asd**2, np.broadcast_to(expected, asd.shape), rtol=1e-9)
+
+
+def test_inline_element_overrides_reject_cable_as_a_spice_stage():
+    name = "cable+Gali52+Termination50"
+    chain = named_chain(
+        {"name": name, "cable": {"name": "Belden8259", "length_m": 1.0}},
+        outputs=["top"],
+    )
+    with pytest.raises(ValueError, match="cable.Rin"):
+        afe_element_value(chain, ("cable", "Rin"))
+    with pytest.raises(ValueError, match="cable.Rin"):
+        set_afe_element_value(chain, ("cable", "Rin"), 20)
+    with pytest.raises(ValueError, match="cable.Rin"):
+        amplifier_overrides(chain, name, {"readout.amplifier.cable.Rin": 20})
+    with pytest.raises(ValueError, match="stages Gali52, Termination50"):
+        afe_element_value(chain, ("missing", "Rin"), amplifier_name=name)
+    assert afe_element_value(chain, ("Gali52", "Rin")) == 50
+
+
+def test_inline_loss_tags_use_spice_case_and_require_passive_values():
+    lines = ["Rs a 0 50 noisy=0", "T1 a 0 b 0 Z0=50 TD=1n", "Rl b 0 50 noisy=0"]
+    circuit = linear_mna.assemble(lines, ["b"], line_losses={"T1": (0.0, 1e-10)})
+    assert circuit is not None
+    voltage = circuit.spectrum(np.array([1e9]), [0])[0, 0]
+    lower = linear_mna.assemble(lines, ["b"], line_losses={"t1": (0.0, 1e-10)})
+    assert lower is not None
+    assert voltage == lower.spectrum(np.array([1e9]), [0])[0, 0]
+    np.testing.assert_array_max_ulp(
+        voltage**2, Boltzmann * 300.15 * 50 * -math.expm1(-0.2)
+    )
+    for bad in ({"t1": (0, -1.0)}, {"t1": (np.nan, 0)}, {"typo": (0, 1e-10)}):
+        with pytest.raises(ValueError, match="loss"):
+            linear_mna.assemble(lines, ["b"], line_losses=bad)
+
+
+@pytest.mark.ngspice
+def test_inline_noise_netlist_replaces_previous_table(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".spiceinit").write_text("set appendwrite\n")
+    raw = tmp_path / "noise"
+    raw.write_text("0 0\n")
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 1.0})}, "load": LOAD}
+    deck = spice.write_noise_netlist(chain, SOURCE_ON_50_OHM, 1e9, 2e9, {"top": raw})
+    netlist = tmp_path / "noise.cir"
+    netlist.write_text(deck, encoding="utf-8")
+    subprocess.run(
+        [spice._ngspice(), "-b", str(netlist)], check=True, capture_output=True
+    )
+    f, asd = noise_spectra(chain, SOURCE_ON_50_OHM, 1e9, 2e9)
+    actual = np.loadtxt(raw)
+    np.testing.assert_allclose(actual[:, 0], f, rtol=1e-10)
+    np.testing.assert_allclose(actual[:, 1], asd[0], rtol=2e-5, atol=0)
+
+
+@pytest.mark.ngspice
+def test_inline_ngspice_matches_mna_with_unequal_reflections(monkeypatch):
+    source = DeviceCircuit(
+        ("Rs pad 0 100 noisy=0",), {"top": ("pad", "0")}, {"top": "pad"}
+    )
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 25 noisy=0\n.ends")
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 1.0})}, "load": load}
+    expected_f, expected_asd = noise_spectra(chain, source, 1e9, 2e9)
+    monkeypatch.setattr(linear_mna, "assemble", lambda *args, **kwargs: None)
+    f, asd = noise_spectra(chain, source, 1e9, 2e9)
+    np.testing.assert_allclose(f, expected_f, rtol=1e-10)
+    np.testing.assert_allclose(asd, expected_asd, rtol=2e-5, atol=0)
+
+
+@pytest.mark.ngspice
+def test_inline_ngspice_two_outputs_and_two_sections(monkeypatch):
+    source = DeviceCircuit(
+        ("Ra a 0 100", "Rb b 0 100", "Cab a b 1p"),
+        {"left": ("a", "0"), "right": ("b", "0")},
+        {"left": "a", "right": "b"},
+        alike=(("left", "right"),),
+    )
+    chain = named_chain(
+        {
+            "name": "cable+Gali52+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": {"left": 0.3, "right": 0.0}},
+            "cable_2": {"name": "Belden8259", "length_m": {"left": 0.7, "right": 1.5}},
+        },
+        outputs=source.outputs,
+    )
+    expected_f, expected_asd = noise_spectra(chain, source, 1e3, 1e11)
+    assert not np.allclose(expected_asd[0], expected_asd[1], atol=0)
+    monkeypatch.setattr(linear_mna, "assemble", lambda *args, **kwargs: None)
+    f, asd = noise_spectra(chain, source, 1e3, 1e11)
+    np.testing.assert_allclose(f, expected_f, rtol=1e-10)
+    np.testing.assert_allclose(asd, expected_asd, rtol=2e-5, atol=0)
+
+
+@pytest.mark.ngspice
+def test_inline_ngspice_large_attenuation_keeps_matched_thermal_noise(monkeypatch):
+    # Numerical stress test far above the data-sheet anchors. Quiet matched
+    # ends isolate the cable's own thermal noise as transmission vanishes.
+    quiet = dataclasses.replace(SOURCE_ON_50_OHM, lines=("Rs pad 0 50 noisy=0",))
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 50 noisy=0\n.ends")
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 200.0})}, "load": load}
+    monkeypatch.setattr(linear_mna, "assemble", lambda *args, **kwargs: None)
+    f, asd = noise_spectra(chain, quiet, 1e10, 1e11)
+    lost = 1 - abs(transfer_factor(BELDEN, 200.0, f)) ** 2
+    np.testing.assert_allclose(
+        asd[0] ** 2, Boltzmann * 300.15 * 50 * lost, rtol=2e-5, atol=0
+    )
+    chain["stages"]["cable"] = Cable(BELDEN, {"top": 300.0})
+    with pytest.raises(ValueError, match="underflows"):
+        noise_spectra(chain, quiet, 1e10, 1e11)
+
+
+@pytest.mark.ngspice
+def test_inline_ngspice_refuses_partial_frequency_grid(monkeypatch):
+    chain = named_chain("SantaCruz+Termination50")
+    chain["stages"]["cable"] = Cable(BELDEN, {"top": 1.0})
+    monkeypatch.setattr(np, "loadtxt", lambda *args, **kwargs: np.array([[1e9, 1e-9]]))
+    with pytest.raises(RuntimeError, match="Incomplete ngspice frequency grid"):
+        noise_spectra(chain, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+
+
+@pytest.mark.ngspice
+def test_inline_noise_at_the_output_of_santa_cruz():
+    chain = named_chain("SantaCruz+Gali52+Termination50")
+    f, bare = noise_spectra(chain, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    chain["stages"]["cable"] = Cable(BELDEN, {"top": 1.0})
+    actual, asd = noise_spectra(chain, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    np.testing.assert_allclose(actual, f, rtol=1e-7)
+    thermal = 2 * Boltzmann * 300.15 * 50
+    expected = thermal + abs(transfer_factor(BELDEN, 1.0, f)) ** 2 * (bare**2 - thermal)
+    np.testing.assert_allclose(asd**2, expected, rtol=2e-5, atol=0)
+
+
+@pytest.mark.parametrize("channels", [2, 32])
+def test_inline_unequal_lengths_with_nominally_alike_outputs(channels):
+    # The larger row exercises the sparse adjoint and multiple RHS batches.
+    names = tuple(f"p{k}" for k in range(channels))
+    sources = DeviceCircuit(
+        tuple(f"Rs{k} {n} 0 50 noisy=0" for k, n in enumerate(names)),
+        {n: (n, "0") for n in names},
+        {n: n for n in names},
+        alike=(names,),
+    )
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 50 noisy=0\n.ends")
+    lengths = dict(zip(names, np.arange(channels, dtype=float), strict=True))
+    inline = {"stages": {"cable": Cable(BELDEN, lengths)}, "load": load}
+    f, asd = noise_spectra(inline, sources, 1e6, 1e9)
+    for row, length in zip(asd, lengths.values(), strict=True):
+        lost = 1 - abs(transfer_factor(BELDEN, length, f)) ** 2
+        np.testing.assert_allclose(
+            row**2, Boltzmann * 300.15 * 50 * lost, rtol=1e-9, atol=0
+        )
+
+
+@pytest.mark.parametrize("length", [None, -1.0, True, np.inf, np.nan])
+def test_inline_cable_invalid_length(length):
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": length})}, "load": LOAD}
+    with pytest.raises(ValueError, match="length"):
+        noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
+
+
+def test_inline_cable_rejects_nonpassive_parameters_and_transient_use(tmp_path):
+    bad = dataclasses.replace(BELDEN, dielectric=-1e-12)
+    chain: dict = {"stages": {"cable": Cable(bad, {"top": 1.0})}, "load": LOAD}
+    with pytest.raises(ValueError, match="passive"):
+        noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
+    chain["stages"]["cable"] = Cable(BELDEN, {"top": 1.0})
+    with pytest.raises(ValueError, match="noise analysis"):
+        solve(chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM)
+    with pytest.raises(ValueError, match="noise analysis"):
+        spice.write_netlist(
+            chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM, tmp_path / "raw"
+        )
+    saved = tmp_path / "readout.h5"
+    saved.write_bytes(b"untouched")
+    with pytest.raises(ValueError, match="noise spectra only"):
+        write_waveforms(
+            tmp_path / "currents.h5",
+            saved,
+            chain,
+            SOURCE_ON_50_OHM,
+            5,
+            None,
+            pre_window_s=0.0,
+            post_window_s=0.0,
+        )
+    assert saved.read_bytes() == b"untouched"
+    for lengths in ({}, {"top": 0.0, "missing": 1.0}):
+        chain["stages"]["cable"] = Cable(BELDEN, lengths)
+        with pytest.raises(ValueError, match="exactly"):
+            noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
+
+
+def test_inline_lossless_cable_adds_no_noise():
+    line = dataclasses.replace(BELDEN, skin=0.0, dielectric=0.0)
+    quiet = dataclasses.replace(SOURCE_ON_50_OHM, lines=("Rs pad 0 50 noisy=0",))
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 50 noisy=0\n.ends")
+    chain = {"stages": {"cable": Cable(line, {"top": 1.0})}, "load": load}
+    _, asd = noise_spectra(chain, quiet, 1e6, 1e9)
+    np.testing.assert_array_equal(asd, 0)
+
+
+def test_inline_sections_from_amplifier_settings():
+    settings = {
+        "name": "cable+Gali52+cable+Termination50",
+        "cable": {"name": "Belden8259", "length_m": 0.3},
+        "Gali52": {"Rin": 55},
+        "cable_2": {"name": "Belden8259", "length_m": 1.0},
+    }
+    chain = named_chain(settings, outputs=["sensor"])
+    stages = chain["stages"]
+    assert list(stages) == ["cable", "Gali52", "cable_2"]
+    assert stages["cable"].length_m == {"sensor": 0.3}
+    assert stages["Gali52"]["elements"]["Rin"]["ohm"] == 55
+    assert stages["cable_2"].length_m == {"sensor": 1.0}
+    with pytest.raises(ValueError, match="length"):
+        named_chain(settings, outputs=["one", "two"])
+    with pytest.raises(ValueError, match="cable_2"):
+        named_chain({**settings, "cable_2": None}, outputs=["sensor"])
+    with pytest.raises(ValueError, match="load"):
+        named_chain({"name": "Gali52+cable"}, outputs=["sensor"])
+
+
+@pytest.mark.ngspice
+def test_inline_interstage_cable_with_transistors(record_property):
+    settings = {
+        "name": "SantaCruz+cable+Gali52+Termination50",
+        "cable": {"name": "Belden8259", "length_m": 1.0},
+    }
+    chain = named_chain(settings, outputs=SOURCE_ON_50_OHM.outputs)
+    f, asd = noise_spectra(chain, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    assert f[0] == pytest.approx(1e9)
+    assert np.all(np.isfinite(asd) & (asd > 0))
+    record_property("interstage_asd_V_per_sqrt_Hz_at_1_GHz", asd[0, 0])
+    # Splitting the cable at a matched interface preserves the same spectrum.
+    split = named_chain(
+        {
+            "name": "SantaCruz+cable+cable+Gali52+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 0.4},
+            "cable_2": {"name": "Belden8259", "length_m": 0.6},
+        },
+        outputs=SOURCE_ON_50_OHM.outputs,
+    )
+    _, divided = noise_spectra(split, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    np.testing.assert_allclose(divided, asd, rtol=2e-5, atol=0)
+    # A matched source at the cable temperature presents the same thermal
+    # source to the transistor preamplifier with or without a cable.
+    bare = named_chain("SantaCruz+Gali52+Termination50")
+    _, reference = noise_spectra(bare, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    bare["stages"] = {"cable": chain["stages"]["cable"], **bare["stages"]}
+    _, front = noise_spectra(bare, SOURCE_ON_50_OHM, 1e9, 1.3e9)
+    np.testing.assert_allclose(front, reference, rtol=2e-5, atol=0)
+
+
+@pytest.mark.ngspice
+@pytest.mark.parametrize("length", [1.0, 200.0])
+def test_inline_equivalent_preserves_dc_bias(tmp_path, length):
+    biased = dataclasses.replace(
+        SOURCE_ON_50_OHM, lines=("Vbias vcc 0 1", "Rs vcc pad 50")
+    )
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": length})}, "load": LOAD}
+    deck = spice.write_noise_netlist(
+        chain, biased, 1e9, 1e11, {"top": tmp_path / "noise"}
+    )
+    netlist = tmp_path / "bias.cir"
+    netlist.write_text(
+        deck.split(".control")[0]
+        + ".control\nop\nwrdata dc v(pad) v(out1)\n"
+        + "alterparam raser_hz=1e11\nreset\nop\nwrdata dc2 v(pad) v(out1)\n.endc\n.end\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [spice._ngspice(), "-b", str(netlist)],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    np.testing.assert_allclose(np.loadtxt(tmp_path / "dc")[[1, 3]], 0.5, rtol=1e-8)
+    np.testing.assert_allclose(np.loadtxt(tmp_path / "dc2")[[1, 3]], 0.5, rtol=1e-8)
 
 
 def test_velocity_of_the_component_is_the_speed_of_light_times_the_factor():

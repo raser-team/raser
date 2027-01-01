@@ -11,6 +11,7 @@ from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 from raser.supports.dependency import MissingDependency
 
 from . import linear_mna
+from .cable import Cable
 from .circuit import subcircuit
 
 
@@ -154,7 +155,7 @@ def _run(netlist_text, raw, dt, bins, vectors):
     )
 
 
-def _chain(chain, circuit, cable=None):
+def _chain(chain, circuit, cable=None, *, line_losses=None):
     """Lines of the stages and the load behind each output of the device, with
     the device itself, and the node of the load of each output, in the order
     of circuit.outputs. With a cable (cable.Cable), a lossless line of its
@@ -166,11 +167,25 @@ def _chain(chain, circuit, cable=None):
     lines = [" > ".join(["device", *stages, "load"])]
     models: list[list[str]] = []
     for part in (*stages.values(), chain["load"]):
+        if isinstance(part, Cable):
+            if line_losses is None or cable is not None or part is chain["load"]:
+                raise ValueError(
+                    "An inline cable requires a noise analysis and a separate load"
+                )
+            if set(part.length_m) != set(circuit.outputs):
+                raise ValueError(
+                    "Inline cable lengths must cover exactly the circuit outputs"
+                )
+            continue
         if "models" in part and part["models"] not in models:
             models.append(part["models"])
     for block in models:
         lines.extend(block)
-    lines.extend(subcircuit(name, stage).rstrip() for name, stage in stages.items())
+    lines.extend(
+        subcircuit(name, stage).rstrip()
+        for name, stage in stages.items()
+        if not isinstance(stage, Cable)
+    )
     lines.append(subcircuit("load", chain["load"]).rstrip())
     outputs = []
     for k, (read_out, output) in enumerate(circuit.outputs.items(), start=1):
@@ -180,8 +195,20 @@ def _chain(chain, circuit, cable=None):
         if stages:
             nodes.extend(f"in{k}_{j}" for j in range(2, len(stages) + 1))
             nodes.append(f"out{k}")
-        for j, name in enumerate(stages):
-            lines.append(f"X{k}_{j + 1} {nodes[j]} {nodes[j + 1]} {name}")
+        for j, (name, stage) in enumerate(stages.items()):
+            if isinstance(stage, Cable):
+                z, flight, skin, dielectric = stage.line_parameters(read_out)
+                if flight == 0:
+                    nodes[j + 1] = nodes[j]
+                    continue
+                tag = f"t{k}_{j + 1}"
+                lines.append(
+                    f"{tag} {nodes[j]} 0 {nodes[j + 1]} 0 Z0={z:.17g} TD={flight:.17g}"
+                )
+                if skin or dielectric:
+                    line_losses[tag] = (skin, dielectric)
+            else:
+                lines.append(f"X{k}_{j + 1} {nodes[j]} {nodes[j + 1]} {name}")
         if cable is not None and cable.length_m[read_out] > 0:
             lines.append(
                 f"T{k} {nodes[-1]} 0 cable{k} 0 "
@@ -314,11 +341,62 @@ def write_noise_netlist(chain, circuit, lowest_hz, highest_hz, raws):
     """Netlist of the noise analysis of some outputs. chain and circuit are
     those of write_netlist; raws are the files ngspice writes the spectra to,
     by the names of the outputs analysed."""
-    lines, nodes = _chain(chain, circuit)
-    return _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws)
+    losses: dict[str, tuple[float, float]] = {}
+    lines, nodes = _chain(chain, circuit, line_losses=losses)
+    return _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws, losses)
 
 
-def _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws):
+def _noise_grid(lowest_hz, highest_hz):
+    if not 0 < lowest_hz < highest_hz < np.inf:
+        raise ValueError("Noise frequencies must be positive and increasing")
+    count = int(np.floor(PER_DECADE * np.log10(highest_hz / lowest_hz) + 1e-10)) + 1
+    return lowest_hz * 10 ** (np.arange(count) / PER_DECADE)
+
+
+def _noise_line(line, losses, highest_hz):
+    """Matched T attenuator at one frequency, transparent at DC.
+
+    The parallel LC shorts each arm at DC and opens at resonance. The
+    series LC opens the shunt at DC and shorts at resonance. At the
+    analysis frequency only the three noisy resistors and phase remain.
+    """
+    tag, a, _, b, _, z0, delay = line.split()
+    z = float(z0.split("=")[1])
+    td = float(delay.split("=")[1])
+    skin, dielectric = losses[tag]
+    # Matched pads cascade without reflections. Keep each shunt resolvable
+    # even when transmission through the complete line is very small.
+    peak = skin * np.sqrt(highest_hz) + dielectric * highest_hz
+    if np.exp(-peak) == 0:
+        raise ValueError(f"Cable transmission underflows for {tag} at {highest_hz} Hz")
+    count = max(1, int(np.ceil(peak / -np.log(np.sqrt(np.finfo(float).eps)))))
+    loss = f"({skin / count:.17g}*sqrt(raser_hz)+{dielectric / count:.17g}*raser_hz)"
+    arm = f"{{{z:.17g}*tanh({loss}/2)}}"
+    shunt = f"{{{z:.17g}/sinh({loss})}}"
+    cap = f"{{{1 / (2 * np.pi * z):.17g}/raser_hz}}"
+    ind = f"{{{z / (2 * np.pi):.17g}/raser_hz}}"
+    time = f"{{{td:.17g}+{skin / (2 * np.pi):.17g}/sqrt(raser_hz)}}"
+    left = f"{tag}a"
+    rows = [f"{tag} {a} 0 {left} 0 {z0} TD={time}"]
+    for i in range(count):
+        pad = f"{tag}p{i}"
+        right = b if i == count - 1 else f"{pad}out"
+        for suffix, end in (("l", left), ("r", right)):
+            for kind, value in (("R", arm), ("L", ind), ("C", cap)):
+                rows.append(f"{kind}{pad}{suffix} {end} {pad}b {value}")
+        # Isolate the shunt conductance from the DC node with its capacitor.
+        rows.extend(
+            [
+                f"C{pad}s {pad}b {pad}c {cap}",
+                f"L{pad}s {pad}c {pad}d {ind}",
+                f"R{pad}s {pad}d 0 {shunt}",
+            ]
+        )
+        left = right
+    return "\n".join(rows)
+
+
+def _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws, losses=None):
     # the dtemp of the resistors of the device counts from it
     lines.append(f".temp {CIRCUIT_TEMPERATURE_C:g}")
     node_of = dict(zip(circuit.outputs, nodes))
@@ -327,6 +405,32 @@ def _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws):
     source_from, source_to = next(iter(circuit.sources.values()))
     lines.append(f"I1 {source_from} {source_to} dc 0 ac 1")
     control = [".control", "unset wr_singlescale wr_vecnames"]
+    if losses:
+        # Re-evaluate the passive equivalents at each frequency in the
+        # same ngspice process. Each reset recomputes the DC operating point.
+        frequencies = _noise_grid(lowest_hz, highest_hz)
+        lines = [
+            _noise_line(line, losses, frequencies[-1])
+            if line.partition(" ")[0] in losses
+            else line
+            for line in lines
+        ]
+        lines.insert(1, f".param raser_hz={lowest_hz:.17g}")
+        control.extend(["unset appendwrite", "set numdgt=16", "set noaskquit"])
+        for frequency in frequencies:
+            hz = f"{frequency:.17g}"
+            control.extend([f"alterparam raser_hz={hz}", "reset"])
+            for output, raw in raws.items():
+                control.extend(
+                    [
+                        f"noise v({node_of[output]}) I1 lin 1 {hz} {hz}",
+                        "setplot noise1",
+                        f"wrdata {raw} onoise_spectrum",
+                        "destroy all",
+                    ]
+                )
+            control.append("set appendwrite")
+        return "\n".join([*lines, *control, ".endc", ".end", ""])
     for k, (output, raw) in enumerate(raws.items(), 1):
         control.append(
             f"noise v({node_of[output]}) I1 dec {PER_DECADE} "
@@ -354,13 +458,11 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
     The noise of one output is taken by itself: what several outputs have in
     common is not given.
     """
-    lines, nodes = _chain(chain, circuit)
-    linear = linear_mna.assemble(lines[1:], nodes)
+    losses: dict[str, tuple[float, float]] = {}
+    lines, nodes = _chain(chain, circuit, line_losses=losses)
+    linear = linear_mna.assemble(lines[1:], nodes, line_losses=losses)
     if linear is not None:
-        if not 0 < lowest_hz < highest_hz < np.inf:
-            raise ValueError("Noise frequencies must be positive and increasing")
-        count = int(np.floor(PER_DECADE * np.log10(highest_hz / lowest_hz) + 1e-10)) + 1
-        frequencies = lowest_hz * 10 ** (np.arange(count) / PER_DECADE)
+        frequencies = _noise_grid(lowest_hz, highest_hz)
         place = {name: k for k, name in enumerate(circuit.outputs)}
         indices = [place[name] for name in (place if outputs is None else outputs)]
         return frequencies, linear.spectrum(frequencies, indices)
@@ -371,7 +473,7 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
         }
         netlist = Path(folder) / "noise.cir"
         netlist.write_text(
-            _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws),
+            _noise_netlist(lines, nodes, circuit, lowest_hz, highest_hz, raws, losses),
             encoding="utf-8",
         )
         subprocess.run(
@@ -388,5 +490,13 @@ def output_noise_spectrum(chain, circuit, lowest_hz, highest_hz, outputs=None):
             raise RuntimeError(
                 f"Invalid ngspice noise table {raw}: expected the same frequencies "
                 "and one finite density column per output"
+            )
+    if losses:
+        expected = _noise_grid(lowest_hz, highest_hz)
+        if len(spectra[0]) != len(expected) or not np.allclose(
+            spectra[0][:, 0], expected, rtol=1e-10, atol=0
+        ):
+            raise RuntimeError(
+                "Incomplete ngspice frequency grid for inline cable noise"
             )
     return spectra[0][:, 0], np.array([spectrum[:, 1] for spectrum in spectra])

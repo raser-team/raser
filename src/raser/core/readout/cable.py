@@ -1,5 +1,4 @@
-"""The cable between the amplifier and the oscilloscope: a lossless line in
-the netlist, and the losses of its data sheet applied to the waveforms after."""
+"""Cable parameters for inline noise analysis and the terminal waveform filter."""
 
 import hashlib
 import json
@@ -59,6 +58,34 @@ class Cable:
         """Transfer factor H of the cable of the output, complex, at the
         frequencies [Hz]."""
         return transfer_factor(self.component, self.length_m[output], frequencies_hz)
+
+    def line_parameters(self, output):
+        """Z0 [ohm], flight [s], skin and dielectric exponents per sqrt(Hz) and Hz."""
+        length = self.length_m.get(output)
+        if (
+            isinstance(length, bool)
+            or not isinstance(length, (int, float))
+            or not math.isfinite(length)
+            or length < 0
+        ):
+            raise ValueError(f"Invalid or missing cable length [m] for output {output}")
+        model = self.component
+        if not (
+            0 < model.impedance_ohm < math.inf
+            and 0 < model.velocity <= SPEED_OF_LIGHT
+            and 0 <= model.skin < math.inf
+            and 0 <= model.dielectric < math.inf
+        ):
+            raise ValueError(f"Invalid passive cable parameters for {model.name}")
+        params = (
+            self.impedance_ohm,
+            self.delay_s(output),
+            length * model.skin,
+            length * model.dielectric,
+        )
+        if not all(map(math.isfinite, params)):
+            raise ValueError(f"Nonfinite cable parameters for output {output}")
+        return params
 
 
 def loss_coefficients(attenuation_db_per_m):
@@ -140,17 +167,18 @@ def attenuation_db_per_m(component, frequency_hz):
     )
 
 
+def loss_exponent(skin, dielectric, frequency_hz):
+    """Complex attenuation per length or for a whole section, excluding flight."""
+    return skin * np.sqrt(frequency_hz) * (1 + 1j) + dielectric * frequency_hz
+
+
 def transfer_factor(component, length_m, frequencies_hz):
     """Transfer factor of a cable of that length [m] at the frequencies [Hz],
     complex: exp(-length (a_s sqrt(f) (1 + i) + a_d f)). It is 1 at zero
     frequency and for length zero."""
     frequencies_hz = np.asarray(frequencies_hz, dtype=np.float64)
     return np.exp(
-        -length_m
-        * (
-            component.skin * np.sqrt(frequencies_hz) * (1 + 1j)
-            + component.dielectric * frequencies_hz
-        )
+        -length_m * loss_exponent(component.skin, component.dielectric, frequencies_hz)
     )
 
 
