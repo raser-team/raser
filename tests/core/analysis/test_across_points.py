@@ -60,6 +60,13 @@ def test_the_noise_charge_of_each_electrode_is_in_the_rows_and_drawn_against_the
     }
     points = [(f"voltage_{voltage}", {"field.voltage": voltage}) for voltage in (300, 100, 200)]
     results = [_result(rng, 2.0) for _ in points]
+    capacitance = {
+        "total": {name: 0.5 for name in charges[300]},
+        "nearest_neighbour": 0.125,
+        "ac_coupling": 5.0,
+    }
+    results[0]["strip_capacitance_pF"] = capacitance
+    results[2]["strip_capacitance_pF"] = {**capacitance, "ac_coupling": None}
     for (_, options), result in zip(points, results):
         if options["field.voltage"] in charges:
             result["equivalent_noise_charge"] = charges[options["field.voltage"]]
@@ -81,6 +88,9 @@ def test_the_noise_charge_of_each_electrode_is_in_the_rows_and_drawn_against_the
     rows = json.loads((tmp_path / "points.json").read_text())
     assert [row.get("equivalent_noise_charge") for row in rows] == [charges[300], charges[100], None]
     assert "equivalent_noise_charge" not in rows[2]
+    assert rows[0]["strip_capacitance_pF"] == capacitance
+    assert "strip_capacitance_pF" not in rows[1]
+    assert rows[2]["strip_capacitance_pF"] == results[2]["strip_capacitance_pF"]
     assert drawn["labels"] == ("Reverse bias [V]", "Equivalent noise charge [electrons]")
     assert drawn["bottom"] == 0
     dead = drawn["lines"].pop("off")

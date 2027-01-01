@@ -1,4 +1,4 @@
-"""The equivalent noise charge of a point, from the readout files of its jobs."""
+"""Noise charge and strip capacitances from the readout files of a point."""
 
 import hashlib
 import json
@@ -32,12 +32,12 @@ def _job(folder, name, slices, events=1):
     return folder, nodes
 
 
-def _readout(job, name, charges, noise=True):
+def _readout(job, name, charges, noise=True, circuit=None):
     """The readout file of the slice `name`: no event, the ENC `charges`."""
     folder, nodes = job
     path = folder / "nodes" / "readout" / nodes[name] / f"{name}.h5"
     path.parent.mkdir(parents=True)
-    create_waveforms(path, list(charges), 1.0e-11, 0.0)
+    create_waveforms(path, list(charges), 1.0e-11, 0.0, circuit_values=circuit)
     if noise:
         with h5py.File(path, "a") as file:
             _write_enc_to_file(file, [(math.nan, -1)], list(charges.values()))
@@ -92,3 +92,76 @@ def test_a_recorded_job_that_lost_its_readout_file_is_an_error(tmp_path) -> None
         FileNotFoundError, match="recorded 1 events but left no readout file"
     ):
         write_enc({}, [job])
+
+
+def _strip_row():
+    return {
+        "junction_capacitance": {"farad": {"s2": 5e-13, "s1": 6e-13}},
+        "between_electrodes": {"farad": [1.25e-13, 3.125e-14]},
+        "coupling_capacitance": {"farad": 5e-12},
+    }
+
+
+def test_strip_capacitances_come_from_the_circuit_even_without_noise(tmp_path) -> None:
+    jobs = [_job(tmp_path, name, ["readout"]) for name in "abc"]
+    for job, circuit in zip(jobs, [None, _strip_row(), _strip_row()]):
+        _readout(job, "readout", {"s1": 0.0, "s2": 0.0}, noise=False, circuit=circuit)
+
+    for order in (jobs, jobs[::-1]):
+        result: dict = {}
+        write_enc(result, order)
+        assert result == {
+            "strip_capacitance_pF": {
+                "total": {"s1": 0.6, "s2": 0.5},
+                "nearest_neighbour": 0.125,
+                "ac_coupling": 5.0,
+            }
+        }
+
+
+def test_a_direct_connection_and_no_neighbour_give_null_values(tmp_path) -> None:
+    job = _job(tmp_path, "a", ["readout"])
+    circuit = _strip_row()
+    circuit["between_electrodes"] = {"farad": []}
+    circuit["coupling_capacitance"] = None
+    _readout(job, "readout", {"s1": 640.0, "s2": 710.0}, circuit=circuit)
+    result: dict = {}
+
+    write_enc(result, [job])
+
+    assert result["equivalent_noise_charge"] == {"s1": 640.0, "s2": 710.0}
+    assert result["strip_capacitance_pF"] == {
+        "total": {"s2": 0.5, "s1": 0.6},
+        "nearest_neighbour": None,
+        "ac_coupling": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "circuit",
+    [
+        {"junction_capacitance": {"farad": {"top": 5e-13}}, "between_electrodes": None},
+        {"rc_node_capacitance": {"farad": 5e-13}, "coupling_per_area_f_m2": 1.2e-5},
+    ],
+)
+def test_a_pad_or_a_resistive_layer_has_no_strip_row(tmp_path, circuit) -> None:
+    job = _job(tmp_path, "a", ["readout"])
+    _readout(job, "readout", {"top": 0.0}, noise=False, circuit=circuit)
+    result: dict = {}
+
+    write_enc(result, [job])
+
+    assert result == {}
+
+
+def test_inconsistent_strip_capacitances_at_one_point_are_an_error(tmp_path) -> None:
+    jobs = [_job(tmp_path, name, ["readout"]) for name in "ab"]
+    for job, value in zip(jobs, [5e-12, 6e-12]):
+        circuit = _strip_row()
+        circuit["coupling_capacitance"] = {"farad": value}
+        _readout(job, "readout", {"s1": 640.0, "s2": 710.0}, circuit=circuit)
+
+    for order in (jobs, jobs[::-1]):
+        with pytest.raises(ValueError, match="strip capacitances") as error:
+            write_enc({}, order)
+        assert "readout.h5" in str(error.value)

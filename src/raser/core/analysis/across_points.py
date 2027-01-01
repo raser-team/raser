@@ -62,7 +62,8 @@ def write_points(points, results, folder, *, position=None):
     sigma68, sigma and sigma_error [s]; and `energy_resolution`: of the charge
     and of the amplitude that have one, the FWHM / mean of all values
     (`resolution`) and of their core (`core_resolution`); and the
-    `equivalent_noise_charge` [electrons] of a point that has it. A point without a time resolution has
+    `equivalent_noise_charge` [electrons] and `strip_capacitance_pF` [pF]
+    wherever available. A point without a time resolution has
     no times in its row, one without an efficiency None for it and its error.
 
     With one scanned option that is a number, also plots/trend.png and plots/trend.pdf: the
@@ -95,8 +96,9 @@ def write_points(points, results, folder, *, position=None):
             for name, entry in result["energy_resolution"].items()
             if "error" not in entry
         }
-        if "equivalent_noise_charge" in result:
-            row["equivalent_noise_charge"] = result["equivalent_noise_charge"]
+        for field in ("equivalent_noise_charge", "strip_capacitance_pF"):
+            if field in result:
+                row[field] = result[field]
         for time, width in result["timing"].get("times", {}).items():
             row[time] = {key: width[key] for key in ("sigma68", "sigma", "sigma_error")}
         rows.append(row)

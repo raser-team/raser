@@ -593,12 +593,25 @@ def test_a_position_that_recorded_no_window_keeps_its_windows_and_the_timing_of_
         empty_signal_event_table(threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]),
     )
     with h5py.File(_positioned_slice(seed, nodes, "readout.b"), "a") as file:
+        file.attrs["device_circuit"] = json.dumps(
+            {
+                "junction_capacitance": {"farad": {"top": 5e-13}},
+                "between_electrodes": {"farad": [1.25e-13]},
+                "coupling_capacitance": {"farad": 5e-12},
+            }
+        )
         _write_enc_to_file(file, [], [812.5])
     write_point([(seed, nodes)], tmp_path / "out")
 
     result = json.loads((tmp_path / "out" / "result.json").read_text())
     assert result["positions"]["b"]["equivalent_noise_charge"] == {"top": 812.5}
     assert "equivalent_noise_charge" not in result["positions"]["a"]
+    assert result["positions"]["b"]["strip_capacitance_pF"] == {
+        "total": {"top": 0.5},
+        "nearest_neighbour": 0.125,
+        "ac_coupling": 5.0,
+    }
+    assert "strip_capacitance_pF" not in result["positions"]["a"]
     assert result["positions"]["b"]["timing"]["windows"] == {
         "S": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
         "B": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
@@ -799,7 +812,7 @@ def test_jobs_triggered_with_other_windows_are_an_error(tmp_path) -> None:
 
 # Deliberate change: RESULT_FORM stays 7 (reusing stale form-7 analysis without trigger_stages).
 def test_analysis_node_of_form_7_is_invalidated_by_the_form_of_now(tmp_path, monkeypatch) -> None:
-    assert ana.RESULT_FORM == 15
+    assert ana.RESULT_FORM == 17
     root = tmp_path / "work" / "device" / "timeres"
     job = _coincidence_point(root)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
@@ -1326,9 +1339,9 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     assert workflow.publish_latest(root, generation, analysed=True)
 
 
-@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
 def test_the_form_of_now_reanalyses_nodes_written_with_earlier_forms(tmp_path, monkeypatch, old_form: int) -> None:
-    assert ana.RESULT_FORM == 15
+    assert ana.RESULT_FORM == 17
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 10, seed=4)
     jobs = [_of(root, "seed_1/0")]
@@ -1349,7 +1362,7 @@ def test_the_form_of_now_reanalyses_nodes_written_with_earlier_forms(tmp_path, m
 
     view = (_generation(root, view=True) / "analysis").resolve()
     assert view != old_dir.resolve()
-    assert nodes.read(view)["inputs"]["form"] == 15
+    assert nodes.read(view)["inputs"]["form"] == 17
     landau = json.loads((view / "result.json").read_text())["landau"]
     for quantity in ("charge", "area", "amplitude", "ToT"):
         assert "converged" in landau[quantity] and "credible" not in landau[quantity]
