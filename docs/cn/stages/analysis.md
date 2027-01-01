@@ -24,7 +24,10 @@
 
 - `selection.csv` 按本通道有无正沉积统计数字化、触发记录、单道选中、双道均选中的 S 和 B。`single_trigger` 统计符合前本通道的实际触发次数。S 表示本通道有正能量沉积，B 表示本通道没有正能量沉积。即使数字化波形只有噪声，只要本通道有正沉积，仍然计入 S。经过预筛的通道只统计参与触发判断的窗口。当 `trigger_mode=coincidence` 且 `require=all` 时，`recorded` 表示通过双道符合触发的窗口。单道选中不保证另一道也选中。
   程序按作业号和事例号核对触发清单与沉积记录，在 `result.json` 的 `trigger_stages.single_trigger.<槽位>` 中保存 `S` 和 `B`，两者之和等于 `events`。旧节点没有这两项时，重绘和重新拟合会将这两列留空。要获得分类，请保留上游数据，按原作业数和种子重新分析实验目录，例如 `raser analysis ./timeres -s 3 --seed 1`。缺少上游数据时，程序会重新模拟缺失的部分。
-  例如，在单点的 `analysis/plots/selection.csv` 中找到 `channel=dut`、`stage=single_trigger` 的一行，`B` 就是符合前 DUT 的假触发数。用 `h5dump -d /single_trigger/dut analysis/trigger_stages.h5` 查看每行的作业号和事例号。在对应作业的 `deposit.h5` 中按 `event` 找到该事例，用各事例的 `count` 累加确定沉积步范围。只要其中有一步满足 `detector=dut` 且 `e > 0`，这次触发就计入 S。新版多位置节点的 `node.json` 记录了 `inputs.single_trigger_counts=1`。
+  例如，单点实验的作业数和种子可以从 `timeres/runs/default/seed_1/run.json` 中的 `jobs` 和 `seed` 查看。在 `timeres` 目录中，按以下步骤核对 DUT 的假触发。
+  1. 在 `analysis/plots/selection.csv` 中找到 `channel=dut`、`stage=single_trigger` 的一行，`B` 就是符合前 DUT 的假触发数。
+  2. 执行 `h5dump -d /single_trigger/dut analysis/trigger_stages.h5` 查看每次触发的分析作业号和事例号。将 `analysis/node.json` 的 `inputs.jobs` 中各组的 `deposit` 节点号按字典序升序排列，从 0 开始编号。这个编号可能与提交时的作业号、JSON 中的顺序都不同。
+  3. 在 `nodes/deposit/<节点号>/deposit.h5` 中按 `event` 找到该事例。前面各事例的 `count` 之和是第一步的下标（从 0 开始），本事例的 `count` 是步数。其中只要有一步满足 `detector=dut` 且 `e > 0`，这次触发就计入 S。
 - `event_rates.csv` 分列单道和符合事例率。若 `timeres` [先用被测道预筛](../bench/timeres.md#惰性预筛)，参考道只处理被测道触发的窗口，无法计算参考道独立的 S 率。
 - `timing_resolution.csv` 列出各定时方法的单道真值残差及双道时间差的核心宽度、误差、拟合窗口和迭代轮数。双道分别列出 S、B 和 S+B。没有拟合时保留错误原因。
 
