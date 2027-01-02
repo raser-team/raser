@@ -203,6 +203,11 @@ Collected-charge sign determination, amplifier-chain polarity probing, and gener
 
 ## Algorithm
 
+### Multiple current inputs per independent electrode
+
+With `electrode_rc`, the [position inputs](current.md) in the current file correspond to `DeviceCircuit.sources`. Outputs keep their physical electrode names. Missing, duplicated or extra source names fail before solving. Local circuits select whole strips around the sources carrying current, including every site on each selected strip. A point injection selects one electrode by its pitch cell and uses the same spatial interpolation as drift. A summed current does not supply an injection site. No reference position for segmented ENC is assumed.
+
+
 ### The Readout Time Window
 
 The window written by [Carrier Drift and Induced Current](current.md) starts at the earliest creation time and ends when the last cluster stops, with no blank space before or after (see Eqs. (10) and (11) in its section "Induced Charge Binning"). All events of a job at one position share a record length, including events with no signal. Readout adds a pre-window and a post-window, then allows for the greatest cable delay and rounds up to a standard duration. The default transient solve and noise synthesis in both modes cover the full record. Small-signal mode uses the rest voltage in the zero-current pre-window and convolves from the start of the current window to the end of the common record.

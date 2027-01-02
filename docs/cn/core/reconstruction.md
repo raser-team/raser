@@ -251,6 +251,9 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 `table_from_charges(currents, device, threshold, seed_threshold)` 用电流文件里各电极的净电荷 $Q_k$（$\text{C}$）成簇。事例的符号 $s=\operatorname{sign}(\sum_k Q_k)$，像素权重 $w_k = sQ_k$，$w_k \ge$ `threshold` 的像素过阈，团簇须含 $w_k \ge$ `seed_threshold` 的像素；总净电荷为 `0` 的事例没有过阈像素。求和用 `math.fsum`，近零净电荷的符号不随像素顺序变；净电荷非有限（`NaN`、`inf`）时抛出 `ValueError`，报出事例号与电极名。阈值须有限、`threshold > 0`、`seed_threshold >= threshold`，电极数须等于 $n_x n_y$，否则抛出 `ValueError`；只接受独立像素器件。输出 `hits="charge"` 的事件表，每个事例一行，含 `event`、`selected`、五个团簇列和形状为 `(events, electrodes)` 的 `charge`（$\text{C}$），`electrodes` 取电流文件的电极名，两个阈值写进 `charge_threshold` 与 `seed_charge_threshold`。
 
+启用 `electrode_rc` 的独立像素先按电流文件中的源名称核对位置顺序，逐像素累加所有格点的带符号净电荷，再判断像素阈值和种子阈值。事件表仍按像素保存净电荷。电流源名称或顺序与器件不符时程序报错。
+
+
 ## 软件实现
 
 ### 模块与函数分工

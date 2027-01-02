@@ -34,8 +34,8 @@ from raser.supports.seeding import (
 
 from ..deposit.deposits import EventDeposits, check_event, read_deposits, real_value
 from ..deposit.laser import LaserInjection
-from ..device.geometry import OutsideSection, central_section_depth_um, channel_index, channel_names, electrode_names, electrode_under, first_edge, layout_rows
-from ..field.resistive_layer import shares
+from ..device.geometry import OutsideSection, central_section_depth_um, channel_index, current_channels, electrode_names, electrode_under, first_edge, layout_rows, sites_per_electrode
+from ..field.resistive_layer import electrode_shares, shares
 from ..model.material import Material
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
 from .drift import (
@@ -389,7 +389,7 @@ class CalCurrent:
     @cached_property
     def electrodes(self):
         if getattr(self, "_device", None) is not None:
-            return channel_names(self._device)
+            return current_channels(self._device)
         return electrode_names(self.read_out_contact, self.read_ele_num)
 
     def _dense_rows(self, values):
@@ -428,7 +428,7 @@ class CalCurrent:
         self.t_start = min(creation_times, default=0.0)
 
         self._device = my_d
-        self.read_ele_num = my_d.read_ele_num
+        self.read_ele_num = my_d.read_ele_num * sites_per_electrode(my_d)
         if hasattr(my_d, "x_ele_num") and hasattr(my_d, "y_ele_num"):
             self.x_ele_num = my_d.x_ele_num
             self.y_ele_num = my_d.y_ele_num
@@ -438,7 +438,7 @@ class CalCurrent:
         # Validate existing contact definitions at construction. For a repeated
         # contact, generate the names only if a caller asks for them.
         if len(self.read_out_contact) != 1 or "name" not in self.read_out_contact[0]:
-            self.electrodes = channel_names(my_d)
+            self.electrodes = current_channels(my_d)
         
         # the carriers to drift: those created inside the detector, over an
         # electrode. A step with a known start is split where it crosses an
@@ -738,23 +738,28 @@ class CalCurrent:
             return row
 
         bin_width = (self.t_end - self.t_start) / self.n_bin
+        sheet = getattr(my_d, "resistive_layer", None) is not None
+        distributed = getattr(my_d, "electrode_rc", None) is not None
         for born, remaining, path in zip(carrier_system.carriers, carrier_system.remaining, carrier_system.paths):
             if len(path) < 2:
                 continue
             carriers = born if remaining is None else remaining
-            if getattr(my_d, "resistive_layer", None) is not None:
-                induced = induced_charges(path, carriers, my_f, 0)
-                for value, start, end in zip(induced, path[:-1], path[1:]):
-                    middle = (0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1]))
-                    for number, share in shares(my_d, middle).items():
-                        charge = share * value
-                        if charge != 0.0:
-                            spread_over_bins(
-                                bins_for(number), charge / self.t_bin, start[3], end[3], self.t_start, bin_width
-                            )
-                continue
-            for number, in_field, offset in self.electrodes_near(path[0][0], path[0][1], my_d, my_f):
+            targets = [(0, 0, (0.0, 0.0))] if sheet else self.electrodes_near(path[0][0], path[0][1], my_d, my_f)
+            for number, in_field, offset in targets:
                 induced = induced_charges(path, carriers, my_f, in_field, offset)
+                if sheet or distributed:
+                    for value, start, end in zip(induced, path[:-1], path[1:]):
+                        if distributed and value == 0:
+                            continue
+                        middle = (0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1]))
+                        weights = shares(my_d, middle) if sheet else electrode_shares(my_d, middle, number)
+                        for site, weight in weights.items():
+                            charge = weight * value
+                            if charge != 0.0:
+                                spread_over_bins(
+                                    bins_for(site), charge / self.t_bin, start[3], end[3], self.t_start, bin_width
+                                )
+                    continue
                 if not np.any(induced):
                     continue
                 bins = bins_for(number)
@@ -789,14 +794,21 @@ class CalCurrent:
     def charge_collection_strip(self, path, event):
         from . import draw
 
-        draw.charge_collection_strip(path, event, self.charge, self.l_x, self.x_ele_num, self.p_x)
+        charge = self.charge
+        if getattr(self._device, "electrode_rc", None) is not None:
+            charge = charge.reshape(self.y_ele_num, self.x_ele_num, -1).sum(axis=(0, 2))
+        draw.charge_collection_strip(path, event, charge, self.l_x, self.x_ele_num, self.p_x)
 
     def charge_collection_pixel(self, path, event):
         from . import draw
 
+        charge, index = self.sparse_charge, self.sparse_index
+        if getattr(self._device, "electrode_rc", None) is not None:
+            index, inverse = np.unique(index // sites_per_electrode(self._device), return_inverse=True)
+            charge = np.bincount(inverse, weights=charge)
         draw.charge_collection_pixel(
-            path, event, self.sparse_charge, self.l_x, self.l_y, self.x_ele_num, self.y_ele_num, self.p_x, self.p_y,
-            electrode_indices=self.sparse_index,
+            path, event, charge, self.l_x, self.l_y, self.x_ele_num, self.y_ele_num, self.p_x, self.p_y,
+            electrode_indices=index,
         )
 
 class CalCurrentGain(CalCurrent):
@@ -1339,7 +1351,7 @@ def write_induced_currents(
     drawn_currents = []
     without_field = None
     dt = t_bin[1] if my_d.is_plugin() else t_bin[my_d.dimension]
-    names = channel_names(my_d)
+    names = current_channels(my_d)
     with _replacing_pair(currents_path, record_steps) as (written, steps_written):
         trapping = Trapping.from_device(my_d) if record_steps else None
         with (

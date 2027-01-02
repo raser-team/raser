@@ -251,6 +251,9 @@ On an independent pixel device (`electrodes` is `"pixel"` without `resistive_lay
 
 `table_from_charges(currents, device, threshold, seed_threshold)` clusters on the net charge $Q_k$ ($\text{C}$) of each electrode in a current file. The sign of an event is $s=\operatorname{sign}(\sum_k Q_k)$ and the weight of a pixel is $w_k = sQ_k$; a pixel with $w_k \ge$ `threshold` fires, and a cluster needs a pixel with $w_k \ge$ `seed_threshold`; an event whose total net charge is `0` fires no pixel. The sum is taken with `math.fsum`, so the sign of a net charge near zero does not depend on the order of the pixels; a net charge that is not finite (`NaN`, `inf`) raises `ValueError` naming the event number and the electrode. The thresholds must be finite, `threshold > 0` and `seed_threshold >= threshold`, and the number of electrodes must equal $n_x n_y$, otherwise it raises `ValueError`; it requires independent pixels. It returns an event table with `hits="charge"`, one row per event, containing `event`, `selected`, the five cluster columns, and `charge` of shape `(events, electrodes)` in $\text{C}$; `electrodes` are the electrode names of the current file, and the two thresholds go to `charge_threshold` and `seed_charge_threshold`.
 
+For independent pixels with `electrode_rc`, check the ordered input names, then sum signed site charges per pixel before applying both pixel and seed thresholds. The event table still stores charge per pixel. An inconsistent source list or order raises an error.
+
+
 ## Software Implementation
 
 ### Module and Function Responsibilities

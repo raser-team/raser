@@ -299,6 +299,8 @@ def write_waveforms(
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
     currents = read_currents(currents_path)
+    if set(currents.electrodes) != set(circuit.sources) or len(currents.electrodes) != len(circuit.sources):
+        raise ValueError("Current file electrodes do not match the device circuit sources. Recompute the currents.")
     if noise_seed is not None:
         frequencies, densities = noise_spectra(
             chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt

@@ -153,6 +153,14 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 
 ## Algorithms
 
+### Current within each independent electrode
+
+With [device](device.md) `electrode_rc`, compute signed induced charge separately with each electrode's weighting potential. Split each primary or gain step at its midpoint in space before the usual time-bin overlap calculation, without new random draws. Summing sites in each bin recovers the electrode current.
+
+Interpolate only in y along each strip, including both ends. Neighbouring strips already have their own weighting potentials. Inside a pad or pixel multiply linear x and y weights, assigning outer half cells to the nearest centre. A nonzero step whose midpoint is outside the target conductor raises `ValueError`, including induction from another pixel cell. A whole-electrode weighting potential cannot localize such current or recover cancelling local currents.
+
+The existing `current.h5` format stores `<electrode>_rc<index>` in physical electrode order, from 0 to `segments` in increasing y, or `i * ny + j` on a grid. Recompute from deposits and seed when only summed currents remain.
+
 ### Seed Tree
 
 A job sets its job seed with `seed_generators(seed)`, and `current_seed()` returns it (`None` before that). Seeds are 63-bit positive integers in $[1, 2^{63}-1]$ derived transparently with `numpy.random.SeedSequence`, no longer by hashing: integers are encoded with their sign and strings with their byte length, without ambiguity, as the entropy. The two levels are

@@ -1,0 +1,210 @@
+"""An impulse, drift steps and the current file use the same positions."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from raser.core.current.cal_current import CalCurrent
+from raser.core.current.currents import EventCurrents, append_currents, read_currents
+from raser.core.device.build_device import Detector
+from raser.core.device.geometry import channel_names, current_channels
+from raser.core.field.circuit_parameters import device_circuit, part_of_row
+from raser.core.field.resistive_layer import shares
+from raser.core.readout.job import write_waveforms
+from raser.core.readout.network import impulse_response, scan_points
+from raser.core.readout.waveforms import read_waveforms
+from raser.core.reconstruction.pixel_clusters import table_from_charges
+
+# Uniform sheets and strips on a resistive load, not calibrated device values.
+LOAD = {
+    "stages": {},
+    "load": {
+        "ports": {"in": "a"},
+        "elements": {"R1": {"between": ["a", "0"], "ohm": 50.0}},
+    },
+}
+ROW = {
+    "unit": "F/cm",
+    "total": 2e-12,
+    "to": {"neighbour1": 1e-12},
+    "neighbours_coupled": 1,
+}
+DT = 1e-12
+
+
+def strip(end="low", *, count=1, segments=8, bias="low"):
+    data = {
+        **Detector("ITk-Si-strip").device_dict,
+        "l_y": 10000,
+        "read_ele_num": count,
+        "metal_resistance_ohm_per_cm": 100,
+        "bias_resistance_ohm": 1e6,
+        "coupling_capacitance_pF": 10,
+        "electrode_rc": {
+            "segments": segments,
+            "y_um": [[0, 10000]],
+            "implant_resistance_ohm_per_cm": 4000,
+            "bias_end": bias,
+            "readout_end": end,
+        },
+    }
+    return Detector("ITk-Si-strip", data)
+
+
+def sheet(pixels=False):
+    data = {
+        **Detector("NJU-PiN").device_dict,
+        "l_x": 1000,
+        "l_y": 1000,
+        "capacitance_pF": 1,
+        "electrode_rc": {
+            "grid": [5, 5] if pixels else [21, 21],
+            "sheet_resistance": 1000,
+            "opening_radius_um": 220 if pixels else 450,
+        },
+    }
+    if pixels:
+        data.update(electrodes="pixel", x_ele_num=2, y_ele_num=1, p_x=500, p_y=1000)
+    return Detector("NJU-PiN", data)
+
+
+def test_same_strip_change_only_the_end_and_reverse_the_arrival_order():
+    v = []
+    for end in ("low", "high"):
+        d = strip(end)
+        circuit, _ = device_circuit(d, channel_names(d), row=ROW)
+        points = scan_points(d)[[2, 4, 6]]
+        np.testing.assert_array_equal(points[:, 1], [2500, 5000, 7500])
+        v.append(impulse_response(d, circuit, LOAD, points, dt=DT, bins=1000)[:, 0, :])
+    assert np.argmax(v[0][0]) < np.argmax(v[0][2])
+    assert np.argmax(v[1][0]) > np.argmax(v[1][2])
+    print(
+        "strip peak samples (1 ps), low and high",
+        [a.argmax(axis=1).tolist() for a in v],
+    )
+
+
+def test_window_charge_reaches_one_metal_at_different_times():
+    d = sheet()
+    circuit, _ = device_circuit(d, channel_names(d))
+    x = scan_points(d)[[10, 18]]
+    traces = impulse_response(d, circuit, LOAD, x, dt=DT, bins=1200)[:, 0]
+    assert np.argmax(traces[0]) > np.argmax(traces[1])
+    assert traces[0].max() < traces[1].max()
+    # Both traces reach the same 50 ohm termination.
+    np.testing.assert_allclose(traces.sum(axis=1) * DT / 50, 1e-15, rtol=1e-5, atol=0)
+    print(
+        "pad peaks (mV)",
+        traces.max(axis=1) * 1e3,
+        "peak samples (1 ps)",
+        traces.argmax(axis=1),
+    )
+
+
+def test_file_local_solve_matches_direct_injection(tmp_path):
+    d = strip(count=9, segments=32)
+    names = channel_names(d)
+    circuit, values = device_circuit(d, names, row=ROW)
+    sites = current_channels(d)
+    assert (len(sites), len(names)) == (297, 9)
+    point = (d.l_x / 2, 2500)
+    src, dst = tmp_path / "current.h5", tmp_path / "readout.h5"
+    currents = np.zeros((len(sites), 256))
+    for k, w in shares(d, point).items():
+        currents[k, 0] = w * 1e-15 / DT
+    append_currents(
+        src, sites, DT, EventCurrents(1, 0.0, currents, currents.sum(axis=1) * DT, 1.0)
+    )
+
+    def part(hit, margin):
+        return part_of_row(d, names, hit, margin, row=ROW)
+
+    def write(c):
+        write_waveforms(
+            src,
+            dst,
+            LOAD,
+            c,
+            None,
+            None,
+            circuit_values=values,
+            pulse_edge=["rising"] * len(names),
+            pre_window_s=0,
+            post_window_s=0,
+            part_of=part,
+        )
+
+    write(circuit)
+    result = read_waveforms(dst)
+    assert result.electrodes == names
+    event = result.events[0]
+    assert event.electrodes is not None
+    direct = impulse_response(
+        d, circuit, LOAD, [point], dt=DT, bins=event.voltage.shape[1]
+    )[0, 4]
+    np.testing.assert_allclose(event.voltage[event.electrodes.index(names[4])], direct)
+    other, _ = device_circuit(strip(count=9, segments=8), names, row=ROW)
+    with pytest.raises(ValueError, match="sources"):
+        write(other)
+
+
+def test_two_pixels_integrate_sites_before_thresholding(tmp_path):
+    d = sheet(pixels=True)
+    sites = current_channels(d)
+    circuit, _ = device_circuit(d, channel_names(d))
+    points = [(200, 400), (700, 400)]
+    v = impulse_response(d, circuit, LOAD, points, dt=DT, bins=1000)
+    np.testing.assert_array_equal(v[[0, 1], [1, 0]], 0)
+    np.testing.assert_allclose(v[0, 0], v[1, 1])
+    src = tmp_path / "current.h5"
+    q = np.zeros(50)
+    for k, w in shares(d, points[1]).items():
+        q[k] = -w * 1e-15
+    assert np.max(abs(q)) < 0.5e-15
+    append_currents(src, sites, DT, EventCurrents(1, 0.0, q[:, None] / DT, q, 1.0))
+    currents = read_currents(src)
+    table = table_from_charges(currents, d, 0.5e-15, 0.9e-15)
+    assert table.electrodes == channel_names(d)
+    np.testing.assert_allclose(table.columns["charge"], [[0, -1e-15]])
+    assert table.columns["selected"].tolist() == [True]
+    currents.electrodes.reverse()
+    with pytest.raises(ValueError, match="ordered"):
+        table_from_charges(currents, d, 0.5e-15, 0.9e-15)
+
+
+def test_signed_steps_conserve_every_electrode_in_every_bin():
+    # Opposite weighting potential changes for the two electrodes.
+    f = SimpleNamespace(get_w_p=lambda x, y, z, k: z / 50 if k == 0 else 1 - z / 50)
+    d = strip(count=2, segments=2)
+    contact = [{"name": "left"}, {"name": "right"}]
+    path = np.array(
+        [
+            [d.l_x / 2, 0, 50, 0],
+            [d.l_x / 2, 5000, 20, 1.5 * DT],
+            [d.l_x / 2, 10000, 0, 3 * DT],
+        ]
+    )
+    system = SimpleNamespace(
+        paths=[path], carriers=[-100], remaining=[np.array([-90.0, -60.0])]
+    )
+
+    def binned(device, count):
+        current = object.__new__(CalCurrent)
+        current.read_ele_num = count
+        current.read_out_contact = contact
+        current.n_bin = 3
+        current.t_start = 0
+        current.t_end = 3 * DT
+        current.t_bin = DT
+        return current.binned(device, f, system)
+
+    flat = binned(SimpleNamespace(), 2)
+    per_site = binned(d, 6).reshape(2, 3, -1)
+    np.testing.assert_allclose(per_site.sum(axis=1), flat, atol=0)
+    np.testing.assert_allclose(per_site[0], -per_site[1], atol=0)
+    assert per_site[0, 0, 1] == per_site[0, 1, 1] != 0
+    assert per_site[0, 0, 3] == per_site[0, 2, 1] == 0
+    path[:, :2] = [200, 500]
+    with pytest.raises(ValueError, match="outside its cell"):
+        binned(sheet(pixels=True), 50)

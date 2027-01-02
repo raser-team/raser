@@ -37,6 +37,7 @@ from raser.core.current.currents import Currents
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import hits_slot
+from raser.core.device.geometry import channel_names, current_channels, sites_per_electrode
 from raser.supports import figures
 
 from .event_table import EventTable
@@ -290,27 +291,38 @@ def fired_from_charges(
     collect have that sign; a pixel fires where it reaches `threshold` [C].
     An event whose net charge is zero fires no pixel; a net charge that is
     not finite is refused, naming its event and electrode."""
+    events, fired, weight, _, _ = _charge_hits(currents, device, threshold, seed_threshold)
+    return events, fired, weight
+
+
+def _charge_hits(currents, device, threshold, seed_threshold):
     _require_independent_pixels(device, "charge")
     _check_charge_thresholds(threshold, seed_threshold)
     n_x, n_y = device.x_ele_num, device.y_ele_num
-    if len(currents.electrodes) != n_x * n_y:
+    names = list(currents.electrodes)
+    if "electrode_rc" in device.device_dict:
+        if names != current_channels(device):
+            raise ValueError("Current file sources do not match the ordered pixel sites")
+        names = channel_names(device)
+    elif len(names) != n_x * n_y:
         raise ValueError(
             f"the currents have {len(currents.electrodes)} electrodes, a {n_x} x {n_y} array has {n_x * n_y}"
         )
     events = np.array([record.event for record in currents.events], dtype="int64")
-    charge = np.array([record.charge for record in currents.events], dtype="float64").reshape(len(events), n_x * n_y)
+    charge = np.array([event.charge for event in currents.events], dtype="float64").reshape(
+        len(events), n_x * n_y, sites_per_electrode(device)
+    ).sum(axis=2)
     for row, record in zip(charge, currents.events):
         bad = np.flatnonzero(~np.isfinite(row))
         if bad.size:
             raise ValueError(
-                f"event {record.event}: electrode {currents.electrodes[bad[0]]} has net charge {row[bad[0]]!r} C; "
+                f"event {record.event}: electrode {names[bad[0]]} has net charge {row[bad[0]]!r} C; "
                 "a net charge is finite"
             )
     # math.fsum: the sign of a net charge near zero does not hang on the order of the pixels.
     sign = np.array([np.sign(math.fsum(row)) for row in charge]).reshape(len(events), 1, 1)
-    charge = charge.reshape(len(events), n_x, n_y)
-    weight = sign * charge
-    return events, weight >= threshold, weight
+    weight = sign * charge.reshape(len(events), n_x, n_y)
+    return events, weight >= threshold, weight, names, charge
 
 
 def _check_charge_thresholds(threshold: float, seed_threshold: float) -> None:
@@ -329,13 +341,13 @@ def table_from_charges(
     `fired_from_charges` finds them; a cluster needs a pixel that reaches
     `seed_threshold` [C]. Each event of the current file is a row; `charge`
     holds the net charge [C] of each electrode as the file has it."""
-    events, fired, weight = fired_from_charges(currents, device, threshold, seed_threshold)
+    events, fired, weight, names, charge = _charge_hits(currents, device, threshold, seed_threshold)
     first_x, first_y = pixel_origin(device)
     columns = pixel_cluster_columns(
         fired, weight, seed_threshold, device.p_x, device.p_y, first_x, first_y
     )
     return EventTable(
-        electrodes=list(currents.electrodes),
+        electrodes=names,
         threshold=0.0,
         amplitude_threshold=0.0,
         fractions=(),
@@ -344,9 +356,7 @@ def table_from_charges(
             "event": events,
             "selected": columns["clusters"] > 0,
             **columns,
-            "charge": np.array([record.charge for record in currents.events], dtype="float64").reshape(
-                len(events), len(currents.electrodes)
-            ),
+            "charge": charge,
         },
         hits="charge",
         charge_threshold=float(threshold),
