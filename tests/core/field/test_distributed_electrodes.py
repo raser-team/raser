@@ -140,7 +140,7 @@ def test_each_segment_keeps_both_layers_and_the_undepleted_back():
     )
 
     def caps(lines):
-        totals = {}
+        totals: dict[tuple[str, ...], float] = {}
         for line in lines:
             if line.startswith("C"):
                 name, a, b, value = line.split()

@@ -43,13 +43,14 @@ def impulse_point(my_d, spec):
 
 
 def scan_points(my_d):
-    """The middle of every RC cell along x, on the middle line y = l_y / 2."""
+    """Scan the first row along a strip or across the centres of sheet cells."""
     if getattr(my_d, "electrode_rc", None) is not None:
         rc = my_d.electrode_rc
         x0 = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
         if my_d.is_strip:
             x = x0 + (my_d.x_ele_num // 2 + 0.5) * my_d.p_x
-            y = np.linspace(*rc["y_um"][0], rc["segments"] + 1)
+            low, high = rc["y_um"][0]
+            y = np.linspace(low, high, rc["segments"] + 1)
             return np.column_stack((np.full_like(y, x), y))
         pitch = my_d.p_x / rc["grid"][0]
         x = x0 + (np.arange(my_d.x_ele_num * rc["grid"][0]) + 0.5) * pitch

@@ -376,7 +376,9 @@ def device_circuit(
         if rc and any(not math.isfinite(c) or c <= 0 for c in farad_by_electrode.values()):
             raise ValueError("electrode_rc needs a finite positive junction capacitance per electrode")
         if line_ohm:
-            shunts = {e: (c, None, 0, 0, True) for e, c in farad_by_electrode.items()}
+            shunts: dict[str, tuple[float, float | None, float, float, bool]] = {
+                e: (c, None, 0, 0, True) for e, c in farad_by_electrode.items()
+            }
             circuit = strip_array(shunts, ((), (), ()), back, bias_ohm, coupling_f, temperature_k, rc, line_ohm)
         elif rc:
             size = (my_d.p_x, my_d.p_y)

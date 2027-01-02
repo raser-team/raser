@@ -808,7 +808,7 @@ class Detector:
 
     def _readout_area_um2(self):
         if self.is_strip and "electrode_rc" in self.device_dict:
-            low, high = self.electrode_rc["y_um"][0]
+            low, high = self.device_dict["electrode_rc"]["y_um"][0]
             return self.p_x * (high - low)
         if self.is_strip or self.is_pixel:
             return float(self.p_x) * float(self.p_y)
