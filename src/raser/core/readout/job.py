@@ -14,7 +14,7 @@ from raser.core.current.currents import read_currents
 from raser.supports import process
 from raser.supports.steps import ceil_step
 
-from .cable import Cable, through_cable
+from .cable import Cable, inline_cables, max_inline_delay_s, subset_chain, through_cable
 from .spectral_noise import (
     NoisePlan,
     band_power,
@@ -93,13 +93,15 @@ def _solve_part(chain, currents, event, part_of, hit, cable=None):
     new one counting as moved from zero, or it grows no more."""
     margin = 1
     part = part_of(hit, margin)
-    before = _solve(chain, currents, event, part, cable)
+    before = _solve(subset_chain(chain, part.outputs), currents, event, part, cable)
     while True:
         margin *= 2
         wider = part_of(hit, margin)
         if list(wider.outputs) == list(part.outputs):
             return before
-        after = _solve(chain, currents, event, wider, cable)
+        after = _solve(
+            subset_chain(chain, wider.outputs), currents, event, wider, cable
+        )
         if _converged(before, after):
             return after
         part, before = wider, after
@@ -138,7 +140,9 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
 
     def convolve(part, events, key):
         # Sum the sources in frequency space, then restore the DC level once.
-        spectrum = np.zeros((len(events), len(part.outputs), nfft // 2 + 1), dtype=complex)
+        spectrum = np.zeros(
+            (len(events), len(part.outputs), nfft // 2 + 1), dtype=complex
+        )
         for k, name in enumerate(part.sources):
             traces = [event.current[row_of[name]] for event in events]
             if not any(trace.any() for trace in traces):
@@ -150,7 +154,13 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
                 probe = np.zeros((len(part.sources), bins + 1))
                 probe[k, 1] = probe_a
                 voltage = solve(
-                    chain, list(part.sources), dt, probe, part, cable, compress_zeros=True
+                    subset_chain(chain, part.outputs),
+                    list(part.sources),
+                    dt,
+                    probe,
+                    part,
+                    cable,
+                    compress_zeros=True,
                 )
                 rest = voltage[:, :1]
                 response = (voltage[:, 1:] - rest) / probe_a
@@ -169,7 +179,9 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
         return voltage
 
     # Bound the spectrum to 32 MiB per batch where one event fits.
-    spectrum_bytes = (nfft // 2 + 1) * np.dtype(complex).itemsize * max(1, len(circuit.outputs))
+    spectrum_bytes = (
+        (nfft // 2 + 1) * np.dtype(complex).itemsize * max(1, len(circuit.outputs))
+    )
     batch_size = max(1, min(32, (32 * 1024**2) // spectrum_bytes))
     for start in range(0, len(currents.events), batch_size):
         batch = currents.events[start : start + batch_size]
@@ -188,7 +200,11 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
                     raise ValueError(f"No readout current source for {sorted(missing)}")
                 if list(part.outputs) == list(solved[i]):
                     continue
-                key = part.lines, tuple(part.sources.items()), tuple(part.outputs.items())
+                key = (
+                    part.lines,
+                    tuple(part.sources.items()),
+                    tuple(part.outputs.items()),
+                )
                 groups.setdefault(key, (part, []))[1].append(i)
             wider = {}
             for key, (part, indices) in groups.items():
@@ -300,8 +316,10 @@ def write_waveforms(
     those the event hit, its charge or the crosstalk of it. An event without
     current stores none, and no noise.
     """
-    if any(isinstance(stage, Cable) for stage in chain["stages"].values()):
-        raise ValueError("Inline cables are supported for noise spectra only")
+    if cable is not None and inline_cables(chain):
+        raise ValueError(
+            "Cannot combine terminal readout.cable with inline cable stages in readout.amplifier"
+        )
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
     for name, duration in (
@@ -311,23 +329,24 @@ def write_waveforms(
     ):
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
-    currents = read_currents(currents_path)
-    if noise_seed is not None:
-        frequencies, densities = noise_spectra(
-            chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
-        )
     outputs = list(circuit.outputs)
     if cable is not None:
         unknown = [name for name in outputs if name not in cable.length_m]
         if unknown:
             raise ValueError(f"The cable has no length for the outputs {unknown}")
+    inline_delay_s = max_inline_delay_s(chain, outputs)
+    currents = read_currents(currents_path)
+    if noise_seed is not None:
+        frequencies, densities = noise_spectra(
+            chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
+        )
     place = {name: k for k, name in enumerate(outputs)}
     before = math.ceil(round(pre_window_s / currents.dt, 9))
     after = math.ceil(round(post_window_s / currents.dt, 9))
 
     longest = max((event.current.shape[1] for event in currents.events), default=0)
     delay = (
-        0.0
+        inline_delay_s
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
@@ -376,9 +395,7 @@ def write_waveforms(
             with key_lock:
                 if key not in plans:
                     grid, psd = power_spectrum(frequencies, density)
-                    in_band = band_power(
-                        grid, psd, fft_bin_edges(count, currents.dt)
-                    )
+                    in_band = band_power(grid, psd, fft_bin_edges(count, currents.dt))
                     plans[key] = prepare_noise_plan(in_band, count)
                 return plans[key]
 

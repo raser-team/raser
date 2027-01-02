@@ -12,7 +12,7 @@ from scipy.special import erf
 from raser.core.current.currents import EventCurrents, append_currents
 from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C, DeviceCircuit
 from raser.core.readout import cable as cable_mod
-from raser.core.readout import job, linear_mna, spice
+from raser.core.readout import draw_chain, job, linear_mna, pulse_edge, spice, window
 from raser.core.readout.cable import (
     SPEED_OF_LIGHT,
     Cable,
@@ -394,36 +394,438 @@ def test_inline_cable_invalid_length(length):
         noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
 
 
-def test_inline_cable_rejects_nonpassive_parameters_and_transient_use(tmp_path):
+def test_inline_cable_rejects_nonpassive_single_netlist_and_terminal_combination(
+    tmp_path,
+):
     bad = dataclasses.replace(BELDEN, dielectric=-1e-12)
     chain: dict = {"stages": {"cable": Cable(bad, {"top": 1.0})}, "load": LOAD}
     with pytest.raises(ValueError, match="passive"):
         noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
-    chain["stages"]["cable"] = Cable(BELDEN, {"top": 1.0})
-    with pytest.raises(ValueError, match="noise analysis"):
+    with pytest.raises(ValueError, match="passive"):
         solve(chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM)
-    with pytest.raises(ValueError, match="noise analysis"):
+
+    chain["stages"]["cable"] = Cable(BELDEN, {"top": 1.0})
+    with pytest.raises(ValueError, match="single transient netlist"):
         spice.write_netlist(
             chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM, tmp_path / "raw"
         )
+    terminal = Cable(BELDEN, {"top": 0.5})
+    with pytest.raises(ValueError, match="cannot be combined"):
+        solve(chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM, terminal)
+
+    currents = tmp_path / "currents.h5"
+    _pulse_events(currents, 16)
     saved = tmp_path / "readout.h5"
     saved.write_bytes(b"untouched")
-    with pytest.raises(ValueError, match="noise spectra only"):
+    with pytest.raises(ValueError, match=r"[Cc]annot.*combin"):
         write_waveforms(
-            tmp_path / "currents.h5",
+            currents,
             saved,
             chain,
             SOURCE_ON_50_OHM,
             5,
-            None,
+            terminal,
             pre_window_s=0.0,
             post_window_s=0.0,
         )
     assert saved.read_bytes() == b"untouched"
+
     for lengths in ({}, {"top": 0.0, "missing": 1.0}):
         chain["stages"]["cable"] = Cable(BELDEN, lengths)
         with pytest.raises(ValueError, match="exactly"):
             noise_spectra(chain, SOURCE_ON_50_OHM, 1e3, 1e9)
+        with pytest.raises(ValueError, match="exactly"):
+            solve(chain, ["top"], DT_S, np.ones(8), SOURCE_ON_50_OHM)
+
+
+@pytest.mark.parametrize("small_signal", [False, True])
+def test_inline_matched_lossy_cable_matches_terminal_through_cable(
+    tmp_path, small_signal
+):
+    currents = tmp_path / "currents.h5"
+    _pulse_events(currents, 1000)
+    bare = named_chain("Gali52+Termination50")
+    inline = named_chain(
+        {
+            "name": "Gali52+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 1.0},
+        },
+        outputs=["top"],
+    )
+    term_out = tmp_path / "terminal.h5"
+    inl_out = tmp_path / "inline.h5"
+    write_waveforms(
+        currents,
+        term_out,
+        bare,
+        SOURCE_ON_50_OHM,
+        None,
+        Cable(BELDEN, {"top": 1.0}),
+        pulse_edge=["falling"],
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        small_signal=small_signal,
+    )
+    write_waveforms(
+        currents,
+        inl_out,
+        inline,
+        SOURCE_ON_50_OHM,
+        None,
+        None,
+        pulse_edge=["falling"],
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        small_signal=small_signal,
+    )
+    term_v = read_waveforms(term_out).events[0].voltage[0]
+    inl_v = read_waveforms(inl_out).events[0].voltage[0]
+    assert inl_v.shape == term_v.shape
+    peak = float(np.max(np.abs(term_v)))
+    assert peak > 0
+    np.testing.assert_allclose(inl_v, term_v, rtol=0, atol=2e-3 * peak)
+
+    # With thermal noise enabled, inline cable uses the exact inline noise spectrum
+    # (including cable thermal emission rather than scaling total noise by |H|).
+    noisy_out = tmp_path / "inline_noisy.h5"
+    write_waveforms(
+        currents,
+        noisy_out,
+        inline,
+        SOURCE_ON_50_OHM,
+        11,
+        None,
+        pulse_edge=["falling"],
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        small_signal=small_signal,
+    )
+    noisy_v = read_waveforms(noisy_out).events[0].voltage[0]
+    freqs, spectra = noise_spectra(
+        inline, SOURCE_ON_50_OHM, LOWEST_NOISE_HZ, 0.5 / DT_S
+    )
+    expected_noise = noise_from_spectrum(
+        freqs, spectra[0], len(noisy_v), DT_S, np.random.default_rng([11, 7, 0])
+    )
+    np.testing.assert_allclose(noisy_v - inl_v, expected_noise, rtol=0, atol=1e-12)
+
+
+def test_inline_mismatched_lossy_cable_matches_frequency_domain_reflections():
+    # 100 Ohm source -> 0.5 m lossy Belden8259 (Z0=50 Ohm, tau~2.53 ns) -> 25 Ohm load.
+    # Gamma_s = +1/3, Gamma_L = -1/3; multiple bounces carry extra p(f)^2 loss & delay.
+    source = DeviceCircuit(
+        ("Rs pad 0 100 noisy=0",), {"top": ("pad", "0")}, {"top": "pad"}
+    )
+    load = read_subcircuit_text("load", ".subckt load in\nR in 0 25 noisy=0\n.ends")
+    length_m = 0.5
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": length_m})}, "load": load}
+    dt, bins = 10e-12, 2500
+    times = (np.arange(bins) + 0.5) * dt
+    t0, sigma = 1.0e-9, 100e-12
+    current = 1e-6 * np.exp(-0.5 * ((times - t0) / sigma) ** 2)
+
+    solved = solve(chain, ["top"], dt, [current], source)[0]
+
+    nfft = 1 << (4 * bins).bit_length()
+    freqs = np.fft.rfftfreq(nfft, d=dt)
+    delay = length_m / BELDEN.velocity
+    p = transfer_factor(BELDEN, length_m, freqs) * np.exp(-2j * np.pi * freqs * delay)
+    rs, z0, rl = 100.0, BELDEN.impedance_ohm, 25.0
+    gs, gl = (rs - z0) / (rs + z0), (rl - z0) / (rl + z0)
+    z_trans = -(rs * z0 / (rs + z0)) * (1 + gl) * p / (1 - gs * gl * p**2)
+    expected = np.fft.irfft(np.fft.rfft(current, n=nfft) * z_trans, n=nfft)[:bins]
+
+    peak = float(np.max(np.abs(expected)))
+    np.testing.assert_allclose(solved, expected, rtol=0, atol=5e-4 * peak)
+    # Verify the first reflection at t0 + 3*delay is actually present and inverted (gs*gl < 0).
+    bounce_idx = int(round((t0 + 3 * delay) / dt))
+    assert solved[bounce_idx] > 0.05 * peak
+
+
+def test_inline_lossy_cable_preserves_dc_bias_in_transient():
+    biased = dataclasses.replace(
+        SOURCE_ON_50_OHM, lines=("Vbias vcc 0 1", "Rs vcc pad 50")
+    )
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 0.5})}, "load": LOAD}
+    dt, bins = 10e-12, 1000
+    zeros = np.zeros((1, bins))
+    np.testing.assert_allclose(
+        solve(chain, ["top"], dt, zeros, biased)[0], 0.5, rtol=1e-12
+    )
+    times = (np.arange(bins) + 0.5) * dt
+    pulse = np.where(times > 1e-9, 1e-5 * np.exp(-(times - 1e-9) / 0.5e-9), 0.0)
+    out = solve(chain, ["top"], dt, [pulse], biased)[0]
+    assert out[0] == pytest.approx(0.5, abs=1e-6)
+    unbiased_out = solve(chain, ["top"], dt, [pulse], SOURCE_ON_50_OHM)[0]
+    np.testing.assert_allclose(out - 0.5, unbiased_out, rtol=0, atol=1e-12)
+
+
+def test_inline_two_sections_and_unequal_outputs_transient():
+    # Two consecutive lossy sections equal one combined section of total length.
+    dt, bins = 10e-12, 1500
+    times = (np.arange(bins) + 0.5) * dt
+    pulse = 1e-6 * np.exp(-0.5 * ((times - 1e-9) / 80e-12) ** 2)
+    single = named_chain(
+        {
+            "name": "Gali52+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 1.0},
+        },
+        outputs=["top"],
+    )
+    split = named_chain(
+        {
+            "name": "Gali52+cable+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 0.4},
+            "cable_2": {"name": "Belden8259", "length_m": 0.6},
+        },
+        outputs=["top"],
+    )
+    v_single = solve(single, ["top"], dt, [pulse], SOURCE_ON_50_OHM)[0]
+    v_split = solve(split, ["top"], dt, [pulse], SOURCE_ON_50_OHM)[0]
+    np.testing.assert_allclose(
+        v_split, v_single, rtol=0, atol=5e-4 * np.max(np.abs(v_single))
+    )
+
+    # Two outputs with unequal lengths including a zero-length section.
+    source = DeviceCircuit(
+        ("Ra a 0 50", "Rb b 0 50"),
+        {"left": ("a", "0"), "right": ("b", "0")},
+        {"left": "a", "right": "b"},
+    )
+    chain = named_chain(
+        {
+            "name": "cable+Gali52+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": {"left": 0.0, "right": 0.5}},
+            "cable_2": {"name": "Belden8259", "length_m": {"left": 0.2, "right": 0.5}},
+        },
+        outputs=source.outputs,
+    )
+    out = solve(chain, ["left", "right"], dt, [pulse, pulse], source)
+    t_left = times[int(np.argmax(np.abs(out[0])))]
+    t_right = times[int(np.argmax(np.abs(out[1])))]
+    assert t_right - t_left == pytest.approx(0.8 / BELDEN.velocity, abs=30e-12)
+
+
+@pytest.mark.parametrize("small_signal", [False, True])
+def test_inline_cable_strip_row_part_of_and_small_signal(tmp_path, small_signal):
+    names = ["s0", "s1", "s2", "s3"]
+    lines = tuple(f"R{i} {n} 0 50" for i, n in enumerate(names)) + (
+        "C01 s0 s1 0.5p",
+        "C12 s1 s2 0.5p",
+        "C23 s2 s3 0.5p",
+    )
+    full = DeviceCircuit(
+        lines,
+        {n: (n, "0") for n in names},
+        {n: n for n in names},
+    )
+
+    def part_of(hit, margin):
+        indices = [names.index(n) for n in hit]
+        lo = max(0, min(indices) - margin)
+        hi = min(len(names) - 1, max(indices) + margin)
+        sub = names[lo : hi + 1]
+        sub_set = set(sub)
+        sub_lines = tuple(
+            line
+            for line in lines
+            if all(tok in sub_set or tok == "0" for tok in line.split()[1:3])
+        )
+        return DeviceCircuit(
+            sub_lines,
+            {n: (n, "0") for n in sub},
+            {n: n for n in sub},
+        )
+
+    dt, bins = 10e-12, 600
+    times = (np.arange(bins) + 0.5) * dt
+    curr = np.zeros((4, bins))
+    curr[1] = 1e-6 * np.exp(-0.5 * ((times - 0.5e-9) / 60e-12) ** 2)
+    currents = tmp_path / "currents.h5"
+    append_currents(currents, names, dt, EventCurrents(1, 0.0, curr, np.zeros(4), 0.0))
+    chain = named_chain(
+        {
+            "name": "Gali52+cable+Termination50",
+            "cable": {
+                "name": "Belden8259",
+                "length_m": {"s0": 0.2, "s1": 0.5, "s2": 0.2, "s3": 0.2},
+            },
+        },
+        outputs=names,
+    )
+    out_part = tmp_path / "part.h5"
+    out_full = tmp_path / "full.h5"
+    write_waveforms(
+        currents,
+        out_part,
+        chain,
+        full,
+        None,
+        None,
+        pulse_edge=["falling"] * 4,
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        part_of=part_of,
+        small_signal=small_signal,
+    )
+    write_waveforms(
+        currents,
+        out_full,
+        chain,
+        full,
+        None,
+        None,
+        pulse_edge=["falling"] * 4,
+        pre_window_s=0.0,
+        post_window_s=0.0,
+        small_signal=small_signal,
+    )
+    ev_part = read_waveforms(out_part).events[0]
+    ev_full = read_waveforms(out_full).events[0]
+    assert ev_part.electrodes == ev_full.electrodes
+    peak = float(np.max(np.abs(ev_full.voltage)))
+    np.testing.assert_allclose(
+        ev_part.voltage, ev_full.voltage, rtol=0, atol=2e-3 * peak
+    )
+
+
+def test_inline_long_cable_chain_sign_post_window_and_draw_chain(tmp_path):
+    bare = named_chain("Gali52+Termination50")
+    # 10 m Belden8259 -> ~50.5 ns flight time, exceeding the 20 ns default probe window.
+    long_chain = named_chain(
+        {
+            "name": "Gali52+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 10.0},
+        },
+        outputs=["top"],
+    )
+    assert pulse_edge.chain_sign(long_chain) == pulse_edge.chain_sign(bare)
+    bare_post = window.post_window(bare, 1e-12, 10e-12, 200e-9)
+    long_post = window.post_window(long_chain, 1e-12, 10e-12, 200e-9)
+    # Post window must capture the cable's skin-effect tail after arrival,
+    # without including the ~50.5 ns flight time itself.
+    assert bare_post < long_post < 25e-9
+
+    response_v = draw_chain.impulse_response(
+        "Gali52+cable+Termination50", 1.0, chain=long_chain
+    )
+    peak_time = float(int(np.argmax(np.abs(response_v))) * draw_chain.IMPULSE_DT_S)
+    assert peak_time > 50e-9
+
+    fig_dir = tmp_path / "figs"
+    fig_dir.mkdir()
+    drawn = draw_chain.schematic(
+        "Gali52+cable+Termination50", fig_dir, chain=long_chain
+    )
+    assert drawn == fig_dir / "schematic.png"
+    assert (fig_dir / "schematic.png").stat().st_size > 0
+    assert (fig_dir / "schematic.pdf").stat().st_size > 0
+
+
+@pytest.mark.ngspice
+def test_inline_nonlinear_santa_cruz_large_and_small_signal(tmp_path):
+    device = DeviceCircuit(
+        ("Cdet pad 0 3.608p",), {"top": ("pad", "0")}, {"top": "pad"}
+    )
+    dt, bins = 10e-12, 1500
+    times = (np.arange(bins) + 0.5) * dt
+    shape = np.exp(-0.5 * ((times - 0.5e-9) / 100e-12) ** 2)
+    shape /= float(np.sum(shape) * dt)  # 1 C normalized pulse
+
+    # Interstage lossy cable (matched Gali52 input): small_signal=False and True agree at 1 fC.
+    interstage = named_chain(
+        {
+            "name": "SantaCruz+cable+Gali52+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 0.5},
+        },
+        outputs=["top"],
+    )
+    small_curr = tmp_path / "small.h5"
+    append_currents(
+        small_curr,
+        ["top"],
+        dt,
+        EventCurrents(1, 0.0, (1e-15 * shape)[None, :], np.array([1e-15]), 0.0),
+    )
+    out_nl = tmp_path / "interstage_nl.h5"
+    out_ss = tmp_path / "interstage_ss.h5"
+    for target, ss in ((out_nl, False), (out_ss, True)):
+        write_waveforms(
+            small_curr,
+            target,
+            interstage,
+            device,
+            None,
+            None,
+            pulse_edge=["falling"],
+            pre_window_s=0.0,
+            post_window_s=0.0,
+            small_signal=ss,
+        )
+    v_nl = read_waveforms(out_nl).events[0].voltage[0]
+    v_ss = read_waveforms(out_ss).events[0].voltage[0]
+    peak = float(np.max(np.abs(v_nl - v_nl[0])))
+    assert peak > 1e-3
+    np.testing.assert_allclose(v_ss, v_nl, rtol=0, atol=2e-3 * peak)
+
+    # Pre-preamp lossy cable (mismatched both ends) at large 100 fC signal:
+    # small_signal=False must preserve BJT nonlinearity (significantly diverging from linear scaling).
+    pre_cable = named_chain(
+        {
+            "name": "cable+SantaCruz+Gali52+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 0.5},
+        },
+        outputs=["top"],
+    )
+    large_curr = tmp_path / "large.h5"
+    append_currents(
+        large_curr,
+        ["top"],
+        dt,
+        EventCurrents(1, 0.0, (100e-15 * shape)[None, :], np.array([100e-15]), 0.0),
+    )
+    large_nl = tmp_path / "pre_large_nl.h5"
+    large_ss = tmp_path / "pre_large_ss.h5"
+    for target, ss in ((large_nl, False), (large_ss, True)):
+        write_waveforms(
+            large_curr,
+            target,
+            pre_cable,
+            device,
+            None,
+            None,
+            pulse_edge=["falling"],
+            pre_window_s=0.0,
+            post_window_s=0.0,
+            small_signal=ss,
+        )
+    v_large_nl = read_waveforms(large_nl).events[0].voltage[0]
+    v_large_ss = read_waveforms(large_ss).events[0].voltage[0]
+    nl_peak = float(np.max(np.abs(v_large_nl - v_large_nl[0])))
+    ss_peak = float(np.max(np.abs(v_large_ss - v_large_ss[0])))
+    assert abs(nl_peak - ss_peak) / nl_peak > 0.01
+
+    # Lossless limit: _solve_lossy_inline on near-zero loss matches direct ngspice T at 100 fC.
+    lossless_comp = dataclasses.replace(BELDEN, skin=0.0, dielectric=0.0)
+    tiny_loss_comp = dataclasses.replace(BELDEN, skin=1e-18, dielectric=0.0)
+    chain_direct = {
+        **pre_cable,
+        "stages": {
+            **pre_cable["stages"],
+            "cable": Cable(lossless_comp, {"top": 1.0}),
+        },
+    }
+    chain_bergeron = {
+        **pre_cable,
+        "stages": {
+            **pre_cable["stages"],
+            "cable": Cable(tiny_loss_comp, {"top": 1.0}),
+        },
+    }
+    v_direct = solve(chain_direct, ["top"], dt, [100e-15 * shape], device)[0]
+    v_bergeron = solve(chain_bergeron, ["top"], dt, [100e-15 * shape], device)[0]
+    ref_peak = float(np.max(np.abs(v_direct - v_direct[0])))
+    np.testing.assert_allclose(v_bergeron, v_direct, rtol=0, atol=1e-3 * ref_peak)
 
 
 def test_inline_lossless_cable_adds_no_noise():

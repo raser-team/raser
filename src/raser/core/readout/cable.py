@@ -1,4 +1,4 @@
-"""Cable parameters for inline noise analysis and the terminal waveform filter."""
+"""Cable parameters for inline readout solving and the terminal waveform filter."""
 
 import hashlib
 import json
@@ -198,6 +198,96 @@ def through_cable(component, length_m, voltage, dt):
     spectrum = np.fft.rfft(voltage - reference, n=record)
     factor = transfer_factor(component, length_m, np.fft.rfftfreq(record, d=dt))
     return np.fft.irfft(spectrum * factor, n=record)[..., :bins] + reference
+
+
+def propagate_wave(wave, dt, delay_s, skin, dielectric):
+    """Propagate a perturbation traveling wave [V] on `bins` of width `dt` [s]
+    through one trip of a uniform cable:
+        p(f) = exp(-2j * pi * f * delay_s - skin * sqrt(f) * (1 + 1j) - dielectric * f).
+
+    A short smooth cosine taper is appended strictly after the end of the record
+    before zero-padding so slow tails do not ring at the right boundary under
+    zero-phase dielectric attenuation while keeping wrap-around negligible.
+    """
+    wave = np.asarray(wave, dtype=np.float64)
+    bins = wave.shape[-1]
+    if bins == 0 or (delay_s == 0 and skin == 0 and dielectric == 0):
+        return wave.copy()
+    if not wave.any():
+        return np.zeros_like(wave)
+    delay_bins = int(math.ceil(delay_s / dt))
+    taper = min(bins, 128)
+    nfft = 1 << (bins + taper + max(bins, delay_bins)).bit_length()
+    padded = np.zeros((*wave.shape[:-1], nfft), dtype=np.float64)
+    padded[..., :bins] = wave
+    end_val = wave[..., -1:]
+    if np.any(end_val != 0) and taper > 0:
+        ramp = 0.5 * (1.0 + np.cos(np.pi * (np.arange(1, taper + 1) / taper)))
+        padded[..., bins : bins + taper] = end_val * ramp
+    freqs = np.fft.rfftfreq(nfft, d=dt)
+    exponent = 2j * np.pi * freqs * delay_s + loss_exponent(skin, dielectric, freqs)
+    factor = np.exp(-exponent)
+    return np.fft.irfft(np.fft.rfft(padded, n=nfft) * factor, n=nfft)[..., :bins]
+
+
+def inline_cables(chain):
+    """List of ``(stage_name, Cable)`` stages in circuit order."""
+    return [
+        (name, stage)
+        for name, stage in chain.get("stages", {}).items()
+        if isinstance(stage, Cable)
+    ]
+
+
+def max_inline_delay_s(chain, outputs):
+    """Maximum total propagation delay [s] across inline cable stages of ``chain``
+    over ``outputs``."""
+    cables = inline_cables(chain)
+    if not cables or not outputs:
+        return 0.0
+    delays = []
+    for output in outputs:
+        total = 0.0
+        for _, stage in cables:
+            _, flight, _, _ = stage.line_parameters(output)
+            total += flight
+        delays.append(total)
+    return max(delays, default=0.0)
+
+
+def subset_chain(chain, outputs):
+    """Return ``chain`` with every inline ``Cable`` restricted to ``outputs``."""
+    if not inline_cables(chain):
+        return chain
+    selected = list(outputs)
+    stages = {
+        name: (
+            Cable(stage.component, {out: stage.length_m[out] for out in selected})
+            if isinstance(stage, Cable)
+            else stage
+        )
+        for name, stage in chain["stages"].items()
+    }
+    return {**chain, "stages": stages}
+
+
+def probe_chain(chain, output_name="probe"):
+    """Map every inline ``Cable`` stage in ``chain`` onto a single probe output
+    using its maximum channel length (validating all lengths first)."""
+    if not inline_cables(chain):
+        return chain
+    stages = {}
+    for name, stage in chain["stages"].items():
+        if isinstance(stage, Cable):
+            if not stage.length_m:
+                raise ValueError(f"Inline cable {name} has no output lengths")
+            for out in stage.length_m:
+                stage.line_parameters(out)
+            longest = max(float(val) for val in stage.length_m.values())
+            stages[name] = Cable(stage.component, {output_name: longest})
+        else:
+            stages[name] = stage
+    return {**chain, "stages": stages}
 
 
 def cable_of(kwargs, det_name, outputs):

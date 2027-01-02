@@ -20,6 +20,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+from .cable import Cable
 from .circuit import read_subcircuit
 
 WAYS = {"right": (1, 0), "left": (-1, 0), "up": (0, 1), "down": (0, -1)}
@@ -68,6 +69,10 @@ def validate_stage(stage, hints):
     """Validate arrangement and layout of ``stage`` with ``hints`` in memory
     without creating any files or figures, verifying finite coordinates and
     non-zero element spans."""
+    if isinstance(stage, Cable):
+        for output in stage.length_m:
+            stage.line_parameters(output)
+        return
     nodes, placed = layout(stage, arrange(stage, hints))
     for node_name, point in nodes.items():
         if not (math.isfinite(point[0]) and math.isfinite(point[1])):
@@ -749,6 +754,36 @@ def _sensor(axis):
     return 2, 0
 
 
+def _cable_symbol(axis, start_x, y, stage: Cable):
+    """Draw a two-port coaxial cable block from ``(start_x, y)`` to ``(start_x + 4, y)``."""
+    x0, x1 = start_x, start_x + 4.0
+    body_l, body_r = x0 + 0.8, x1 - 0.8
+    axis.plot([x0, body_l], [y, y], color="black", lw=1.2)
+    axis.plot([body_r, x1], [y, y], color="black", lw=1.2)
+    # Coaxial transmission-line body: centre conductor + outer shield
+    axis.plot([body_l, body_r], [y, y], color="black", lw=1.0, ls="--")
+    axis.plot(
+        [body_l, body_r, body_r, body_l, body_l],
+        [y - 0.35, y - 0.35, y + 0.35, y + 0.35, y - 0.35],
+        color="black",
+        lw=1.2,
+    )
+    mid_x = 0.5 * (x0 + x1)
+    _ground(axis, (mid_x, y - 0.35), (0.0, -1.0))
+    lengths = sorted({float(val) for val in stage.length_m.values()})
+    if not lengths:
+        len_text = ""
+    elif len(lengths) == 1:
+        len_text = f"{lengths[0]:g} m"
+    else:
+        len_text = f"{lengths[0]:g}..{lengths[-1]:g} m"
+    label = f"{stage.component.name}\n{stage.impedance_ohm:g} Ω, {len_text}".rstrip(
+        ", "
+    )
+    axis.text(mid_x, y + 0.5, label, ha="center", va="bottom", fontsize=8)
+    return (x0, y), (x1, y)
+
+
 def connected(parts):
     """Place each input at the preceding output height and wire the two."""
     figure, axis = plt.subplots()
@@ -756,6 +791,19 @@ def connected(parts):
     titles = [(1, "Sensor")] if previous else []
     right = 2.0
     for name, stage, hints in parts:
+        if isinstance(stage, Cable):
+            start_x = right + 2.5 if previous else 0.0
+            y = previous[1] if previous else 0.0
+            start, end = _cable_symbol(axis, start_x, y, stage)
+            right = end[0]
+            titles.append((0.5 * (start[0] + end[0]), name))
+            if previous:
+                axis.plot(
+                    *zip(previous, start), color="black", lw=1.2, gid="interstage"
+                )
+                axis.plot(*zip(previous, start), "ko", ms=3.5)
+            previous = end
+            continue
         nodes, placed = layout(stage, arrange(stage, hints))
         points = [pt for line in _lines(placed) for pt in line[:2]]
         left = min(x for x, _ in points)

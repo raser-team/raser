@@ -188,9 +188,9 @@ $$A_j = 8.686\,(a_s \sqrt{f_j} + a_d f_j) \quad (j = 1, 2) \tag{16}$$
 
 例子：Belden 8259（RG58，$Z_0 = 50\ \Omega$，$\text{VF} = 0.66$）产品数据表给出 $100\ \text{MHz}$ 处衰减为 $17.7\ \text{dB}/100\ \text{m}$、$1000\ \text{MHz}$ 处为 $74.8\ \text{dB}/100\ \text{m}$，由式 (16) 解得 $a_s = 1.72\times 10^{-6}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1/2}$、$a_d = 3.17\times 10^{-11}\ \text{Np}\cdot\text{m}^{-1}\cdot\text{Hz}^{-1}$；回算 $400\ \text{MHz}$ 为 $40.9\ \text{dB}/100\ \text{m}$，与数据表 $40.7\ \text{dB}/100\ \text{m}$（$12.4\ \text{dB}/100\ \text{ft}$）相符。其单位长度参数为 $L' = 2.53\times 10^{-7}\ \text{H/m}$、$C' = 101\ \text{pF/m}$（数据表 $30.8\ \text{pF/ft}$，一致），$1\ \text{m}$ 纯延迟为 $5.05\ \text{ns}$（`ngspice` 实测 $5.06\ \text{ns}$）。见文献 [7]。10 pF 器件经 1 m 线缆直连 50 Ω 负载时，5 ps 分箱、衰减时间为 1 ns 的指数脉冲在陡峭前沿到达处的无损线电压误差约为参考峰值的 1.7×10⁻⁴（参考解使用稠密 PWL 和 `dt/32` 最大步长）。
 
-### 电缆作为电路中的一级（核心噪声谱）
+### 电缆作为电路中的一级
 
-以下频域关系适用于线性电路和非线性器件在直流工作点的小信号分析。对每段电缆，在实际连接的两个节点之间使用式 (14)–(16) 的参数。以该段特性阻抗 $Z_0$ 为参考，令 $a_1,a_2$ 为两端入射功率波，$b_1,b_2$ 为出射功率波。对 $f\geq0$，单程传输系数为 $p=H_r(f)\exp(-2\pi\mathrm{i} f\tau_r)$。在两端联立求解
+以下关系适用于线性电路与含晶体管/二极管等非线性器件的电路（涵盖逐事例大信号瞬态 `small_signal=False`、小信号卷积 `small_signal=True` 与频域热噪声分析）。对每段内联电缆，在实际连接的两个节点之间使用式 (14)–(16) 的参数。以该段特性阻抗 $Z_0$ 为参考，令 $a_1,a_2$ 为两端入射功率波，$b_1,b_2$ 为出射功率波。对 $f\geq0$，单程传输系数为 $p=H_r(f)\exp(-2\pi\mathrm{i} f\tau_r)$。在两端联立求解
 
 $$
 b_1=p\,a_2+n_1,\qquad b_2=p\,a_1+n_2.
@@ -198,9 +198,19 @@ $$
 
 端口失配引起的反射每次通过电缆都乘一次 $p$。器件、放大器及负载产生的噪声从各自的节点进入电路。前放之前的电缆改变器件看到的输入阻抗。以单向的 `Gali52` 模型为例，主放前的电缆传输前放信号和噪声，主放自身的输出噪声不经过这段线。电缆移到主放之后，主放的输出噪声也经过电缆。两种情况下都按负载所在节点的响应计算负载噪声。
 
-每段均匀无源电缆沿用电路温度 $T=300.15\,\mathrm K$（27 °C）计算热噪声 [4,5]。在上述匹配参考下，两端自身发出的噪声波互不相关，各自的单边功率谱密度为 $k_\mathrm{B}T(1-|p|^2)$，单位为 $\mathrm{W/Hz}$。各段独立。零长度表示直接相连，既无传播延时也无附加噪声。
+每段均匀无源电缆沿用电路温度 $T=300.15\,\mathrm K$（27 °C）计算热噪声 [4,5]。在上述匹配参考下，两端自身发出的噪声波互不相关，各自的单边功率谱密度为 $k_\mathrm{B}T(1-|p|^2)$，单位为 $\mathrm{W/Hz}$。各段独立。零长度表示直接相连，既无传播延时也无附加噪声或衰减。
 
-在 `core/readout` 中，`noise_spectra` 按 `stages` 的顺序处理各段 `Cable`，按每个输出的线长分别求谱。以流入电缆的电流为正，入射波和出射波分别为
+**时域瞬态求解（`spice.solve` 与 `job.write_waveforms`）**：
+
+- 零长度内联电缆直接短接两端节点；无损内联电缆（$a_s = a_d = 0$）在组合电路中作为无损传输线 `T` 元件直接联立求解（线性电路走 `linear_mna`，非线性电路走 `ngspice`）。
+- 含有损内联电缆（$a_s > 0$ 或 $a_d > 0$）时，`spice.solve` 按有损电缆所在位置将电路划分为若干连通子块，先用零伏直流源短接各切口求出精确直流工作点及两端稳态直流行波，再在各子块之间执行 Bergeron 行波 Gauss–Seidel 波形松弛（多轮强反射时启用 Anderson 加速，相对残差容限 $10^{-5}$）：
+  - 每个切口在两端各自接以匹配阻抗 $Z_0$ 及等效入射波源（线性子块用 Norton 电流源走 SciPy `linear_mna`，含晶体管/二极管等非线性子块用 Thévenin PWL 电压源走 `ngspice`），单块内完整保留大信号非线性行为；
+  - 离开端口的扰动电压行波 $v_{\text{out}} - v_{\text{out,dc}}$ 经 `cable.propagate_wave` 在频域乘以精确单程传递因子 $p(f) = H_r(f)\exp(-2\pi\mathrm{i} f\tau_r)$ 传至对端（在窗口末端之后附加至多 128 箱的 $C^1$ 余弦平滑过渡段再补零，避免慢衰减尾在零相位介质损耗下产生边界振铃）；
+  - 每次经过有损电缆的反射波都同样承受色散与频变衰减，且与 `noise_spectra`、`through_cable` 采用完全一致的 $p(f)$；
+  - `write_waveforms` 在 `small_signal=False`（默认逐事例大信号）和 `small_signal=True`（分批小信号卷积）两种模式下均通过 `solve` 支持内联有损与无损电缆，并在窗口长度中计入所有通道的最大内联传播延迟（$n_{\text{extra}}$），在条形行局部电路扩展（`part_of`）与小信号模式中经 `subset_chain` 将内联电缆按子电路输出集合切片；`chain_sign`、`post_window` 与 `draw_chain.impulse_response` 通过 `probe_chain` 取各段最大通道长度映射到单通道探针并扣除传播延迟，避免长电缆误报无响应或在后窗中重复计入延时；`schematic.connected` 与 `draw_chain.schematic` 将内联 `Cable` 级绘作两端口同轴电缆方块。
+  - 内联 `Cable` 级不能与旧式末级 `readout.cable` 同时使用，否则抛出 `ValueError`；单张瞬态网表导出接口 `write_netlist` 不支持有损内联电缆，调用时抛出 `ValueError` 并提示改用 `spice.solve`。
+
+**频域噪声谱（`job.noise_spectra`）**：`noise_spectra` 按 `stages` 的顺序处理各段 `Cable`，按每个输出的线长分别求谱。以流入电缆的电流为正，入射波和出射波分别为
 
 $$
 a=\frac{V+Z_0 I}{2\sqrt{Z_0}},\qquad b=\frac{V-Z_0 I}{2\sqrt{Z_0}}.
@@ -212,9 +222,7 @@ $$
 
 为避免大衰减下对地电阻过小影响直流工作点，电容位于对地支路的输入端，电阻位于地端。`ngspice` 将衰减器等分为串联的匹配衰减器，每段的电压传输系数至少为双精度机器精度的平方根。传输线仍只计算一次相移。若该段电缆在最高分析频点的电压传输系数已下溢为零，程序抛出 `ValueError`。
 
-核心函数 `named_chain(amplifier, outputs=...)` 接受[读出配置草案](../stages/readout.md#按位置连接电缆设计尚未实现)中单个位置的 `amplifier` 对象，`outputs` 提供该位置的实际输出名。调用 `noise_spectra(chain, circuit, lowest_hz, highest_hz)` 时，`chain` 是返回的电路，`circuit` 是器件等效电路，频率上下限满足 $0<f_\mathrm{min}<f_\mathrm{max}<\infty$。函数返回频率序列（Hz）和按 `circuit.outputs` 排列的单边电压噪声幅度谱密度（V/√Hz），数组形状为 `(输出数, 频点数)`。电缆长度不全、含负值或组件损耗系数为负时，计算会报错。
-
-这项功能仅用于核心噪声谱计算。实验命令还不能读取这套位置配置，也不能据此生成逐事例波形。原有 `readout.cable` 仍使用上一节的算法。
+核心函数 `named_chain(amplifier, outputs=...)` 接受[读出配置草案](../stages/readout.md#按位置连接电缆设计尚未实现)中单个位置的 `amplifier` 对象，`outputs` 提供该位置的实际输出名。调用 `solve`、`write_waveforms` 或 `noise_spectra(chain, circuit, lowest_hz, highest_hz)` 时，`chain` 是返回的电路，`circuit` 是器件等效电路，频率上下限满足 $0<f_\mathrm{min}<f_\mathrm{max}<\infty$。`noise_spectra` 返回频率序列（Hz）和按 `circuit.outputs` 排列的单边电压噪声幅度谱密度（V/√Hz），数组形状为 `(输出数, 频点数)`。电缆长度不全、含负值或组件损耗系数为负时，计算会报错。原有 `readout.cable` 仍使用上一节的末级滤波算法。
 
 单频校验取等温的 $50\,\Omega$ 源和负载。令 $G=|p|^2$，以 $k_\mathrm{B}TZ_0$ 为单位，负载两端的电压噪声功率谱中，源、电缆和负载分别贡献 $G$、$1-G$ 和 $1$，总和为 $2$。用 1 m Belden 8259 在 1 GHz 的插入损耗构造匹配的电阻 T 型衰减器，可以独立核对这三项。该校验只涉及匹配条件下的单频噪声功率。
 
@@ -432,7 +440,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 模块与函数分工
 
-- `cable.py`：负责读出线缆组件的读取与频域损耗。`read_cable` 读取 `afe/<线缆名>.json` 并校验 `impedance_ohm`、`velocity_factor`、`attenuation_db_per_m`、`source` 四个键；`read_cable_snapshot` 另对文件字节流算 SHA-256 摘要，返回 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进）；`component_of_snapshot` 把快照还原为 `CableComponent`；`cable_of` 校验 `readout.cable` 与 `length_m` 并构造 `Cable`；`loss_coefficients` 由两个频率处的衰减解出 $a_s$、$a_d$；`attenuation_db_per_m`、`transfer_factor` 与 `through_cable` 给出单位长度衰减、频域传递因子与时域波形。
+- `cable.py`：负责读出线缆组件的读取、内联辅助与频域传播。`read_cable` 读取 `afe/<线缆名>.json` 并校验 `impedance_ohm`、`velocity_factor`、`attenuation_db_per_m`、`source` 四个键；`read_cable_snapshot` 另对文件字节流算 SHA-256 摘要，返回 `{"name": <str>, "sha256": <hex_str>, "impedance_ohm": <number>, "velocity_factor": <float>, "attenuation_db_per_m": <dict>, "source": <str>}` 供节点指纹与 `node.json` 快照使用（文件内容进指纹，文件路径不进）；`component_of_snapshot` 把快照还原为 `CableComponent`；`cable_of` 校验 `readout.cable` 与 `length_m` 并构造 `Cable`；`loss_coefficients` 由两个频率处的衰减解出 $a_s$、$a_d$；`attenuation_db_per_m`、`transfer_factor`、`through_cable` 与 `propagate_wave` 给出单位长度衰减、频域传递因子、末级波形滤波与内联行波传播；`inline_cables`、`max_inline_delay_s`、`subset_chain` 与 `probe_chain` 供时域求解、窗口计算与探针复用内联电缆链。
 - `circuit.py`：负责前端放大器 SPICE 子电路文件的解析、元件数值覆写与重写。`spice_number` 解析带词头的 SPICE 数值；`read_subcircuit` 将单个 `.cir` 文件解析为端口、元件与外部模型字典；`chain_paths`、`read_chain`、`named_chain` 与 `read_afe` 定位并组装多级放大器与末级负载链，并生成带各 `.cir` 字节流 `"sha256"` 摘要的组件快照；`afe_element_value` 与 `set_afe_element_value` 按 `<级名>.<元件名>`（末级负载可用其 `.cir` 文件名词干或 `"load"`）读写快照中对应元件唯一的国际单位制数值；`finite` 与 `amplifier_overrides` 校验有限数值并按 `readout.amplifier.<级>.<元件>` 经 `set_afe_element_value` 覆盖子电路元件值（元件值为 `None`/JSON `null` 时经 `afe_element_value` 校验地址后保留组件默认值）；`subcircuit` 将子电路字典序列化回 SPICE `.subckt` 文本。
 - `linear_mna.py` 负责线性电路的矩阵装配、瞬态卷积、端口导纳与电阻热噪声计算。
 - `spice.py`：负责拼接完整网表、选择求解器并按需驱动 `ngspice` 批处理求解。`_bin_centres`、`_current_sources`、`_chain`、`_transient`、`write_netlist`、`write_short_circuit_netlist` 与 `write_noise_netlist` 生成瞬态、短路电流与频域噪声网表；`_ngspice` 与 `_run` 调用 `ngspice -b` 并插值采样；`solve`、`short_circuit_currents` 与 `output_noise_spectrum` 为对外求解入口（其中 `write_short_circuit_netlist` 与 `short_circuit_currents` 命令行不出短路电流，留作脚本与物理契约测试使用）。

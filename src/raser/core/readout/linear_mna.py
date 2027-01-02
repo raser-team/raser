@@ -164,7 +164,7 @@ def assemble(lines, outputs, *, ports=False, line_losses=None):
         pins = [nodes.setdefault(n, len(nodes)) for n in row[1:end]]
         if kind == "t" and row[0] in losses:
             values.extend(losses.pop(row[0]))
-        parts.append((kind, pins, values, args))
+        parts.append((kind, pins, values, args, row[0]))
     if losses:
         raise ValueError(f"Unknown transmission lines for loss: {sorted(losses)}")
     out = [nodes.setdefault(_node(n), len(nodes)) for n in outputs]
@@ -177,13 +177,14 @@ def assemble(lines, outputs, *, ports=False, line_losses=None):
     dc = np.zeros(size)
     noise = []
     delays = {}
+    vsources: dict[str, int] = {}
     branch = len(nodes)
 
     def voltage(k, a, b):
         # KCL column and voltage constraint row for an unknown current.
         g.extend(((a, k, 1), (b, k, -1), (k, a, 1), (k, b, -1)))
 
-    for kind, pins, values, args in parts:
+    for kind, pins, values, args, elem_name in parts:
         a, b, *other = pins
         value = values[0]
         if kind in "rc":
@@ -221,6 +222,7 @@ def assemble(lines, outputs, *, ports=False, line_losses=None):
                 g.extend(((branch, p, -value), (branch, n, value)))
             else:
                 dc[branch] = value
+                vsources[elem_name] = branch
             branch += 1
     if ports:
         for i, node in enumerate(out, branch):
@@ -239,15 +241,17 @@ def assemble(lines, outputs, *, ports=False, line_losses=None):
         noise,
         delays,
         _matrix(waves, size),
+        vsources=vsources,
     )
 
 
 class Circuit:
     """Modified nodal equations G x + C dx/dt = dc + B u, in SI units."""
 
-    def __init__(self, nodes, g, c, dc, out, noise, delays, waves):
+    def __init__(self, nodes, g, c, dc, out, noise, delays, waves, *, vsources=None):
         self.nodes, self.g, self.c, self.dc = nodes, g, c, dc
         self.out, self.noise = out, noise
+        self.vsources = dict(vsources or {})
         self.ends = np.array(list(delays), dtype=int)
         self.delay, self.impedance, self.skin, self.dielectric = (
             np.asarray(list(delays.values()), dtype=float).reshape(-1, 4).T
@@ -343,6 +347,23 @@ class Circuit:
         if not np.isfinite(result).all():
             raise RuntimeError("Nonfinite linear noise spectrum")
         return result
+
+    def dc_solution(self) -> np.ndarray:
+        """DC operating point vector ``x`` solving ``(G - W) x = dc``."""
+        size = self.g.shape[0]
+        if not self.dc.any():
+            return np.zeros(size)
+        if size > MAX_TRANSIENT_ORDER:
+            try:
+                sol = sparse.linalg.splu((self.g - self.waves).tocsc()).solve(self.dc)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Cannot solve linear DC operating point: {exc}"
+                ) from exc
+            if not np.isfinite(sol).all():
+                raise RuntimeError("Nonfinite linear DC operating point")
+            return sol
+        return _solve((self.g - self.waves).toarray(), self.dc, "DC operating point")
 
     def transient(self, sources, dt, currents):
         """Current rows [A] to output rows [V, or A for a short].
