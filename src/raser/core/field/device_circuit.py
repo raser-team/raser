@@ -2,7 +2,7 @@
 
 import math
 import numbers
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # the temperature of the circuit in ngspice [C], which the dtemp of a resistor
 # counts from (ngspice User's Manual, "Resistors")
@@ -117,6 +117,19 @@ def planar_circuit(
     )
 
 
+def behind_metal(circuit, resistance_ohm, temperature_k=None):
+    """`circuit` read out at one end of its strips: every output lies behind
+    the resistance [Ohm] the metal of a strip has from there, on `<name>_end`."""
+    return replace(
+        circuit,
+        lines=circuit.lines + tuple(
+            resistor(f"R{name}_metal", node, f"{name}_end", resistance_ohm, temperature_k)
+            for name, node in circuit.outputs.items()
+        ),
+        outputs={name: f"{name}_end" for name in circuit.outputs},
+    )
+
+
 def side_by_side(circuits):
     """DeviceCircuit of the electrodes of several circuits with nothing
     between them: the charge induced on one reaches no other."""
@@ -133,7 +146,7 @@ def side_by_side(circuits):
     return DeviceCircuit(lines=tuple(lines), sources=sources, outputs=outputs)
 
 
-def row_of_electrodes(circuits, between_f):
+def row_of_electrodes(circuits, between_f, metals_f=(), metal_to_pad_f=()):
     """DeviceCircuit of the electrodes of a row, each with the circuit it has
     by itself, and the capacitances between them.
 
@@ -142,9 +155,12 @@ def row_of_electrodes(circuits, between_f):
     between_f : capacitance [F] between two electrodes of the row that are
         one, two, ... places apart. Electrodes further apart than it reaches
         have none between them.
+    metals_f, metal_to_pad_f : the same between the metals two electrodes are
+        read out from, and from the metal of one to the other electrode
+        itself. None unless the read-outs are such metals.
 
-    The capacitance lies between the electrodes themselves, before a coupling
-    capacitance to the read-out.
+    The capacitance `between_f` lies between the electrodes themselves, before
+    a coupling capacitance to the read-out.
     """
     row = side_by_side(circuits)
     electrodes = list(row.sources)
@@ -157,4 +173,13 @@ def row_of_electrodes(circuits, between_f):
                 f"C{first}_{second} {row.sources[first][1]} "
                 f"{row.sources[second][1]} {farad:.9g}"
             )
+    for apart, (metals, metal_to_pad) in enumerate(zip(metals_f, metal_to_pad_f, strict=True), start=1):
+        for first, second in zip(electrodes, electrodes[apart:]):
+            pads = [row.sources[name][1] for name in (first, second)]
+            ports = [row.outputs[name] for name in (first, second)]
+            lines += [
+                f"C{first}_port_{second}_port {ports[0]} {ports[1]} {metals:.9g}",
+                f"C{first}_port_{second} {ports[0]} {pads[1]} {metal_to_pad:.9g}",
+                f"C{first}_{second}_port {pads[0]} {ports[1]} {metal_to_pad:.9g}",
+            ]
     return DeviceCircuit(lines=tuple(lines), sources=row.sources, outputs=row.outputs)

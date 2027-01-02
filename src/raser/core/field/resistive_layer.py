@@ -211,7 +211,7 @@ def resistive_grid(
                 if here == "0":
                     raise ValueError(f"A pad lies over the grounded RC node {i}, {j}")
                 lines.append(
-                    f"Cpad_{name} {here} {under[i, j]}_pad "
+                    f"Cpad_{name} {here} {under[i, j]}_port "
                     f"{coupling_per_area_f_m2 * area_m2:.9g}"
                 )
             # to the next RC node along x, then along y: squares in series
@@ -241,7 +241,10 @@ def resistive_grid(
             for i in range(counts[0])
             for j in range(counts[1])
         },
-        outputs={pad: f"{pad}_pad" for pad in pads},
+        outputs={
+            pad: f"{pad}_pad" if coupling_per_area_f_m2 is None else f"{pad}_port"
+            for pad in pads
+        },
     )
 
 

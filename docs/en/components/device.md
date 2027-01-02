@@ -64,6 +64,7 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `direct_edep` | Omitted (ordinary device) | None | May only be written as `true` (any other value raises `ValueError`); when `true`, the device records Geant4 deposited energy directly (`0` ionization pairs), requires `electrodes == "pad"`, may omit `bias` and `default_dimension` (ignored even if present, with `voltage = None` and `dimension = None`), and is refused by `field`, `current`, and `readout` |
 | `l_x`, `l_y`, `l_z` | None (required) | `um` | Full detector dimensions along $x$, $y$, and $z$, with $z$ as the thickness direction |
 | `metal_layers` | None (optional) | `um` | Rectangular metal layers on the active faces. Each entry gives `name`, `material`, `size: [lx, ly, lz]` and `offset: [ox, oy]` relative to the face center. |
+| `cross_section` | None (optional) | `um`, `cm^-3` | One pitch of a strip device: bulk, implants and front layers, see [Cross section of a strip device](#cross-section-of-a-strip-device) |
 | `electrodes` | `"pad"` | None | Readout electrode layout: `"pad"`, `"strip"`, or `"pixel"`, with exclusive keys validated by `LAYOUT_KEYS` |
 | `read_ele_num` | `1` for `"pad"`, `x_ele_num * y_ele_num` for `"pixel"` | count | Total number of readout electrodes; required for `"strip"` layout |
 | `x_ele_num`, `y_ele_num` | `1, 1` for `"pad"`, `read_ele_num, 1` for `"strip"` | count | Number of readout electrodes along $x$ and $y$; required for `"pixel"` layout |
@@ -72,6 +73,42 @@ The tables below list the general keys used in a device JSON file; devices that 
 | `e_width_x`, `e_width_y` | None (required for `collect_by_diffusion`) | `um` | $x$ and $y$ dimensions of the central rectangular collection region of each pixel in field-free pure-diffusion pixel collection mode |
 | `read_out_contact` | None (required) | count for `x_span`, `y_span` | List of readout contact dictionaries, each containing `"name"` and optional neighboring cell expansion spans `"x_span"` (default `0`) and `"y_span"` (default `0`) for repeated single-electrode layouts |
 | `comment` | None (optional) | None | Descriptive note about the device |
+
+#### Cross section of a strip device
+
+`cross_section` states in µm and cm⁻³ what lies in one pitch of a strip device, cut across the strips. Positions across are measured from the middle of the strip and repeat every `p_x`. The layer thicknesses below only illustrate the format:
+
+```json
+"p_x": 75.5, "l_z": 305,
+"cross_section": {
+  "bulk": {"type": "p", "concentration_cm3": 3.2e12},
+  "implants": [
+    {"name": "strip",  "type": "n", "concentration_cm3": 1e19, "width_um": 16, "depth_um": 1, "electrode": "top"},
+    {"name": "p_stop", "type": "p", "concentration_cm3": 4e16, "width_um": 6, "centre_um": 37.75, "depth_um": 1},
+    {"name": "back", "side": "back", "type": "p", "concentration_cm3": 1e15, "depth_um": 1, "electrode": "bot"}
+  ],
+  "front_layers": [
+    {"name": "oxide",       "material": "SiO2", "thickness_um": 1},
+    {"name": "metal",       "material": "Al",   "thickness_um": 1, "width_um": 22, "electrode": "top"},
+    {"name": "passivation", "material": "SiO2", "thickness_um": 1}
+  ]
+}
+```
+
+| Key | Default | Unit | Meaning |
+| --- | --- | --- | --- |
+| `bulk` | None (required) | None | The bulk: `type` (`"n"` or `"p"`) and `concentration_cm3` (cm⁻³) |
+| `implants[]` | None (required) | None | Each rectangular implant requires `name`, `type`, `concentration_cm3` and `depth_um`. `side` defaults to `"front"`. Use `"back"` for the back face. An implant with an `electrode` must fit within one pitch. |
+| `front_layers[]` | `[]` | None | List layers from the silicon outwards. Each requires `name`, `material` (`"SiO2"`, `"air"` or `"Al"`) and `thickness_um`. |
+| `width_um` | The whole face | `um` | Width across, below `p_x` |
+| `centre_um` | `0` | `um` | Offset of the interval centre from the strip centre. Specifying `centre_um` requires `width_um`. An interval that crosses a pitch boundary continues on the other side. |
+| `electrode` | None | None | A metal layer requires `width_um` and the same nonempty `electrode` name as its front implant. Omit `electrode` for dielectrics. |
+
+Beside a layer that covers part of the width lies the material of the next layer outwards that covers the whole face, or air when there is none. The aluminium strips above therefore have the `SiO2` of the passivation beside them.
+
+If any metal layer of an electrode touches the silicon, its metals and implant form a single conductor for direct readout. When a dielectric separates all the metal layers of that electrode from the silicon, as above, the implant collects charge and the metal reads out the signal. This arrangement requires one entry in `read_out_contact`, `read_ele_num` greater than 1, no `resistive_layer` and a `bias_resistance_ohm` value. The circuit uses `coupling_capacitance_pF` from the device file if given, otherwise the coupling capacitance from the field solve. The circuit is in [`core/field`](../core/field.md#device-circuit-parameters).
+
+Reading the device file generates `doping` and `mesh.2D_mesh` from it; `ValueError` is raised when the file also gives either and it differs. `cross_section` is for silicon devices whose `electrodes` is `"strip"`; it excludes `metal_layers.front` and may stand beside `metal_layers.back`. The weighting field is also solved in the layers and the air outside them (see [`core/field`](../core/field.md#solving-region-by-region)), and Geant4 builds the layers and every metal strip from the same section (see [`core/deposit`](../core/deposit.md)).
 
 ### Bias, Doping, Defects, and Multiplication
 
@@ -176,7 +213,8 @@ Loading a device raises `ValueError` for the old top-level key `irradiation`, un
 | `capacitance_pF` | None (optional) | `pF` | Junction capacitance of a single readout electrode; when omitted, falls back in order to the field-solving result or the parallel-plate estimate |
 | `depletion_depth` | `l_z` | `um` | Depletion depth used for parallel-plate junction capacitance estimation (must be greater than `0`) |
 | `bias_resistance_ohm` | `None` | `Ohm` | Bias resistance from a single readout electrode to signal ground; when not `null`, it cannot be written together with `resistive_layer` |
-| `coupling_capacitance_pF` | `None` | `pF` | AC coupling capacitance from a single readout electrode to the amplifier input; when provided, `bias_resistance_ohm` must also be given; when not `null`, it cannot be written together with `resistive_layer` |
+| `coupling_capacitance_pF` | `None` | `pF` | AC coupling capacitance from a single readout electrode to the amplifier input; when provided, `bias_resistance_ohm` must also be given; a `cross_section` whose metal lies on a dielectric already gives a coupling capacitance, and this key takes its place; when not `null`, it cannot be written together with `resistive_layer` |
+| `metal_resistance_ohm_per_cm` | `None` | `Ohm/cm` | Resistance per unit length of the strip metal. Omit it to ignore metal resistance. A non-null value raises `ValueError` when building a circuit for a non-strip device or one with `resistive_layer`. |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | `Ohm`, `pF` | Equivalent parallel resistance and capacitance of the undepleted bulk under bias; when omitted, computed by 1D `field` from the field solution at the runtime bias; the two keys must be given together or both omitted |
 | `resistive_layer` | None (optional) | `Ohm` for `sheet_resistance`, `cm^-2` for `implanted`, `um` for `thickness`, `°C` for `anneal` | Resistive charge-sharing layer definition object, containing sheet resistance `"sheet_resistance"` (or aluminum-implantation parameters `"implanted"`, `"thickness"`, `"anneal"`), RC node span (`"strips"` or `"pads"`), the name of the mesh contact the layer sits on `"contact"`, and optional grounded contacts `"grounded"` and dielectric coupling layer `"coupling"` (with `"thickness"` [`um`] and dimensionless `"permittivity"`) |
 
@@ -260,7 +298,7 @@ The two-dimensional field of `Virtual-HEPHY-SiC-AC-LGAD` uses a lateral mesh spa
      - $\varepsilon_r$: relative permittivity of the material given by `Material(material).permittivity` (dimensionless);
      - $A$: readout area of a single electrode, `um^2`, equal to $p_x p_y$ for `"strip"` or `"pixel"` layouts and $l_x l_y$ for `"pad"` layout;
      - $d$: depletion depth `depletion_depth` (defaults to `l_z`), `um`.
-2. **Undepleted layer and additional device circuitry (`circuit_parameters.py`, `device_circuit.py`, `pulse_edge.py`)**: Undepleted-layer parallel resistance and capacitance take the paired `undepleted_resistance_ohm` (`Ohm`) and `undepleted_capacitance_pF` (`pF`) from the device file first; when omitted, they are read from `<V>V.undepleted.json` solved by `field` (specific resistance divided by the device area, specific capacitance multiplied by it, `area_factor` in 1D and `l_x`×`l_y` in 2D and 3D; see W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056) with no such layer at full depletion. If the device file also configures `bias_resistance_ohm`, `coupling_capacitance_pF`, or `resistive_layer` (building a resistive network circuit via `device_row` or `device_grid`; the aluminum-implanted SiC sheet-resistance model comes from M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`), these elements are placed in front of the amplifier chain (see [`readout.md`](readout.md#how-the-program-uses-the-component) for netlist structure). With `resistive_layer`, the strips or pads are coupled to the layer through `resistive_layer.coupling` (without it they lie on the layer), and the layer is grounded through `resistive_layer.grounded` (optional); writing a top-level `bias_resistance_ohm` or `coupling_capacitance_pF` that is not `null` as well is an error. `pulse_edges` determines from `bias.electrode`, `bias.voltage`, and `read_out_contact` whether a readout electrode collects electrons or holes, setting the output pulse edge to `"rising"` or `"falling"`.
+2. **Undepleted layer and additional device circuitry (`circuit_parameters.py`, `device_circuit.py`, `pulse_edge.py`)**: Undepleted-layer parallel resistance and capacitance take the paired `undepleted_resistance_ohm` (`Ohm`) and `undepleted_capacitance_pF` (`pF`) from the device file first; when omitted, they are read from `<V>V.undepleted.json` solved by `field` (specific resistance divided by the device area, specific capacitance multiplied by it, `area_factor` in 1D and `l_x`×`l_y` in 2D and 3D; see W. Riegler, *Nucl. Instrum. Methods Phys. Res. A* 940 (2019) 453, doi:10.1016/j.nima.2019.06.056) with no such layer at full depletion. If the device file also configures `bias_resistance_ohm`, `coupling_capacitance_pF`, `metal_resistance_ohm_per_cm`, or `resistive_layer` (building a resistive network circuit via `device_row` or `device_grid`; the aluminum-implanted SiC sheet-resistance model comes from M. Spera et al., *Materials* 12 (2019) 3468, doi:10.3390/ma12213468 / `arXiv:2001.08021`), these elements are placed in front of the amplifier chain (see [`readout.md`](readout.md#how-the-program-uses-the-component) for netlist structure). With `resistive_layer`, the strips or pads are coupled to the layer through `resistive_layer.coupling` (without it they lie on the layer), and the layer is grounded through `resistive_layer.grounded` (optional); writing a top-level `bias_resistance_ohm`, `coupling_capacitance_pF` or `metal_resistance_ohm_per_cm` that is not `null` as well is an error. `pulse_edges` determines from `bias.electrode`, `bias.voltage`, and `read_out_contact` whether a readout electrode collects electrons or holes, setting the output pulse edge to `"rising"` or `"falling"`.
 
 `bias.electrode` and each `name` in `read_out_contact` must match the contact names in the `field` mesh, except in a device with `resistive_layer`: there the weighting potential is solved on `resistive_layer.contact`, and each `name` in `read_out_contact` only names RC nodes and need not be a mesh contact (a single entry is a prefix: `node` gives `node1` … `node<read_ele_num>`).
 

@@ -22,11 +22,13 @@ from ..vis_focus import geant4_volumes
 g4b.include("G4VUserDetectorConstruction.hh")
 g4b.include("G4UserLimits.hh")
 g4b.include("G4Ellipsoid.hh")
+g4b.include("G4PVReplica.hh")
 g4b.include("G4GeometryTolerance.hh")
 
 # Colour of an object that gives none: a steel blue that reads against the
 # white background of the off-screen picture.
 OBJECT_COLOUR = (0.15, 0.45, 0.75)
+STRIP_COLOUR = (0.75, 0.45, 0.15)
 # The material of a SiC device: shares of atoms, density [g/cm3] of 4H-SiC at
 # 300 K (Ioffe NSM archive, after Gomes de Mesquita 1967).
 SIC = {"density": 3.211, "elements": {"Si": 50, "C": 50}}
@@ -244,13 +246,37 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             rotation,
         )
         for name, layer in slot.metal_volumes():
-            material = self.materials.get(layer.material)
-            if material is None:
-                material = self.nist.FindOrBuildMaterial(layer.material, False)
-            if not material:
-                raise ValueError(f"unknown Geant4 material {layer.material!r} for {name!r}")
+            material = self.layer_material(layer.material, name)
             self.create_box(name, material, layer.size, slot.to_world(*layer.centre),
                             OBJECT_COLOUR, rotation)
+            if layer.strips is not None:
+                self.create_strips(name, layer, material)
+
+    def layer_material(self, name, volume):
+        material = self.materials.get(name)
+        if material is None:
+            material = self.nist.FindOrBuildMaterial(name, False)
+        if not material:
+            raise ValueError(f"unknown Geant4 material {name!r} for {volume!r}")
+        return material
+
+    def create_strips(self, name, layer, beside):
+        """The strips inside the box `name` of `layer`: one cell of a pitch,
+        repeated along x, with a box in it for each of the spans. `beside` is
+        the material of the layer between them."""
+        strips, (_, length, thickness) = layer.strips, layer.size
+        self.create_box(f"{name}.row", beside, (strips.count * strips.pitch, length, thickness),
+                        (0, 0, 0), OBJECT_COLOUR, mother=self.physical[name])
+        cell = f"{name}.cell"
+        self.solid[cell] = g4b.G4Box(cell, *(side / 2 * g4b.um for side in (strips.pitch, length, thickness)))
+        self.logical[cell] = g4b.G4LogicalVolume(self.solid[cell], beside, cell)
+        self.physical[cell] = g4b.G4PVReplica(
+            cell, self.logical[cell], self.logical[f"{name}.row"], g4b.kXAxis, strips.count, strips.pitch * g4b.um
+        )
+        for index, (low, high) in enumerate(strips.spans):
+            self.create_box(f"{name}.strip{index or ''}", self.layer_material(strips.material, name),
+                            (high - low, length, thickness), ((low + high - strips.pitch) / 2, 0, 0),
+                            STRIP_COLOUR, mother=self.physical[cell])
 
     def device_material(self, material, slot_name="Device", direct_edep=False):
         """The Geant4 material of the active layer of a device whose
@@ -367,10 +393,10 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
         raise ValueError(f"no Geant4 material {name!r} for {label}")
 
     def create_box(
-        self, name, material, size, position, colour, rotation=None, hole=None
+        self, name, material, size, position, colour, rotation=None, hole=None, *, mother=None
     ):
         """A box of the full `size` [um] along x, y and z, of `material`, its
-        centre at `position`. With a `hole` [um], a cylinder of that radius
+        centre at `position` in the `mother` volume, the world by default. With a `hole` [um], a cylinder of that radius
         along z through the middle and the whole thickness is cut out."""
         half = [side / 2.0 * g4b.um for side in size]
         solid = g4b.G4Box(name, *half)
@@ -383,7 +409,7 @@ class GeneralDetectorConstruction(g4b.G4VUserDetectorConstruction):
             solid = g4b.G4SubtractionSolid(
                 name, self.solid[name + "box"], self.solid[name + "hole"]
             )
-        self.place(name, solid, material, position, colour, rotation)
+        self.place(name, solid, material, position, colour, rotation, mother=mother)
 
     def place(
         self, name, solid, material, position, colour, rotation=None, *, mother=None

@@ -510,6 +510,9 @@ def _draw_strip_row_schematic(
         for x0, x1 in zip(xs, xs[1:]):
             x_start = x0 + (rb_offset if has_rb else 0.0)
             _capacitor_h(ax, x_start, x1, y_top, f"C1\n{c1_val}", side="top")
+            metals = branches.get(f"C{shown[0]}_port_{shown[1]}_port")
+            if metals is not None:
+                _capacitor_h(ax, x0, x1, y_ro, f"C1 metal\n{_fmt_cap(metals[2])}", side="bottom")
     if len(between_f) >= 2 and len(xs) >= 3:
         c2_branch = branches.get(f"C{shown[0]}_{shown[2]}")
         c2_val = _fmt_cap(c2_branch[2] if c2_branch is not None else between_f[1])
@@ -780,7 +783,18 @@ def _parameter_rows(
                 (
                     "Coupling capacitance",
                     _fmt_cap(values["coupling_capacitance"]["farad"]),
-                    "device file",
+                    values["coupling_capacitance"]["from"],
+                )
+            )
+        if values.get("metal_resistance") is not None:
+            rows.append(("Metal resistance (R/3)", _fmt_res(values["metal_resistance"]["ohm"]), "device file"))
+        if values.get("between_ports") is not None:
+            ports = values["between_ports"]
+            rows.append(
+                (
+                    "Between read-outs",
+                    f"{ports['farad_per_cm'] * 1e12:.4g} pF/cm at {ports['frequency_hz'] / 1e3:g} kHz",
+                    "netlist",
                 )
             )
         rows.append(

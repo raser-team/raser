@@ -57,7 +57,7 @@ def PotentialOnlyInitialSolution(device, region, paras, circuit_contacts, set_co
         else:
             contact_type = {"type" : "Ohmic"}
         devsim.set_parameter(device=device, name=GetContactBiasName(i), value=0)
-        if str(circuit_contacts) in i :
+        if i == circuit_contacts:
             CreateSiliconPotentialOnlyContact(device, region, i, contact_type, True)
         else:
             ###print "FIX THIS"
@@ -109,7 +109,7 @@ def DriftDiffusionInitialSolution(device, region, paras, irradiation_model=None,
             node = floating_node(i)
             CreateSiliconPotentialOnlyContact(device, region, i, contact_type, True, circuit_node=node)
             CreateSiliconDriftDiffusionAtContact(device, region, i, contact_type, True, circuit_node=node)
-        elif str(circuit_contacts) in i:
+        elif i == circuit_contacts:
             devsim.set_parameter(device=device, name=GetContactBiasName(i), value="0.0")
             CreateSiliconDriftDiffusionAtContact(device, region, i, contact_type, True)
         else:

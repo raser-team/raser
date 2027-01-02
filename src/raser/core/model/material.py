@@ -8,6 +8,7 @@ Description:  Define physical models for different materials
 '''
 
 import os
+from typing import NamedTuple
 
 try:
     import matplotlib.pyplot as plt
@@ -27,6 +28,21 @@ from .mobility import MOBILITY
 RELATIVE_PERMITTIVITY = {"Si": 11.9, "SiC": 9.76, "Diamond": 5.7}
 # The insulators a mesh region may be of: silicon dioxide, by either name.
 OXIDE_RELATIVE_PERMITTIVITY = {"SiO2": 3.9, "Oxide": 3.9}
+
+
+class LayerMaterial(NamedTuple):
+    """What a layer on a device is of: its relative permittivity, None for a
+    metal, and its Geant4 NIST material."""
+
+    permittivity: float | None
+    geant4: str
+
+
+LAYER_MATERIALS = {
+    "SiO2": LayerMaterial(OXIDE_RELATIVE_PERMITTIVITY["SiO2"], "G4_SILICON_DIOXIDE"),
+    "air": LayerMaterial(1.0, "G4_AIR"),
+    "Al": LayerMaterial(None, "G4_Al"),
+}
 
 # The impact ionization models each material can select, each name the two
 # Formula of its electrons and its holes.

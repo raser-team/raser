@@ -13,17 +13,21 @@ from pathlib import Path
 
 import devsim
 import numpy as np
-from scipy.sparse import csr_matrix
+from scipy.sparse import coo_matrix, csr_matrix
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
+from ..device.cross_section import coupled_electrodes, front_heights, front_layers
 from ..device.outer_edge import audit_msh
+from ..model.material import LAYER_MATERIALS
 from ..model.material import OXIDE_RELATIVE_PERMITTIVITY
+from ..model.material import RELATIVE_PERMITTIVITY
 from raser.supports.output import create_path
 from raser.supports.output import output
 from . import mesh_draw
 from . import model_create
 from .interpolation import strip_triangles
+from .weighting import LAYER_PERMITTIVITY, METAL
 
 
 # The keys each built-in mesh block of a device json needs.
@@ -359,6 +363,91 @@ def check_weighting_mesh(device, region, det_name, mesh):
                 )
 
 
+def _front_of_row(points, layers, heights, pitch, contacts):
+    """Add the front layers to the stitched silicon surface. A metal can
+    cross the join between pitches. Its faces bound the solved region,
+    never the cut through the metal at that join."""
+    depth, across = points.T
+    surface = np.flatnonzero(depth == 0)
+    surface = surface[np.argsort(across[surface])]
+    columns, rows = across[surface], np.asarray(heights) * 1e-4
+    middle = (columns[1:] + columns[:-1]) / 2 * 1e4
+    owner = np.zeros((len(rows) - 1, len(middle)), dtype=int)
+    for layer in layers:
+        if layer.electrode is None:
+            continue
+        within = (layer.bottom < heights[1:]) & (heights[:-1] < layer.top)
+        covered = layer.material_at(middle % pitch) == layer.material
+        # The strip number follows the centre of the metal, including the
+        # part that continues at the other end of the repeated interval.
+        names = contacts[layer.electrode]
+        strip = np.floor((middle[covered] - math.remainder(layer.centre, pitch)) / pitch).astype(int)
+        owner[np.ix_(within, covered)] = names[strip % len(names)]
+    nodes = np.arange(owner.size + len(rows) + len(middle)).reshape(len(rows), len(columns))
+    corners = np.stack([nodes[:-1, :-1], nodes[:-1, 1:], nodes[1:, 1:], nodes[1:, :-1]], axis=-1)
+    triangles = corners[owner == 0][:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
+    metals = {}
+    for electrode in np.unique(owner[owner != 0]):
+        around = corners[owner == electrode][:, [[0, 1], [1, 2], [2, 3], [3, 0]]].reshape(-1, 2)
+        faces, count = np.unique(np.sort(around, axis=1), axis=0, return_counts=True)
+        faces = faces[count == 1]
+        # At a row end the outside of a metal has no adjacent triangle.
+        column = faces % len(columns)
+        outside = (column == 0).all(axis=1) | (column == len(columns) - 1).all(axis=1)
+        metals[electrode] = faces[~outside]
+    # the first row is the surface of the silicon itself; the inside of a
+    # metal has no node
+    kept = np.unique(triangles)
+    kept = kept[kept >= len(columns)]
+    number = np.full(nodes.size, -1)
+    number[: len(columns)] = surface
+    number[kept] = len(depth) + np.arange(len(kept))
+    places = np.column_stack([-rows[kept // len(columns)], columns[kept % len(columns)]])
+    for name, faces in metals.items():
+        metals[name] = number[faces]
+        if (metals[name] < 0).any():
+            raise ValueError("a metal contact has a face inside another conductor")
+    return places, number[triangles], metals
+
+
+def _set_layer_permittivity(device, region, layers, pitch):
+    """Give every edge of `region` the permittivity of the triangles on its
+    two sides, each weighted with the length it adds to the face the edge
+    crosses, as the flux through that face asks for."""
+    places = np.column_stack(
+        [devsim.get_node_model_values(device=device, region=region, name=axis) for axis in "xy"]
+    )
+    triangles = np.array(devsim.get_element_node_list(device=device, region=region))
+    centre = places[triangles].mean(axis=1) * 1e4
+    relative = np.where(centre[:, 0] < 0, 1.0, RELATIVE_PERMITTIVITY["Si"])
+    for layer in layers:
+        within = (-layer.top < centre[:, 0]) & (centre[:, 0] < -layer.bottom)
+        # a metal has no triangle
+        relative[within] = [LAYER_MATERIALS[m].permittivity for m in layer.material_at(centre[within, 1] % pitch)]
+    faces: list[np.ndarray] = []
+    ends: list[np.ndarray] = []
+    for corner in range(3):
+        apex, one, other = (triangles[:, (corner + k) % 3] for k in range(3))
+        a, b = places[one] - places[apex], places[other] - places[apex]
+        faces.append((a * b).sum(axis=1) / np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]))
+        ends.append(np.sort(np.column_stack([one, other]), axis=1))
+    face, edge, shape = np.concatenate(faces), np.concatenate(ends).T, (len(places),) * 2
+    total = coo_matrix((face, edge), shape).tocsr()
+    weighted = coo_matrix((face * np.tile(relative, 3), edge), shape).tocsr()
+    devsim.edge_from_node_model(device=device, region=region, node_model="node_index")
+    low, high = np.sort([
+        np.array(devsim.get_edge_model_values(device=device, region=region, name=f"node_index@n{end}")).astype(int)
+        for end in (0, 1)
+    ], axis=0)
+    crossed, flux = np.asarray(total[low, high]).ravel(), np.asarray(weighted[low, high]).ravel()
+    # the diagonal of a rectangle has no face and carries no flux
+    has_face = crossed > 1e-9 * crossed.max()
+    values = np.ones(len(low))
+    values[has_face] = flux[has_face] / crossed[has_face] / RELATIVE_PERMITTIVITY["Si"]
+    devsim.edge_solution(device=device, region=region, name=LAYER_PERMITTIVITY)
+    devsim.set_edge_values(device=device, region=region, name=LAYER_PERMITTIVITY, values=values.tolist())
+
+
 def _delete_device_and_mesh(name, devices=()):
     """Delete the devsim device and mesh `name`, ignoring each one that was not
     registered; a device of that name in `devices`, there before this build,
@@ -598,7 +687,7 @@ class DevsimMesh:
         """Build the mesh and its doping in devsim; with `write`, draw the
         doping and write the mesh into the output directory."""
         self._check_mesh()
-        if self.cells_either_side:
+        if self.cells_either_side or self._front_layers():
             self.createRowOfCells()
         elif self.dimension == 1:
             self.create1DMesh()
@@ -633,6 +722,15 @@ class DevsimMesh:
             self.drawDoping(path)
 
         devsim.write_devices(file=os.path.join(path, self.det_name+".dat"),type="tecplot")
+
+    def _front_layers(self):
+        """The layers a weighting field is solved in besides the silicon. Asked
+        of the detector itself, not of its `Reading`: a device without them
+        keeps its field nodes."""
+        raw = getattr(self.my_d, "_d", self.my_d)
+        if not self.solve_paras["weightfield"] or "cross_section" not in raw.device_dict:
+            return ()
+        return front_layers(self.device_dict)
 
     def _is_outer_edge(self) -> bool:
         """Outer-edge sections are validated as single-cell 2D Gmsh meshes; check
@@ -915,6 +1013,7 @@ class DevsimMesh:
         }
         devsim.delete_device(device=cell)
         devsim.delete_mesh(mesh=cell)
+        layers = self._front_layers()
 
         # Nodes of two cells at one place are one node of the row.
         copies = 2 * self.cells_either_side + 1
@@ -932,24 +1031,52 @@ class DevsimMesh:
                 "the cells of {} do not fit side by side: its two faces, one pitch apart, "
                 "must hold the same nodes".format(self.det_name)
             )
-        names = [self.region] + list(edges) + [
-            "neighbour{}".format(apart) for apart in range(1, self.cells_either_side + 1)
+        # an electrode of the middle cell keeps its name, that of a neighbour
+        # is called by its distance; its metal goes with it
+        of_neighbour = {name: "neighbour{}" for name in read_out}
+        coupled = coupled_electrodes(self.device_dict) if layers else set()
+        of_neighbour.update({name + METAL: "neighbour{}" + METAL for name in read_out if name in coupled})
+        names = [self.region] + list(edges) + [name + METAL for name in read_out if name in coupled] + [
+            name.format(apart)
+            for name in dict.fromkeys(of_neighbour.values())
+            for apart in range(1, self.cells_either_side + 1)
         ]
         # Split the joined grid so each weighting pitch uses the same
         # reflected diagonals as the DC cell, including the shared faces.
-        cells = strip_triangles(places[first], copies) if symmetric else node[:, triangles].reshape(-1, 3)
+        points = places[first]
+        cells = strip_triangles(points, copies) if symmetric else node[:, triangles].reshape(-1, 3)
+
+        def contact_number(contact, number):
+            apart = abs(number - self.cells_either_side)
+            if apart and contact in of_neighbour:
+                contact = of_neighbour[contact].format(apart)
+            return names.index(contact)
+
+        metals = {}
+        if layers:
+            contacts = {}
+            for layer in layers:
+                name = layer.electrode
+                if name is not None:
+                    contact = name + METAL if name in coupled else name
+                    contacts[name] = np.array([contact_number(contact, k) for k in range(copies)])
+            added, above, metals = _front_of_row(
+                points, layers, np.array(front_heights(self.device_dict)), float(self.pitch), contacts
+            )
+            points = np.concatenate([points, added])
+            cells = np.concatenate([cells, above])
         elements = []
         for triangle in cells:
             elements += [2, 0, *triangle]
         for number in range(copies):
             for contact, of_contact in edges.items():
-                apart = abs(number - self.cells_either_side) if contact in read_out else 0
-                name = names.index("neighbour{}".format(apart) if apart else contact)
+                name = contact_number(contact, number)
                 for edge in node[number][of_contact]:
                     elements += [1, name, *edge]
-        # rounding tells the nodes apart; a node stays where it is, so the faces
-        # of the row stay on those of the device
-        coordinates = np.column_stack([places[first], np.zeros(len(row))]).ravel()
+        for name, faces in metals.items():
+            for edge in faces:
+                elements += [1, name, *edge]
+        coordinates = np.column_stack([points, np.zeros(len(points))]).ravel()
         devsim.create_gmsh_mesh(
             mesh=self.device,
             coordinates=coordinates.tolist(),
@@ -963,6 +1090,8 @@ class DevsimMesh:
             )
         devsim.finalize_mesh(mesh=self.device)
         devsim.create_device(mesh=self.device, device=self.device)
+        if layers:
+            _set_layer_permittivity(self.device, self.region, layers, float(self.pitch))
 
     def setDoping(self):
         """Install dopant models; honor region-specific HEMT doping."""

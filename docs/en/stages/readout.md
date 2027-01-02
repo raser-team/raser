@@ -32,7 +32,7 @@ When `HPK-Si-PiN` is not present in the current folder, the command first copies
 - `pre_window = 1.5e-08` (in `s`)
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "metal_resistance": null, "between_ports": null, "undepleted_layer": null}'`
 
 The datasets (`datasets`) are:
 
@@ -45,7 +45,7 @@ The datasets (`datasets`) are:
 | `index` | `(196,)` | `int64` | None | Indices of stored electrodes in `electrodes` |
 | `voltage` | `(245196,)` | `float64` | `V` | Bin-center output voltage concatenated sequentially across events and stored electrodes |
 
-`device_circuit` shows that the junction capacitance comes directly from the device file (`"from": "device file"`); `undepleted_layer` is `null`, indicating that the device is fully depleted at `200 V`. `pulse_edge` is `['falling']` because the `top` electrode is biased at `+200 V` to collect electrons, and the two cascaded amplifier stages have non-inverting net polarity, so the output pulse goes downward. Among the `200` recorded events, `index` has length `196`, meaning `4` events had zero induced current on the `top` electrode (`stored = 0`), while the waveforms of the remaining `196` events are concatenated sequentially in `voltage`.
+In `device_circuit`, `undepleted_layer` is `null`, indicating that the device is fully depleted at `200 V`. `pulse_edge` is `['falling']` because the `top` electrode is biased at `+200 V` to collect electrons, and the two cascaded amplifier stages have non-inverting net polarity, so the output pulse goes downward. Among the `200` recorded events, `index` has length `196`, meaning `4` events had zero induced current on the `top` electrode (`stored = 0`), while the waveforms of the remaining `196` events are concatenated sequentially in `voltage`.
 
 ### Running Up to the Readout Stage with Upstream Nodes Shared Across Points
 
@@ -125,7 +125,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
      1. Select `build = device_grid` (2D resistive mesh) if `my_d.is_pixel` is true, else `build = device_row` (1D resistive row).
      2. The field folder at the bias is taken as in steps 1 and 2 of a regular device below, `row, solved_f, undepleted = field_circuit(...)` (`row` is `None` for a device with a resistive layer); `circuit, values = build(my_d, electrodes, solved_f, sheet_ohm=sheet_ohm, solved_undepleted=undepleted)`: the sheet resistance is selected in order from `sheet_ohm` when not `None` (source `"chosen"`) → `resistive_layer["sheet_resistance"]` (`"device file"`) → estimation from aluminum-implanted layer parameters (`"implanted layer"`); the RC node capacitance is selected in order from `capacitance_pF` (`"device file"`) → the capacitance the field solved at the bias times the part of the device area one RC node takes, $p_x p_y / (l_x l_y)$ ($p_x / l_x$ for a resistive row; `"field"`) → the parallel-plate estimate of the device (`"parallel plate"`); where the device is not fully depleted at the bias, the capacitances and the current sources of the RC nodes go to one common undepleted node, from which the resistance and the capacitance of the undepleted layer of the whole device go to ground (see "Device circuit parameters" in [device field](../core/field.md)).
 
-        When the device file writes a top-level `bias_resistance_ohm` or `coupling_capacitance_pF` (not `null`) besides `resistive_layer`, `build` raises (`<keys>` are the keys written, separated by commas)
+        When the device file writes a top-level `bias_resistance_ohm`, `coupling_capacitance_pF` or `metal_resistance_ohm_per_cm` (not `null`) besides `resistive_layer`, `build` raises (`<keys>` are the keys written, separated by commas)
 
         ```text
         ValueError: <det_name> writes <keys> with resistive_layer; the coupling of a resistive layer is resistive_layer.coupling and its contacts to ground are resistive_layer.grounded
@@ -166,7 +166,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           A bias that is recorded but whose file is missing raises `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`, with the same remedies. While the original node has the potential recorded at that bias, running the original command does not make the undepleted bulk again; if every requested subtask is done, it prints `already solved` (a TCAD node takes its original import arguments). Keep the old node folder by moving it out of `field/nodes/` (renamed in place, it can still be matched as the old node) before solving again or importing the original TDR file again.
 
      4. **Assemble circuit (`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`)**:
-        - Reads `bias_resistance_ohm` ($\Omega$) and `coupling_capacitance_pF * 1e-12` ($\text{F}$) from the device file. If coupling capacitance is given without bias resistance, raises:
+        - Reads `bias_resistance_ohm` ($\Omega$), `coupling_capacitance_pF * 1e-12` ($\text{F}$) and the optional `metal_resistance_ohm_per_cm` ($\Omega/\text{cm}$) from the device file. If a dielectric separates the strip metal from the silicon in `cross_section` and the file omits the coupling capacitance, the circuit multiplies `metal.coupling` from the field solution by the strip length in cm to obtain the coupling capacitance per strip in F. A coupling capacitance without bias resistance raises:
 
           ```text
           ValueError: A coupling capacitance needs a bias resistance: without it the electrode has no DC potential
@@ -274,9 +274,11 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 | Key | Applicable device and structure | Unit | Meaning |
 | --- | --- | --- | --- |
 | `"junction_capacitance"` | Standard devices: `{"farad": {electrode name: float}, "from": str}` | $\text{F}$ | Depleted junction capacitance of each readout electrode and source (`"device file"`, `"field"`, or `"parallel plate"`) |
-| `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | One-sided coupling capacitances to the $1, \dots, N$-th nearest neighboring strips in a strip row (`null` for non-strip-row devices) |
+| `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | `farad` lists total mutual capacitances to neighbours $1, \dots, N$ on one side. Separate metal readout also records metal-to-metal `metals_farad` and metal-to-neighbouring-implant `metal_to_implant_farad`. This entry is `null` without a strip-row field solution. |
 | `"bias_resistance"` | Standard devices: `{"ohm": float} \| None` | $\Omega$ | Per-electrode bias resistance (`null` if unconfigured) |
-| `"coupling_capacitance"` | Standard devices: `{"farad": float} \| None` | $\text{F}$ | Per-electrode AC coupling capacitance (`null` if unconfigured) |
+| `"coupling_capacitance"` | Standard devices: `{"farad": float, "from": str} \| None` | $\text{F}$ | Coupling per electrode. The `"device file"` value takes precedence over the `"field"` value. `null` for no coupling. |
+| `"metal_resistance"` | `{"ohm": float} \| None` | $\Omega$ | Effective series resistance of the strip metal $r_{\mathrm m}L/3$, or `null` if omitted. |
+| `"between_ports"` | `{"farad_per_cm": float, "frequency_hz": float} \| None` | F/cm, Hz | For a full row, the circuit records the combined capacitance per unit length from the central read-out electrode to its two nearest neighbours in a long row model and the calculation frequency (100 kHz). Otherwise `null`. |
 | `"undepleted_layer"` | Standard devices: `{"ohm": float, "farad": float, "from": str} \| None` | $\Omega$, $\text{F}$ | Undepleted-layer parallel resistance, capacitance, and source (`null` when fully depleted) |
 | `"rc_node_capacitance"` | Resistive-layer devices: `{"farad": float, "from": str}` | $\text{F}$ | Capacitance from a single resistive-layer RC node to the backside, and its source |
 | `"sheet_resistance"` | Resistive-layer devices: `{"ohm": float, "from": str}` | $\Omega$ | Resistive-layer sheet resistance and source (`"chosen"`, `"device file"`, or `"implanted layer"`) |
@@ -307,8 +309,9 @@ Only the keys listed below are configurable in this stage; the relative swing th
 | Device file keys `read_out_contact`, `read_ele_num`, `electrodes`, `l_y`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num` | See the `components/device` page | $\mu\text{m}$ / count | Define readout electrode names, layout (`"pad"`, `"strip"`, `"pixel"`), strip length, and RC node dimensions |
 | Device file key `temperature` | See the device file | $\text{K}$ | Device resistor temperature and default for supported front ends. The stage writes it into each device resistor line when building the circuit, so even a noiseless run needs it |
 | Device file key `capacitance_pF` | None (optional) | $\text{pF}$ | Directly specified single-electrode depleted junction capacitance (or resistive-layer RC node capacitance), taking precedence over field capacitance and parallel-plate estimates |
-| Device file key `bias_resistance_ohm` | Omitted (optional) | $\Omega$ | Per-electrode bias resistance of a standard device; required whenever `coupling_capacitance_pF` is provided |
-| Device file key `coupling_capacitance_pF` | Omitted (optional) | $\text{pF}$ | Per-electrode AC coupling capacitance of a standard device |
+| Device file key `bias_resistance_ohm` | Omitted (optional) | $\Omega$ | Per-electrode bias resistance of a standard device; required whenever the electrode is read out through a coupling capacitance |
+| Device file key `coupling_capacitance_pF` | Omitted (optional) | $\text{pF}$ | Per-electrode AC coupling capacitance of a standard device; takes the place of that of the field |
+| Device file key `metal_resistance_ohm_per_cm` | Omitted (optional) | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device |
 | Device file keys `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | Omitted (optional) | $\Omega$, $\text{pF}$ | Parallel resistance and capacitance of the undepleted layer in a standard device; must be given as a pair, otherwise read from the field |
 | Device file key `resistive_layer` | None (optional) | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Resistive-layer configuration block containing sheet resistance `sheet_resistance` (or Al-implantation parameters `implanted`, `thickness`, `anneal`), readout `strips` or `pads`, grounded contacts `grounded`, and optional dielectric `coupling` (`thickness`, `permittivity`) |
 

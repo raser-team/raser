@@ -197,7 +197,15 @@ $$C_j = \frac{|Q_j|}{V_1} \tag{17}$$
 
 其中 $Q_j$ 为第 $j$ 个电极上的接触电荷，$V_1 = 1\ \text{V}$ 为读出电极上置的电压；解里各区域已经带着自己的介电常数，电荷就是器件的电荷，不再乘 $\varepsilon_r$；二维网格上 $Q_j$ 单位 $\text{C/cm}$、$C_j$ 单位 $\text{F/cm}$，一维网格上为 $\text{C/cm}^2$ 与 $\text{F/cm}^2$，三维为 $\text{C}$ 与 $\text{F}$。离读出条 $k$ 个位置的左右两条合为一个电极 `neighbour<k>`。不成行的器件也按式 (17) 求每个读出电极到其余电极的电容；导电区已并进电极，这就是耗尽部分的电容，读出取它作结电容。
 
-内置网格的 `"air"` 区域只用来放电极，里面不解电势，所以经器件表面以外空气的那部分电力线没有计入式 (17)，条间电容偏小。TCAD 导入的场在空气里也解（“TCAD 场的导入”第 5 步）。
+器件写有 `cross_section.front_layers` 时，权重势也在正面各层和外面的空气里求解，式 (17) 计入经过它们的电力线。其他器件的内置网格里，`"air"` 区域只用来放电极，里面不解电势，所以经器件表面以外空气的那部分电力线没有计入式 (17)，条间电容偏小。TCAD 导入的场在空气里也解（“TCAD 场的导入”第 5 步）。
+
+`cross_section` 里金属压在介质上的电极有两个导体：注入条是收集载流子的接收极，金属是读出极。权重势只求接收极一侧的一个：注入条连同它上方的金属同置 $1$、其余电极置 $0$，感应电流全部流入注入条节点，再由器件网表分到金属和邻条。载流子到达电极后，它在金属上直接感应的净电荷为零，这个做法给出的总电荷与两个导体分开计算相同；停在硅表面、没有到达电极的载流子不满足这一条。
+
+两个导体各自的电容来自第二个解：只有读出条的金属置 $1\ \text{V}$，它的注入条与其余电极置 $0$。由各接触的电荷得到
+
+$$C_{\text{c}} = \frac{|Q_{\text{implant}}|}{V_1}, \qquad C^{\text{mm}}_j = \frac{|Q_{j,\text{metal}}|}{V_1}, \qquad C^{\text{mi}}_j = \frac{|Q_{j,\text{implant}}|}{V_1}, \qquad C^{\text{ii}}_j = C_j - C^{\text{mm}}_j - 2C^{\text{mi}}_j \tag{17a}$$
+
+其中 $C_{\text{c}}$ 为耦合电容；$C^{\text{mm}}_j$、$C^{\text{mi}}_j$、$C^{\text{ii}}_j$ 为这根条与第 $j$ 个位置的条之间金属–金属、金属–注入条、注入条–注入条的电容；$C_j$ 为式 (17) 的总互容；单位都是 $\text{F/cm}$。到背面电极的电容只分金属和注入条两份，$C^{\text{mi}}_j$ 取零。
 
 阻性电荷共享层（器件文件有 `resistive_layer`）是连续的一片导体，对漂移的载流子是一个平面电极：权重势只求一个，是层所在的接触 `resistive_layer.contact` 置 $1$、其余电极置 $0$ 的解，在器件自己的网格上按式 (15) 求得，一维网格上即平板的权重势。RC 格点不各求权重势；总的感应电流落到哪几个 RC 格点由 [current.md](current.md) 按载流子的横向位置分配。器件文件有 `resistive_layer` 而 `resistive_layer.contact` 缺失、为 `null` 或空串时，`assets.weighting_contacts` 抛出 `ValueError`，写明器件名和这个键。
 
@@ -215,7 +223,15 @@ $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在
 
 器件在电子学网表中表示为电容、电阻与感应电流源组成的网络（`DeviceCircuit`）。每个读出电极 `<e>` 的耗尽层电容 $C_{\text{dep}}$ 接在 `<e>_pad` 与耗尽层背面的节点 `undepleted` 之间，感应电流源与它并联；所有读出电极共用这一个 `undepleted` 节点。未耗尽体区为 $R_{\text{und}} \parallel C_{\text{und}}$，接在 `undepleted` 与地之间。可选的偏置电阻 $R_{\text{bias}}$ 从 `<e>_pad` 接地，可选的耦合电容 $C_{\text{c}}$ 接在 `<e>_pad` 与读出端 `<e>_port` 之间。
 
-器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
+条形器件与阻性层器件用同一组节点名：
+
+- 接收极：注入条为 `<e>_pad`，阻性层的 RC 格点为 `layer_<格点>`；感应电流源只接在接收极上；
+- 读出极：隔着介质时为 `<e>_port`；直接接触时与接收极是同一个节点 `<e>_pad`；
+- `DeviceCircuit.outputs` 记录读出点。指定 `metal_resistance_ohm_per_cm` 时，读出点为 `<e>_end`，与读出极之间接 $R_{\text{m}} = r_{\text{m}}L/3$；没有写时就是读出极。
+
+$r_{\text{m}}$ 为金属条单位长度的电阻，$\Omega/\text{cm}$，$L$ 为条长，$\text{cm}$。$r_{\text{m}}L/3$ 是远端开路的均匀 RC 线在 $\omega r_{\text{m}}L\,C \ll 1$ 时从一端看进去的电阻，$C$ 为整条的电容；频率更高时实际电阻更小，这个取法使噪声偏大。
+
+器件的每个电阻（偏置电阻、金属条电阻、阻性层各段电阻及未耗尽体区电阻）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
 
 结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
 
@@ -257,11 +273,19 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长 `l_y`（换成 cm）；每条接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
 
+读出极是金属的条形行，$C_k$ 按式 (17a) 拆成三类：注入条之间接 $\tfrac12C^{\text{ii}}_kL$，金属之间接 $\tfrac12C^{\text{mm}}_kL$，每根条的金属到对方的注入条接 $\tfrac12C^{\text{mi}}_kL$。金属接到 `undepleted` 的电容（`C<条>_port_depleted`）是第二个解里金属除耦合电容以外的电容之和，减去它到行内其他条的部分；注入条的这份电容是整条的那一份再减去金属的。段外的条同样在虚地上（`C<条>_port_left_out`）。耦合电容取 `coupling_capacitance_pF`，没有写时取 $C_{\text{c}}L$。
+
+条形行的电路记录另给出读出端之间的电容 `between_ports`，与 LCR 表的测法相同：中间一条的读出极加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，左右相邻两条的读出极接地并量电流，其余读出极悬空。器件有偏置电阻时，各注入条分别通过偏置电阻接地。
+
+$$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
+
+其中 $I_{\pm1}$ 为两条相邻读出极流入器件的电流，$\text{A}$；$C_{\text{port}}$ 的单位为 $\text{F/cm}$。程序按长条阵列中部的条计算，采用全耗尽近似，将 `undepleted` 视为地，忽略金属条电阻。即使实际阵列很短，计算 `between_ports` 时也要计入两侧所有参与耦合的近邻。扣除条间互容和金属对背面的电容后，如果注入条对背面的电容不大于零，程序抛出 `ValueError`。
+
 阻性电荷共享层（`resistive_layer`）把层切成宽为间距的 RC 格点，每个 RC 格点是一个节点，经耗尽层电容接到 `undepleted`；相邻 RC 格点之间接层电阻：
 
 $$C_{\text{node}} = c_A\,w\,l, \qquad R_{\text{row}} = \frac{R_\square}{l}\,w\,\Bigl(1 - \frac{m}{2}\Bigr), \qquad R_{\text{grid}} = R_\square\,\frac{w_\parallel}{w_\perp}\Bigl(1 - \frac{m}{2}\Bigr) \tag{20}$$
 
-其中 $c_A = C_{\text{dep}}/(w\,l)$ 为单位面积耗尽层电容（$\text{F/m}^2$，$C_{\text{dep}}$ 为一个 RC 格点的结电容）；$w$、$l$ 为 RC 格点宽度（`p_x`）与条长（`l_y`），$\text{m}$（网格中为 `p_x`、`p_y`）；$R_\square$ 为方块电阻，$\Omega$；$m \in \{0, 1\}$ 为这对 RC 格点中位于电极下的个数（电极从 RC 格点边缘开始，离邻 RC 格点中心半个 RC 格点）；网格中 $w_\parallel$、$w_\perp$ 为沿电阻方向与垂直方向的 RC 格点宽度。电极下的 RC 格点并成一个节点；给出 `coupling` 时电极经介质耦合到层上，层在电极下连续，每个 RC 格点到电极的电容为 $\varepsilon_0\varepsilon_r w l / t$（$t$ 为 `coupling.thickness`，器件文件里以 $\mu\text{m}$ 给出，代码换成 m）。耦合与接地只取 `resistive_layer.coupling` 与 `resistive_layer.grounded`；器件文件同时写了顶层 `bias_resistance_ohm` 或 `coupling_capacitance_pF`（不为 `null`）时，`device_row` 与 `device_grid` 抛出 `ValueError`。 阻性层的直流通路可经接地触点，或经直接接触该层的读出电极及其外部电路。两种通路都缺少时，构造电路会抛出 `ValueError`。
+其中 $c_A = C_{\text{dep}}/(w\,l)$ 为单位面积耗尽层电容（$\text{F/m}^2$，$C_{\text{dep}}$ 为一个 RC 格点的结电容）；$w$、$l$ 为 RC 格点宽度（`p_x`）与条长（`l_y`），$\text{m}$（网格中为 `p_x`、`p_y`）；$R_\square$ 为方块电阻，$\Omega$；$m \in \{0, 1\}$ 为这对 RC 格点中位于电极下的个数（电极从 RC 格点边缘开始，离邻 RC 格点中心半个 RC 格点）；网格中 $w_\parallel$、$w_\perp$ 为沿电阻方向与垂直方向的 RC 格点宽度。电极下的 RC 格点并成一个节点；给出 `coupling` 时电极经介质耦合到层上，层在电极下连续，每个 RC 格点到电极的电容为 $\varepsilon_0\varepsilon_r w l / t$（$t$ 为 `coupling.thickness`，器件文件里以 $\mu\text{m}$ 给出，代码换成 m）。耦合与接地只取 `resistive_layer.coupling` 与 `resistive_layer.grounded`；器件文件同时写了顶层 `bias_resistance_ohm`、`coupling_capacitance_pF` 或 `metal_resistance_ohm_per_cm`（不为 `null`）时，`device_row` 与 `device_grid` 抛出 `ValueError`。 阻性层的直流通路可经接地触点，或经直接接触该层的读出电极及其外部电路。两种通路都缺少时，构造电路会抛出 `ValueError`。
 
 方块电阻 $R_\square$ 取器件文件 `resistive_layer.sheet_resistance`，没有时由铝注入 4H-SiC 层的模型算出 [11]：
 
@@ -368,6 +392,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 
 现行实现中，网格仍写在器件 JSON 的单一 `mesh` 段里，由 `core/field` 按求解维度读取；规划设计是将网格拆出器件文件归属 `field`、由 `field` 段设置在多套网格间指定（几何只保留各层厚度、材料与电极在哪一面等器件固有性质），但该拆出与多套网格选配在现行代码中尚未实现。
 
+写有 [`cross_section`](../components/device.md#条形器件的横截面) 的条形器件，其 `mesh.2D_mesh` 由剖面生成：注入区、层和节距的每条边界上都有网格线，边界处横向步长 0.5 µm、深度步长 0.1 µm，离开边界按 1.35 倍放大，最大分别为 2 µm 和 6 µm。剖面左右对称时生成 `symmetric_triangles: true`。
+
 1. **取坐标轴**：[器件模型](device.md#场截面的放置)的 `mesh_axes` 给出存盘坐标对应的器件轴：1D 为 `("z",)`；2D 为 `("x", "y")`（`mesh.plugin` 为真，即横向 $x$-$y$ 平面网格）或 `("z", "x")`；3D 为 `("x", "y", "z")`（`mesh.mesher == "sde"`，供 `raser field <器件> -ext=<TCAD_FILE>` 外部 TCAD 导入分支使用，由 `solver_section.read_of` 转交 `tcad.read_of`）或 `("z", "x", "y")`（`mesh.gmsh_mesh` 三维网格）。DEVSIM 内部长度单位为 cm。
 2. **建网格**（`DevsimMesh.mesh_define`）：求单单元拼接的权重场时（$s > 0$）调用 `createRowOfCells`；否则 1D 读器件 JSON 里 `mesh.1D_mesh` 的 `mesh_line`、`region`、`contact`；2D 配置了非空 `mesh.gmsh_mesh` 时读 Gmsh 网格文件，否则读 `mesh.2D_mesh`（`mesh_line`、`region`、`contact`）；在 DEVSIM 建网路径下，3D 一律读 `mesh.gmsh_mesh` 的 Gmsh 网格文件，不构造 `sde` 网格（三维 `sde` 器件的 JSON 写 `mesh.mesher = "sde"` 且无 `mesh.gmsh_mesh`，仅走 `-ext=<TCAD_FILE>` 外部导入分支，不经 `DevsimMesh` 或 `createGmshMesh`）。`dimension` 不是 1、2、3 时抛出 `ValueError`。说明键的处理见[器件文件加载规则](device.md#器件文件查找与读取)。建网格之前先核对器件 JSON 里有没有这套网格：1D 要 `mesh.1D_mesh`，3D 要 `mesh.gmsh_mesh`，2D 配置了非空 `mesh.gmsh_mesh` 时要它、否则要 `mesh.2D_mesh`。器件 JSON 没有 `mesh`、`mesh` 为 `null` 或 `{}`、或 `mesh` 里只有别的键（如 `mesh.mesher = "sde"`、`mesh.tcad_mesh.file`，它们描述的是外部 TCAD 网格）时，未带 `-ext` 进入 DEVSIM 建网路径即抛出 `ValueError`，写明器件名、缺的完整键名与 `mesh` 里实际写了什么，提示补上这套网格或改用 `raser field <器件> -ext=<TCAD_FILE>` 导入；这套网格缺 `mesh_line`、`region`、`contact`（Gmsh 网格为 `file`、`region`、`contact`）中的键时，抛出 `ValueError`，列出缺的完整键名（如 `mesh.1D_mesh.contact`）。`createGmshMesh`（以及 `mesh_draw`）通过 `Detector.file()`（或挂接了已解析路径映射的 `Reading.file()`）读取 `mesh.gmsh_mesh.file`，自身不触发 Gmsh 生成；文件缺失时的只读报错见 [device.md](device.md#电容计算与辅助查询)。各区域的名字由网格自己起，与器件名无关；Gmsh 网格文件里物理组的名字写在 `gmsh_name`。代码里没有“主区域”：参数、掺杂、方程、存盘都按区域逐个建，见[分区域求解](#分区域求解)。
 3. **权重场的材料与掺杂**：求权重场时 `_regions` 把区域材料换成 `"gas"`；`"SiO2"`、`"Oxide"` 区域保留原名，内置 2D 网格里的 `"air"` 区域也保留（Gmsh 网格不保留），`setDoping` 把掺杂换成 `Acceptors = "0"`、`Donors = "1"`。
@@ -376,7 +402,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
    - 只支持非 `plugin` 的 2D 网格，否则抛出 `ValueError`；
    - 先建一个单元，读出其节点坐标（深度、横向）；单元宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
    - 把单元沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍单元宽度取整后相同的节点是重合节点，合并为一个，坐标取原值（背面仍在器件背面上）；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
-   - 中间单元的读出电极保留原名；距中间 $k$ 个单元的两份读出电极合为 `neighbour<k>`；不读出的电极在所有单元上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`。
+   - 中间单元的读出电极保留原名；距中间 $k$ 个单元的两份读出电极合为 `neighbour<k>`；不读出的电极在所有单元上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`；
+   - 器件写有 `cross_section.front_layers` 时，程序先拼接硅单元，再沿整行添加正面各层与空气的节点。跨过节距边界的金属仍属于同一根条，只有与求解区域相邻的表面属于接触。每层至少 6 步，空气的相对介电常数为 1，空气高度取场深与 4 个节距中的较大者，顶部法向电位移为零。金属内部挖空，它的每个面都是接触：金属贴着硅时并入所属电极，都压在介质上时为 `<电极>_metal`，邻条的为 `neighbour<k>_metal`。整行仍是一个区域，每条网格边带介电常数 `LayerPermittivity`：边两侧三角形的介电常数按各自的对偶面长度加权平均，再除以体区半导体的介电常数，边通量乘以它。
 
 ### 参数化 Gmsh 网格生成与校验（`gmsh_mesh`）
 
@@ -405,10 +432,10 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 5. **界面**：两个区域相接处由网格的 `interface` 列表（内置网格）或物理组（Gmsh 网格）给出。每个界面上电势连续、电位移法向分量连续。半导体与绝缘区域的界面上载流子没有通量；两个半导体区域的界面上电子、空穴浓度连续（同一种材料）。两种不同半导体之间的界面本页不处理，建方程时抛出 `ValueError`。
 6. **电极**：电极属于它的 `region` 键所写的区域。半导体区域上的电极按接触类型（欧姆、肖特基）设电势和载流子；绝缘区域上的电极只设电势 $\psi = V$。
 7. **不与任何东西相连的绝缘区域**：既没有界面也没有电极的绝缘区域，电势没有定解，建方程时抛出 `ValueError`，写明区域名。
-8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"SiO2"`、`"Oxide"` 区域也解电势，介电常数 `3.9`；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。氧化层与半导体、氧化层之间的界面取自 `mesh.2D_mesh.interface`（每项 `name`、`region0`、`region1`），`name`、`region0`、`region1` 须为非空字符串，每项还可写 `xl`/`xh`/`yl`/`yh`/`bloat`（cm，有限数值，布尔值不算），缺字段、字段类型不符或数值非有限时在注册任何 DEVSIM 网格前抛出 `ValueError`，写明条目下标、字段名与原值。建网格时按 DEVSIM 最终网格核对：（1）最终网格上共边的每对求解区域，其同一对区域的全部界面声明（每轴两端按大小排列后各向外放宽 `bloat`，缺省 `1e-10`；负 `bloat` 使某轴收缩为空的声明不覆盖任何边）须连续覆盖每条共边，相接的两段声明可拼成一条，其他区域对的界面不能顶替；未覆盖或只部分覆盖时写明区域对与首段未覆盖共边的端点坐标。（2）共边端点处各求解区域须经 DEVSIM 实际建立的界面节点对（读自界面方程 `coordinate_index@r0`）连成一体；只有两个求解区域相交的端点不在任何实际界面上时（DEVSIM 对同名声明只建第一条，且只收放宽后范围内的节点），抛出 `ValueError`，写明坐标与这两个区域，请为每条声明取不同名称并让其中一条覆盖该点；DEVSIM 在三个求解区域相交的节点只把它放进一个界面，第三个区域在该点电势不连续且无法补救，因此三个求解区域交于一点时抛出 `ValueError`，写明坐标与未连通的区域，请把同一介电常数、在该处相接的氧化层合成一个区域，或避免三个求解区域交于一个节点。（3）按各氧化层区域的实际网格边分块，经实际界面节点对连通后，每一块都须连到主半导体，否则写明区域名与该块一个坐标（被空气隔开的悬浮块同样拒绝）。接口写了网格里没有的区域名时写明接口名与未知区域名；参与求解的区域（半导体与氧化层，不含 `"air"`；连接求解区域的界面两端都是这类区域）被后声明的区域（如空气槽）整片盖住、在最终网格中消失时，无论其上是否还有电极，抛出 `ValueError`，写明消失的区域名及声明了它的界面名，请缩小或移开遮挡区域，或把消失的区域连同其界面一起删去。自 `create_2d_mesh` 成功起，界面注册、网格定型、器件创建与上述核对任一失败，只删本次建出的 DEVSIM 网格与器件，此前已有的同名器件保留，修正输入后可用同名网格重试。落在求解区域交界面上的内部电极（其节点同时属于两个求解区域）抛出 `ValueError`，写明电极名与两个区域：内置权重场路径只从电极登记的那一侧读取电荷，无法对两面分别积分，只支持外表面单侧电极。氧化层目前只在内置二维网格里支持；网格含氧化层区域时请求单单元拼接（第 5 条）抛出 `ValueError`，写明氧化层区域名，不丢弃氧化层去求均匀介质的电容。`"air"` 区域里不解电势，见本节末。
+8. **权重场**：半导体区域的材料换成 `"gas"`，只解电势，介电常数取原来那种半导体的值；`"SiO2"`、`"Oxide"` 区域也解电势，介电常数 `3.9`；界面条件同第 5 条；电极一律设 $\psi_w$ 为 $1$ 或 $0$。氧化层与半导体、氧化层之间的界面取自 `mesh.2D_mesh.interface`（每项 `name`、`region0`、`region1`），`name`、`region0`、`region1` 须为非空字符串，每项还可写 `xl`/`xh`/`yl`/`yh`/`bloat`（cm，有限数值，布尔值不算），缺字段、字段类型不符或数值非有限时在注册任何 DEVSIM 网格前抛出 `ValueError`，写明条目下标、字段名与原值。建网格时按 DEVSIM 最终网格核对：（1）最终网格上共边的每对求解区域，其同一对区域的全部界面声明（每轴两端按大小排列后各向外放宽 `bloat`，缺省 `1e-10`；负 `bloat` 使某轴收缩为空的声明不覆盖任何边）须连续覆盖每条共边，相接的两段声明可拼成一条，其他区域对的界面不能顶替；未覆盖或只部分覆盖时写明区域对与首段未覆盖共边的端点坐标。（2）共边端点处各求解区域须经 DEVSIM 实际建立的界面节点对（读自界面方程 `coordinate_index@r0`）连成一体；只有两个求解区域相交的端点不在任何实际界面上时（DEVSIM 对同名声明只建第一条，且只收放宽后范围内的节点），抛出 `ValueError`，写明坐标与这两个区域，请为每条声明取不同名称并让其中一条覆盖该点；DEVSIM 在三个求解区域相交的节点只把它放进一个界面，第三个区域在该点电势不连续且无法补救，因此三个求解区域交于一点时抛出 `ValueError`，写明坐标与未连通的区域，请把同一介电常数、在该处相接的氧化层合成一个区域，或避免三个求解区域交于一个节点。（3）按各氧化层区域的实际网格边分块，经实际界面节点对连通后，每一块都须连到主半导体，否则写明区域名与该块一个坐标（被空气隔开的悬浮块同样拒绝）。接口写了网格里没有的区域名时写明接口名与未知区域名；参与求解的区域（半导体与氧化层，不含 `"air"`；连接求解区域的界面两端都是这类区域）被后声明的区域（如空气槽）整片盖住、在最终网格中消失时，无论其上是否还有电极，抛出 `ValueError`，写明消失的区域名及声明了它的界面名，请缩小或移开遮挡区域，或把消失的区域连同其界面一起删去。自 `create_2d_mesh` 成功起，界面注册、网格定型、器件创建与上述核对任一失败，只删本次建出的 DEVSIM 网格与器件，此前已有的同名器件保留，修正输入后可用同名网格重试。落在求解区域交界面上的内部电极（其节点同时属于两个求解区域）抛出 `ValueError`，写明电极名与两个区域：内置权重场路径只从电极登记的那一侧读取电荷，无法对两面分别积分，只支持外表面单侧电极。氧化层目前只在内置二维网格里支持；网格含氧化层区域时请求单单元拼接（第 5 条）抛出 `ValueError`，写明氧化层区域名，不丢弃氧化层去求均匀介质的电容；条形器件的正面各层写在 `cross_section` 里，由[网格](#网格)第 5 步接入。`"air"` 区域里不解电势，见本节末。
 9. **存盘与读取**：存盘遍历所有区域；未耗尽层、导电节点只在半导体区域里找。全局参数里不写 `Permittivity`：它是各区域自己的值，旧存点的文件里有全局值时读回也跳过。读回 `<V>V.devsim` 后照同名的 `<V>V.parameters.json` 把参数设回去。
 
-只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。内置网格的 `"air"` 区域只用来放电极，里面不解电势（见式 (17) 后的说明），经器件表面以外空气的电力线没有计入；在 `"air"` 里解电势尚未实现，现有的带 `"air"` 的网格不必补 `interface`。
+只有一个半导体区域、没有别的区域的网格，结果与此前逐点相同。内置网格的 `"air"` 区域只用来放电极，里面不解电势（见式 (17) 后的说明），经器件表面以外空气的电力线没有计入；现有的带 `"air"` 的网格不必补 `interface`。正面各层与空气写在 `cross_section` 里的条形器件，权重场在它们里面也求解；直流场在硅里求解，硅表面的法向电位移为零。
 
 `Su2020-Diamond` 的本征 2D 截面在金刚石两面各留 300 µm 绝缘自由边。网格里的 `air` 区域用于建立接触，未声明介质接口。截面的电容单位为 F/cm，乘电极宽度 0.4 cm 得器件估算值。按 16 mm² 电极面积与 300 µm 厚度计算，1D 平行板参考值为 2.692 pF。计算结果包含截面内边缘场，方形电极的其余边缘和角部需要三维模型。
 
@@ -464,9 +491,10 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 1. **前提**：`Conductive_<V_g>V.pkl` 不存在时抛出 `FileNotFoundError`，提示先求该偏压的场。
 2. **电极**：读出电极取 `read_out_contact` 的 `name`，每个电极接一个电压源。
 3. **行单元数**：`read_out_contact` 只有一项且 `read_ele_num > 1` 时，$s$ 取式 (16)。 器件有 `resistive_layer` 时 $s = 0$，读出电极只取 `resistive_layer.contact` 一个。
-4. **逐个电极**：只解泊松方程（半导体区域材料 `"gas"`，氧化层区域同时解）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，半导体区域的每个节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解。
+4. **逐个电极**：只解泊松方程（半导体区域材料 `"gas"`，氧化层区域同时解）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，半导体区域的每个节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解，它有单独的 `<电极>_metal` 时两者同置 $1\ \text{V}$。
 5. **行端检查**（$s > 0$）：取两端各一个单元内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$，遇到第一个没有存的 `neighbour<k>` 即停；互容之和不是有限正数时抛出 `ValueError`。`crosstalk_tolerance` 只在要按 $s > 0$ 扩展的行上读取：此时 `build` 要求它为有限正数（与步长设置同样由 `loop_section.number` 转换，布尔值与 `float` 转不了的值也拒绝，错误写明键路径），否则抛出 `ValueError`；其余器件（如 $s = 0$ 的权重场）不读它，给 `null` 也不影响建模。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
-6. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
+6. **金属单独的解**：有 `<电极>_metal` 时，权重势存好以后只留金属在 $1\ \text{V}$ 再解一次，按式 (17a) 取电容。这个方程是线性的，更新步不加阻尼。
+7. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，对于带有截面的条形器件，网格和电极坐标只保留硅内及硅表面的节点。即使 $s=0$，`to` 和 `total` 也只统计本条以外的电极，金属与本条注入区之间的耦合电容单独记录。程序同时生成 `weightingfield/weightingfield.dat`。按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
 
 ### 存盘
 
@@ -617,8 +645,9 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `hemt_physics` | 无 | — | 见 [`apps/hemt`](../apps/hemt.md#场求解里的-hemt-分支) |
 | `capacitance_pF` | 无 | pF | 单电极结电容，优先于场 |
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
-| `bias_resistance_ohm` | `None` | $\Omega$ | 单电极偏置电阻 |
-| `coupling_capacitance_pF` | `None` | pF | 单电极耦合电容，需同时给 `bias_resistance_ohm`，否则抛出 `ValueError` |
+| `bias_resistance_ohm` | `None` | $\Omega$ | 单电极偏置电阻；读出极隔着介质时必须给 |
+| `coupling_capacitance_pF` | `None` | pF | 单电极耦合电容，需同时给 `bias_resistance_ohm`，否则抛出 `ValueError`；优先于场给出的 $C_{\text{c}}$ |
+| `metal_resistance_ohm_per_cm` | `None` | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻；其他布局写了抛出 `ValueError` |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | 未耗尽层，必须成对给出 |
 | `resistive_layer.sheet_resistance` | 无 | $\Omega$ | 方块电阻 |
 | `resistive_layer.implanted`, `.thickness`, `.anneal` | 无 | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 无 `sheet_resistance` 时按式 (21) 计算 |
@@ -668,7 +697,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `<V>V.undepleted.json` | DEVSIM 场与坐标轴含 `z` 的 TCAD 导入场：`voltage_V`、`undepleted_width_um`、`specific_resistance_ohm_cm2`、`specific_capacitance_pF`（全耗尽为 `null`）、`per`（`"cm^2"`） | V、$\mu\text{m}$、$\Omega\cdot\text{cm}^2$、$\text{pF/cm}^2$ |
 | `<V>V.cv.json` | 单点电容子任务写出：`voltage_V`、`specific_capacitance_pF`、`per`（`"cm^2"`、`"cm"`、`"device"`）、`area_factor`、`frequency_Hz` | V、pF/单位、—、Hz |
 | `weightingfield/<contact>/Potential_<V>V.pkl` | 权重势 | cm；无 |
-| `weightingfield/<contact>/Capacitance_<V>V.json` | `unit`（一维 `"F/cm^2"`、二维 `"F/cm"`、三维 `"F"`）、`of`、`total`、`to`（各其余电极；拼接行为 `neighbour<k>` 及不读出的电极）；拼接行另有 `neighbours_coupled` | `unit` |
+| `weightingfield/<contact>/Capacitance_<V>V.json` | `unit`（一维 `"F/cm^2"`、二维 `"F/cm"`、三维 `"F"`）、`of`、`total`、`to`（各其余电极；拼接行为 `neighbour<k>` 及不读出的电极）；拼接行另有 `neighbours_coupled`；读出极是金属时 `to` 与 `total` 是金属与注入条合在一起的，另有 `metal`：`coupling`（$C_{\text{c}}$）、`to`（$C^{\text{mm}}$ 及金属到不读出的电极）、`to_implants`（$C^{\text{mi}}$） | `unit` |
 | `<V>V.devsim`, `<V>V.dd`（0 V 为 `0.0V.devsim`、`0.0V.dd`） | DEVSIM 状态（供单点电容重载）与 Tecplot 数据 | cm, V |
 | `<V>V.parameters.json`（0 V 为 `0.0V.parameters.json`） | 存 `.devsim` 时 DEVSIM 里的全部参数：`global`、`device`、`regions.<区域名>` 三组，各是参数名到值的表；`.devsim` 不存参数，读回时靠它 | 各参数自己的单位 |
 | `<det_name>.dat`, `weightingfield/<det_name>.dat`, `weightingfield/weightingfield.dat`, `last_solvable.dd`, `converted.devsim` | 网格、求解权重场的网格、权重场、出错时的状态（第 6、9、11 步）、TCAD 转换结果 | cm, V |

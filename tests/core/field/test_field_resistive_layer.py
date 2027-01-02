@@ -251,7 +251,7 @@ def test_pads_of_a_device_are_coupled_through_the_dielectric_it_gives():
 
     # 3.9 x 8.854e-12 F/m over 0.5 um, on an RC node of 100 um x 100 um
     assert values["coupling_per_area_f_m2"] == pytest.approx(6.906e-5, rel=1e-3)
-    assert "Cpad_a layer_a pad_pad 6.906" in "\n".join(circuit.lines)
+    assert "Cpad_a layer_a pad_port 6.906" in "\n".join(circuit.lines)
 
 
 @pytest.mark.parametrize("span", [(2, 2, 0, 0), (1, 2, 0, 0), (0, 0, -1, 0)])
@@ -395,7 +395,7 @@ def test_the_hephy_sic_ac_lgad_gives_the_row_of_its_resistive_layer():
         3.9 * 8.854e-12 / 0.2e-6, rel=1e-3
     )
     # the pads sit on the oxide and the layer goes on under them
-    assert "Cpad_node2 layer_node2 pad1_pad" in "\n".join(circuit.lines)
+    assert "Cpad_node2 layer_node2 pad1_port" in "\n".join(circuit.lines)
     # the two end RC nodes are held on ground: the layer has a DC path to it
     assert circuit.sources["node1"] == ("0", "0")
     assert circuit.sources["node15"] == ("0", "0")
