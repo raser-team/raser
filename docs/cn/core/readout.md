@@ -494,6 +494,10 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 
 输出文件 `readout.h5` 按四步产生：带噪声种子时先计算各输出的噪声谱（含线缆传递函数的幅值），此时不写入；再写入文件头，然后按输入顺序为每个事例追加一行。事例有输入（任一电极有非零感应电流）才求解电路，解出的各输出中最大电压摆幅大于零时，只存摆幅不小于这一最大摆幅 `PART_EDGE = 1e-3` 倍的输出通道（按过线缆、加噪声前的波形判断），存下的通道再过线缆、加噪声，无输入或解全为零的事例也追加一行但 `stored = 0`；最后，带噪声种子时把噪声谱写入文件（电流文件不含事例时也写）；`read_waveforms` 读出时按各事例实际保存的通道列表还原为 `EventWaveforms`。直接用 h5py 读取时，第 $e$ 个事例的通道下标是 `index[a:a + stored[e]]`，其中 $a$ 为前 $e$ 个事例 `stored` 之和；其中第 $j$ 条通道的波形是 `voltage[b + j*count[e] : b + (j+1)*count[e]]`，其中 $b$ 为前 $e$ 个事例 `stored * count` 之和；某通道下标不在该事例的 `index` 段里，即该事例未存这条通道。
 
+新建 `readout.h5` 和 `network.h5` 时，程序使用 `track_order=True`，使 HDF5 可以在对象头外存储超过 64 KiB 的属性，例如 `electrodes` 和波形文件的 `pulse_edge`。h5py 按创建顺序列出新文件的根属性和数据集。现有格式的旧文件可以直接读取，`append_waveforms` 向旧波形文件追加事例时保留原文件头。
+
+通道顺序由 `electrodes` 数组指定。波形文件中，`noise_density[k, :]` 对应第 `k` 个通道在 `noise_frequency` 各频点的噪声谱。重新绘制网络响应时，程序从 `network.h5` 读取注入位置 `point`（µm）和电压 `voltage`（V）。`voltage[i, k, :]` 是在 `point[i]` 注入时第 `k` 个通道的波形。
+
 **`readout.h5` 文件属性（Attributes）**
 
 | 属性名 | 类型 | 单位 | 含义 |
