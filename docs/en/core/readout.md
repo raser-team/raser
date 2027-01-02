@@ -205,7 +205,7 @@ Collected-charge sign determination, amplifier-chain polarity probing, and gener
 
 ### Multiple current inputs per independent electrode
 
-With `electrode_rc`, the [position inputs](current.md) in the current file correspond to `DeviceCircuit.sources`. Outputs keep their physical electrode names. Missing, duplicated or extra source names fail before solving. Local circuits select whole strips around the sources carrying current, including every site on each selected strip. A point injection selects one electrode by its pitch cell and uses the same spatial interpolation as drift. A summed current does not supply an injection site. No reference position for segmented ENC is assumed.
+With `electrode_rc`, the [position inputs](current.md) in the current file correspond to `DeviceCircuit.sources`. Outputs keep their physical electrode names. Readout matches currents by name regardless of file order. A missing, duplicated or extra source fails before solving and the error identifies an offending name. Local circuits select whole strips around the sources carrying current, including every site on each selected strip. A point injection selects one electrode by its pitch cell and uses the same spatial interpolation as drift. A summed current does not supply an injection site. This readout stage has no option or output for position-dependent ENC.
 
 
 The layout marks strip bias and readout ends or the contacted cells of each sheet. It shows the injection point or the scan path. The scan axis is y along strips and x across sheets, in µm. For small circuits the schematic shows the same representative strip interval or cell branch as the device circuit figure.

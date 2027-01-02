@@ -299,8 +299,15 @@ def write_waveforms(
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
     currents = read_currents(currents_path)
-    if set(currents.electrodes) != set(circuit.sources) or len(currents.electrodes) != len(circuit.sources):
-        raise ValueError("Current file electrodes do not match the device circuit sources. Recompute the currents.")
+    missing = set(circuit.sources)
+    for name in currents.electrodes:
+        if name not in circuit.sources:
+            raise ValueError(f"No readout current source for {name!r}. Recompute currents for the circuit sources.")
+        if name not in missing:
+            raise ValueError(f"Duplicate name {name!r} in the current file sources")
+        missing.remove(name)
+    if missing:
+        raise ValueError(f"Current file missing {len(missing)} circuit sources including {min(missing)!r}")
     if noise_seed is not None:
         frequencies, densities = noise_spectra(
             chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt

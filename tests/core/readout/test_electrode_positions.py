@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 
 from raser.core.current.cal_current import CalCurrent
-from raser.core.current.currents import EventCurrents, append_currents, read_currents
+from raser.core.current.currents import (
+    CurrentsWriter,
+    EventCurrents,
+    append_currents,
+    read_currents,
+)
 from raser.core.device.build_device import Detector
 from raser.core.device.geometry import channel_names, current_channels
 from raser.core.field.circuit_parameters import device_circuit, part_of_row
@@ -147,6 +152,32 @@ def test_file_local_solve_matches_direct_injection(tmp_path):
     other, _ = device_circuit(strip(count=9, segments=8), names, row=ROW)
     with pytest.raises(ValueError, match="sources"):
         write(other)
+
+
+@pytest.mark.parametrize("defect", ["missing", "duplicate"])
+def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect):
+    d = strip()
+    circuit, _ = device_circuit(d, channel_names(d), row=ROW)
+    sites = current_channels(d)
+    bad = sites[-1]
+    if defect == "duplicate":
+        sites.append(bad)
+    else:
+        sites.pop()
+    path = tmp_path / "current.h5"
+    with CurrentsWriter(path, sites, DT) as writer:
+        writer.create()
+    with pytest.raises(ValueError, match=bad):
+        write_waveforms(
+            path,
+            tmp_path / "readout.h5",
+            LOAD,
+            circuit,
+            None,
+            None,
+            pre_window_s=0,
+            post_window_s=0,
+        )
 
 
 def test_two_pixels_integrate_sites_before_thresholding(tmp_path):
