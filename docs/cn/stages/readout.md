@@ -2,7 +2,7 @@
 
 `src/raser/stages/readout.py` 是八环节仿真链的第 4 个环节 `readout`，由 `raser readout`（短命令 `raser rdo`）或测试、应用的实验命令调度。它承接[载流子输运与感应电流环节（`stages/current`）](current.md)节点里的电极感应电流，以及[场求解环节（`stages/field`）](field.md)在 `<器件 project>/field/nodes/<节点号>/` 下的场节点给出的器件电路参数。本环节调用[场求解与加载（`core/field`）](../core/field.md)组装器件等效电路，调用[电子学读出（`core/readout`）](../core/readout.md)加载前端放大器链、判定各输出通道的脉冲方向、求解每个事例的瞬态输出电压波形并叠加电路热噪声，把波形写进自己的节点 `nodes/readout/<节点号>/`。写出的波形交给下游[数字化环节（`stages/digitizer`）](digitizer.md)按示波器或数字化板的采样和量化变成数字波形。
 
-普通器件沿用 `electrode_names`，多排器件用 `channel_names` 读取与电流文件一致的排和条编号。同排条间电容按名义条长换算，排尾和下一排排首分别属于两个电路。
+普通器件沿用 `electrode_names`，多排器件用 `channel_names` 读取与电流文件一致的排和条编号。同排条间电容默认按名义条长换算，启用 `electrode_rc` 时按 `y_um` 的实际导体长度换算。相邻排之间没有直接互容。
 
 ## 行为
 
@@ -78,9 +78,9 @@ raser rdo ./my-PiN/signal -s 2 --seed 1
 
 `--draw` 接受省略模式（默认 `schematic`，即静态前端原理图，不启动 `ngspice`）、`schematic`、`impulse`（等同 `impulse_response`，按电路选择求解器，计算 $1\ \text{fC}$ 确定性冲激响应）与 `network`；`raser readout --draw <实验文件夹>` 直接画原理图，`raser readout --draw impulse <实验文件夹>` 画冲激响应；`--at` 只与 `--draw network` 连用；仿真链专用运行参数（`-b/--batch`、`--dry-run`、`-t/--test`、`-s/--jobs`、`--seed`、`-mem`）传入 `--draw network` 时直接拒绝而不静默忽略。冲击点解析为 1 个或 2 个有限浮点数，多于 2 个、空值、`NaN` 或 `Inf` 都报错；点落在 RC 格点范围之外时按 `shares` 的报错写明越界坐标与阵列范围。实验文件夹的 `config.json` 给出器件与 `readout.amplifier` 等设置（支持 `readout.amplifier` 字典内的元件值覆盖，但不接受 `field.device` 覆盖），命令行用 `--set field.voltage=...`、`--set field.irradiation_flux=...`、`--set field.mode=...`、`--set readout.amplifier=...`、`--set readout.amplifier.<级>.<元件>=...`、`--set readout.sheet_resistance=...` 覆盖；以器件名、含 `device.json` 的器件项目目录或器件 JSON 文件为目标时读取 `<器件 project>/signal/config.json`，没有它时用 `--set readout.amplifier=<链名>` 给出放大器链；项目目录没有 `device.json` 而有 `signal/config.json` 时（如 `raser new --from Virtual-HEPHY-SiC-AC-LGAD` 复制出的项目），按其 `signal` 实验文件夹解析，与直接给 `signal` 子目录得到同一器件、放大器链与 project。实验文件夹 `config.json` 的 `workflow`（缺省 `"signal"`）不是已注册的工作流时报错，与 `raser readout <实验文件夹>` 一致；按 `signal` 解析项目目录时，由 `workflow` 得到的 project 不是该项目目录本身也报错，节点不会写到项目目录之外。实验文件夹按与主链相同的规则解析自身 project（测试实验取工作流路径之上的目录，应用与独立实验取实验目录本身）并在其中写出 `<project>/network/<节点号>/`，找场时沿用主链的共享场 project 规则（应用实验从已解析器件 `det_name` 对应的器件 project 读取共享场）；同参数的再次运行在节点有 `network.h5` 且 `plots/` 下有该模式应有的全部图（`network_layout`、`network_waveforms` 与扫描时 `network_sharing` 的 `.png` 和 `.pdf`，电路未超原理图上限时的 `network_schematic.png`）时复用该节点；缺任一张时从 `network.h5` 把全部图画进 `plots.part/`，核对齐全后先把旧 `plots/` 移到 `plots.old/`、再把 `plots.part/` 换成 `plots/`，最后删去 `plots.old/`。画图或核对失败时旧 `plots/` 原样保留；换入失败时把 `plots.old/` 换回 `plots/`；中断后遗留的 `plots.old/` 在下次运行时、判断能否复用节点之前，于 `plots/` 不在时换回、在时删去，遗留的 `plots.part/` 同时删去；恢复后图已齐全的节点直接复用，不再重画；已记录节点缺少 `network.h5` 时报错并保留原目录与既有图件，不删除节点。
 
-独立电极使用 `electrode_rc` 时，`raser readout --draw network --at x,y` 按器件坐标（µm）选择电极及电流输入，求解物理读出端的波形。微条按实际导体范围确定排，排间空隙报错。只提供 x 时 y 取器件中心。不提供坐标时，微条沿第一排中央条的 y 方向逐节点注入，pad 和像素沿第一行单元的中心线按 x 格点中心扫描。点注入只检验电路，不计算沉积、漂移或倍增。独立电极的电阻由器件定义，不能用连续阻性层的 `readout.sheet_resistance` 覆盖。
+独立电极使用 `electrode_rc` 时，`raser readout --draw network --at x,y` 按器件坐标（µm）选择电极及电流输入，求解物理读出端的波形。微条按实际导体范围确定排，排间空隙报错。只提供 x 时 y 取器件中心。不提供坐标时，微条沿第一排中央条（从零编号为 `x_ele_num // 2`）的 y 方向逐节点注入，pad 和像素沿第一行单元的中心线按 x 格点中心扫描。点注入只检验电路，不计算沉积、漂移或倍增。独立电极的电阻由器件定义，指定 `readout.sheet_resistance` 会抛出 `ValueError`。
 
-`network` 节点的指纹包含完整器件定义和注入坐标。`network.h5` 的 `device_circuit` 属性在 `electrode_rc` 中记录分段与接触参数，微条还记录 `metal_resistance_ohm_per_cm`。原理图按电流输入数和元件数执行下表的上限。有 `Rylayer_` 支路时使用二维上限。超过上限时只省略原理图，求解仍包含全部支路。
+`network` 节点的指纹包含完整器件定义和注入坐标。`network.h5` 和 `readout.h5` 的 `device_circuit` 属性都使用下文的 `values` 表。原理图按电流输入数和元件数执行下表的上限。有 `Rylayer_` 支路时使用二维上限。超过上限时只省略原理图，求解仍包含全部支路。
 
 
 ## 规则
@@ -188,7 +188,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           ```
 
           在器件文件里补 `capacitance_pF`，或运行 `raser field <det_name> -bias <voltage> -cv <voltage>` 解电容。
-        - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
+        - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。程序将单位长度互容乘以条长（cm）。分段条使用 `(终点 − 起点) * 1e-4`，其余多排条使用 `area_factor`，其余单排条使用 `l_y * 1e-4`。程序按排调用 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
    - 生命周期在准备节点输入时经 `READERS["afe"]`（`read_afe`）按 `"+"` 拆开 `amplifier`，从组件目录（优先 project 的 `components/afe/`，再 `RASER_COMPONENT_PATH` 与内置 `afe/`）依次解析 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)），算出各 `.cir` 文件字节流的 SHA-256 摘要 `"sha256"` 与解析后的 `"stages"`、`"load"`，一并写入 `files["afe"]`（不含磁盘路径）；若 `config.json` 或覆盖项经槽位 `readout.amplifier` 给出 `readout.amplifier.<级名>.<元件名>`，生命周期再经 `ACCESSORS["afe"]`（`afe_element_value` / `set_afe_element_value`）读写该快照里对应级（末级负载支持 `.cir` 词干或 `"load"`）唯一物理量键的有限国际单位制数值，改后的 `"stages"` / `"load"` 直接进入 `readout` 节点指纹（在对象里把 `"name"` 写成列表扫描链名时同时写内部元件覆盖会报错）；`waveforms` 优先取 `kwargs["_files"]["afe"]` 里记下的 `"stages"` 与 `"load"`，未传入时回退调用 `named_chain(str(kwargs["amplifier"]))`。找不到 `.cir` 时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
    - `pulse_edges(my_d, chain, list(circuit.outputs))` 给出与 `circuit.outputs` 一一对应的脉冲方向。
@@ -271,6 +271,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `"bias_resistance"` | 常规器件：`{"ohm": float} \| None` | $\Omega$ | 单电极偏置电阻（未配置为 `null`） |
 | `"coupling_capacitance"` | 常规器件：`{"farad": float} \| None` | $\text{F}$ | 单电极交流耦合电容（未配置为 `null`） |
 | `"undepleted_layer"` | 常规器件：`{"ohm": float, "farad": float, "from": str} \| None` | $\Omega$, $\text{F}$ | 未耗尽层并联电阻、电容及来源（已全耗尽为 `null`） |
+| `"electrode_rc"` | 分段微条、pad、像素 | µm、Ω/cm、Ω/□ | 保留[器件定义](../core/device.md)中的分段与接触参数。微条还包含金属单位长度电阻，集总 `metal_resistance` 为 `null` |
 | `"rc_node_capacitance"` | 阻性层器件：`{"farad": float, "from": str}` | $\text{F}$ | 阻性层单个 RC 格点对背面的电容及来源 |
 | `"sheet_resistance"` | 阻性层器件：`{"ohm": float, "from": str}` | $\Omega$ | 阻性层方阻及来源（`"chosen"`、`"device file"` 或 `"implanted layer"`） |
 | `"coupling_per_area_f_m2"` | 阻性层器件：`float \| None` | $\text{F/m}^2$ | 读出条或焊盘下方介质层的单位面积耦合电容（直连时为 `null`） |
@@ -301,7 +302,8 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 器件文件键 `capacitance_pF` | 无（可选） | $\text{pF}$ | 直接给出的单电极耗尽层结电容（或阻性层 RC 格点电容），优先于场电容与平板估算 |
 | 器件文件键 `bias_resistance_ohm` | 不写（可选） | $\Omega$ | 常规器件单电极偏置电阻；读出极经耦合电容接出时必须给 |
 | 器件文件键 `coupling_capacitance_pF` | 不写（可选） | $\text{pF}$ | 常规器件单电极交流耦合电容，优先于场给出的值 |
-| 器件文件键 `metal_resistance_ohm_per_cm` | 不写（可选） | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻 |
+| 器件文件键 `electrode_rc` | 可选 | 见[器件定义](../core/device.md) | 指定独立电极内的电阻分布与读出位置 |
+| 器件文件键 `metal_resistance_ohm_per_cm` | 分段微条必填 | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻 |
 | 器件文件键 `undepleted_resistance_ohm`、`undepleted_capacitance_pF` | 不写（可选） | $\Omega$, $\text{pF}$ | 常规器件未耗尽层并联电阻与电容，必须成对给出；不给时从场里读 |
 | 器件文件键 `resistive_layer` | 无（可选） | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 阻性层配置块，含方阻 `sheet_resistance`（或铝注入参数 `implanted`、`thickness`、`anneal`）、读出条 `strips` 或焊盘 `pads`、接地接触 `grounded` 及可选介质层 `coupling`（`thickness`、`permittivity`） |
 

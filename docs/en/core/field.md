@@ -182,7 +182,7 @@ $\rho_0$ is fixed and does not follow the frequency of the signal: a region of r
 
 In the electronics netlist, the device is represented as a network of capacitors, resistors, and induced current sources (`DeviceCircuit`). For each readout electrode `<e>`, the depletion-layer capacitance $C_{\text{dep}}$ is connected between `<e>_pad` and node `undepleted` at the back of the depletion layer, with the induced current source in parallel; all readout electrodes share this single `undepleted` node. The undepleted bulk is $R_{\text{und}} \parallel C_{\text{und}}$ connected between `undepleted` and ground. An optional bias resistor $R_{\text{bias}}$ connects `<e>_pad` to ground, and an optional coupling capacitor $C_{\text{c}}$ connects `<e>_pad` to the readout port `<e>_port`.
 
-Strip devices and resistive-layer devices share one set of node names:
+Without `electrode_rc`, strips and resistive layers use the following node names.
 
 - collecting electrode: `<e>_pad` for an implant, `layer_<RC node>` for an RC node of a resistive layer; the induced current sources are on the collecting electrodes only;
 - read-out electrode: `<e>_port` across a dielectric; in direct contact it is the same node as the collecting electrode, `<e>_pad`;
@@ -263,7 +263,7 @@ Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapola
 
 #### Resistance along a strip
 
-The implant and readout metal share $n$ intervals along their length $L$ in cm. The $n+1$ sites run from the low to the high y end. Each layer has its own series resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance.
+The implant and readout metal share $n$ intervals along their length $L$ in cm. The $n+1$ sites run from the low to the high y end. Each layer has its own series resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance. Site `k` uses `<e>_rc<k>_pad` for the implant and `<e>_rc<k>_port` for the metal.
 
 Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coupling, mutual and omitted-neighbour capacitance. Capacitors join corresponding sites in the same row. The induced current enters the implant in parallel with its local depleted capacitance. The bias resistor attaches once at the chosen implant end and the amplifier at the chosen metal end. The opposite ends are open. All sites share the same undepleted bulk circuit.
 
@@ -273,7 +273,7 @@ The hit position determines the resistive path and the capacitances charged on t
 
 For a circular opening, cells with centres at or beyond radius $a$ belong to the same metal. With that metal shorted, the slowest relaxation time should approach $R_\square c a^2/j_{0,1}^2$ on refinement, where $c$ is the depleted capacitance per area and $j_{0,1}$ is the first positive zero of the order-zero Bessel function. External series resistance is separate from the sheet resistance.
 
-Independent pads or pixels each have a separate grid with no lateral resistor between them. Each current source is in parallel with its cell's depleted capacitance. Their return is ground at full depletion or the device-wide `undepleted` node at partial depletion. Every cell under the same metal still has its own current input.
+Independent pads or pixels each have a separate grid with no lateral resistor between them. Each current source is in parallel with its cell's depleted capacitance. Their return is ground at full depletion or the device-wide `undepleted` node at partial depletion. Uncovered nodes are `layer_<e>_rc<k>`. Contacted cells share `<e>_pad` and retain separate current inputs. Resistors along x and y use the prefixes `Rxlayer_` and `Rylayer_`, respectively.
 
 With `electrode_rc`, the circuit figure shows the first interval on the first strip or one branch next to the first sheet contact. The table counts all sources and outputs. The solver includes branches omitted from the drawing.
 
@@ -609,7 +609,8 @@ Users can configure the device file keys in the table below, the solver settings
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | Depletion depth for parallel-plate estimate |
 | `bias_resistance_ohm` | `None` | $\Omega$ | Single-electrode bias resistance; required when the read-out electrode lies across a dielectric |
 | `coupling_capacitance_pF` | `None` | pF | Single-electrode coupling capacitance; requires `bias_resistance_ohm`, otherwise raises `ValueError`; takes the place of the $C_{\text{c}}$ of the field |
-| `metal_resistance_ohm_per_cm` | `None` | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device; `ValueError` for other layouts |
+| `electrode_rc` | Optional | See [device](device.md) | Longitudinal strip segments or a 2D grid inside each electrode |
+| `metal_resistance_ohm_per_cm` | Required for segmented strips | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device; `ValueError` for other layouts |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | Undepleted layer; must be given as a pair |
 | `resistive_layer.sheet_resistance` | None | $\Omega$ | Sheet resistance |
 | `resistive_layer.implanted`, `.thickness`, `.anneal` | None | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Computed via Eq. (21) when `sheet_resistance` is absent |

@@ -390,6 +390,7 @@ Users can configure only the keys listed in the table below; the mobility model 
 | --- | --- | --- | --- |
 | `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Maps to `dimension`, which together with the truthiness of `mesh.plugin` (indicating a transverse $x$-$y$ plane for a 2D mesh) selects the time-bin width (`t_bin`) and drift time step (`delta_t`) |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device bounds $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
+| `electrode_rc` | Optional | µm and counts | Distribute step charges by `y_um` and `segments`, or `grid`, from the [device](device.md) |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | see [device.md](device.md) | $\mu\text{m}$ / count | Layout, pitch, and counts of the centered readout electrode array; `electrodes` (`"strip"`/`"pixel"`) also determines the charge-collection plot type, and `"pixel"` is required for `collect_by_diffusion` |
 | `read_out_contact` | None (required) | None | List of readout electrode dicts, each containing `"name"`; for a single repeated electrode, optional `"y_span"` (default `0`) sets neighbor span along `y` (`x` span comes from `cells_either_side` of the field object) |
 | `det_name`, `det_model` | `det_name` defaults to filename stem; `det_model` has no default (required for plotting) | None | Device name (used in error messages) and model identifier (used in `<det_model>_drift_path` filenames) |

@@ -38,7 +38,7 @@ The fingerprint is computed from these inputs, and the fingerprint is the node I
 
 Upstream node IDs are inputs to downstream stages. When a node changes, every stage that reads it directly or indirectly receives a new node ID, while the node IDs of all other stages remain unchanged. For example, changing only one setting in the `readout` section reuses the `field`, `deposit`, and `current` nodes as usual, while `readout` and the downstream `digitizer`, `trigger`, `reconstruction`, and `analysis` stages are computed as new nodes.
 
-For devices with [resistance within electrodes](../core/device.md), the deposit and current nodes record the device parameters they use. Deposition omits the segmentation and circuit parameters. Current retains the site geometry. Readout and the run record retain the full definition. With the same seed, field boundaries and other inputs, a change to resistance or readout end affects readout and later stages. Changing site positions requires recomputation from current onward.
+For devices with [resistance within electrodes](../core/device.md), the deposit and current nodes record the device parameters they use. Deposition omits the segmentation and circuit parameters. Current retains the site geometry. Readout and the run record retain the full definition. With the same seed, field boundaries and other inputs, a change to resistance, metal contact or readout end affects readout and later stages. Changing site positions requires recomputation from current onward. Field reuse still depends on the device parameters read by the field solve.
 
 ### Reuse
 

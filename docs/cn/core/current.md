@@ -390,6 +390,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | --- | --- | --- | --- |
 | `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 映射为 `dimension`，与 `mesh.plugin` 的真值（用于二维网格时表示横向 $x$-$y$ 平面）一起决定时间箱宽度（`t_bin`）与漂移时间步长（`delta_t`） |
 | `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件边界 $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
+| `electrode_rc` | 可选 | µm、数量 | 按[器件定义](device.md)的 `y_um` 与 `segments` 或 `grid` 分配各步感应电荷 |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 居中读出电极布局、间距与数量；`electrodes` 为 `"strip"`/`"pixel"` 时同时决定绘图类型，`"pixel"` 为 `collect_by_diffusion` 前提 |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；单电极重复排布时可选 `"y_span"`（默认 `0`，控制 `y` 向近邻跨度；`x` 向跨度取场对象 `cells_either_side`） |
 | `det_name`, `det_model` | `det_name` 默认文件名词干；`det_model` 无（绘图必选） | 无 | 器件名称（用于报错信息）与模型标识（用于 `<det_model>_drift_path` 文件名） |

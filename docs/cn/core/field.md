@@ -182,7 +182,7 @@ $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在
 
 器件在电子学网表中表示为电容、电阻与感应电流源组成的网络（`DeviceCircuit`）。每个读出电极 `<e>` 的耗尽层电容 $C_{\text{dep}}$ 接在 `<e>_pad` 与耗尽层背面的节点 `undepleted` 之间，感应电流源与它并联；所有读出电极共用这一个 `undepleted` 节点。未耗尽体区为 $R_{\text{und}} \parallel C_{\text{und}}$，接在 `undepleted` 与地之间。可选的偏置电阻 $R_{\text{bias}}$ 从 `<e>_pad` 接地，可选的耦合电容 $C_{\text{c}}$ 接在 `<e>_pad` 与读出端 `<e>_port` 之间。
 
-条形器件与阻性层器件用同一组节点名：
+未启用 `electrode_rc` 时，条形器件与阻性层器件使用以下节点名。
 
 - 接收极：注入条为 `<e>_pad`，阻性层的 RC 格点为 `layer_<格点>`；感应电流源只接在接收极上；
 - 读出极：隔着介质时为 `<e>_port`；直接接触时与接收极是同一个节点 `<e>_pad`；
@@ -263,7 +263,7 @@ $$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$
 
 #### 沿条长的电阻
 
-注入条和读出金属沿长度方向各有一列节点。长度为 $L$ cm 的两层导体共同分成 $n$ 段，从较小的 y 端开始编号，首尾共 $n+1$ 个位置。相邻节点之间的电阻等于该层单位长度电阻（Ω/cm）乘以 $L/n$。电路保留每层实际的电阻，不再串联整条金属电阻的三分之一。
+注入条和读出金属沿长度方向各有一列节点。长度为 $L$ cm 的两层导体共同分成 $n$ 段，从较小的 y 端开始编号，首尾共 $n+1$ 个位置。相邻节点之间的电阻等于该层单位长度电阻（Ω/cm）乘以 $L/n$。电路保留每层实际的电阻，不再串联整条金属电阻的三分之一。第 `k` 个位置的注入条节点为 `<e>_rc<k>_pad`，金属节点为 `<e>_rc<k>_port`。
 
 原有的耗尽电容、同一条两层间的耦合电容、每对条的互容和对局部范围外电极的电容都按位置分摊。每个端点占总值的 $1/(2n)$，每个内部节点占 $1/n$。两层在对应位置通过耦合电容连接，互容也只连接同一排的对应位置。每个感应电流源与该位置注入条的耗尽电容并联。偏置电阻只在指定的注入条端出现一次，前端只在指定的金属端读出。另一端开路。未耗尽体区仍共用一组并联 RC。
 
@@ -273,7 +273,7 @@ $$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$
 
 对于圆形开窗，按格点中心到开窗中心的距离判断覆盖。距离大于或等于半径的格点属于同一外侧金属。网格细化时，短路金属边界内的最慢弛豫时间应当趋近 $R_\square c a^2/j_{0,1}^2$。这里 $c$ 是单位面积耗尽电容，$a$ 是开窗半径，$j_{0,1}$ 是零阶贝塞尔函数的第一个正零点。这个检验只涉及导电层，外部串联电阻不计入方块电阻。
 
-每个独立 pad 或像素各自使用一张网格。相邻像素之间没有横向电阻。各格点的耗尽电容与电流源并联，另一端在完全耗尽时接地，部分耗尽时连接全器件共用的 `undepleted` 节点。金属覆盖下的每个格点仍有独立的电流输入。
+每个独立 pad 或像素各自使用一张网格。相邻像素之间没有横向电阻。各格点的耗尽电容与电流源并联，另一端在完全耗尽时接地，部分耗尽时连接全器件共用的 `undepleted` 节点。未覆盖的节点为 `layer_<e>_rc<k>`，金属覆盖下的格点共用 `<e>_pad`，各自保留电流输入。沿 x 和 y 的电阻分别以 `Rxlayer_` 和 `Rylayer_` 开头。
 
 启用 `electrode_rc` 时，器件参数图展示第一根条的第一段，或第一个二维电极靠近金属的一条支路。参数表列出整个电路的电流输入和输出数。图中省略的其他支路仍参与求解。
 
@@ -609,7 +609,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
 | `bias_resistance_ohm` | `None` | $\Omega$ | 单电极偏置电阻；读出极隔着介质时必须给 |
 | `coupling_capacitance_pF` | `None` | pF | 单电极耦合电容，需同时给 `bias_resistance_ohm`，否则抛出 `ValueError`；优先于场给出的 $C_{\text{c}}$ |
-| `metal_resistance_ohm_per_cm` | `None` | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻；其他布局写了抛出 `ValueError` |
+| `electrode_rc` | 可选 | 见[器件定义](device.md) | 沿条长分段或在单个电极内部划分二维网格 |
+| `metal_resistance_ohm_per_cm` | 分段微条必填 | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻；其他布局写了抛出 `ValueError` |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | 未耗尽层，必须成对给出 |
 | `resistive_layer.sheet_resistance` | 无 | $\Omega$ | 方块电阻 |
 | `resistive_layer.implanted`, `.thickness`, `.anneal` | 无 | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 无 `sheet_resistance` 时按式 (21) 计算 |

@@ -438,6 +438,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 | `bias.voltage` | 无（必选） | $\text{V}$ | 偏置电压，与 `bias.electrode` 共同决定读出电极收集电子（`-1`）或空穴（`+1`） |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；长度为 `1` 时扩展到全部输出通道，否则长度须等于 `len(circuit.outputs)` |
 | `temperature` | 无（仿真链必选） | $\text{K}$ | 器件工作温度，用于噪声网表中的器件电阻 |
+| `electrode_rc` | 可选 | 见[器件定义](device.md) | `device_circuit` 按器件内的位置布置电流源，输出对应物理电极 |
 | `capacitance_pF`, `bias_resistance_ohm`, `coupling_capacitance_pF`, `metal_resistance_ohm_per_cm`, `undepleted_resistance_ohm`, `undepleted_capacitance_pF`, `resistive_layer` | 见 [field.md](field.md) | $\text{pF}$, $\Omega$ | 由 [field.md](field.md) 的 `circuit_parameters.py` 读取以构建传入本包的 `DeviceCircuit` 与 `circuit_values`（写入 `readout.h5` 的 `device_circuit` 属性） |
 
 ### 组件文件的键
