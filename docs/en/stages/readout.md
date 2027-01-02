@@ -45,7 +45,7 @@ The datasets (`datasets`) are:
 | `index` | `(196,)` | `int64` | None | Indices of stored electrodes in `electrodes` |
 | `voltage` | `(245196,)` | `float64` | `V` | Bin-center output voltage concatenated sequentially across events and stored electrodes |
 
-`device_circuit` shows that the junction capacitance comes directly from the device file (`"from": "device file"`); `undepleted_layer` is `null`, indicating that the device is fully depleted at `200 V`. `pulse_edge` is `['falling']` because the `top` electrode is biased at `+200 V` to collect electrons, and the two cascaded amplifier stages have non-inverting net polarity, so the output pulse goes downward. Among the `200` recorded events, `index` has length `196`, meaning `4` events had zero induced current on the `top` electrode (`stored = 0`), while the waveforms of the remaining `196` events are concatenated sequentially in `voltage`.
+In `device_circuit`, `undepleted_layer` is `null`, indicating that the device is fully depleted at `200 V`. `pulse_edge` is `['falling']` because the `top` electrode is biased at `+200 V` to collect electrons, and the two cascaded amplifier stages have non-inverting net polarity, so the output pulse goes downward. Among the `200` recorded events, `index` has length `196`, meaning `4` events had zero induced current on the `top` electrode (`stored = 0`), while the waveforms of the remaining `196` events are concatenated sequentially in `voltage`.
 
 ### Running Up to the Readout Stage with Upstream Nodes Shared Across Points
 
@@ -166,7 +166,7 @@ Follow the message to run `raser field <det_name>` first, then rerun.
           A bias that is recorded but whose file is missing raises `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`, with the same remedies. While the original node has the potential recorded at that bias, running the original command does not make the undepleted bulk again; if every requested subtask is done, it prints `already solved` (a TCAD node takes its original import arguments). Keep the old node folder by moving it out of `field/nodes/` (renamed in place, it can still be matched as the old node) before solving again or importing the original TDR file again.
 
      4. **Assemble circuit (`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`)**:
-        - Reads `bias_resistance_ohm` ($\Omega$) and `coupling_capacitance_pF * 1e-12` ($\text{F}$) from the device file. Without that coupling key, a `cross_section` whose metal lies on a dielectric takes the coupling capacitance of the field. A coupling capacitance without bias resistance raises:
+        - Reads `bias_resistance_ohm` ($\Omega$), `coupling_capacitance_pF * 1e-12` ($\text{F}$) and the optional `metal_resistance_ohm_per_cm` ($\Omega/\text{cm}$) from the device file. If a dielectric separates the strip metal from the silicon in `cross_section` and the file omits the coupling capacitance, the circuit multiplies `metal.coupling` from the field solution by the strip length in cm to obtain the coupling capacitance per strip in F. A coupling capacitance without bias resistance raises:
 
           ```text
           ValueError: A coupling capacitance needs a bias resistance: without it the electrode has no DC potential

@@ -214,7 +214,7 @@ DEVSIM 的两处写法要留意：没有 `sqrt`，开方写 `^0.5`；开头的�
 | `depletion_depth` | 取 `l_z` | `um` | 平行板结电容估算使用的耗尽层深度（须大于 `0`） |
 | `bias_resistance_ohm` | `None` | `Ohm` | 单个读出电极到信号地的偏置电阻；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `coupling_capacitance_pF` | `None` | `pF` | 单个读出电极到放大器输入端的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`；金属压在介质上的 `cross_section` 已给出耦合电容，写了这个键时取这个键；不为 `null` 时不能与 `resistive_layer` 同写 |
-| `metal_resistance_ohm_per_cm` | `None` | `Ohm/cm` | 条形器件金属条单位长度的电阻；不写时不计这份电阻。不为 `null` 时不能与 `resistive_layer` 同写 |
+| `metal_resistance_ohm_per_cm` | `None` | `Ohm/cm` | 金属条单位长度的电阻，省略时忽略金属电阻。非条形器件或带有 `resistive_layer` 的器件提供非 `null` 值时，构建电路会抛出 `ValueError`。 |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | `Ohm`, `pF` | 偏压未耗尽体区的等效并联电阻与电容；未给定时由一维 `field` 按运行时偏压从场解算出，两个键须同时给出或同时省略 |
 | `resistive_layer` | 无（可选） | `sheet_resistance` 为 `Ohm`，`implanted` 为 `cm^-2`，`thickness` 为 `um`，`anneal` 为 `°C` | 阻性电荷共享层定义对象，含方阻 `"sheet_resistance"`（或铝注入参数 `"implanted"`、`"thickness"`、`"anneal"`）、RC 格点跨度（`"strips"` 或 `"pads"`）、层所在的网格接触名 `"contact"` 及可选接地接触 `"grounded"`、介电耦合层 `"coupling"`（含 `"thickness"` [`um`] 与无量纲 `"permittivity"`） |
 
@@ -278,7 +278,7 @@ DEVSIM 的两处写法要留意：没有 `sqrt`，开方写 `^0.5`；开头的�
 
 `GeneralDetectorConstruction`（`detector_construction.py`）读取 `l_x`、`l_y`、`l_z`（单位 `um`）和 `material`（支持 `"Si"`、`"SiC"`、`"Diamond"`），在 Geant4 世界中心构建名为 `"Device"` 的长方体实体，占据 $x \in [-l_x/2, l_x/2]$、$y \in [-l_y/2, l_y/2]$、$z \in [0, l_z]$，原点位于顶面中心（细节见 [`deposit.md`](deposit.md)）。直线最小电离径迹（`mip_deposits`）、激光注入（`LaserInjection`）与电离对转化（`ionized_pairs`）同样读取这四个键，确定器件空间边界、材料平均电离能、Fano 因子与带间吸收系数表。
 
-`metal_layers.front` 从敏感面 `z=0` 向负方向堆叠，`back` 从 `z=l_z` 向正方向堆叠。两面列表均可省略，第一层与敏感体贴合。每层尺寸必须为有限正数，偏移必须有限，矩形投影必须处于器件面内，名称在两面之间也必须唯一。Geant4 用 `槽位:层名` 命名体积，材料取 NIST 或装置中定义的材料。金属参与粒子输运和重叠检查，只有敏感体记录沉积并计算电离产对。器件场仍从 `mesh` 与接触配置求解。条形器件写有 `cross_section` 时，正面各层由它给出，铺满 `l_x` × `l_y`。加载后的 `metal_layers` 非空时，GDML 装置会拒绝该器件。
+`metal_layers.front` 从敏感面 `z=0` 向负方向堆叠，`back` 从 `z=l_z` 向正方向堆叠。两面列表均可省略，第一层与敏感体贴合。每层尺寸必须为有限正数，偏移必须有限，矩形投影必须处于器件面内，名称在两面之间也必须唯一。Geant4 用 `槽位:层名` 命名体积，材料取 NIST 或装置中定义的材料。金属参与粒子输运和重叠检查，只有敏感体记录沉积并计算电离产对。器件场仍从 `mesh` 与接触配置求解。加载后的 `metal_layers` 非空时，GDML 装置会拒绝该器件。
 
 ### `current` 环节（`stages/current`、`core/current`）
 

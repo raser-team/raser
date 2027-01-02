@@ -45,7 +45,7 @@ raser signal ./my-PiN/signal -s 2 --seed 1
 | `index` | `(196,)` | `int64` | 无 | 被存储电极在 `electrodes` 中的下标 |
 | `voltage` | `(245196,)` | `float64` | `V` | 按事例与存储电极依次拼接的时间箱中心输出电压 |
 
-`device_circuit` 显示结电容直接取自器件文件（`"from": "device file"`）；`undepleted_layer` 为 `null`，说明 `200 V` 下器件已全耗尽。`pulse_edge` 为 `['falling']`，因为 `top` 电极加 `+200 V` 收集电子，两级放大器串联后净极性同相，输出脉冲向下走。`200` 个记录事例中 `index` 长度为 `196`，说明有 `4` 个事例在 `top` 电极上的感应电流全为零，它们的 `stored` 为 `0`，其余 `196` 个事例的波形依次拼接在 `voltage` 中。
+`device_circuit` 中的 `undepleted_layer` 为 `null`，说明 `200 V` 下器件已全耗尽。`pulse_edge` 为 `['falling']`，因为 `top` 电极加 `+200 V` 收集电子，两级放大器串联后净极性同相，输出脉冲向下走。`200` 个记录事例中 `index` 长度为 `196`，说明有 `4` 个事例在 `top` 电极上的感应电流全为零，它们的 `stored` 为 `0`，其余 `196` 个事例的波形依次拼接在 `voltage` 中。
 
 ### 跑到读出环节，上游节点在各点之间共用
 
@@ -166,7 +166,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
           已登记但文件缺失时抛出 `FileNotFoundError: the field in <folder> records an undepleted bulk at <voltage> V, but <V>V.undepleted.json is missing: ...`，补救相同。原节点已登记该偏压的电势时，执行原命令不会重新生成未耗尽层；若全部请求的子任务都已完成，程序会提示 `already solved`（TCAD 节点须沿用原导入参数）。需先把旧节点目录移到 `field/nodes/` 之外保留（仅在原处改名仍可能匹配旧节点），再重新求解或从原 TDR 导入。
 
      4. **组装电路（`circuit, values = device_circuit(my_d, electrodes, solved_f, row=row, solved_undepleted=undepleted)`）**：
-        - 读器件文件的 `bias_resistance_ohm`（$\Omega$）与 `coupling_capacitance_pF * 1e-12`（$\text{F}$）；没有写耦合电容而 `cross_section` 的金属压在介质上时，取场给出的耦合电容。有耦合电容没给偏置电阻时抛出
+        - 程序从器件文件读取 `bias_resistance_ohm`（$\Omega$）、`coupling_capacitance_pF * 1e-12`（$\text{F}$）和可选的 `metal_resistance_ohm_per_cm`（$\Omega/\text{cm}$）。如果 `cross_section` 中的金属与硅面隔着介质，且器件文件省略了耦合电容，程序将场解中的 `metal.coupling` 乘以条长（cm），得到单条耦合电容（F）。有耦合电容没给偏置电阻时抛出
 
           ```text
           ValueError: A coupling capacitance needs a bias resistance: without it the electrode has no DC potential
