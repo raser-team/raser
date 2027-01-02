@@ -96,7 +96,7 @@ class Tct(chain.Chain):
             readers={"afe": chain.READERS["afe"], "cable": chain.READERS["cable"]},
             accessors={"afe": chain.ACCESSORS["afe"]},
             nullable=NULLABLE,
-            optional=(chain.SMALL_SIGNAL,),
+            optional=(chain.SMALL_SIGNAL, chain.AMPLIFIER_TEMPERATURE),
             in_file=IN_FILE,
             slices=SLICES,
             analysis=cls.analysis,

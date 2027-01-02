@@ -116,6 +116,19 @@ def _device_for(layout: str, tmp_path):
     raise AssertionError(f"unexpected layout {layout!r}")
 
 
+def test_empty_table_preserves_large_electrode_and_edge_arrays(tmp_path) -> None:
+    path = tmp_path / "reconstruction.h5"
+    names = [f"top{i}" for i in range(5120)]
+    edges = ["rising", "falling"] * (len(names) // 2)
+    table = core_et.empty_signal_event_table(
+        electrodes=names, edges=edges, fractions=FRACTIONS
+    )
+    core_et.write_event_table(path, table)
+    result = core_et.read_event_table(path)
+    assert result.electrodes == names and result.edges == edges
+    assert result.columns["CFD"].shape == (0, len(names), len(FRACTIONS))
+
+
 def test_recorded_waveforms_decodes_real_digitizer(tmp_path) -> None:
     digitizer = tmp_path / "digitizer.h5"
     trigger = tmp_path / "trigger.h5"

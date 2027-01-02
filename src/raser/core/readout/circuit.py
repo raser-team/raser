@@ -10,6 +10,7 @@ import math
 import re
 from pathlib import Path
 
+from raser.core.field.device_circuit import CIRCUIT_TEMPERATURE_C
 from raser.supports.paths import component_path
 
 from .cable import Cable, cable_of, component_of_snapshot, read_cable_snapshot
@@ -663,6 +664,54 @@ def finite(value, address, positive=False):
             f"{address} must be a finite{' positive' if positive else ''} number, not {value!r}"
         )
     return float(value)
+
+
+def chain_at(chain, kelvin, *, from_device=False):
+    """Apply the temperature [K] to noisy resistors on a copy of the chain.
+
+    A circuit with models or external elements keeps its original temperature
+    when using the device default. An explicit override requires every stage
+    and the load to support resistor temperature offsets.
+    """
+    setting = "device.temperature" if from_device else "readout.amplifier_temperature_K"
+    reference = CIRCUIT_TEMPERATURE_C + 273.15
+    difference = finite(kelvin, setting, positive=True) - reference
+
+    for name, stage in (*chain["stages"].items(), ("load", chain["load"])):
+        if isinstance(stage, Cable) or (
+            isinstance(stage, dict) and stage.get("cable") is True
+        ):
+            continue
+        if "models" in stage or any("model" in e for e in stage["elements"].values()):
+            if from_device:
+                return chain
+            raise ValueError(
+                f"{setting}: the stage {name} has device models, X instances or "
+                "content outside its subcircuit. Omit this setting"
+            )
+
+    def at(name, stage):
+        if isinstance(stage, Cable) or (
+            isinstance(stage, dict) and stage.get("cable") is True
+        ):
+            return stage
+        elements = {}
+        for designator, element in stage["elements"].items():
+            if "ohm" in element and not element.get("noiseless"):
+                dtemp = element.get("dtemp", 0.0) + difference
+                finite(
+                    reference + dtemp,
+                    f"{setting}: temperature in K of {name}.{designator}",
+                    positive=True,
+                )
+                element = {**element, "dtemp": dtemp}
+            elements[designator] = element
+        return {**stage, "elements": elements}
+
+    return {
+        "stages": {name: at(name, stage) for name, stage in chain["stages"].items()},
+        "load": at("load", chain["load"]),
+    }
 
 
 def amplifier_overrides(chain, amplifier_name, overrides):

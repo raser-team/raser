@@ -65,6 +65,12 @@ def band_power(frequencies_hz, power_density, edges_hz, cutoff_hz=np.inf):
     return np.bincount(indices, weights=areas, minlength=count)
 
 
+def total_noise(frequencies_hz, density):
+    """The rms of all the noise of a spectrum, in V for a density in V/sqrt(Hz)."""
+    frequencies, power_density = power_spectrum(frequencies_hz, density)
+    return math.sqrt(band_power(frequencies, power_density, frequencies[[0, -1]])[0])
+
+
 def noise_from_spectrum(frequencies_hz, density, bins, dt, generator):
     """One realisation of the noise on `bins` time bins of width dt [s], in
     the unit of the density.

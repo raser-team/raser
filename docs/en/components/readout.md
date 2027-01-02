@@ -124,7 +124,7 @@ All remaining parameters related to netlist solving, frequency-domain noise samp
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`, lower frequency bound of `ngspice` frequency-domain noise analysis (upper bound is the Nyquist frequency $0.5 / \Delta t$) |
 | `PER_DECADE` | `50` | points/decade | `src/raser/core/readout/spice.py`, number of frequency sample points per decade in `ngspice` `noise` analysis |
-| `ngspice` noise analysis temperature | `27` (`300.15`) | `°C` (`K`) | `src/raser/core/readout/spice.py`, circuit temperature of the noise netlist, for front-end amplifiers and the termination. Device resistors use the device file's `temperature` |
+| Circuit reference temperature | `27` (`300.15`) | `°C` (`K`) | MNA and `ngspice` use this temperature and each resistor's `dtemp` for thermal noise. The [amplifier temperature](../stages/readout.md) adjusts `dtemp` only for noisy resistors in the stages and final load. Device resistors use the device file's `temperature`. |
 | `RECORD` | `256` | multiple | `src/raser/core/readout/spectral_noise.py`, ratio of the frequency-domain record length to the waveform time-bin count when `noise_from_spectrum` synthesizes time-domain Gaussian noise |
 | `PART_EDGE` | `1e-3` | dimensionless | `src/raser/core/readout/job.py`, voltage-swing fraction relative to the event's largest-swing channel used to retain output channel waveforms and to stop strip-row local circuit expansion |
 | Pulse-polarity probe parameters | probe capacitance `1e-12`, injected charge `1e-15`, `dt = 10e-12`, `2000` bins (injected at bin `5`) | `F`, `C`, `s`, bins | `src/raser/core/readout/pulse_edge.py`, fixed probe input used by `chain_sign` to test whether an amplifier chain is non-inverting or inverting |
@@ -225,7 +225,7 @@ The depletion-layer junction capacitance `Ctop_depleted` now connects between th
 
 ### Frequency-Domain Noise Analysis and Time-Domain Synthesis (`spice.py`, `job.py`, `spectral_noise.py`)
 
-1. **Solving one-sided voltage noise spectral density (`noise_spectra`, `output_noise_spectrum`)**: Noise is added only when an integer `noise_seed` is passed to the run (when `noise_seed` is `None`, noiseless waveforms are output). Using the same device circuit and amplifier chain, the code places an AC source `I1 <from> <to> dc 0 ac 1` across the first induced-current source's node pair, selects the middle channel `group[len(group) // 2]` for each equivalent-circuit symmetry group `circuit.alike`, and runs `ngspice -b` with device resistors at the device file's `temperature` and the front end and termination at `27 °C`, using `noise v(<node>) I1 dec 50 1000 <0.5/dt>`, obtaining the one-sided output voltage noise amplitude spectral density $S_V(f)$ (in $\text{V}/\sqrt{\text{Hz}}$) from $f_{\min} = 10^3\ \text{Hz}$ to the Nyquist frequency $f_{\max} = 0.5 / \Delta t\ \text{Hz}$ at `50` points per decade.
+1. **Solving the one-sided voltage noise spectrum (`noise_spectra`, `output_noise_spectrum`)**. Noise is added only for an integer `noise_seed`. The solver selects the middle channel `group[len(group) // 2]` of each symmetry group in `circuit.alike`. For supported linear circuits, such as `ABCStar+Termination50` with a purely capacitive detector, MNA solves the frequency response directly. Other circuits use `ngspice -b` with `I1 <from> <to> dc 0 ac 1` across the first induced-current source and `noise v(<node>) I1 dec 50 1000 <0.5/dt>`. Both methods sample 50 points per decade from 1 kHz to the Nyquist frequency `0.5/dt` and return the one-sided output voltage noise amplitude spectral density $S_V(f)$ in $\text{V}/\sqrt{\text{Hz}}$.
 2. **Band power integration and target-distribution definition (`band_power`)**: For each saved waveform of length $n_{\text{bin}}$ in a single event, on a real-FFT frequency grid $f_k = k\,\Delta f$ ($k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$) of length $N_{\text{rec}} = 256\,n_{\text{bin}}$ (`RECORD = 256`) and frequency step $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$ (`Hz`), the trapezoidal cumulative power function $P(f) = \int_0^f S_V^2(f')\,df'$ (power density set to `0` outside the spectral range, in $\text{V}^2$) yields the power $\Delta P_k$ in the $k$-th frequency band; in the reference construction, the complex Gaussian spectral standard deviation $\sigma_k$ is:
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    where:
@@ -242,16 +242,48 @@ The depletion-layer junction capacitance `Ctop_depleted` now connects between th
 
 ## Built-in Components
 
-`raser/components/afe/` contains the following 5 SPICE circuit components and 1 cable component:
+`raser/components/afe/` contains the following 6 SPICE circuit components and 1 cable component:
 
 | Component Name | Ports | Circuit Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- | --- |
+| `ABCStar` | 2 (amplifier stage: `in`, `out`) | One channel of the readout chip of the ATLAS ITk strips: preamplifier, booster and shaper each written as an ideal source, with the resistors and capacitors of the feedback and of the load of the shaper; peaking time `22 ns`, gain `85 mV/fC`, equivalent noise charge `563 e` and `742 e` with `3.5 pF` and `6 pF` at the input | File header comment: K.J.R. Cormier et al., JINST 16 (2021) P07061; the two noise values are read from the curve of its figure 20 | Readout of strip devices (e.g., `ABCStar+Termination50`) |
 | `BroadBandCividec` | 2 (amplifier stage: `in`, `out`) | CIVIDEC C2 broadband non-inverting current amplifier, bandwidth `1 MHz - 2 GHz`, gain `40 dB`, `1 nF` input coupling and `1 MOhm` bias, `50 Ohm` input/output impedance, equivalent input current noise `0.4 uA rms` | File header comment: CIVIDEC datasheet *"C2 Broadband Amplifier, 2 GHz, 40 dB"* | Broadband current readout (such as `BroadBandCividec+Termination50`) |
 | `ChargeSensitiveCremat` | 2 (amplifier stage: `in`, `out`) | Cremat CR-110-R2.2 charge-sensitive preamplifier, feedback capacitor `Cf = 1.4 pF` in parallel with `Rf = 100 MOhm`, unloaded gain `1.4 V/pC`, decay time `140 us`, output impedance `50 Ohm` | File header comment: Cremat CR-110-R2.2 Application Guide (July 2023) and Cremat website LTspice model `CR-110-R2` | Charge-sensitive preamplifier readout (such as `ChargeSensitiveCremat+Termination50`) |
 | `Gali52` | 2 (amplifier stage: `in`, `out`) | Mini-Circuits GALI-52+ inverting gain block, low-frequency gain `22.66 dB`, pole `1.41 GHz`, `50 Ohm` input/output impedance | File header comment: Mini-Circuits GALI series datasheet (single-pole fit to `100 MHz` to `2 GHz` S-parameters in a `50 mA`, `4.4 V`, `50 Ohm` system) | Second stage of the default chain for [`readout`](../stages/readout.md), [`signal`](../bench/signal.md), [`timeres`](../bench/timeres.md), [`tct`](../bench/tct.md), [`bmos`](../apps/bmos.md), [`cflm`](../apps/cflm.md) |
 | `SantaCruz` | 2 (amplifier stage: `in`, `out`) | UC Santa Cruz single-channel LGAD readout board, `475 Ohm` feedback inverting transimpedance amplifier stage based on `BFR840L3RHESD`, `2.25 V` supply, `3.3 nF` input/output AC coupling | File header comment: SCIPP/UCSC schematic *"Prototype Beam Test Board"* (M. Wilder, 2016-02-19, `proto_beam_test_board_V1.1C.pdf`) | First stage of the default chain for [`readout`](../stages/readout.md), [`signal`](../bench/signal.md), [`timeres`](../bench/timeres.md), [`tct`](../bench/tct.md), [`bmos`](../apps/bmos.md), [`cflm`](../apps/cflm.md) |
 | `Termination50` | 1 (termination load: `in`) | `50 Ohm` termination load resistor to ground | File header comment: `50 Ohm` input termination of an oscilloscope or downstream instrument | Final termination load of the default chain for [`readout`](../stages/readout.md), [`signal`](../bench/signal.md), [`timeres`](../bench/timeres.md), [`tct`](../bench/tct.md), [`bmos`](../apps/bmos.md), [`cflm`](../apps/cflm.md) |
 | `Belden8259` | Cable JSON (no ports) | RG58 coaxial cable, `50 Ohm` characteristic impedance, velocity factor `0.66`, `0.177 dB/m` attenuation at `100 MHz` and `0.748 dB/m` at `1000 MHz` | `source` field: Belden 8259 product data sheet | Modeling transmission-line delay, impedance-mismatch reflections, and high-frequency attenuation/dispersion (`readout.cable`) |
+
+![ABCStar schematic](../../images/readout/schematic-ABCStar.png)
+
+Schematic of `ABCStar`: the first three of the four stages. The fourth is the discriminator, which on the chip compares `out` of every strip with the threshold and is not in the file. RASER compares each strip with a threshold in the [`reconstruction`](../stages/reconstruction.md) stage, where all strips share `reconstruction.threshold` and there is no trim. The transistor models of the chip are not public; some values of the three stages are taken from the paper, the others are adjusted to properties of the whole channel:
+
+| Stage | Values taken from the paper | Values adjusted to a property of the whole channel |
+| --- | --- | --- |
+| Preamplifier | Gate capacitance `Cg = 0.6 pF`; open-loop gain `75 dB` and gain-bandwidth `1.5 GHz` (written as `E1`, `Ro1`, `Co1`); feedback `Rf = 105 kOhm`, `Cf = 60 fF`, `Cf1 = 68 fF` | `Rn = 380 Ohm` and `Rp = 83 kOhm`, adjusted to an [equivalent noise charge](../core/readout.md#equivalent-noise-charge) for an instantaneous injection of `563 e` and `742 e` with `3.5 pF` and `6 pF` at the input |
+| Booster | Open-loop gain `48 dB` and gain-bandwidth `300 MHz` (written as `E3`, `Ro2`, `Co2`); `R1 = 15 kOhm`, `R2 = 150 kOhm` | None |
+| Shaper | Load `Rs = 64 kOhm` (on the chip a current drives `Rs`; here the equivalent voltage source `E5` drives it in series) | `Cs = 170 fF`, adjusted to the peaking time of the paper, `22 ns`; `E5 = 2.84`, adjusted to the gain of the paper, `85 mV/fC` |
+
+- The two noise values are read off the curve of the single-chip measurements in figure 20, which has no measured points at `3.5 pF` and `6 pF`. The peaking time and the gain are adjusted with `3.5 pF` at the input; that is an assumption of this component, since the paper does not say which input capacitance they belong to. These input capacitances are connected to `in` and do not include `Cg`. Changing `Cs` changes the peaking time, the gain and the width of the pulse, and `E5` has to be adjusted again.
+- `Rn` stands for the voltage noise of the transistors and `Rp` for the current noise other than that of `Rf`; neither is a part of the chip. `Ro1` and `Ro2` only express the gain-bandwidth and make no noise.
+- `E2`, `E4` and `E6` are ideal buffers of gain 1. As in figure 9 of the paper, `Cf1` connects the input of the buffer `E2` to the input of the channel, and `Cf` and `Rf` connect the output of `E2` to it; `Cf + Cf1` sets the charge gain.
+- The shaper of the chip is differential, with its own `Rs` and `Cs` in each of the two branches. The file has a single branch that stands for the difference of the two: `out` is the differential signal and `E5` the differential gain.
+- The common threshold of the chip and the trim of the channel are direct currents, each into the `Rs` of one branch. They only shift the baseline and leave the pulse and the equivalent noise charge as they are, so the file has neither of them.
+- The output has the sign of the current that flows into `in`, and `Termination50` behind it does not change the gain. The circuit is linear and, within the [limits of the linear solver](../core/readout.md), does not need `ngspice`.
+
+The noise agrees with the paper at the two points `Rn` and `Rp` are adjusted to (this component gives `563 e` and `742 e`); there is no other check of it. No component value was adjusted to the following quantities of the pulse, so they serve as a check, all with `3.5 pF` at the input:
+
+| Quantity | Paper | This component |
+| --- | --- | --- |
+| Peaking time at the output of the booster | about `13 ns` | `12.8 ns` |
+| Gain at the output of the booster | about `35 mV/fC` | `42.7 mV/fC` |
+| Full width at half maximum of the output pulse | about `34 ns` | `30.9 ns` |
+
+The paper gives the shaper a gain of `4.5`, which this component does not use: with `E5 = 4.5` the whole channel has `134 mV/fC` instead of the `85 mV/fC` of the paper, and the paper does not show where the two part. `E5` hardly changes the equivalent noise charge, but a threshold in volts scales with `E5`.
+
+The model omits AC coupling before the shaper, additional noise from mounting the chip on a module, and changes with bias or irradiation. The model uses `27 °C` to set `Rn` and `Rp`. The paper gives no measurement temperature for figure 20. For resistor thermal noise the front end uses the sensor temperature unless [`readout.amplifier_temperature_K`](../stages/readout.md) specifies a separate value. In `ABCStar+Termination50` it applies to `Rn`, `Rp`, `Rf`, `R1`, `R2` and `Rs` of `ABCStar` and `R1` of the load. `Ro1` and `Ro2` carry `noisy=0` and generate no thermal noise. The gain stays fixed and the model omits the temperature dependence of transistor transconductance.
+
+Drawn by `raser readout --draw schematic <experiment folder>` with `readout.amplifier` set to `"ABCStar"` in that experiment's `config.json`; the figure is written to `./afe/ABCStar/plots/schematic.png`.
 
 ![BroadBandCividec schematic](../../images/readout/schematic-BroadBandCividec.png)
 

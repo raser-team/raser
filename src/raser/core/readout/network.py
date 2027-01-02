@@ -188,7 +188,7 @@ def admittance(circuit, frequencies_hz):
 
 def write_network_file(path, points_um, voltage, electrodes, values):
     """network.h5 of the points and the voltages, as the docs give it."""
-    with h5py.File(str(path), "w") as file:
+    with h5py.File(str(path), "w", track_order=True) as file:
         file.attrs["dt"] = float(NETWORK_DT_S)
         file.attrs["charge"] = float(NETWORK_CHARGE_C)
         file.attrs.create(

@@ -167,6 +167,7 @@ raser analysis ./cflm
 | `current.plots` | `0` | 束团 | 每个焊盘位置画载流子漂移路径图与电流图的前若干个有沉积束团数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 设为 `true` 时使用[小信号卷积](../stages/readout.md)，大脉冲经过非线性电路时可能出现偏差 |
+| `readout.amplifier_temperature_K` | 省略 | $\text{K}$ | 放大级与末级负载的[电阻热噪声温度](../stages/readout.md)。支持调温时默认采用本槽位的器件温度。含 `SantaCruz` 的电路沿用原电路温度，请省略此项 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 焊盘器件的阻性层方阻 |
 | `digitizer.device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V` | `"MXR608A"`, `16`, `null`, `null` | 无, GSa/s, V, V | 数字化器型号（10 位）、采样率、满量程与偏置（均为 `null` 时按全作业 24 焊盘采样极值自动共定量程） |
 | `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | 无, 无, 无, V | 每个焊盘在 `CH1` 上使用边沿触发。`slope` 和 `level_V` 均为 `null` 时，触发方向由 `pulse_edge` 决定。程序汇总 24 个焊盘的脉冲前样点，计算共用的 5σ 电平，再向远离基线的方向取整到 3 位有效数字。取整规则与量程无关 |
@@ -181,7 +182,7 @@ raser analysis ./cflm
 | `BeamOn`, `NumofGun`（`cflm_p1.json`） | `1`, `3` | 束团, 粒子 | 每作业模拟的束团数与每束团同时发射的丢失电子数 |
 | `par_type`, `par_energy`, `par_in`, `par_direct`, `energy_unit`, `position_unit`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `"GeV"`, `"mm"`, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, 无, 无, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向、能量/位置单位元数据与焊盘内最大步长 |
 
-其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）由代码设定。
+其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围）由代码设定。
 
 所有焊盘属于 `Device` 槽位。若改用固定量程，须在 `digitizer` 段同时填写 `"Device.full_scale_V"` 与 `"Device.offset_V"`（例如 `"Device.full_scale_V": 0.08`、`"Device.offset_V": 0.02`），全部焊盘共用该量程。见[数字化环节](../stages/digitizer.md#按槽位设置满量程和量程中心)。 同一作业的 24 个焊盘共用一套量程。满量程和量程中心都为 `null` 时，程序按事例号合并各焊盘的采样极值。边沿触发的电平为 `null` 时，程序汇总各焊盘的脉冲前样点，计算共用电平。
 

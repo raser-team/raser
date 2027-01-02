@@ -3,14 +3,62 @@ import numpy as np
 import pytest
 
 from raser.core.current.currents import CurrentsWriter, EventCurrents
-from raser.core.field.device_circuit import planar_circuit
+from raser.core.field.device_circuit import DeviceCircuit, planar_circuit
 from raser.core.readout import job
 from raser.core.readout.circuit import named_chain
+from raser.core.readout.network import write_network_file
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
 from raser.core.readout.waveforms import create_waveforms
+from raser.core.readout.waveforms import read_circuit_values
 from raser.core.readout.waveforms import read_waveforms
 from raser.core.readout.waveforms import write_noise_spectra
+
+
+@pytest.mark.parametrize("via_job", [False, True])
+def test_large_electrode_list_keeps_the_sparse_trace_on_its_channel(tmp_path, via_job):
+    path = tmp_path / "readout.h5"
+    names = [f"top{i}" for i in range(5120)]
+    edges = ["falling", "rising"] * (len(names) // 2)
+    values = {"junction_capacitance": {"farad": dict.fromkeys(names, 1e-12)}}
+    dt = 5e-12
+    if via_job:
+        source = tmp_path / "current.h5"
+        with CurrentsWriter(source, names, dt) as writer:
+            writer.create()
+        circuit = DeviceCircuit((), {n: ("0", n) for n in names}, {n: n for n in names})
+        job.write_waveforms(
+            source,
+            path,
+            named_chain("Termination50"),
+            circuit,
+            None,
+            None,
+            circuit_values=values,
+            pulse_edge=edges,
+            pre_window_s=0.0,
+            post_window_s=0.0,
+        )
+        assert read_waveforms(path).events == []
+
+    trace = EventWaveforms(7, 0.0, np.array([[0.0, 5e-5]]), names[-1:])
+    append_waveforms(path, names, dt, 0.0, trace, values, edges)
+    result = read_waveforms(path)
+    assert result.electrodes == names and result.pulse_edge == edges
+    assert read_circuit_values(path) == values
+    (stored,) = result.events
+    assert stored.electrodes == names[-1:]
+    np.testing.assert_array_equal(stored.voltage, trace.voltage)
+
+
+def test_large_network_keeps_the_output_order(tmp_path):
+    path = tmp_path / "network.h5"
+    names = [f"out{i}" for i in range(5120)]
+    voltage = np.arange(len(names), dtype=float).reshape(1, -1, 1) * 1e-6
+    write_network_file(path, [[0.0, 0.0]], voltage, names, {})
+    with h5py.File(path) as file:
+        assert file.attrs["electrodes"].tolist() == names
+        np.testing.assert_array_equal(file["voltage"][()], voltage)
 
 
 def test_public_writers_require_paths_and_leave_open_files_untouched(tmp_path):
@@ -71,7 +119,8 @@ def test_job_opens_output_once_and_matches_individual_appends(tmp_path, monkeypa
         assert set(got.attrs) == set(expected.attrs)
         for key in expected.attrs:
             np.testing.assert_array_equal(got.attrs[key], expected.attrs[key])
-        assert set(got) == set(expected)
+        # the ENC is written by the job alone
+        assert set(got) == set(expected) | {"enc", "enc_index", "enc_injection"}
         for key in expected:
             assert got[key].dtype == expected[key].dtype
             assert got[key].compression == expected[key].compression

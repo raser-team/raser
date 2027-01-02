@@ -32,6 +32,7 @@ from raser.core.readout.cable import max_inline_delay_s
 from raser.core.readout.circuit import afe_element_value
 from raser.core.readout.circuit import afe_has_inline_cable
 from raser.core.readout.circuit import amplifier_overrides
+from raser.core.readout.circuit import chain_at
 from raser.core.readout.circuit import chain_from_afe
 from raser.core.readout.circuit import chain_paths
 from raser.core.readout.circuit import finite
@@ -113,6 +114,42 @@ def _channels(my_d):
     return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
 
 
+def _amplifier(kwargs, my_d, outputs=None):
+    """The original chain for drawings and a temperature-adjusted copy for solving."""
+    afe = kwargs.get("_files", {}).get("afe")
+    amp_address = str(kwargs.get("_amplifier_address") or "readout.amplifier")
+    det_name = my_d.det_name if my_d is not None else kwargs.get("det_name")
+    if isinstance(afe, dict) and "stages" in afe and "load" in afe:
+        if outputs is not None:
+            chain = chain_from_afe(
+                afe,
+                list(outputs),
+                address=amp_address,
+                det_name=det_name,
+            )
+        else:
+            chain = {"stages": afe["stages"], "load": afe["load"]}
+        chain_name = str(afe.get("name") or kwargs["amplifier"])
+    else:
+        raw_amp = kwargs["amplifier"]
+        chain_name = str(raw_amp["name"] if isinstance(raw_amp, dict) else raw_amp)
+        if outputs is not None and (
+            isinstance(raw_amp, dict) or "cable" in chain_name.split("+")
+        ):
+            chain = named_chain(raw_amp, outputs=list(outputs))
+        else:
+            chain = named_chain(raw_amp)
+    if "amplifier_temperature_K" in kwargs:
+        active_chain = chain_at(chain, kwargs["amplifier_temperature_K"])
+    elif my_d is not None:
+        active_chain = chain_at(
+            chain, my_d.device_dict["temperature"], from_device=True
+        )
+    else:
+        active_chain = chain
+    return afe, chain_name, chain, active_chain
+
+
 def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = False):
     """Resolve the device circuit, amplifier chain, settling post-window [s] and cable."""
     pre_ns, max_post_ns = window_lengths(kwargs)
@@ -138,23 +175,9 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
         def part_of(hit, margin):
             return part_of_row(my_d, electrodes, hit, margin, solved_f, row, solved_undepleted=undepleted)
 
-    afe = kwargs.get("_files", {}).get("afe")
-    amp_address = str(kwargs.get("_amplifier_address") or "readout.amplifier")
-    if isinstance(afe, dict) and "stages" in afe and "load" in afe:
-        chain = chain_from_afe(
-            afe,
-            list(circuit.outputs),
-            address=amp_address,
-            det_name=my_d.det_name,
-        )
-        chain_name = str(afe.get("name") or kwargs["amplifier"])
-    else:
-        raw_amp = kwargs["amplifier"]
-        chain_name = str(raw_amp["name"] if isinstance(raw_amp, dict) else raw_amp)
-        if isinstance(raw_amp, dict) or "cable" in chain_name.split("+"):
-            chain = named_chain(raw_amp, outputs=list(circuit.outputs))
-        else:
-            chain = named_chain(raw_amp)
+    afe, chain_name, chain, active_chain = _amplifier(
+        kwargs, my_d, list(circuit.outputs)
+    )
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
     else:
@@ -165,21 +188,21 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
             "readout.post_window",
             nodes.text(
                 {
-                    "chain": serializable_chain(chain),
+                    "chain": serializable_chain(active_chain),
                     "farad": farad,
                     "dt": dt,
                     "max_post_ns": max_post_ns,
                 }
             ),
         )
-        if isinstance(job_cache, dict) and isinstance(chain, dict)
+        if isinstance(job_cache, dict) and isinstance(active_chain, dict)
         else None
     )
     if post_key is not None and post_key in job_cache:
         post_s = float(job_cache[post_key])
     else:
         post_s = post_window(
-            chain,
+            active_chain,
             farad,
             dt,
             max_post_ns * 1e-9,
@@ -195,6 +218,7 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
         afe,
         chain_name,
         chain,
+        active_chain,
         farad,
         sheet_ohm,
         pre_ns,
@@ -290,7 +314,7 @@ def donor_windows_from_deposits(
     if dimension is None or dimension not in t_bin:
         raise ValueError(f"{my_d.det_name}: unsupported detector dimension {dimension!r}")
     dt = t_bin[dimension]
-    _, circuit, _, _, _, _, chain, _, _, pre_ns, post_s, cable = _prepare_readout(
+    _, circuit, _, _, _, _, chain, _, _, _, pre_ns, post_s, cable = _prepare_readout(
         slot_kwargs, dt, my_d=my_d, cache_post_window=True
     )
     drift_s = _drift_margin_s(my_d, slot_kwargs, cache_in_job=True)
@@ -333,6 +357,9 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
     capacitance is the measured one of the device file, else that of the
     row or the one the field solved at the bias, else, for now, the
     estimate of the device, until the field solves one at every bias.
+    For supported amplifiers and loads, noisy resistors use the temperature
+    of this slot's device unless amplifier_temperature_K [K] overrides it.
+    Device resistors keep their own temperature.
     A row of strips solves, for each event, only the strips hit and those
     their charge reaches, as job.write_waveforms widens the part of the row
     part_of_row gives, and the file holds those strips of the event alone.
@@ -346,10 +373,22 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
     small_signal = kwargs.get("small_signal", False)
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
+    if "amplifier_temperature_K" in kwargs:
+        finite(
+            kwargs["amplifier_temperature_K"],
+            "readout.amplifier_temperature_K",
+            positive=True,
+        )
     current = "current" if position is None else f"current.{position}"
     device = kwargs.get("_files", {}).get("device")
     my_d = signal_device(device, kwargs.get("det_name")) if device is not None else None
     if position is not None and not os.path.exists(output(kwargs, current)):
+        if my_d is not None or "amplifier_temperature_K" in kwargs:
+            _amplifier(
+                kwargs,
+                my_d,
+                _channels(my_d) if my_d is not None else None,
+            )
         return {"events": 0}
     dt = read_currents_dt(output(kwargs, current))
     (
@@ -360,6 +399,7 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
         afe,
         chain_name,
         chain,
+        active_chain,
         farad,
         sheet_ohm,
         pre_ns,
@@ -378,12 +418,12 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
     write_waveforms(
         output(kwargs, current),
         output(kwargs, slice_name),
-        chain,
+        active_chain,
         circuit,
         kwargs.get("seed"),
         cable,
         circuit_values=values,
-        pulse_edge=pulse_edges(my_d, chain, list(circuit.outputs)),
+        pulse_edge=pulse_edges(my_d, active_chain, list(circuit.outputs)),
         part_of=part_of,
         pre_window_s=pre_ns * 1e-9,
         post_window_s=post_s,

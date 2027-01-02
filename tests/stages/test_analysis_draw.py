@@ -11,6 +11,7 @@ import pytest
 
 from raser.cli.raser import main
 from raser.core.analysis import plots, resolution
+from raser.core.readout.waveforms import create_waveforms
 from raser.stages import analysis, stage_commands
 
 
@@ -1186,6 +1187,14 @@ def test_seedless_analysis_refits_old_timeres_point_without_seed_or_resimulation
                         )
                 if pos == "ref":
                     return {"pre_screened_by": "dut", "pre_screened_skipped": 0}
+            elif piece_name.startswith("readout."):
+                create_waveforms(
+                    node_path / f"{piece_name}.h5",
+                    ["top"],
+                    1e-11,
+                    0.0,
+                    pulse_edge=["rising" if piece_name == "readout.dut" else "falling"],
+                )
             elif piece_name.startswith("digitizer."):
                 pos = piece_name.split(".", 1)[1]
                 edge = "rising" if pos == "dut" else "falling"

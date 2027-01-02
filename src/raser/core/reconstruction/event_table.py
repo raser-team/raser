@@ -653,7 +653,7 @@ HITS = ("deposit", "charge", "signal")
 def write_event_table(path, table):
     if table.hits not in HITS:
         raise ValueError(f"hits = {table.hits!r}: one of {', '.join(HITS)}")
-    with h5py.File(str(path), "w") as file:
+    with h5py.File(str(path), "w", track_order=True) as file:
         file.attrs.create("electrodes", table.electrodes, dtype=h5py.string_dtype())
         file.attrs["threshold"] = table.threshold
         file.attrs["amplitude_threshold"] = table.amplitude_threshold

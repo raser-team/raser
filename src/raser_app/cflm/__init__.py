@@ -94,6 +94,7 @@ class Cflm(Experiment):
             ),
             optional=(
                 chain.SMALL_SIGNAL,
+                chain.AMPLIFIER_TEMPERATURE,
                 *(("readout.amplifier",) if amp_keys else ()),
                 *amp_keys,
                 *full_scales,

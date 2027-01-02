@@ -64,6 +64,8 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
     monkeypatch.setattr(job, "ThreadPoolExecutor", pool, raising=False)
     monkeypatch.setattr(job, "solve", solve)
     monkeypatch.setattr(job, "_append_waveforms_to_file", write)
+    # the charge injected for the ENC is solved before the events
+    monkeypatch.setattr(job, "_injected", lambda *args: (0.0, 1.0))
     monkeypatch.setattr(
         job,
         "noise_spectra",

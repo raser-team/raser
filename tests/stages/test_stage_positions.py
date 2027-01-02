@@ -54,7 +54,15 @@ def test_a_position_that_left_no_currents_leaves_no_readout(
 def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_currents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    kwargs = {**_job(tmp_path), "det_name": "D", "_files": {"device": {}}, "plots": 0, "amplifier": "amp", "pre_window_ns": 0.0, "max_post_window_ns": 100.0}
+    kwargs = {
+        **_job(tmp_path),
+        "det_name": "D",
+        "_files": {"device": {}},
+        "plots": 0,
+        "amplifier": "Termination50",
+        "pre_window_ns": 0.0,
+        "max_post_window_ns": 100.0,
+    }
     in_a = EventDeposits(0, ["A"], [1.0], [1.0], [1.0], [0.0], [0.1], pairs=[10.0])
     write_deposits(str(tmp_path / "node" / "deposit.h5"), Deposits(1, {}, "any", None, [in_a]))
     drifted: list[tuple[str, str, object]] = []
@@ -67,7 +75,7 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
             "det_name": "D",
             "read_out_contact": [],
             "read_ele_num": 1,
-            "device_dict": {},
+            "device_dict": {"temperature": 243.15},
             "irradiation_flux": 0,
             "voltage": 1,
         },
@@ -93,7 +101,6 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
         ),
     )
     monkeypatch.setattr(readout, "pulse_edges", lambda my_d, chain, outputs: [])
-    monkeypatch.setattr(readout, "named_chain", lambda name: None)
     monkeypatch.setattr(readout, "read_currents_dt", lambda path: 1e-11)
     monkeypatch.setattr(readout, "post_window", lambda *args: 0.0)
     monkeypatch.setattr(readout, "write_waveforms", lambda currents, out, *args, **options: read.append((currents, out)))
@@ -111,4 +118,4 @@ def test_a_position_with_a_deposit_drifts_its_own_and_its_readout_reads_its_curr
 
     assert drifted == [(str(node / "deposit.h5"), str(node / "current.A.h5"), "A")]
     assert read == [(str(node / "current.A.h5"), str(node / "readout.A.h5"))]
-    assert drawn == [("D", "amp", node / "plots")]
+    assert drawn == [("D", "Termination50", node / "plots")]

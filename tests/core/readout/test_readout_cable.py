@@ -1504,3 +1504,128 @@ def test_inline_lossy_two_channel_single_excited_with_santacruz_converges():
         )
         dc_cm = spice.dc_outputs(chain_mixed, ["top1", "top2"], coupled_ch)
         assert float(np.max(np.abs(out_cm[1] - dc_cm[1]))) > 1e-5
+
+
+def test_chain_at_preserves_inline_cable_and_adjusts_amplifier_temperature():
+    from raser.core.field.device_circuit import planar_circuit
+    from raser.core.readout.circuit import chain_at, read_afe
+    from raser.core.readout.job import noise_spectra
+
+    chain = named_chain(
+        {
+            "name": "ABCStar+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 10.0},
+        },
+        outputs=["top"],
+    )
+    cold = chain_at(chain, 243.15)
+    cold_dev = chain_at(chain, 243.15, from_device=True)
+    assert cold == cold_dev
+    assert isinstance(cold["stages"]["cable"], Cable)
+    assert cold["stages"]["cable"] == chain["stages"]["cable"]
+    assert cold["load"]["elements"]["R1"]["dtemp"] == pytest.approx(243.15 - 300.15)
+
+    # Serialized afe snapshot from read_afe also passes through chain_at.
+    afe_snap = read_afe("ABCStar+cable+Termination50")
+    afe_cold = chain_at(afe_snap, 243.15)
+    assert afe_cold["stages"]["cable"] == afe_snap["stages"]["cable"]
+    assert afe_cold["load"]["elements"]["R1"]["dtemp"] == pytest.approx(243.15 - 300.15)
+
+    # Cold front end + room-temperature (300.15 K) inline lossy cable: total noise
+    # is below warm everywhere, and above pure sqrt(243.15/300.15) scaling where
+    # cable loss emits 300.15 K thermal noise.
+    circuit = planar_circuit("top", 3.5e-12)
+    _, warm_psd = noise_spectra(chain, circuit, 1e3, 1e9)
+    _, cold_psd = noise_spectra(cold, circuit, 1e3, 1e9)
+    ratio = cold_psd[0] / warm_psd[0]
+    scale = math.sqrt(243.15 / 300.15)
+    assert np.all(ratio < 1.0)
+    assert float(ratio[-1]) > scale + 1e-3
+
+    # Device-model stage with inline cable still refuses explicit override.
+    bjt_chain = named_chain(
+        {
+            "name": "SantaCruz+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 1.0},
+        },
+        outputs=["top"],
+    )
+    assert chain_at(bjt_chain, 243.15, from_device=True) == bjt_chain
+    with pytest.raises(ValueError, match="the stage SantaCruz has device models"):
+        chain_at(bjt_chain, 243.15)
+
+
+def test_enc_with_inline_lossy_cable_and_unequal_alike_strips(tmp_path):
+    import dataclasses
+
+    from raser.core.field.device_circuit import planar_circuit, row_of_electrodes
+    from raser.core.readout.waveforms import read_enc
+
+    dt = 50e-12
+    # Single-channel ABCStar+cable+Termination50 with pre_window_s=0.0
+    cur_1 = np.zeros((1, 4), dtype=np.float64)
+    cur_1[0, 0] = 1e-15 / dt
+    src_1, dst_1 = tmp_path / "cur1.h5", tmp_path / "wf1.h5"
+    append_currents(
+        src_1,
+        ["top"],
+        dt,
+        EventCurrents(0, 0.0, cur_1, np.array([1e-15]), 0.0),
+    )
+    chain_1 = named_chain(
+        {
+            "name": "ABCStar+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": 1.0},
+        },
+        outputs=["top"],
+    )
+    write_waveforms(
+        src_1,
+        dst_1,
+        chain_1,
+        planar_circuit("top", 3.5e-12),
+        7,
+        None,
+        pre_window_s=0.0,
+        post_window_s=240e-9,
+    )
+    enc_1, idx_1, inj_1 = read_enc(dst_1)
+    assert idx_1.tolist() == [0]
+    assert np.isfinite(inj_1).all()
+    assert enc_1[0] == pytest.approx(inj_1[0], rel=5e-3)
+
+    # Coupled alike strips with unequal inline cables must each get their own ENC
+    row = row_of_electrodes([planar_circuit(name, 5e-12) for name in "ab"], [1e-12])
+    grouped = dataclasses.replace(row, alike=(("a", "b"),))
+    src_2, dst_2 = tmp_path / "cur2.h5", tmp_path / "wf2.h5"
+    for ev_i in range(2):
+        arr = np.zeros((2, 4), dtype=np.float64)
+        arr[ev_i, 0] = 1e-15 / dt
+        append_currents(
+            src_2,
+            ["a", "b"],
+            dt,
+            EventCurrents(ev_i, 0.0, arr, arr.sum(axis=1) * dt, 0.0),
+        )
+    chain_2 = named_chain(
+        {
+            "name": "BroadBandCividec+cable+Termination50",
+            "cable": {"name": "Belden8259", "length_m": {"a": 30.0, "b": 0.1}},
+        },
+        outputs=["a", "b"],
+    )
+    write_waveforms(
+        src_2,
+        dst_2,
+        chain_2,
+        grouped,
+        7,
+        None,
+        pre_window_s=0.0,
+        post_window_s=100e-9,
+    )
+    enc_2, idx_2, inj_2 = read_enc(dst_2)
+    assert idx_2.tolist() == [0, 1]
+    assert np.isfinite(inj_2).all()
+    assert inj_2[0] != pytest.approx(inj_2[1], rel=0.05)
+    assert enc_2 == pytest.approx(inj_2, rel=5e-3)

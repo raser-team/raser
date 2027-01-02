@@ -34,6 +34,7 @@ from raser.supports.paths import project_root
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
 SMALL_SIGNAL = "readout.small_signal"
+AMPLIFIER_TEMPERATURE = "readout.amplifier_temperature_K"
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
@@ -52,6 +53,7 @@ KEYS = (
     "current.plots",
     "readout.amplifier",
     SMALL_SIGNAL,
+    AMPLIFIER_TEMPERATURE,
     "readout.sheet_resistance",
     "readout.pre_window_ns",
     "readout.max_post_window_ns",
@@ -900,6 +902,7 @@ def expand(
                             "readout.amplifier",
                             *((own_amp_key,) if own_amp_key is not None else ()),
                             SMALL_SIGNAL,
+                            AMPLIFIER_TEMPERATURE,
                             "readout.sheet_resistance",
                             "readout.pre_window_ns",
                             "readout.max_post_window_ns",
@@ -924,7 +927,9 @@ def expand(
                         # 5: one standard record length across events.
                         # 6: SciPy MNA for linear signals and thermal noise.
                         # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
-                        version=7,
+                        # 8: the equivalent noise charge in the file.
+                        # 9: supported front ends default to the sensor temperature.
+                        version=9,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -1290,6 +1295,7 @@ class Chain(Experiment):
             optional=(
                 RECORD_STEPS,
                 SMALL_SIGNAL,
+                AMPLIFIER_TEMPERATURE,
                 *(("readout.amplifier",) if amp_keys else ()),
                 *amp_keys,
                 *_slot_bounds(devices),
