@@ -9,8 +9,9 @@ import pytest
 from raser.core.current.currents import CurrentsWriter, EventCurrents, append_currents
 from raser.core.field.device_circuit import planar_circuit, row_of_electrodes
 from raser.core.readout.cable import Cable, read_cable
-from raser.core.readout.circuit import named_chain, read_chain_texts
-from raser.core.readout.job import write_waveforms
+from raser.core.readout.circuit import chain_at, named_chain, read_chain_texts
+from raser.core.readout.job import noise_spectra, write_waveforms
+from raser.core.readout.spice import solve
 from raser.core.readout.waveforms import read_enc
 
 E_C = 1.602176634e-19
@@ -257,3 +258,137 @@ def test_output_that_no_charge_moves_has_no_enc(tmp_path):
 
     assert np.isnan(enc).all() and index.tolist() == [-1]
     assert np.isnan(injection).all()
+
+
+@pytest.mark.parametrize(
+    ("capacitance_f", "enc_e"),
+    [(3.5e-12, 563), (6e-12, 742)],
+)
+def test_abcstar_has_the_noise_that_sets_rn_and_rp(tmp_path, capacitance_f, enc_e):
+    """K.J.R. Cormier et al., JINST 16 (2021) P07061, figure 20."""
+    _, _, injection = _written(
+        tmp_path,
+        named_chain("ABCStar+Termination50"),
+        planar_circuit("top", capacitance_f),
+        [_rectangle(DT_S, 1e-15, 4)],
+    )
+
+    assert injection == pytest.approx([enc_e], rel=0.005)
+
+
+def test_abcstar_has_the_printed_gain_and_peaking_time():
+    current = np.zeros((1, 2000))
+    current[0, 1] = 1e-15 / DT_S
+
+    (voltage,) = solve(
+        named_chain("ABCStar+Termination50"),
+        ["top"],
+        DT_S,
+        current,
+        planar_circuit("top", 3.5e-12),
+    )
+
+    swing = voltage - voltage[0]
+    peak = np.abs(swing).argmax()
+    assert swing[peak] == pytest.approx(85e-3, rel=0.01)
+    assert (peak - 1) * DT_S == pytest.approx(22e-9, rel=0.02)
+
+
+def test_abcstar_reference_temperature_keeps_the_same_spectrum():
+    chain = named_chain("ABCStar+Termination50")
+    circuit = planar_circuit("top", 3.5e-12)
+    _, original = noise_spectra(chain, circuit, 1e3, 0.5 / DT_S)
+    _, explicit = noise_spectra(chain_at(chain, 300.15), circuit, 1e3, 0.5 / DT_S)
+    np.testing.assert_array_equal(explicit, original)
+
+
+@pytest.mark.parametrize("kelvin", [243.15, 303.15])
+def test_enc_follows_the_square_root_of_the_amplifier_temperature(tmp_path, kelvin):
+    chain = _chain(2)
+    _, _, injection = _written(
+        tmp_path,
+        chain_at(chain, kelvin),
+        planar_circuit("top", 5e-12),
+        [_rectangle(DT_S, 1e-15, 4)],
+    )
+
+    expected = _closed_form(2, 5e-12) * math.sqrt(kelvin / 300.15)
+    assert injection == pytest.approx([expected], rel=4e-3)
+    assert chain == _chain(2)
+
+
+def test_the_device_and_the_amplifier_have_a_temperature_each():
+    # 50 Ohm of the device beside the 50 Ohm load, both across the output: at
+    # 1 kHz, where no capacitance matters, k 50 Ohm (T_device + T_amplifier)
+    circuit = planar_circuit(
+        "top", 10e-12, bias_resistance_ohm=50, temperature_k=293.15
+    )
+
+    _, density = noise_spectra(
+        chain_at(named_chain("Termination50"), 243.15), circuit, 1e3, 1e4
+    )
+
+    square = 1.380649e-23 * 50 * (293.15 + 243.15)
+    assert density[0, 0] == pytest.approx(math.sqrt(square), rel=1e-6, abs=0)
+
+
+def test_amplifier_temperature_adds_to_the_offset_of_a_resistor_and_spares_the_noiseless():
+    text = ".subckt Load in\nR1 in a 50 dtemp=10\nR2 a 0 1k noisy=0\n.ends Load\n"
+    chain = read_chain_texts([("Load", text, "Load.cir")])
+
+    elements = chain_at(chain, 310.15)["load"]["elements"]
+
+    assert elements["R1"]["dtemp"] == pytest.approx(20)
+    assert elements["R2"] == chain["load"]["elements"]["R2"]
+
+
+@pytest.mark.parametrize("offset", ["-250", "-243.15", "1e999"])
+def test_invalid_resistor_temperature_is_refused_before_solving(offset):
+    text = f".subckt Load in\nR1 in 0 50 dtemp={offset}\n.ends Load\n"
+    chain = read_chain_texts([("Load", text, "Load.cir")])
+
+    with pytest.raises(ValueError, match=r"temperature in K of load\.R1"):
+        chain_at(chain, 243.15)
+
+
+def test_negative_temperature_offset_keeps_the_noise_at_the_effective_temperature():
+    text = ".subckt Load in\nR1 in 0 50 dtemp=-242\n.ends Load\n"
+    chain = read_chain_texts([("Load", text, "Load.cir")])
+    circuit = planar_circuit("top", 3.5e-12)
+
+    _, density = noise_spectra(chain_at(chain, 243.15), circuit, 1e3, 1e4)
+
+    assert density[0, 0] == pytest.approx(
+        math.sqrt(4 * 1.380649e-23 * 1.15 * 50), rel=1e-6, abs=0
+    )
+
+
+def test_amplifier_temperature_is_refused_for_a_stage_with_device_models():
+    chain = named_chain("SantaCruz+Termination50")
+    assert chain_at(chain, 243.15, from_device=True) == named_chain(
+        "SantaCruz+Termination50"
+    )
+    with pytest.raises(ValueError, match="the stage SantaCruz has device models"):
+        chain_at(chain, 243.15)
+
+
+def test_temperature_rejects_an_instance_even_without_an_external_model():
+    text = ".subckt Load in\nX1 in 0 ext\n.ends Load\n"
+    chain = read_chain_texts([("Load", text, "Load.cir")])
+
+    assert chain_at(chain, 243.15, from_device=True) == chain
+    with pytest.raises(ValueError, match="the stage load has device models"):
+        chain_at(chain, 300.15)
+
+
+@pytest.mark.parametrize("line", ["R2 top_pad 0 50", "D1 top_pad 0 md"])
+def test_amplifier_temperature_is_refused_where_an_element_would_miss_it(line):
+    # a line outside the subcircuit stands in the netlist as it is written
+    text = f"{line}\n.subckt Load in\nR1 in 0 50\n.ends Load\n"
+    chain = read_chain_texts([("Load", text, "Load.cir")])
+
+    assert chain_at(chain, 243.15, from_device=True) == chain
+    with pytest.raises(
+        ValueError, match="the stage load has .* outside its subcircuit"
+    ):
+        chain_at(chain, 243.15)

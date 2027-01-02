@@ -18,6 +18,7 @@ _SCAN_LABELS: dict[str, tuple[str, str | None]] = {
     "field.voltage": ("Reverse bias", "V"),
     "field.irradiation_flux": ("Irradiation fluence", "cm⁻²"),
     "readout.sheet_resistance": ("Sheet resistance", "Ω"),
+    "readout.amplifier_temperature_K": ("Amplifier temperature", "K"),
     "digitizer.sampling_rate_GSps": ("Sampling rate", "GS/s"),
     "digitizer.full_scale_V": ("Full scale", "V"),
     "digitizer.offset_V": ("Offset", "V"),

@@ -146,10 +146,14 @@ def _run_signal(flow: Any) -> None:
     )
 
 
-def test_small_signal_is_optional_and_only_invalidates_readout_and_below(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config
+@pytest.mark.parametrize(
+    ("name", "first", "second"),
+    [("small_signal", False, True), ("amplifier_temperature_K", 300.15, 243.15)],
+)
+def test_optional_setting_only_invalidates_readout_and_below(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signal_config, name, first, second
 ) -> None:
-    key = "readout.small_signal"
+    key = f"readout.{name}"
     for wf in (SIGNAL, TCT, CFLM):
         assert key in wf.keys and key in wf.optional
         for piece in wf.slices:
@@ -162,20 +166,21 @@ def test_small_signal_is_optional_and_only_invalidates_readout_and_below(
     _run_signal(flow)
     original, record = _readout_node(flow, exp_root)
     assert key not in record["inputs"]["settings"]
-    modes: dict[bool, str] = {}
-    for mode in (False, True, False, True):
-        cfg["readout"]["small_signal"] = mode
+    modes: dict[float, str] = {}
+    for mode in (first, second, first, second):
+        cfg["readout"][name] = mode
         path.write_text(json.dumps(cfg))
         ran.clear()
         _run_signal(flow)
         node, record = _readout_node(flow, exp_root)
-        assert record["inputs"]["settings"][key] is mode
+        value = record["inputs"]["settings"][key]
+        assert type(value) is type(mode) and value == mode
         if mode in modes:
             assert not ran and node == modes[mode]
         else:
             assert ran == ["readout", "digitizer", "trigger", "reconstruction"]
             modes[mode] = node
-    assert modes[True] not in (original, modes[False])
+    assert len({original, *modes.values()}) == 3
 
 
 def test_single_stage_cir_content_change_invalidates_and_revert_reuses(
@@ -356,7 +361,7 @@ def test_waveforms_uses_recorded_afe_snapshot_when_present(
         EventCurrents(0, 0.0, np.zeros((1, 4)), np.zeros(1), 0.0),
     )
     device = json.loads(device_file("HPK-Si-PiN").read_text(encoding="utf-8"))
-    afe_snapshot = {
+    afe_snapshot: dict[str, Any] = {
         "name": "load",
         "sha256": {"load": "0" * 64},
         "stages": {},
@@ -397,7 +402,9 @@ def test_waveforms_uses_recorded_afe_snapshot_when_present(
         }
     )
 
-    assert seen == [{"stages": afe_snapshot["stages"], "load": afe_snapshot["load"]}]
+    assert "dtemp" not in afe_snapshot["load"]["elements"]["R1"]
+    expected = {"stages": afe_snapshot["stages"], "load": afe_snapshot["load"]}
+    assert seen == [readout.chain_at(expected, device["temperature"])]
 
 
 def test_cable_json_content_change_invalidates_and_revert_reuses(

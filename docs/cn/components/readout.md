@@ -124,7 +124,7 @@ R1 in 0 50
 | --- | --- | --- | --- |
 | `LOWEST_NOISE_HZ` | `1e3` | `Hz` | `src/raser/core/readout/job.py`，`ngspice` 频域噪声分析的起始频率下限（上限为奈奎斯特频率 $0.5 / \Delta t$） |
 | `PER_DECADE` | `50` | 点/十倍频程 | `src/raser/core/readout/spice.py`，`ngspice` `noise` 分析每十倍频程的采样频率点数 |
-| `ngspice` 噪声分析温度 | `27`（`300.15`） | `°C`（`K`） | `src/raser/core/readout/spice.py` 写进噪声网表的电路温度，适用于前端放大器和终端。器件电阻取器件文件的 `temperature` |
+| 电路基准温度 | `27`（`300.15`） | `°C`（`K`） | MNA 和 `ngspice` 都按照此温度与电阻的 `dtemp` 计算热噪声。[前端温度](../stages/readout.md)只调整放大级和末级负载中有噪电阻的 `dtemp`。器件电阻使用器件文件的 `temperature`。 |
 | `RECORD` | `256` | 倍 | `src/raser/core/readout/spectral_noise.py`，`noise_from_spectrum` 合成时域高斯噪声时的频域记录长度相对于波形时间箱数的倍数 |
 | `PART_EDGE` | `1e-3` | 无量纲 | `src/raser/core/readout/job.py`，保存输出通道波形及停止条形行局部电路扩展的电压摆幅占当事例最大通道摆幅的比例阈值 |
 | 脉冲方向探测参数 | 探针电容 `1e-12`、注入电荷 `1e-15`、`dt = 10e-12`、`2000` 箱（第 `5` 箱注入） | `F`, `C`, `s`, 箱 | `src/raser/core/readout/pulse_edge.py`，`chain_sign` 测试放大器链同相或反相的固定探针输入 |
@@ -225,7 +225,7 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 
 ### 频域噪声分析与时域合成（`spice.py`、`job.py`、`spectral_noise.py`）
 
-1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**：仅当运行传入整数 `noise_seed` 时叠加噪声（`noise_seed` 为 `None` 时输出无噪声波形）。代码对同一套器件电路加放大器链在首个感应电流源节点对之间放一个交流源 `I1 <from> <to> dc 0 ac 1`，对每个等效电路对称组 `circuit.alike` 取中间通道 `group[len(group) // 2]`，调用 `ngspice -b` 用器件文件的 `temperature` 求器件电阻的噪声，前端和终端取 `27 °C`，并执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`，算出从 $f_{\min} = 10^3\ \text{Hz}$ 到奈奎斯特频率 $f_{\max} = 0.5 / \Delta t\ \text{Hz}$、每十倍频程 `50` 点的单边输出电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
+1. **求解单边电压噪声谱密度（`noise_spectra`、`output_noise_spectrum`）**。只有 `noise_seed` 为整数时，程序才叠加噪声。程序选取 `circuit.alike` 每个对称组的中间通道 `group[len(group) // 2]`。对于 MNA 支持的线性电路（如探测器只含电容时的 `ABCStar+Termination50`），程序直接求解频域响应。其余电路由 `ngspice -b` 求解，在第一个感应电流源两端设置 `I1 <from> <to> dc 0 ac 1`，执行 `noise v(<node>) I1 dec 50 1000 <0.5/dt>`。两种方法都从 1 kHz 到奈奎斯特频率 `0.5/dt`，每十倍频程取 50 个点，输出单边电压噪声幅度谱密度 $S_V(f)$（单位 $\text{V}/\sqrt{\text{Hz}}$）。
 2. **频带功率积分与目标分布定义（`band_power`）**：对单事例长度 $n_{\text{bin}}$ 的每条保存波形，在长度 $N_{\text{rec}} = 256\,n_{\text{bin}}$（`RECORD = 256`）、频率步长 $\Delta f = 1 / (N_{\text{rec}}\,\Delta t)$（`Hz`）的实傅里叶频率网格 $f_k = k\,\Delta f$（$k = 0, 1, \dots, \lfloor N_{\text{rec}}/2 \rfloor$）上，由梯形积分累积功率函数 $P(f) = \int_0^f S_V^2(f')\,df'$（谱范围外功率密度置 `0`，单位 $\text{V}^2$）计算第 $k$ 个频带的功率 $\Delta P_k$；参考构造中的复高斯谱标准差 $\sigma_k$ 为：
    $$\Delta P_k = P\!\left(f_k + \tfrac{1}{2}\Delta f\right) - P\!\left(\max\!\left(f_k - \tfrac{1}{2}\Delta f,\, 0\right)\right), \qquad \sigma_k = \frac{1}{2}\,N_{\text{rec}}\sqrt{\Delta P_k} \tag{1}$$
    其中：
@@ -242,16 +242,48 @@ I1 undepleted top_pad PWL(2.5e-12 0 7.5e-12 2e-06 1.25e-11 5e-06 1.75e-11 1e-06)
 
 ## 库里有哪些组件
 
-`raser/components/afe/` 包含以下 5 个 SPICE 电路组件与 1 个线缆组件：
+`raser/components/afe/` 包含以下 6 个 SPICE 电路组件与 1 个线缆组件：
 
 | 组件名称 | 端口数 | 电路描述 | 出处 | 适用的器件或实验 |
 | --- | --- | --- | --- | --- |
+| `ABCStar` | 2（放大器级：`in`, `out`） | ATLAS ITk 条形探测器读出芯片的一个通道：前放、第二放大级（booster）、成形级各用理想源表示，保留反馈与负载的电阻、电容；达峰 `22 ns`，增益 `85 mV/fC`，输入接 `3.5 pF`、`6 pF` 时等效噪声电荷 `563 e`、`742 e` | 文件头注释：K.J.R. Cormier et al., JINST 16 (2021) P07061；两个噪声值读自该文图 20 的曲线 | 条形器件的单脉冲读出（如 `ABCStar+Termination50`） |
 | `BroadBandCividec` | 2（放大器级：`in`, `out`） | CIVIDEC C2 宽带同相电流放大器，带宽 `1 MHz - 2 GHz`，增益 `40 dB`，输入 `1 nF` 耦合与 `1 MOhm` 偏置，输入输出阻抗 `50 Ohm`，等效输入电流噪声 `0.4 uA rms` | 文件头注释：CIVIDEC 数据手册 *"C2 Broadband Amplifier, 2 GHz, 40 dB"* | 宽带电流读出（如 `BroadBandCividec+Termination50`） |
 | `ChargeSensitiveCremat` | 2（放大器级：`in`, `out`） | Cremat CR-110-R2.2 电荷灵敏前放，反馈电容 `Cf = 1.4 pF` 并联 `Rf = 100 MOhm`，空载增益 `1.4 V/pC`，衰减时间 `140 us`，输出阻抗 `50 Ohm` | 文件头注释：Cremat CR-110-R2.2 应用指南（2023 年 7 月）与 Cremat 官网 LTspice 模型 `CR-110-R2` | 电荷灵敏前放读出（如 `ChargeSensitiveCremat+Termination50`） |
 | `Gali52` | 2（放大器级：`in`, `out`） | Mini-Circuits GALI-52+ 反相增益模块，低频增益 `22.66 dB`，极点 `1.41 GHz`，输入输出阻抗 `50 Ohm` | 文件头注释：Mini-Circuits GALI 系列数据手册（`50 mA`、`4.4 V`、`50 Ohm` 系统下 `100 MHz` 至 `2 GHz` S 参数单极点拟合） | [`readout`](../stages/readout.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md)、[`tct`](../bench/tct.md)、[`bmos`](../apps/bmos.md)、[`cflm`](../apps/cflm.md) 默认链第二级 |
 | `SantaCruz` | 2（放大器级：`in`, `out`） | UC Santa Cruz 单通道 LGAD 读出板，基于 `BFR840L3RHESD` 的 `475 Ohm` 反馈反相跨阻放大级，`2.25 V` 供电，输入输出 `3.3 nF` 交流耦合 | 文件头注释：SCIPP/UCSC 原理图 *"Prototype Beam Test Board"*（M. Wilder, 2016-02-19, `proto_beam_test_board_V1.1C.pdf`） | [`readout`](../stages/readout.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md)、[`tct`](../bench/tct.md)、[`bmos`](../apps/bmos.md)、[`cflm`](../apps/cflm.md) 默认链第一级 |
 | `Termination50` | 1（终端负载：`in`） | `50 Ohm` 接地终端负载电阻 | 文件头注释：示波器或后级仪器的 `50 Ohm` 输入端接 | [`readout`](../stages/readout.md)、[`signal`](../bench/signal.md)、[`timeres`](../bench/timeres.md)、[`tct`](../bench/tct.md)、[`bmos`](../apps/bmos.md)、[`cflm`](../apps/cflm.md) 默认链末级负载 |
 | `Belden8259` | 线缆 JSON（无端口） | RG58 同轴电缆，特性阻抗 `50 Ohm`，速度因子 `0.66`，`100 MHz` 衰减 `0.177 dB/m`、`1000 MHz` 衰减 `0.748 dB/m` | `source` 字段：Belden 8259 产品数据表 | 模拟传输线延迟、阻抗失配反射及高频衰减色散（`readout.cable`） |
+
+![ABCStar 原理图](../../images/readout/schematic-ABCStar.png)
+
+`ABCStar` 原理图：四级读出的前三级。第四级是甄别器，在芯片上逐条拿 `out` 与阈值比较，不在文件里；RASER 逐条比较阈值在 [`reconstruction`](../stages/reconstruction.md) 环节，所有条共用 `reconstruction.threshold`，没有逐道修调。芯片的晶体管模型不公开，三级的数值一部分取自论文，其余按整个通道的指标定：
+
+| 级 | 取自论文的值 | 按整个通道的指标定的值 |
+| --- | --- | --- |
+| 前放 | 栅电容 `Cg = 0.6 pF`；开环增益 `75 dB`、增益带宽 `1.5 GHz`（写成 `E1`、`Ro1`、`Co1`）；反馈 `Rf = 105 kOhm`、`Cf = 60 fF`、`Cf1 = 68 fF` | `Rn = 380 Ohm`、`Rp = 83 kOhm`，按输入接 `3.5 pF`、`6 pF` 时瞬间注入的[等效噪声电荷](../core/readout.md#等效噪声电荷) `563 e`、`742 e` 定 |
+| 第二放大级 | 开环增益 `48 dB`、增益带宽 `300 MHz`（写成 `E3`、`Ro2`、`Co2`）；`R1 = 15 kOhm`、`R2 = 150 kOhm` | 无 |
+| 成形级 | 负载 `Rs = 64 kOhm`（芯片上是电流驱动 `Rs`，这里等效为电压源 `E5` 串联 `Rs`） | `Cs = 170 fF`，按论文的达峰 `22 ns` 定；`E5 = 2.84`，按论文的增益 `85 mV/fC` 定 |
+
+- 两个噪声值读自图 20 中单颗芯片测量的曲线，曲线在 `3.5 pF`、`6 pF` 处没有测点。达峰时间和增益按输入接 `3.5 pF` 定，这是本组件的假设，论文没有写它们对应的输入电容。这里的输入电容都是接在 `in` 上的，不含 `Cg`。改 `Cs` 会同时改变达峰时间、增益和半高宽，`E5` 要重新定。
+- `Rn` 代表晶体管的电压噪声，`Rp` 代表 `Rf` 之外的电流噪声，两者都不是芯片上的元件。`Ro1`、`Ro2` 只用来写出增益带宽，不产生噪声。
+- `E2`、`E4`、`E6` 是增益为 1 的理想缓冲。与论文图 9 一致，`Cf1` 从前放缓冲 `E2` 之前引回输入，`Cf`、`Rf` 从 `E2` 之后引回，电荷增益由 `Cf + Cf1` 决定。
+- 芯片的成形级是差分的，两路各有一组 `Rs`、`Cs`。文件用一路代表两路之差：`out` 是差分信号，`E5` 是差分增益。
+- 芯片的公共阈值和逐道修调（trim）是分别加在两路 `Rs` 上的直流电流，只移动基线，不改变脉冲和等效噪声电荷，所以不在文件里。
+- 输出与流入 `in` 的电流同号，后接 `Termination50` 时增益不变。电路是线性的，在[线性求解范围](../core/readout.md)内不需要 `ngspice`。
+
+噪声在定 `Rn`、`Rp` 的那两个点上与论文相符（本组件算出 `563 e`、`742 e`），除此之外没有检验。下列脉冲量没有用来定元件值，可用来检验，输入都接 `3.5 pF`：
+
+| 量 | 论文 | 本组件 |
+| --- | --- | --- |
+| 第二放大级输出的达峰时间 | 约 `13 ns` | `12.8 ns` |
+| 第二放大级输出的增益 | 约 `35 mV/fC` | `42.7 mV/fC` |
+| 输出脉冲的半高宽 | 约 `34 ns` | `30.9 ns` |
+
+论文给出成形级的增益为 `4.5`，本组件没有采用：`E5` 取 `4.5` 时整个通道的增益是 `134 mV/fC`，高于论文的 `85 mV/fC`，从论文看不出差在哪里。`E5` 几乎不影响等效噪声电荷，但以伏特表示的阈值随它成比例变化。
+
+文件没有模拟成形级前的交流耦合、芯片装上模块后增加的噪声，以及偏置或辐照引起的变化。模型在 `27 °C` 下确定 `Rn` 和 `Rp`，论文没有注明图 20 的测量温度。计算电阻热噪声时，前端默认与传感器同温，也可以用 [`readout.amplifier_temperature_K`](../stages/readout.md) 单独指定温度。在 `ABCStar+Termination50` 中，温度设置影响 `ABCStar` 的 `Rn`、`Rp`、`Rf`、`R1`、`R2`、`Rs` 和负载的 `R1`。`Ro1` 和 `Ro2` 标有 `noisy=0`，不产生热噪声。模型保持增益不变，未模拟晶体管跨导随温度的变化。
+
+图由 `raser readout --draw schematic <实验文件夹>` 画出，该实验 `config.json` 的 `readout.amplifier` 写 `"ABCStar"`，图存为 `./afe/ABCStar/plots/schematic.png`。
 
 ![BroadBandCividec 原理图](../../images/readout/schematic-BroadBandCividec.png)
 
