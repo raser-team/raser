@@ -33,6 +33,7 @@ from . import save_milestone
 from . import loop_section
 from . import hemt_solver_2d_transport_v1
 from .hemt_sweep import sweep_settings
+from .hemt_gamma_tid import HEMT_PHYSICS_KEYS
 from . import physics_drift_diffusion
 from .physics_irradiation import custom_levels
 from .assets import bias_file_name
@@ -218,11 +219,12 @@ def build(kwargs, write=True):
         # What the HEMT solve reads from the device is read here as well,
         # so that all of it is noted before the solve starts.
         # The transfer sweep is that of `raser hemt`: told before anything is built.
-        sweep_settings(kwargs.get("own") or {})
         hp = MyDetector.device_dict["hemt_physics"]
-        for key in ("transport_v1", "al_mole_fraction", "ga_face", "pseudomorphic_barrier",
-                    "polarization_parameter_set", "band_parameter_set", "polarization_spread_nm"):
+        for key in HEMT_PHYSICS_KEYS:
             hp.get(key)
+        t_v1 = hp.get("transport_v1")
+        if not (isinstance(t_v1, dict) and t_v1.get("allow_high_vds", False)):
+            sweep_settings(kwargs.get("own") or {})
         mesh = MyDetector.device_dict["mesh"]
         mesh["2D_mesh"], mesh.get("plugin"), mesh.get("gmsh_mesh")
         "doping" in MyDetector.device_dict
