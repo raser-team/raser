@@ -35,6 +35,7 @@ from raser.core.device.build_device import Detector
 from raser.core.device.build_device import SOLVER
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
+from raser.core.device.build_device import silicon_lifetimes
 from raser.core.device.build_device import validate_device_keys
 from raser.core.device.geometry import mesh_axes
 from raser.core.device.geometry import section_solve_device
@@ -44,7 +45,7 @@ from raser.core.field.assets import field_pickle_path
 from raser.core.field.assets import weighting_contacts
 from raser.core.field import gmsh_mesh
 from raser.core.field.gmsh_mesh.validator import validate_msh
-from raser.core.field.reading import changed
+from raser.core.field.reading import changed, models_recorded
 from raser.core.field.solved import HAS_DEVSIM
 from raser.core.field.solved import record_of
 from raser.core.field.solved import validate_tcad_trapping_mode
@@ -619,7 +620,7 @@ def find(settings, device, files=None, device_name=None):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        if settings["imported"] is None and not _models_recorded(read, my_d):
+        if settings["imported"] is None and not models_recorded(read, my_d):
             continue
         if (
             settings["imported"] is None
@@ -630,17 +631,6 @@ def find(settings, device, files=None, device_name=None):
         if not changed(read, my_d):
             return folder
     return None
-
-
-def _models_recorded(read, my_d):
-    """Whether a solved node says which mobility and bandgap narrowing models
-    it was solved with and, with gain in two or three dimensions, that its
-    avalanche generation was summed over the cells: a node solved before the
-    solve noted them does not."""
-    needed = {"mobility_model", "bandgap_narrowing"}
-    if my_d.has_avalanche and my_d.dimension != 1:
-        needed.add("impact_generation")
-    return needed <= read.get("attributes", {}).keys()
 
 
 def _raw_bgn_name(device):
@@ -659,7 +649,11 @@ def point_name(settings, device, options=None):
     it is not the device's, the mode when it is not full, in the order of
     their keys."""
     eff_d = signal_device(_effective_device(options or {}, device))
-    named = []
+    named: list[tuple[str, object]] = []
+    if device.get("material") == "Si" and settings.get("imported") is None and (
+        eff_d.device_dict.get("srh_lifetime") or eff_d.device_dict.get("parameter", {}).get("name") in ("taun", "taup")
+    ):
+        named.extend(silicon_lifetimes(eff_d.device_dict).items())
     if options is not None and "bandgap_narrowing" in options:
         if eff_d.bandgap_narrowing != _raw_bgn_name(device):
             named.append(
@@ -701,6 +695,8 @@ def _view(settings, device, folder, options=None, *, wait: bool = False):
     name = point_name(settings, device, options)
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
     values.update(settings.get("own", {}))
+    if device.get("material") == "Si" and settings.get("imported") is None:
+        values["srh_lifetime"] = silicon_lifetimes(device)
     if options and "field.mesh_id" in options:
         values["mesh_id"] = options["field.mesh_id"]
     if options is not None and "bandgap_narrowing" in options:
@@ -1084,8 +1080,8 @@ def outdated(old, record):
     my_d = signal_device(solve_device, path or device["det_name"], files=files)
     if "read" not in old:
         return None  # nothing was solved yet
-    if not is_imported and not _models_recorded(old["read"], my_d):
-        return "the field was solved before mobility_model, bandgap_narrowing or impact_generation was recorded"
+    if not is_imported and not models_recorded(old["read"], my_d):
+        return "the field was solved before mobility_model, bandgap_narrowing, srh_lifetime or impact_generation was recorded"
     if not is_imported and "defect" in my_d.device_dict and "defect" not in old["read"]["keys"]:
         return "the field was solved without recording the defect block"
     differing = changed(old["read"], my_d)
@@ -1173,6 +1169,7 @@ WORKFLOW = Workflow(
     sections=("field",),
     scanned=("field",),
     slots={"field.device": "device"},
+    open_blocks=("device.srh_lifetime",),
     in_file={"field.voltage": "device.bias.voltage"},
     validate=_one_bias_and_a_mode,
     seeds=False,
@@ -1442,6 +1439,14 @@ def run(kwargs):
 
                 config = read_config(WORKFLOW, project_path("field"))
                 written = config.get("set", {})
+                if any(
+                    key == "field.device.srh_lifetime"
+                    or key.startswith("field.device.srh_lifetime.")
+                    for key in (*written, *config.get("scan", {}))
+                ):
+                    raise ValueError(
+                        "field.device.srh_lifetime cannot change a TCAD import"
+                    )
                 if written.get("field.mesh") is not None or any(
                     value is not None for value in config.get("scan", {}).get("field.mesh", ())
                 ):

@@ -198,6 +198,7 @@ The eight stages are `field`, `deposit`, `current`, `readout`, `digitizer`, `tri
 
 - **Ownership of results and plots**: `analysis` is responsible for the results of the whole experiment; each scan point has its own results, and plots summarizing points and trends are written into the cross-point `across` node and viewed through `<experiment>/analysis`. Each stage's own plots are placed in that stage's own output.
 - **Shared field**: A device's field is an asset of that device, stored in `./<device>/field/` and shared by all experiments on it.
+- A silicon device can specify electron and hole SRH lifetimes independently. Users can scan one lifetime or combine two lists. The field solver keeps a separate field and I–V curve for each pair and records the values it used. Users can select fitted values from the device documentation. Ordinary simulations do not read measured curves. Decay during drift remains a separate transport setting.
 - **Staleness notices and node fingerprints**: Staleness checking only notifies: when the code version differs from the one recorded in a node, a notice is printed and the existing result is reused as usual. The identity of each stage node is determined by the fingerprint of the inputs it reads (`node.json`), and the node IDs used by each scan point are recorded in `points.json`.
 
 Data files read and written by each stage and slice dependency rules are in [stages/README.md](stages/README.md) and [lifecycle/slices.md](lifecycle/slices.md).

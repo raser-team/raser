@@ -149,26 +149,118 @@ def run_indexed_jobs(
     if use_cluster:
         from raser.lifecycle import scheduler
 
-        accepted: list[int] = []
-        failed: dict[int, Exception] = {}
-        for index, command in zip(numbers, plan.commands):
+        numbers_list = list(numbers)
+        submission_state = (
+            "queued" if os.environ.get("RASER_SUBMIT_QUEUE") else "accepted"
+        )
+        if len(numbers_list) == 1:
             try:
-                plan = scheduler.main(destination, command, mem, is_test=False)
+                single_result = scheduler.main(
+                    destination, plan.commands[0], mem, is_test=False
+                )
+            except scheduler.SubmissionStatusUnknownError as exc:
+                unknown_single_ids: dict[int, str | None] = (
+                    exc.job_ids
+                    if exc.job_ids is not None
+                    else {numbers_list[0]: exc.partial_job_id}
+                )
+                raise scheduler.SubmissionStatusUnknownError(
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    f"({exc}); check the cluster queue before retrying",
+                    partial_job_id=exc.partial_job_id,
+                    job_ids=unknown_single_ids,
+                ) from exc
+            except ValueError as exc:
+                if isinstance(exc, UnicodeError):
+                    raise scheduler.SubmissionStatusUnknownError(
+                        f"Cluster submission status unknown for indices {numbers_list} "
+                        "(scheduler output could not be decoded); check the cluster queue before retrying",
+                        job_ids={numbers_list[0]: None},
+                    ) from exc
+                raise
             except Exception as exc:
-                failed[index] = exc
-            else:
-                accepted.append(index)
-                if submitted is not None:  # (job index, what the scheduler named it)
-                    submitted(index, getattr(plan, "job_id", None))
-        if failed:
-            submission_state = (
-                "queued" if os.environ.get("RASER_SUBMIT_QUEUE") else "accepted"
+                if isinstance(exc.__cause__, UnicodeError):
+                    raise scheduler.SubmissionStatusUnknownError(
+                        f"Cluster submission status unknown for indices {numbers_list} "
+                        "(scheduler output could not be decoded); check the cluster queue before retrying",
+                        job_ids={numbers_list[0]: None},
+                    ) from exc
+                raise RuntimeError(
+                    f"Cluster {submission_state} indices []; "
+                    f"failed indices {numbers_list}"
+                ) from exc
+            if submitted is not None:  # (job index, what the scheduler named it)
+                job_id = getattr(single_result, "job_id", None)
+                try:
+                    submitted(numbers_list[0], job_id)
+                except Exception as exc:
+                    desc = f"{numbers_list[0]} ({job_id})" if job_id is not None else str(numbers_list[0])
+                    raise RuntimeError(
+                        f"Cluster {submission_state} indices {numbers_list}, "
+                        f"recorded indices [], "
+                        f"but failed to record indices [{desc}]"
+                    ) from exc
+            return single_result
+
+        shared_command = (*command_prefix, *tail)
+        try:
+            batch_result = scheduler.main_batch(
+                destination, shared_command, numbers_list, mem, is_test=False
             )
+        except scheduler.SubmissionStatusUnknownError as exc:
+            unknown_batch_ids: dict[int, str | None] = (
+                exc.job_ids
+                if exc.job_ids is not None
+                else {index: None for index in numbers_list}
+            )
+            raise scheduler.SubmissionStatusUnknownError(
+                f"Cluster submission status unknown for indices {numbers_list} "
+                f"({exc}); check the cluster queue before retrying",
+                partial_job_id=exc.partial_job_id,
+                job_ids=unknown_batch_ids,
+            ) from exc
+        except ValueError as exc:
+            if isinstance(exc, UnicodeError):
+                raise scheduler.SubmissionStatusUnknownError(
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    "(scheduler output could not be decoded); check the cluster queue before retrying",
+                    job_ids={index: None for index in numbers_list},
+                ) from exc
+            raise
+        except Exception as exc:
+            if isinstance(exc.__cause__, UnicodeError):
+                raise scheduler.SubmissionStatusUnknownError(
+                    f"Cluster submission status unknown for indices {numbers_list} "
+                    "(scheduler output could not be decoded); check the cluster queue before retrying",
+                    job_ids={index: None for index in numbers_list},
+                ) from exc
             raise RuntimeError(
-                f"Cluster {submission_state} indices {accepted}; "
-                f"failed indices {list(failed)}"
-            ) from next(iter(failed.values()))
-        return plan
+                f"Cluster {submission_state} indices []; "
+                f"failed indices {numbers_list}"
+            ) from exc
+        if submitted is not None:
+            job_ids = getattr(batch_result, "job_ids", None) or {}
+            recorded: list[int] = []
+            record_errors: list[tuple[int, str | None, Exception]] = []
+            for index in numbers_list:
+                job_id = job_ids.get(index)
+                try:
+                    submitted(index, job_id)
+                except Exception as exc:
+                    record_errors.append((index, job_id, exc))
+                else:
+                    recorded.append(index)
+            if record_errors:
+                failed_desc = ", ".join(
+                    f"{idx} ({jid})" if jid is not None else str(idx)
+                    for idx, jid, _ in record_errors
+                )
+                raise RuntimeError(
+                    f"Cluster {submission_state} indices {numbers_list}, "
+                    f"recorded indices {recorded}, "
+                    f"but failed to record indices [{failed_desc}]"
+                ) from record_errors[0][2]
+        return batch_result
 
     # With log_folder, the log of job i is <log_folder>/job_<i>.log.
     logs = [None if log_folder is None else Path(log_folder) / f"job_{index}.log" for index in numbers]

@@ -68,6 +68,7 @@ def _fake_read(device: dict[str, Any], name_hint: str) -> dict[str, Any]:
     reading.material
     reading.mobility_model
     reading.bandgap_narrowing
+    reading.srh_lifetime
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict["doping"]["Donors"]
     reading.device_dict["bias"]["electrode"]
@@ -586,6 +587,23 @@ def test_ls_central_approximation_routes_nonmidpoints_and_excludes_ends() -> Non
                 placed.to_section(x, y, 12.25)
             with pytest.raises(OutsideSection):
                 placed.section_cm(x / 1e4, y / 1e4, 12.25 / 1e4)
+
+
+def test_a_central_section_that_does_not_say_its_lifetimes_is_not_assembled(
+    tmp_path: Path,
+) -> None:
+    ls = Detector("ATLAS18LS")
+    read = _fake_read(section_solve_device(ls.device_dict), ls.definition_path)
+    del read["attributes"]["srh_lifetime"]  # as a node solved with the former lifetimes
+    settings = {"voltage": ls.voltage, "irradiation_flux": ls.irradiation_flux}
+    (tmp_path / "node.json").write_text(
+        json.dumps({"inputs": {"read": read, "settings": settings}})
+    )
+
+    with pytest.raises(
+        ValueError, match="incompatible central field: models or lifetimes not recorded"
+    ):
+        AssembledField.from_central_section(ls, tmp_path)
 
 
 @pytest.mark.parametrize("nominal", [True, False])

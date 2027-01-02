@@ -325,7 +325,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `eps_0` | `8.8541878128e-14` | F/cm | 同上（取自 `core/model/constants.py`），及各材料 `Permittivity` | 无 |
 | `T0` | `300.0` | K | 同上，区域参数 | 无 |
 | `vel_mean` | `1e7` | cm/s | 缺陷俘获的热速度 $v_{\text{th}}$（除 HPTM 外） | 无 |
-| `taun`, `taup` | Si `7e-3`/`7e-3`；SiC 见 [model.md](model.md) 的「SRH 复合」（Zhao 等式 (7)、表 1）；Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME`, `SIC_SRH_LIFETIME` | 无 |
+| `taun`, `taup` | Si `1e-3`/`1e-3`；SiC 见 [model.md](model.md) 的「SRH 复合」（Zhao 等式 (7)、表 1）；Diamond `5.6e-7`/`2.4e-7` | s | `SRH_LIFETIME`, `SIC_SRH_LIFETIME` | 无 |
 | `n1`, `p1` | $n_i$ | $\text{cm}^{-3}$ | SRH 陷阱取本征能级 | 无 |
 | `n_i`（`gas`） | `1e-9` | $\text{cm}^{-3}$ | 权重场介质 | 无 |
 | `EDGE_FIELD` 偏移 | `1` | V/cm | 电离系数中 $|E| + 1$ | 无 |
@@ -515,7 +515,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 10. **多维场的击穿积分**（`check_breakdown`）。[载流子输运](current.md) 在漂移前检查各列，缺少深度轴 `z` 时抛出 `ValueError`。列坐标使用网格本身的坐标，不按周期折回。完整直角网格逐列读取原始节点电势。非规则二维网格在每个横向节点位置查询全部深度节点的电势，遇到非有限值时报错。非规则三维网格在每个不同的节点横向位置 $(x,y)$ 沿深度与四面体求交，按各段的实际厚度和该段恢复场 $z$ 分量的段平均积分；$z$ 分量在段两端严格异号时在线性零点切成两段，各取所在端值的一半，即该段上的平均，与漂移和局部雪崩取同一个场。网格外的间隙分开计算，只有单点相交的列没有积分长度。
     每列按第 9 步在电场变号或经过零场时分段，取所有段中最大的 $I_{\text{bd}}$。非规则三维网格上恢复场在单元内变号时在零点切开；恢复场的深度分量在某段端点恰为零时（如相邻两段在公共端点同为零），在该处插入宽度为零的零场区，两侧同号也分为两段，积分长度不变。积分为 `NaN` 或最大值 $\ge 1$ 时抛出 `ValueError`，写明列坐标。结果与失败消息按材料、雪崩模型和温度缓存。重新加载电势时清除该缓存与平面增益。
 
-11. `AssembledField.from_central_section` 核对场节点的求解条件，按排放置同一份场。`section_at` 对未覆盖的位置报告 `OutsideSection`。在名义分区的端点或已知覆盖范围之外，异常会指出对应端部缺少的资料。外端引用布局的 `outer_pad_provenance`，排间引用相应边界的 `provenance`。重复条的电容按名义条长换算，同排相邻条之间使用条间电容，跨排的通道分开。
+11. `AssembledField.from_central_section` 核对场节点的求解条件，包括节点是否写明求解所用的模型和硅的寿命（与查找场节点同一判断，TCAD 导入的场不查），不符时抛出 `ValueError`，然后按排放置同一份场。`section_at` 对未覆盖的位置报告 `OutsideSection`。在名义分区的端点或已知覆盖范围之外，异常会指出对应端部缺少的资料。外端引用布局的 `outer_pad_provenance`，排间引用相应边界的 `provenance`。重复条的电容按名义条长换算，同排相邻条之间使用条间电容，跨排的通道分开。
 
 ### TCAD 场的导入
 
@@ -609,7 +609,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `bandgap_narrowing` | `null`（`"Schwandt"` 未显式指定时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型，可选 `null` 或 `"Slotboom"`（需 `"Si"` 且 $T \ge 250\ \text{K}$）；`"Schwandt"` 显式设为非 `"Slotboom"`（含显式 `null`）抛出 `ValueError` |
 | `mobility_model` | 材料缺省模型 | 无 | 式 (4) 的迁移率模型，见 [model.md](model.md) |
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `enable_gain` 为真时启用式 (7)（二维、三维为式 (7a)、(7b)），系数取 `avalanche_model` |
-| `parameter` | 无 | 依参数 | 一个 `{"name", "value"}` 对象，在材料常数之后写入器件区域的一个 DEVSIM 区域参数；一个器件文件写一个参数。可指定已有的区域参数，或用 `taun` 或 `taup` 将 4H-SiC 中对应载流子的节点寿命替换为固定秒数。其他名称会引发 `ValueError: the device file sets parameter <name>, which region <region> does not have`；`F_sat` 的报错说明它已随陷阱辅助隧穿项删除。求权重场时区域材料换成介质 `gas`，这个参数不写入 |
+| `srh_lifetime` | 电子、空穴各 `0.001` | s | 硅器件可分别设置 `tau_n`、`tau_p`。`CreateSiliconConstant` 将实际值写入各硅区域的 `taun`、`taup`。存档偏压的 `*.parameters.json` 记录两者。器件也可通过 `parameter` 指定其中一项，同一项只能指定一次。其他场输入相同时，两种写法解析出的寿命相同即可复用同一个场。 |
+| `parameter` | 无 | 依参数 | 一个器件文件可以用 `{"name", "value"}` 指定一个 DEVSIM 区域参数。硅的 `taun` 或 `taup` 与材料常数一起设置，其他参数在材料常数之后设置。可指定已有的区域参数，或用 `taun` 或 `taup` 将 4H-SiC 中对应载流子的节点寿命替换为固定秒数。其他名称会引发 `ValueError: the device file sets parameter <name>, which region <region> does not have`；`F_sat` 的报错说明它已随陷阱辅助隧穿项删除。求权重场时区域材料换成介质 `gas`，这个参数不写入 |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | 正值表示均匀体载流子产生率，与 TCAD 的 `ConstantCarrierGeneration` 同号。内部使用 `U_const = -G_const`。数值或 DEVSIM 节点表达式字符串适用于所有半导体区域。按材料设置时使用字典，例如 `{"GaN": 1e12, "AlGaN": 0}`。省略该键或某种材料时，该材料取 `0`。材料键使用 `Si`、`SiC`、`Diamond`、`GaN` 或 `AlGaN`。加载器拒绝旧键 `U_const`，迁移时将数值取反，表达式整体取反。 |
 | `frequency` | `ac.frequency` | Hz | 小信号频率 |
 | `field.solver` | `SOLVER` | 见下表 | 逐层覆盖求解器设置 |

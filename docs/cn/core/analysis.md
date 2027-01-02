@@ -49,7 +49,7 @@ $$\sigma_{68} = \frac{q_{0.84}(X_{\text{in}}) - q_{0.16}(X_{\text{in}})}{2} \tag
 - $H$：$\mathcal{L}$ 在极小值点处关于 $(\tilde{\mu}, \ln\tilde{\sigma})$ 的 $2\times 2$ 海森矩阵（曲率矩阵，无量纲）；$\sigma_{\mu}$ 与 $\sigma_{\sigma}$ 分别为由逆海森矩阵和指数误差传递还原的均值标准误 `mean_error` 与核心宽度标准误 `sigma_error`，与输入量同单位；
 - $q_{0.16}(X_{\text{in}}), q_{0.84}(X_{\text{in}})$：窗口内子样本 $X_{\text{in}}$ 的 $16\%$ 与 $84\%$ 分位数，与输入量同单位；$\sigma_{68}$ 为分位数半宽，与输入量同单位（理想未截断高斯分布下等于 $\sigma$）。
 
-单轮截断高斯最大似然拟合由 `resolution.py` 中的 `truncated_gaussian(values, low, high)` 调用 `scipy.optimize.minimize` 的 `"L-BFGS-B"` 算法求解；多轮缩窗迭代由 `core_width(values, window=None)` 执行，缺省 `window=None` 时取式 (2) 为初窗，每轮拟合后将窗口收缩为 $[\mu - 2\sigma,\, \mu + 2\sigma]$，最多迭代 `ROUNDS = 6` 轮。双侧截断正态分布的最大似然参数估计见文献 [3]，无分箱似然拟合与曲率协方差估计见文献 [4]，有界限内存拟牛顿算法 L-BFGS-B 见文献 [5]。
+单轮截断高斯最大似然拟合由 `resolution.py` 中的 `truncated_gaussian(values, low, high)` 调用 `scipy.optimize.minimize` 的 `"L-BFGS-B"` 算法求解；多轮缩窗迭代由 `core_width(values, window=None)` 执行，缺省 `window=None` 时取式 (2) 为初窗，每轮拟合后将窗口收缩为 $[\mu - 2\sigma,\, \mu + 2\sigma]$，默认最多迭代 `ROUNDS = 6` 轮。双道 `dut-ref` 的 S+B 沿用式 (2) 的初窗，`coincidence_width` 将迭代上限设为有效时间差的个数。双侧截断正态分布的最大似然参数估计见文献 [3]，无分箱似然拟合与曲率协方差估计见文献 [4]，有界限内存拟牛顿算法 L-BFGS-B 见文献 [5]。
 
 ### 直线径迹与残差
 
@@ -179,12 +179,12 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 | 常数或写死数值 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `ELEMENTARY_CHARGE` | `1.602176634e-19` | $\text{C}$ | `collection.py` 中换算初始电离总电荷使用的元电荷 $e$，取自 `core/model/constants.py` 的 `ELEMENTARY_CHARGE_C` |
-| `ROUNDS` | `6` | 轮 | `resolution.py` 中 `core_width` 缩窗拟合的最大迭代轮数 |
+| `ROUNDS` | `6` | 轮 | `resolution.py` 中 `core_width` 的默认迭代上限，双道 `dut-ref` 的 S+B 除外 |
 | `MINIMUM_EVENTS` | `20` | 个 | `resolution.py` 中 `core_width` 要求的最小总样本数与单轮窗口内最小样本数 |
 | 初窗半宽倍数 | `8` | 无量纲 | `core_width` 在 `window=None` 时围绕中位数 `median` 展开 `deviation`（$\text{MAD}$）的倍数 |
 | 缩窗半宽倍数 | `2` | 无量纲 | `core_width` 每轮拟合后围绕 `mean` 更新下一轮窗口边界 `mean ± 2 * sigma` 的倍数 |
 | `sigma` 收敛容差 | `5e-3` | 无量纲 | `core_width` 判定相邻两轮 `sigma` 相对变化已收敛的阈值（$0.5\%$） |
-| 窗口收缩容差 | `1e-3` | 无量纲 | `core_width` 判定新窗口相对当前窗口宽度不再显著收缩的阈值（$0.1\%$） |
+| 窗口收缩容差 | `1e-3` | 无量纲 | `core_width` 在双道 `dut-ref` 的 S+B 以外判定新窗口相对当前窗口宽度不再显著收缩的阈值（$0.1\%$） |
 | 分位数区间 | `[0.16, 0.84]` | 无量纲 | `core_width` 计算窗口内样本 `sigma68` 所取的分位数端点 |
 | `step` | `1e-4` | 无量纲 | `truncated_gaussian` 计算负对数似然二阶中心差分海森矩阵的无量纲参数步长 |
 | `FWHM_OVER_SIGMA` | $2\sqrt{2\ln 2}$ | 无量纲 | `resolution.py`；高斯分布 FWHM 与标准差之比，式 (15) |
@@ -221,6 +221,10 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
    计算逆矩阵对角线平方根 `mean_error, ln_sigma_error = np.sqrt(np.diag(np.linalg.inv(curvature)))`，令 `mean = fit.x[0]`、`sigma = math.exp(fit.x[1])`，返回还原量纲后的 `(mean * scale, mean_error * scale, sigma * scale, sigma * ln_sigma_error * scale)`。
 
 ### 核心宽度多轮缩窗迭代与事例不足处理
+
+被测道减参考道的 S+B 初窗取全部有限时间差的中位数加减 8 倍中位绝对偏差。每轮在全部有效时间差中按窗口重新选取，沿用无分箱截断高斯似然和 20 个事例的下限。峰搜索不读取沉积真值。若背景主导分布，宽度收敛也不能证明拟合的是信号峰。
+
+每轮用本轮均值加减两倍拟合宽度作为下一轮窗口。相邻两轮宽度的相对变化不超过 0.5% 时才报告宽度。程序允许窗口重新居中。如果下一轮窗口超出初窗，或其两个端点与某一轮完全相同，程序停止迭代。遇到上述情况、样本不足、拟合失败或达到迭代上限时，程序保留诊断记录和错误原因，不报告宽度。迭代轮数以输入的有限时间差个数为上限。下述六轮限制和原有初窗、停止规则继续用于其他分布。
 
 `core_width(values, window=None)`（`resolution.py`）按以下步骤迭代提取分布核心宽度：
 
@@ -314,7 +318,7 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 - `resolution.py`：实现单窗口截断高斯拟合 `truncated_gaussian`、多轮缩窗核心宽度估计 `core_width`，以及全体样本与核心样本的 FWHM/均值估计 `fwhm_over_mean`、`mad_core_resolution`。拟合使用 `TooFewValues` 和 `NoSpread` 报告样本不足与零展宽。
 - `strip_angle/`：单层条形器件由多条电极波形估计径迹投影斜率 $q = \mathrm{d}x/\mathrm{d}z$ 与入射位置的估计器。`features.py`（需至少三根条的波形）与 `joint_features.py`（支持两根或三根按位置排序的条波形）从波形取特征，两者都要求波形时间轴完整覆盖基线窗与信号窗（否则抛出 `ValueError`），信号窗两端在采样点之间线性插值到窗口边界；`joint_features.py` 对 `current_A` 输入的噪声下限取 `current_noise_floor_A`（默认 `1e-12` A），对 `frontend_mV` 输入取 `noise_floor`；`strip_regression.py` 的 `StripRegressor` 做 `difference-peak`、`difference-waveform`、`ridge`、`mlp` 四种回归；`response.py`、`joint_strip.py` 做模板响应与分裂共形区间，未标定的模型不能保存，联合标定在全部分位数算成后才一次写入模型、失败后可用更多事例重试；`metrics.py` 的 `score` 与 `evaluate` 对真值打分，并在 `rows` 为空（以及 `evaluate` 中 `rows` 与 `fs` 长度不等）时抛出 `ValueError`，参与统计的真值、候选与区间宽度须为维数正确的有限值，否则抛出写明事例号和字段的 `ValueError`；联合区只在 `response.Sublevel` 定义一处：损失不超过上限的点在区内；构造时某个顶点、边或三角形的最小损失只因舍入超出上限（超出不到上限的 $10^{-10}$ 倍加该最小值各平方项之和的 $10^{-28}$ 倍）时，只把这个最小点并入联合区，不加宽度；投影的半宽与偏移由同一个上限算出，`evaluate` 经 `JointStripResponse.covers` 判覆盖：真值的损失不超过同一个上限，且斜率与入射位置落在这个上限给出的两个投影之内，才计为覆盖，所以判为覆盖的真值必在两个投影之内；损失超过上限的真值不计为覆盖，损失增量小于求和舍入、总和仍等于上限但落在投影外的真值也不计；`evaluate` 的 `rejection_reasons` 只数未接受的事例，按 `projected_cell_crossings` 分的每组同样给接受数、拒绝原因、误差与各置信水平的联合覆盖率和区宽。这些估计器由 [`raser telescope joint-strip`](../bench/telescope.md#单层条形测角raser-telescope-joint-strip) 调用，它的 `evaluate` 子命令就用 `metrics.py` 的 `score`（回归）与 `evaluate`（模板）打分，上面这些检查对命令行同样成立。`timing.py` 对每个事例取过阈且幅度最大的电极为中间条 C、它前后两根为 L 与 R（两旁都要有读出，否则不计；表里不足三个电极时每个比例都返回空数组），对事件表的每个恒比比例由 `CFD` 列求 $t_C - t_L$、$t_R - t_C$、$t_R - t_L$［s］与先后类型：`ranks` 给三者的名次（最早为 `0`，相同时刻同名次，`NaN` 为 `-1`），`order_of` 采用严格不等号（`left < centre < right` 为 `LCR`，`right < centre < left` 为 `RCL`，平局或含 `NaN` 均归 `other`）；`summary` 按真值角与比例汇总各类型的占比与各时间差的均值、样本标准差（`ddof=1`），输入为空（无扫描点、无作业或无比例）、同一点不同作业或各扫描点之间的恒比比例集合不一致时抛出 `ValueError`；`draw_order_vs_angle(entries, path)` 与 `draw_dt_vs_angle(entries, path)` 将 `.png` 与 `.pdf` 写入调用者传入的目录 `path`，在空输入或各角度比例集合不一致时抛出 `ValueError`。`opposite_area` 要求调用方先完成脉冲翻正与扣基线，求其最大一个负瓣的面积（取正，［V·s］），拒绝非有限样本或非正/非有限 `dt`（抛出 `ValueError`）；`aligned_samples` 把一个事例的各条脉冲在同一组时刻上线性插值（C 的 CFD 时刻前 $0.3\ \text{ns}$ 到后 $2.5\ \text{ns}$ 取 `32` 点），拒绝非有限 `anchor`、不等长或非严格递增时间轴以及窗口超出波形（抛出 `ValueError`）。这些量都由 analysis 从 CFD 列与数字化波形现算，事件表里没有。还没有环节调用它。
 - `tracking.py`：实现望远镜的实验级统计。`track_events` 把各槽位的团簇换到全局坐标、拟合直线径迹并求残差；`residual_widths` 求各被测器件残差的核心宽度；`draw_track`、`draw_residual` 画图。
-- `pairs.py`：多位置定时的配对计时与噪声假 hit。`pair_timing` 取在全部位置都被选中的事例，按沉积真值分别计算 S、B 和 S+B 的配对时间差核心宽度（某一套少于 20 个值，或中位绝对偏差为 0 时（例如过半的值相等，其余各不相同），这一套写 `events` 与 `error`，其余各套照算；有展宽的值拟合失败照常抛出），并按上文给出 `false_hits`；支持可选的 `pre_screened` 与 `deposit_hits` 参数：当其他槽位被惰性预筛时，将 `false_hits.<槽位>` 的 `candidates` 与 `expected` 记为 `None` 并按 `deposit_hits` 给出 `candidates_upper_bound` 与 `expected_upper_bound`、`pre_screened_by`、`pre_screened_skipped`，将被预筛槽位在 `event_rates.positions` 中的 `S_hz` 与 `noise_share` 记为 `None` 并加注预筛字段，同时恢复被跳过窗的窗长计权以计算 `noise_and_noise_hz` 与被预筛槽位的 `rate_hz`；`crossing_probability` 给 $q(v)$，`code_level` 给 $u$，`false_hit_probability` 给 $P$，`noise_coincidence_rate` 给单作业的纯噪声偶然符合率 $R$；`event_rate` 给 $w$，源组件没有 `activity` 时为 `None`；`event_rates` 给 `event_rates`。
+- `pairs.py`：多位置定时的配对计时与噪声假 hit。`pair_timing` 取在全部位置都被选中的事例，按沉积真值分别计算 S、B 和 S+B 的配对时间差核心宽度（某一套少于 20 个值，或中位绝对偏差为 0 时（例如过半的值相等，其余各不相同），这一套写 `events` 与 `error`，其余各套照算；双道 `dut-ref` 的 S+B 拟合失败时记录 `error` 和 `iterations`，其他有展宽的样本拟合失败时抛出异常），并按上文给出 `false_hits`；支持可选的 `pre_screened` 与 `deposit_hits` 参数：当其他槽位被惰性预筛时，将 `false_hits.<槽位>` 的 `candidates` 与 `expected` 记为 `None` 并按 `deposit_hits` 给出 `candidates_upper_bound` 与 `expected_upper_bound`、`pre_screened_by`、`pre_screened_skipped`，将被预筛槽位在 `event_rates.positions` 中的 `S_hz` 与 `noise_share` 记为 `None` 并加注预筛字段，同时恢复被跳过窗的窗长计权以计算 `noise_and_noise_hz` 与被预筛槽位的 `rate_hz`；`crossing_probability` 给 $q(v)$，`code_level` 给 $u$，`false_hit_probability` 给 $P$，`noise_coincidence_rate` 给单作业的纯噪声偶然符合率 $R$；`event_rate` 给 $w$，源组件没有 `activity` 时为 `None`；`event_rates` 给 `event_rates`。
 - `wepl.py` 提供 `water_stopping_power` 和 `wepl`，分别计算水的电子质量阻止本领和质子的水等效路径长度（命令行流程调用 `wepl`，`water_stopping_power` 供脚本与测试直接调用）。
 - `eta_position.py`：实现多电极条形器件读出条数 `readout_strip_count`、读出条中心物理坐标 `strip_electrode_centers`、按权重计算的团簇一维重心 `weighted_cluster_centers`（共用 `event_table.cluster_members`）、Turchetta 无参数 $\eta$ 位置修正 `eta_correct_positions` 与周期单元覆盖检验 `truth_covers_a_cell`。
 - `waveform_stats.py`：实现基于 PyROOT 的分箱高斯拟合函数 `fit_data_normal`、分箱朗道拟合函数 `fit_data_landau`、直方图箱边界 `bin_edges`、单元内偏移 `cell_offset`、通用读出电极中心坐标查询 `electrode_coordinates`，以及面向事件表数组和单事例字典的统计绘图类 `WaveformStatistics`（延迟导入 PyROOT）。
@@ -411,6 +415,10 @@ S 的事例率由源活度定。每个生成的事例代表的率为 $w = n_{\te
 | `points.json`: `[i].<channel>` | `dict` | $\text{s}$ | 该点各时间通道的 `{"sigma68", "sigma", "sigma_error"}`（该点无时间分辨结果时省略） |
 
 ### 绘图输出
+
+[`raser analysis --draw`](../stages/analysis.md#从已有结果重新绘图) 直接导出 `timing.windows` 的计数与 `timing.event_rates` 的 Hz 值。单道 S 表示该道有正能量沉积，即使噪声先过阈也归入 S。符合 S 要求两道都有沉积。程序按源活度将 S 计数换算成事例率。单道 B 率来自噪声模型，程序将纯噪声窗口通过触发和重建的概率除以窗长，再对窗口取平均。符合 B 率已经包含双道纯噪声偶然符合率，表中单列这一分量。解析噪声率没有逐事例时间，不能填入时间差谱。若沉积筛选要求两道都有沉积，单道有沉积、另一道由噪声触发的事例无法从这些文件恢复。
+
+定时表使用末轮截断高斯拟合的核心宽度 `sigma` 和由负对数似然曲率计算的拟合标准误差 `sigma_error`，单位从秒换算为 ps。单道宽度只使用该道选中、且有沉积真值和有效定时的 S 事例，时间残差为重建时刻减去该道最早沉积时刻。两道时间差为被测道减参考道。时间差谱按两道的 `truth` 是否都有效区分 S 和 B，黑线表示 S+B 末轮拟合。解析噪声率不参与拟合。
 
 下表列出链外直接调用 `WaveformStatistics` 各方法生成的 ROOT 统计图、`strip_angle/timing.py` 写入调用者传入目录 `path` 的 Matplotlib 定时图，以及 [../stages/analysis.md](../stages/analysis.md) 基于 `collection_efficiency` 与 `core_width` 输出生成的 Matplotlib 统计图；后两类各有 `.png`、`.pdf`，其中 stage 输出的 `trend` 写在 `<实验文件夹>/analysis/` 下，其余 stage 图写在 `points/<点名>/analysis/` 下。计数直方图的图例与图注都画在最高一格（及拟合曲线顶）上方留出的空带里，不压数据：`WaveformStatistics` 的 ROOT 图计数轴高度取最高处的 `HEADROOM = 1.35` 倍，图注自图框左上角起排、图例在右上角；`efficiency`、`amplitude` 与 `time_difference` 的纵轴上限取最高一格的 `1.35` 倍：
 

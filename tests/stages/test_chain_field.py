@@ -11,6 +11,7 @@ import pytest
 from raser.core.device.build_device import device_json
 from raser.core.field.assets import field_pickle_path
 from raser.core.field.reading import noted
+from raser.core.model.recombination import SRH_LIFETIME
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -76,6 +77,35 @@ def _kwargs(**given: Any) -> dict[str, Any]:
 
 def _held_in(root: Path, point: str) -> dict[str, str]:
     return json.loads((root / "runs" / point / "seed_1" / "run.json").read_text())["held_in"]
+
+
+@pytest.mark.parametrize("stage", ["signal", "tct"])
+def test_silicon_lifetime_is_checked_on_every_experiment_point(tmp_path, stage) -> None:
+    from raser_bench import tct
+
+    flow = WORKFLOW if stage == "signal" else tct.WORKFLOW
+    template = "HPK-Si-PiN" if stage == "signal" else "NJU-PiN"
+    config = json.loads((EXAMPLES / template / stage / "config.json").read_text())
+    config["device"] = "HPK-Si-PiN"
+    lifetime: dict[str, list[float | None]] = {"tau_p": [0.001, 0.007]}
+    config["field"]["device"] = {"srh_lifetime": lifetime}
+
+    def scan():
+        (tmp_path / "config.json").write_text(json.dumps(config))
+        return workflow._points(
+            flow, {"det_name": "HPK-Si-PiN"}, workflow.read_config(flow, tmp_path), {}
+        )
+
+    assert len(scan()[2]) == 2
+    for invalid in (None, -1):
+        lifetime["tau_p"] = [0.001, invalid]
+        with pytest.raises(ValueError, match=r"srh_lifetime\.tau_p"):
+            scan()
+    axes: dict
+    for axes in ({}, {"tau_p": {}}, {"comment": ["a", "b"]}):
+        config["field"]["device"]["srh_lifetime"] = axes
+        with pytest.raises(ValueError, match="srh_lifetime"):
+            scan()
 
 
 def test_a_field_solved_again_runs_what_reads_it_again_and_keeps_the_deposits(experiment: dict[str, Any]) -> None:
@@ -264,7 +294,11 @@ def _solved_field(project: Path, device: dict[str, Any], solved: dict[str, list[
     """The node of a field of `device` solved at 200 V, as `raser field` records it,
     in the nodes of the field of the project."""
     read = {
-        "attributes": {"mobility_model": "Selberherr", "bandgap_narrowing": None},
+        "attributes": {
+            "mobility_model": "Selberherr",
+            "bandgap_narrowing": None,
+            "srh_lifetime": noted(SRH_LIFETIME["Si"]),
+        },
         "keys": {
             "doping": {"Acceptors": device["doping"]["Acceptors"]},
             "field": ["absent"],
@@ -509,6 +543,7 @@ def test_a_field_solved_first_for_a_point_is_the_one_that_point_takes(
                 "attributes": {
                     "mobility_model": "Selberherr",
                     "bandgap_narrowing": None,
+                    "srh_lifetime": noted(SRH_LIFETIME["Si"]),
                 },
                 "keys": {
                     "doping": {"Acceptors": solved["doping"]["Acceptors"]},
@@ -768,7 +803,11 @@ def test_two_fields_an_experiment_solves_first_are_run_in_folders_of_their_own(
         monkeypatch.setenv("RASER_SUBMIT_QUEUE", "1")
     else:
         monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
-    monkeypatch.setattr(workflow.scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        workflow.scheduler,
+        "alive_jobs",
+        lambda: workflow.scheduler.LiveJobs(clusters=frozenset({"1", "2"}), procs=frozenset()),
+    )
     sent: list[list[str]] = []
 
     def submit(prefix, tail, count, *, indices, submitted, **kwargs) -> None:

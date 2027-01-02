@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -656,6 +657,55 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
             solver_section._forget_devices()
     assert math.isfinite(specifics[0]) and specifics[0] > 0.0
     assert specifics[1] == pytest.approx(specifics[0], rel=1e-9)
+
+
+# Deliberate change: another silicon lifetime in core/model, or one that does not reach DEVSIM.
+@pytest.mark.devsim
+def test_the_leakage_of_depleted_silicon_is_that_of_one_millisecond_lifetimes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without carriers the traps generate n_i/(tau_n + tau_p) pairs per volume,
+    here between the junction, 1 um deep, and the back contact layer at 50 um."""
+    from raser.core.device.build_device import Detector
+    from raser.core.model.band_structure import BAND_STRUCTURE
+    from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+    _ramp(
+        tmp_path,
+        100.0,
+        monkeypatch,
+        curve_voltage_interval=100.0,
+        saved_voltage_interval=100.0,
+    )
+    device = Detector("HPK-Si-PiN").device_dict
+    n_i = BAND_STRUCTURE["Si"]["n_i"].value(T=device["temperature"])
+    generated = (
+        ELEMENTARY_CHARGE_C * n_i / (1e-3 + 1e-3) * 49e-4 * device["area_factor"]
+    )
+    bias, leakage = (tmp_path / "iv.csv").read_text().splitlines()[-1].split(",")
+    assert float(bias) == 100.0
+    assert float(leakage) == pytest.approx(generated, rel=0.01)
+
+
+@pytest.mark.devsim
+def test_electron_and_hole_lifetimes_reach_the_saved_solution_and_its_iv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ramp(
+        tmp_path,
+        100.0,
+        monkeypatch,
+        changed=lambda device: device.update(
+            srh_lifetime={"tau_n": 0.002, "tau_p": 0.005}
+        ),
+        curve_voltage_interval=100.0,
+        saved_voltage_interval=100.0,
+    )
+    saved = json.loads((tmp_path / "100.0V.parameters.json").read_text())
+    region = saved["regions"]["HPK-Si-PiN"]
+    assert (region["taun"], region["taup"]) == (0.002, 0.005)
+    # Same depleted volume as above, with 7 ms instead of 2 ms in the denominator.
+    assert _iv(tmp_path)[-1][1] == pytest.approx(70.82e-12 * 2 / 7, rel=0.01, abs=0)
 
 
 def _iv(folder: Path) -> list[tuple[float, float]]:

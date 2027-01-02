@@ -166,6 +166,7 @@ raser signal HPK-Si-PiN
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
+| `field.device.srh_lifetime.tau_n`、`field.device.srh_lifetime.tau_p` | 省略时沿用器件设置 | s | 硅器件可分别固定或扫描电子和空穴的 SRH 寿命。两个列表给出全部组合，详见[场求解](../stages/field.md)。 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |

@@ -21,6 +21,7 @@ from raser.core.trigger.coincidence import Or
 from raser.core.trigger.coincidence import Slot
 from .resolution import NoSpread
 from .resolution import TooFewValues
+from .resolution import coincidence_width
 from .resolution import core_width
 
 
@@ -523,7 +524,8 @@ def pair_timing(
         result["differences"][f"{a}-{b}"] = {
             "S": {name: _widths(values[name][signal]) for name in names},
             "B": {name: _widths(values[name][~signal]) for name in names},
-            "S+B": {name: _widths(values[name]) for name in names},
+            "S+B": {name: (coincidence_width if found == ["dut", "ref"] else _widths)(values[name])
+                    for name in names},
         }
 
     pre_screened = dict(pre_screened or {})

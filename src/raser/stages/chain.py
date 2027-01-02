@@ -153,6 +153,7 @@ DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source
 OPEN_BLOCKS = (
     "g4setup.source",
     "trigger.level_V",
+    "device.srh_lifetime",
     "trigger.cable_delay_ns",
 )  # open blocks inside component files
 # The slope, level and trigger cable delay of each slot of a trigger device,

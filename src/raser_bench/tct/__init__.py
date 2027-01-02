@@ -91,6 +91,7 @@ class Tct(chain.Chain):
             sections=chain.SECTIONS,
             scanned=chain.SCANNED,
             slots=SLOTS,
+            open_blocks=("device.srh_lifetime",),
             components=COMPONENTS,
             readers={"afe": chain.READERS["afe"], "cable": chain.READERS["cable"]},
             accessors={"afe": chain.ACCESSORS["afe"]},

@@ -75,7 +75,8 @@ def _window_gaussian(axis, width, edges, unit, **style):
     )
     x = np.linspace(low, high, 200)
     density = np.exp(-0.5 * ((x - mean) / sigma) ** 2) / (sigma * math.sqrt(2 * math.pi))
-    axis.plot(x, width["window_events"] * (edges[1] - edges[0]) * density / inside, **style)
+    curve, = axis.plot(x, width["window_events"] * (edges[1] - edges[0]) * density / inside, **style)
+    return curve
 
 
 def draw_differences(times, widths, folder):
@@ -134,17 +135,48 @@ def draw_fractions(widths, folder):
     figures.save(figure, folder, "resolution_of_fraction")
 
 
-def draw_pair_differences(pair, values, signal, widths, folder):
-    """One panel per time: the distribution of the time difference `pair`
-    ("a-b", t_a - t_b) of all events (S+B), of those S at both positions
-    and of the rest (B), within 8 sigma of S, with the number of each and
-    of those outside the panel, and the Gaussian of S;
-    pair_time_difference_<a>_<b>. values : time -> t_a - t_b [s]; signal :
-    which events are S."""
+def _mixed_panel(axis, window, fit, input_s, input_b):
+    """Show the saved S+B window. Each tick locates a B event without rescaling its count."""
+    ps = figures.UNIT["ps"]
+    low, high = fit["window"]
+    s, b = (part / ps for part in window)
+    edges = np.linspace(low / ps, high / ps, 65)
+    orange = figures.OKABE_ITO[6]
+    _, _, (background, signal) = axis.hist([b, s], bins=edges, stacked=True, color=[orange, figures.HISTOGRAM])
+    ticks, = axis.plot(b, np.full(b.size, 0.02), "|", color=orange, markersize=8,
+                       transform=axis.get_xaxis_transform())
+    curve = _window_gaussian(axis, fit, edges, ps, color="black")
+    axis.set_xlim(edges[0], edges[-1])
+    axis.set_ylim(0, axis.get_ylim()[1] * 1.35)
+    width = f"S+B   σ = {fit['sigma']/ps:.1f} ± {fit['sigma_error']/ps:.1f} ps"
+    handles = [signal, background, curve]
+    labels = [f"S in fit   {s.size} of {input_s}", f"B in fit   {b.size} of {input_b}", width]
+    if b.size:
+        handles.append(ticks)
+        labels.append("B times")
+    axis.legend(handles, labels, loc="upper center", ncol=2, columnspacing=1.5, handlelength=1.5)
+
+
+def _time_label(name):
+    return f"CFD {name[3:]}%" if name.startswith("CFD") else name
+
+
+def draw_pair_differences(pair, values, signal, widths, folder, *, fit_windows=None):
+    """Show the S+B fit windows for two-channel DUT/reference timing, otherwise the S peak."""
+    _, signal_color, background_color = figures.series(3, ordered=False)
     figure, axes = figures.new(3, 4)
     picosecond = figures.UNIT["ps"]
     for axis, name in zip(axes.flat, values):
-        axis.set_title(name)
+        axis.set_title(_time_label(name))
+        axis.set_xlabel(figures.label("DUT − reference" if fit_windows is not None else pair, "ps"))
+        figures.events(axis)
+        if fit_windows is not None:
+            fit = widths["S+B"][name]
+            if "error" in fit:
+                axis.text(0.5, 0.5, f"No S+B fit\n{fit['error']}", transform=axis.transAxes, ha="center", wrap=True)
+            else:
+                _mixed_panel(axis, fit_windows[name], fit, widths["S"][name]["events"], widths["B"][name]["events"])
+            continue
         found = np.isfinite(values[name])
         every = values[name][found] / picosecond
         if not every.size:
@@ -157,14 +189,14 @@ def draw_pair_differences(pair, values, signal, widths, folder):
         else:
             centre, spread = float(np.median(every)), float(np.std(every)) or 1.0
         edges = np.linspace(centre - 8 * spread, centre + 8 * spread, 65)
-        for part, label, style in ((every, "S+B", "-"), (s, "S", "--"), (b, "B", ":")):
+        for part, label, color in ((every, "S+B", figures.HISTOGRAM), (s, "S", signal_color), (b, "B", background_color)):
             outside = int(np.sum((part < edges[0]) | (part > edges[-1])))
-            axis.hist(part, bins=edges, histtype="step", color="black", linestyle=style, label=f"{label} {part.size}, {outside} outside")
+            axis.hist(part, bins=edges, histtype="stepfilled" if label == "S+B" else "step",
+                      color=color, label=f"{label} {part.size}, {outside} outside")
         if "sigma" in width:
-            _window_gaussian(axis, width, edges, picosecond, color="tab:red", label=f"S sigma {spread:.1f} ps")
-        axis.set_xlabel(f"{name} {pair} [ps]")
-        figures.events(axis)
-        axis.legend(fontsize=7)
+            _window_gaussian(axis, width, edges, picosecond, color="black", label=f"S σ {spread:.1f} ps")
+        axis.set_ylim(top=axis.get_ylim()[1] * 1.4)
+        axis.legend(loc="upper center", ncol=2, columnspacing=1, handlelength=1.5)
     for axis in axes.flat[len(values):]:
         axis.set_visible(False)
     figures.save(figure, folder, "pair_time_difference_" + pair.replace("-", "_"))
