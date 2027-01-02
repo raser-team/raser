@@ -35,6 +35,8 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 式 (2) 由 [`stages/analysis`](../stages/analysis.md) 调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 和 `truncated_gaussian` 实现。用参考器件与被测器件符合测时间差的做法见文献 [1]（N. Cartiglia et al., “Beam test results of a 16 ps timing system based on ultra-fast silicon detectors”, *Nucl. Instrum. Methods Phys. Res. A* 850 (2017) 83, doi:10.1016/j.nima.2017.01.021，这篇用的是 180 GeV/c π 束流）及 4H-SiC PIN 探测器时间分辨研究文献 [2]（T. Yang et al., “Time Resolution of the 4H-SiC PIN Detector”, *Front. Phys.* 10 (2022) 718071, doi:10.3389/fphy.2022.718071）。
 
+双道 S+B 使用[主峰初窗与收敛规则](../core/analysis.md#核心宽度多轮缩窗迭代与事例不足处理)。程序从全部有效时间差估计初窗，逐轮重新居中，宽度相对变化不超过 0.5% 才报告结果。下文六轮上限仅适用于原有的其他分布。
+
 ### `time_resolution` 装置几何
 
 `timeres` 默认加载 Geant4 装置 `time_resolution`（`src/raser_bench/timeres/components/g4setup/time_resolution.py`，见 [能量沉积组件（`components/deposit`）](../components/deposit.md)）。世界体材料为真空 `"G4_Galactic"`，以 `along_beam` 一列的中点为中心，半边长不小于 `WORLD_HALF_SIDE = 25000` $\mu\text{m}$。装置的 `source` 块写 `{"name": "decay/Sr90"}`：默认 `decay/Sr90` 源在铜准直孔（`par_radius = 0`，孔长 `3000` $\mu\text{m}$、孔半径 `500` $\mu\text{m}$、方形外截面边长 `8000` $\mu\text{m}$，见 [`../components/deposit.md`](../components/deposit.md)）入口轴线上等概率选择静止的 Sr-90 或 Y-90 核素按全空间衰变，世界坐标原点 $(0, 0, 0)$ 在准直孔出口面中心，$z$ 轴沿孔轴指向下游，准直孔本体在 $z < 0$ 一侧，后续间距从出口面算起。
@@ -96,7 +98,7 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 3. **两块器件各自漂移、读出与数字化（`current`、`readout`、`digitizer`）**：被测器件与参考器件各自在对应求解场中漂移载流子算出感应电流（示例里 `current.plots = 0`，不画逐事例图），经各自器件等效电路与前端放大器链（默认 `SantaCruz+Gali52+Termination50`）求解输出电压波形并按由作业种子派生的 `readout` 噪声种子叠加频域热噪声，再按 `digitizer.device` 指定的数字化器组件（如示例配置中的 `MXR608A`）的模拟带宽、采样和量化设置（时钟相位与孔径抖动由作业种子派生的 `digitizer` 种子抽取）生成两路量化码数字波形写入 `digitizer` 节点。若某个槽位在 `deposit` 记录的某事例未命中（没有沉积步，或沉积能量低于该槽位的能量下限 `deposit.<槽位>.edep_min`，没设时取 `deposit.edep_min`），该槽位在该事例不走 `current`、`readout`，`digitizer` 按它的噪声谱资产抽出纯噪声的数字波形，点数、时钟相位与同一事例其他槽位相同；在全量模式（例如 `require = "ref"`）下每个位置的 `digitizer.<位置>.h5` 含 `deposit` 记录的全部事例，未命中的事例其电极标 `noise_only`。在需要 `dut` 触发才能进入双器件符合的模式下，`timeres` 自动启用[惰性预筛](#惰性预筛)：先完整运行 `dut` 至触发判定，再仅对 `dut` 触发的事例执行 `ref` 的漂移、读出与数字化，完整保留 `deposit.require = "any"` 的分母与 `dut` 纯噪声假触发（`B`）。
 4. **触发（`trigger`）**：示例中，每块器件在 `CH1` 上独立触发。`slope` 和 `level_V` 均为 `null` 时，每块器件沿用 `pulse_edge`，根据脉冲前样点计算 5σ 电平，再向远离基线的方向取整到 3 位有效数字。取整规则与量程无关。各器件将越过电平的事例写入各自的 `trigger.<位置>.h5`，分析时只配对两块器件都选中的事例。`trigger.device` 写独立触发设备 `coincidence` 时，链条把两块器件合并为一个 `trigger` 片，读两路量化数字波形，按它的符合条件判断：默认 `require = "all"` 要求全部器件在同一事例过阈，也可设 `require = "ref"` 只由参考道开窗、被测道整窗读出；槽位在某事例是纯噪声道时，照常拿它的数字波形判阈值，噪声造成的假触发会自然出现。各位置在同一 `trigger` 节点下写出含同一批事例号的 `trigger.<位置>.h5`（另保存触发前 `seen_event`、各槽位单触发 `slot_event` 和全槽位符合 `coincidence_event`）。三种设置记录的事例不同：设事例 1、2、3 里参考器件越过电平的是 1、2，被测器件是 1、3，示例的各自触发重建参考器件 `[1, 2]`、被测器件 `[1, 3]`；`examples/HPK-Si-PiN/timeres-coincidence/config.json`（`require = "all"`）两块都重建 `[1]`；`examples/HPK-Si-PiN/timeres-ref/config.json`（`require = "ref"`）两块都重建 `[1, 2]`。各槽位四格表的触发数随之不同。
 5. **两块器件各自提取脉冲定时（`reconstruction`）**：读取 `digitizer.h5` 中被 `trigger.<位置>.h5` 记录的符合事例，按 `lsb_V`、`offset_V` 将量化码换回电压（$\text{V}$），采样时刻为 `t0 + k·sampling_period`；分别对被测器件与参考器件的波形扣除前段内 [$N_{\text{base}}$](../core/reconstruction.md#基线扣除与极性翻转) 个采样点的均值基线并按脉冲边沿翻正，在相邻采样点间线性插值求出过阈到达时间 `ToA`、过阈时长 `ToT`、过阈区间时间重心 `CoG` 以及越过 `fractions`（示例里 `0.1` 至 `0.9` 共 `9` 档）乘以峰值幅度 `amplitude` 的恒比定时时刻 `CFD10`–`CFD90`，找到团簇种子的事例记为 `selected` 并写入 `reconstruction` 节点。
-6. **截断高斯迭代拟合（`analysis`）**：汇总全部已完成作业的 `selected` 符合事例，按沉积真值对每个槽位分出 S（有击中）和 B（没有击中），每个槽位的结果写在 `result.json` 的 `positions.<槽位>` 下，其中 `timing.windows` 给全部数字化窗在 S/B × 选中/未选中四格里的个数和其中触发了的个数，选中的 S 相对 `truth` 的核心宽度在 `timing.times`；在顶层 `trigger_stages` 里写触发前、各槽位单触发、全槽位符合与实际触发四级的事例数、占比和事例率，对应 `(job, event)` 事例号写进 `trigger_stages.h5`；在顶层 `timing` 里对每个槽位写两个槽位都选中的事例中 S 与 B 的个数 `signal`、`noise_only`，在 `timing.false_hits` 里按[分析环节](../stages/analysis.md)的式子写各槽位噪声被选中的率和期望与实际的假 hit 数（每个作业按自己的触发电平与噪声算），在 `timing.event_rates` 写逐级事例率（源没有 `activity` 时只有 `error`，配对与宽度照算；双触发的 `B_hz` 另含全部槽位都未击中的纯噪声偶然符合率 `noise_and_noise_hz`）；每个槽位的选中事例写在 `events.<槽位>.h5`，含一列 `noise_only`（`bool`，该槽位的窗是否全是噪声）。选中的 B 没有 `truth`，它对宽度的影响由 $\Delta t$ 的 S、B、S + B 三套宽度给出。对每个定时通道（`ToA`、`CoG`、`CFD10`–`CFD90`）分别构造式 (1) 的样本（三块器件时是上面列的六套）：$\Delta t = t_{\text{DUT}} - t_{\text{ref}}$ 给出 S、B、S + B 三套样本，相对真实沉积时刻的两个时间差只对 S 有定义（B 没有 `truth`），只用 S（滤除 `NaN`，样本总数少于 `MINIMUM_EVENTS = 20` 时记入 `timing.error`）。各套样本各自以中位数加减 $8$ 倍中位绝对偏差 $\text{median} \pm 8\,\text{MAD}$ 作为首轮窗口 $[a, b]$，在最多 `ROUNDS = 6` 轮迭代中执行 `core_width`：筛选窗口内样本（首轮少于 `20` 个则抛出 `TooFewValues`，后续轮次少于 `20` 个则终止并返回上一轮结果），用 `L-BFGS-B`（均值约束于 $[a, b]$）最小化式 (2) 求出 $(\mu, \sigma)$ 并由步长 `step = 1e-4` 的二阶中心差分海森矩阵求逆得到标准误；当相邻两轮 $|\sigma - \sigma_{\text{prev}}| \le 5\times 10^{-3}\,\sigma_{\text{prev}}$、新窗口 $[\mu - 2\sigma, \mu + 2\sigma]$ 超出旧窗口或窗口宽度缩减量 $\le 10^{-3}(b - a)$ 时收敛停止。各套样本各得一个核心宽度、`sigma68` 和拟合误差，在各扫描点的 `analysis` 节点写出单点 `result.json`、各槽位的 `events.<槽位>.h5` 与分布图（$\Delta t$ 每对槽位一张 `pair_time_difference_<a>_<b>`，每个子图叠画 S + B、S、B 三条分布并写各自事例数，拟合曲线画 S 的、按末轮窗内事例数归一，没有有效时间差时标 `no timing value`），并在 `<project>/timeres/analysis/` 下写出跨点 `points.json`、`plots/trend.png`、`plots/trend.pdf`。
+6. **截断高斯迭代拟合（`analysis`）**：汇总全部已完成作业的 `selected` 符合事例，按沉积真值对每个槽位分出 S（有击中）和 B（没有击中），每个槽位的结果写在 `result.json` 的 `positions.<槽位>` 下，其中 `timing.windows` 给全部数字化窗在 S/B × 选中/未选中四格里的个数和其中触发了的个数，选中的 S 相对 `truth` 的核心宽度在 `timing.times`；在顶层 `trigger_stages` 里写触发前、各槽位单触发、全槽位符合与实际触发四级的事例数、占比和事例率，对应 `(job, event)` 事例号写进 `trigger_stages.h5`；在顶层 `timing` 里对每个槽位写两个槽位都选中的事例中 S 与 B 的个数 `signal`、`noise_only`，在 `timing.false_hits` 里按[分析环节](../stages/analysis.md)的式子写各槽位噪声被选中的率和期望与实际的假 hit 数（每个作业按自己的触发电平与噪声算），在 `timing.event_rates` 写逐级事例率（源没有 `activity` 时只有 `error`，配对与宽度照算；双触发的 `B_hz` 另含全部槽位都未击中的纯噪声偶然符合率 `noise_and_noise_hz`）；每个槽位的选中事例写在 `events.<槽位>.h5`，含一列 `noise_only`（`bool`，该槽位的窗是否全是噪声）。选中的 B 没有 `truth`，它对宽度的影响由 $\Delta t$ 的 S、B、S + B 三套宽度给出。对每个定时通道（`ToA`、`CoG`、`CFD10`–`CFD90`）分别构造式 (1) 的样本（三块器件时是上面列的六套）：$\Delta t = t_{\text{DUT}} - t_{\text{ref}}$ 给出 S、B、S + B 三套样本，相对真实沉积时刻的两个时间差只对 S 有定义（B 没有 `truth`），只用 S（滤除 `NaN`，样本总数少于 `MINIMUM_EVENTS = 20` 时记入 `timing.error`）。双道 `dut-ref` 的 S+B 使用上文的主峰初窗和收敛规则。其他样本各自以中位数加减 $8$ 倍中位绝对偏差 $\text{median} \pm 8\,\text{MAD}$ 作为首轮窗口 $[a, b]$，在最多 `ROUNDS = 6` 轮迭代中执行 `core_width`：筛选窗口内样本（首轮少于 `20` 个则抛出 `TooFewValues`，后续轮次少于 `20` 个则终止并返回上一轮结果），用 `L-BFGS-B`（均值约束于 $[a, b]$）最小化式 (2) 求出 $(\mu, \sigma)$ 并由步长 `step = 1e-4` 的二阶中心差分海森矩阵求逆得到标准误；当相邻两轮 $|\sigma - \sigma_{\text{prev}}| \le 5\times 10^{-3}\,\sigma_{\text{prev}}$、新窗口 $[\mu - 2\sigma, \mu + 2\sigma]$ 超出旧窗口或窗口宽度缩减量 $\le 10^{-3}(b - a)$ 时收敛停止。拟合成功时得到核心宽度、`sigma68` 和拟合误差，在各扫描点的 `analysis` 节点写出单点 `result.json`、各槽位的 `events.<槽位>.h5` 与分布图（$\Delta t$ 每对槽位一张 `pair_time_difference_<a>_<b>`，双道 `dut-ref` 显示 S+B 末轮窗口内的直方图与拟合，其他位置对叠加 S+B、S 和 B 分布及 S 的拟合曲线，没有有效时间差时标 `no timing value`），并在 `<project>/timeres/analysis/` 下写出跨点 `points.json`、`plots/trend.png`、`plots/trend.pdf`。
 
 ### 惰性预筛
 
@@ -126,9 +128,9 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 | `WORLD_HALF_SIDE` | `25000` | $\mu\text{m}$ | Geant4 世界立方体默认最小半边长 |
 | `maxstep` | `2` | $\mu\text{m}$ | 被测器件与参考器件逻辑体内的最大步长限制 |
 | `MINIMUM_EVENTS` | `20` | 事例 | `core_width` 进行截断高斯拟合所需的最少有效样本数 |
-| `ROUNDS` | `6` | 轮 | `core_width` 将拟合窗口更新为 $\mu \pm 2\sigma$ 的最大迭代轮数 |
+| `ROUNDS` | `6` | 轮 | `core_width` 将拟合窗口更新为 $\mu \pm 2\sigma$ 的默认迭代上限。双道 `dut-ref` 的 S+B 以有效时间差个数为限 |
 | 初窗 MAD 倍数 | `8` | 无量纲 | 首轮拟合窗口取 $\text{median} \pm 8\,\text{MAD}$ |
-| 拟合收敛阈值 | `5e-3`, `1e-3` | 无量纲 | $\sigma$ 相对变化收敛阈值与窗口宽度最小相对缩减量 |
+| 拟合收敛阈值 | `5e-3`, `1e-3` | 无量纲 | $\sigma$ 相对变化收敛阈值与窗口宽度最小相对缩减量。双道 `dut-ref` 的 S+B 只使用前者 |
 | 海森差分步长 `step` | `1e-4` | 无量纲 | 归一化似然函数二阶中心差分求参数误差的步长 |
 
 ## 用到的环节和组件
@@ -160,6 +162,26 @@ $$\sigma_1^2 = \frac{\sigma_{12}^2 + \sigma_{13}^2 - \sigma_{23}^2}{2}, \qquad \
 raser timeres HPK-Si-PiN
 raser timeres NJU-PiN
 ```
+
+高阈值符合示例使用内置模板 `SICAR-1.4-PiN`。请在空目录中执行以下命令。已有同名项目时，程序沿用本地配置。第一条命令复制模板并预览作业，第二条在配置好批处理环境的集群上提交作业。
+
+```bash
+raser timeres SICAR-1.4-PiN -s 3 --seed 1 --dry-run
+raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
+```
+
+`-s 3` 指定三个作业，主种子为 `1`。每个作业记录任一器件有能量沉积的 10 000 个事例。被测道（−300 V）上穿 +9.17 mV、参考道（+80 V）下穿 −11.3 mV，且两道在同一事例内都触发时才记录符合。示例没有额外电缆，也不限制两次触发的时间差。
+
+请用 `raser status ./SICAR-1.4-PiN` 查看作业进度，集群设置见[作业与集群提交](../lifecycle/jobs.md)。三个作业完成后，`timeres` 会自动执行统计分析。请在 `SICAR-1.4-PiN/timeres/analysis/plots/` 查看双道拟合图、逐事例表 `pair_events.csv` 和汇总表。其他器件恰好包含 `dut` 和 `ref` 的单点也会生成这些文件，详见[统计分析](../stages/analysis.md)。
+
+以下两条命令可以按需单独使用。第一条直接对已完成的上游作业运行第 8 环节分析（无需 `-s` 或 `--seed`，不重跑上游；上游作业或分析版本变化时自动重新拟合生成新节点并切换视图，输入完全相同时复用已有节点）。第二条只重绘已保存的拟合，将图和表另存到 `saved/`。
+
+```bash
+raser analysis SICAR-1.4-PiN/timeres
+raser analysis --draw SICAR-1.4-PiN/timeres --plot-dir saved
+```
+
+重复使用输出目录会覆盖同名结果。若要保留原项目，请在另一个空目录中先执行预览命令。调整阈值时，请修改 `SICAR-1.4-PiN/timeres/config.json` 中的 `trigger.device.level_V`，然后重新执行上面的 `timeres` 提交命令。
 
 **各器件的设置（设计，当前未实现）。** 器件列表写在 `timeres` 实验类里，命令行给定被测器件，参考器件默认是 `HPK-Si-LGAD`。列表里的每块器件分别设置偏压、辐照注量、放大器链、触发阈值和重建阈值，每块器件各有一组配置。
 
@@ -208,7 +230,7 @@ raser timeres NJU-PiN
 
 - `nodes/analysis/<节点号>/result.json`（不扫描时为 `analysis/result.json`，扫描时为 `points/<点名>/analysis/result.json`）：单扫描点的总事例数、通过符合并选中的事例数、`positions.<槽位>.timing.windows` 的四格计数，顶层 `timing` 里每个槽位的 `signal`（S 的事例数）与 `noise_only`（B 的事例数）、`differences.dut-ref`、`false_hits` 和 `event_rates`，以及 `ToA`、`CoG`、`CFD10`–`CFD90` 每个定时通道的三个时间差分布各自的核心宽度、`sigma68` 和拟合误差，单位 $\text{s}$；其中 $t_{\text{DUT}} - t_{\text{ref}}$ 给出 S、B、S + B 三套（`differences.dut-ref.S`、`.B`、`.S+B`），$t_{\text{DUT}} - t_{\text{truth,DUT}}$ 和 $t_{\text{ref}} - t_{\text{truth,ref}}$ 只用 S。
 - `nodes/analysis/<节点号>/events.<槽位>.h5`（不扫描时为 `analysis/events.<槽位>.h5`，扫描时为 `points/<点名>/analysis/events.<槽位>.h5`）：单扫描点该槽位每个 `selected` 事例的 `ToA`、`ToT`、`amplitude`、`baseline`、`noise`、`truth`、`CoG`、`CFD10`–`CFD90` 和 `noise_only`（`bool`，窗是否全是噪声；B 的 `truth` 为 `NaN`），电压 $\text{V}$，时间 $\text{s}$。
-- `nodes/analysis/<节点号>/plots/<槽位>/time_difference.png`、`.pdf`（不扫描时为 `analysis/plots/<槽位>/time_difference.png`，扫描时为 `points/<点名>/analysis/plots/<槽位>/time_difference.png`）：单扫描点该槽位各定时通道相对 `truth` 的时间差分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；$\Delta t$ 的分布每对槽位另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，每个子图叠画 S + B（两个槽位都选中的事例）、S、B 三条，横轴取 S 的 ±8σ（S 没有宽度时取全部值中位数 ±8 倍标准差，标准差为 0 时取 ±8 ps），图例写各自事例数和落在横轴之外的个数，高斯曲线画 S 的。
+- `nodes/analysis/<节点号>/plots/<槽位>/time_difference.png`、`.pdf`（不扫描时为 `analysis/plots/<槽位>/time_difference.png`，扫描时为 `points/<点名>/analysis/plots/<槽位>/time_difference.png`）：单扫描点该槽位各定时通道相对 `truth` 的时间差分布、末轮拟合窗口和截断高斯拟合曲线，横轴 `<通道> - truth [ps]`，纵轴 `Events`；$\Delta t$ 的分布每对槽位另画一张 `plots/pair_time_difference_<a>_<b>.png`、`.pdf`，双道 `dut-ref` 在 S+B 末轮窗口内显示 S 和 B 堆叠直方图、B 的时间差标记和 S+B 拟合曲线。其他位置对的每个子图叠画 S + B（两个槽位都选中的事例）、S、B 三条，横轴取 S 的 ±8σ（S 没有宽度时取全部值中位数 ±8 倍标准差，标准差为 0 时取 ±8 ps），图例写各自事例数和落在横轴之外的个数，高斯曲线画 S 的。
 - `nodes/analysis/<节点号>/plots/<槽位>/resolution_of_fraction.png`、`.pdf`（不扫描时为 `analysis/plots/<槽位>/resolution_of_fraction.png`、`.pdf`，扫描时为 `points/<点名>/analysis/plots/<槽位>/resolution_of_fraction.png`、`.pdf`）：该槽位各 `CFD*` 通道的时间分辨率随恒比分数的变化，横轴 `CFD fraction`，纵轴 `Time resolution [ps]`。
 - 三块器件时，已有的是每对槽位的时间差：`result.json` 的 `differences.<a>-<b>` 给三对的核心宽度 $\sigma_{12}$、$\sigma_{13}$、$\sigma_{23}$，每对一张 `pair_time_difference_<a>_<b>`；每块器件相对真实沉积时刻的分布在各自的 `plots/<槽位>/time_difference`。按式 (4) 解出 $\sigma_1$、$\sigma_2$、$\sigma_3$ 未实现：代码里没有这一步，`result.json` 里没有这三个值，也没有右边小于 $0$ 时的警告。
 - `analysis/<槽位>/points.json`：存放在 `<project>/timeres/analysis/`，每个扫描点一行，含扫的选项、效率及其误差、选中事例数、各定时通道的 `sigma68`、`sigma`、`sigma_error`（$\text{s}$）和能量分辨，总是写。`analysis/plots/<槽位>/trend.png`、`analysis/plots/<槽位>/trend.pdf` 只在只扫一个数值选项时写：左边是效率，右边是各 `CFD` 比例的 $\sigma$（$\text{ps}$），都随该选项变化。

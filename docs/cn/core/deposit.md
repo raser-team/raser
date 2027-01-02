@@ -318,14 +318,14 @@ GDML 导入模式按 `material` 为 `"Si"`（`G4_Si`）和 `"SiC"`（Si、C 原�
 `LaserInjection` 在 `alpha > 0` 时以 $k = 2$、展宽 $\tau$ 加入 SPA 群，并在 `tech == "TPA"` 且 `beta_2 > 0` 时以 $k = 4$、展宽 $\tau/\sqrt{2}$ 加入 TPA 群。`tech` 只接受 `"SPA"` 和 `"TPA"`，其余值抛出 `NameError(tech)`。每次加群（`_add_groups`）的步骤如下。
 
 1. **光路坐标**（`_beam_frame`）：`"top"` 从 $z = 0$ 沿 $+z$，光路长 $l_z$，焦点 $s_f = f_z l_z$，横向坐标 $(u, v) = (x, y)$，中心 $(f_x l_x, f_y l_y)$；`"bottom"` 从 $z = l_z$ 沿 $-z$，光路长 $l_z$，$s_f = l_z - f_z l_z$，$z = l_z - s$；`"edge"` 从 $x = 0$ 沿 $+x$，光路长 $l_x$，$s_f = f_x l_x$，$(u, v) = (y, z)$，中心 $(f_y l_y, f_z l_z)$。其中 $f_x, f_y, f_z$ 为 `fx_rel`、`fy_rel`、`fz_rel`。其他 `direction` 抛 `NameError(direction)`。
-2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。
+2. **光路采样**：最细尺度 $d = \min\bigl(L_{\text{beam}},\ z_R,\ 10^{6}/\alpha\bigr)$（$\alpha = 0$ 时第三项取 $L_{\text{beam}}$），在 $[0, L_{\text{beam}}]$ 上取 $\lceil 50 L_{\text{beam}}/d \rceil + 1$ 个等距点，按式 (10) 或 (11) 求 $dN/ds$，乘上落在器件内的份额 $P_u(s) P_v(s)$，用梯形法累积得 $M(s)$（乘 $10^{-6}$ 换成每 $\mu\text{m}$），器件内的总对数 $N_{\text{tot}} = M(L_{\text{beam}})$。器件外的光不穿过器件，不产生对。路径 $s$ 处的对沿 $u$、$v$ 各按高斯分布，$\sigma(s) = w(s)/\sqrt{2k}$，落在两个侧面之间的份额 $P_u(s) = \Phi\bigl(\frac{L_u - u_c}{\sigma}\bigr) - \Phi\bigl(\frac{-u_c}{\sigma}\bigr)$，$P_v(s)$ 同理；$L_u$、$L_v$ 是器件的两个横向尺寸，$\Phi$ 是标准正态分布函数。
 3. **分群**：横截面分 $4$ 环 $\times$ $8$ 扇区，光路分 $n_s = \bigl\lceil \max(N_{\text{tot}}/\texttt{pairs\_per\_group},\ \texttt{groups}) / 32 \bigr\rceil$ 段。第 $i$ 段的位置 $s_i$ 由 $M(s_i) = \frac{i + 0.5}{n_s} N_{\text{tot}}$ 反插值得到；第 $j$ 环的相对半径 $\rho_j = \sqrt{-\ln\bigl(1 - \frac{j + 0.5}{4}\bigr)/k}$；第 $m$ 扇区的方位角 $\varphi_m = \frac{m + 0.5}{8}\,2\pi$。群位于 $r = \rho_j\,w(s_i)$，$u = u_c + r\cos\varphi_m$，$v = v_c + r\sin\varphi_m$。每个群等分对数 $N_{\text{tot}}/(32 n_s)$。
-4. **去掉器件外的群**：只保留 $0 \le u \le$ 横向尺寸、$0 \le v \le$ 横向尺寸的群。近似：器件外的光不穿过器件（代码注释），去掉的群所带的对数随之舍去。
+4. **第 3 步有群落在器件外时**：只要有群落在 $0 \le u \le L_u$、$0 \le v \le L_v$ 之外，群数和每群对数不变，位置全部改由三个份额 $(a_i, b_i, c_i)$ 定出：$M(s_i) = a_i N_{\text{tot}}$，$u_i = u_c + \sigma(s_i)\,\Phi^{-1}\bigl(\Phi\bigl(\frac{-u_c}{\sigma(s_i)}\bigr) + b_i P_u(s_i)\bigr)$，$v_i$ 同理用 $c_i$。份额取三维 Halton 序列（`scipy.stats.qmc.Halton`，不加扰，略去第一个点 $(0,0,0)$），每次运行都相同；不用规则网格，因为网格的行列会与像素的对称位置重合，少数几个横向位置代表不了整个像素。
 5. 每个群记下位置与时刻 `central_time`（写入 `track_position`）、对数（`ionized_pairs`）、时间展宽（`time_FWHM`）。
 
 `LaserInjection.deposits()` 返回一次脉冲的 `Deposits`。`laser_deposits(my_d, laser_dic, name, *, describe=False, plot_path=None)` 构造激光后调用该方法；`describe` 为真时打印激光名、入射方向、波长和焦点位置，`plot_path` 不为 `None` 且有沉积事例时绘制 `draw_nocarrier3D` 与 `draw_nocarrier2D`。`write_deposits` 将结果写入 `deposit.h5`，其中 `generated_events = 1`。有沉积时，唯一的事例号是 `0`，探测器名为 `"Device"`。每个群记录 `x`、`y`、`z`（µm，起点等于位置）、`t = central_time`（s）、`t_fwhm`（s，SPA 为 $\tau$，TPA 为 $\tau/\sqrt{2}$）、期望对数 `pairs`，以及 `e = pairs * pair_energy_ev * 1e-6`（MeV，`pair_energy_ev` 为材料的成对能量，单位 eV）。
 
-负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或没有群留在器件内的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
+负对数或非有限对数会抛出 `ValueError`。对数为零的群不写入文件。合法的零能量脉冲（含透明介质中的零能量脉冲）或光全部落在器件外的脉冲，写出的文件 `recorded_events = 0`，没有事例行。
 
 ### 文件的写出与读入
 
@@ -615,7 +615,7 @@ RASER 按 XML 元素读取 `<setup>` 下的 `<world ref="…"/>` 和 `<structure
 | `l_Rayleigh` | 按式 (9) 计算 | $\mu\text{m}$ | 器件内的瑞利长度 |
 | `central_time` | 无（必填） | $\text{s}$ | 脉冲中心时刻 |
 | `pairs_per_group` | 无（必填） | 对 | 每个载流子群的对数上限 |
-| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数（去掉器件外的群之前） |
+| `groups` | 无（必填） | 群 | 每种吸收至少分出的群数 |
 | `fx_rel`, `fy_rel`, `fz_rel` | 无（必填） | 无 | 焦点的相对坐标，绝对位置为 $(f_x l_x,\ f_y l_y,\ f_z l_z)$ |
 
 #### 吸收系数表（`laser/absorption/<material>.txt`）
@@ -716,7 +716,7 @@ Geant4 在记录事例结束时按顶点和粒子的发射顺序读取初级方�
 | `<output>.png` | `view_geometry`（TSG 驱动） | 几何与生成事例的径迹 | Geant4 坐标 |
 | `<output>` 矢量图 | `view_geometry`（OGL 驱动） | 同上，`2000 × 2000`，白底 | Geant4 坐标 |
 | `pair_density_3d.png`, `.pdf` | `LaserInjection.draw_nocarrier3D` | 电子-空穴对的体密度（对每 $\mu\text{m}^3$）的三维散点图，$50^3$ 个格点，每点取格点处由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 算出的值，低于最大值 $10\%$ 的格点不画，点按密度用 viridis 着色、带色标 `Pair density [μm⁻³]`，只画出光束；沿光路和横向的范围同 `nocarrier2D`，两个横向各画到光轴两侧 $2 w_{\max}$；轴标题 `x [μm]`、`y [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md) | $\mu\text{m}$ |
-| `pair_density.png`, `.pdf` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，viridis 色表画的二维图（零密度处留空，带色标），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到 $0.99\,N_{\text{tot}}$ 处，横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉） | $\mu\text{m}$ |
+| `pair_density.png`, `.pdf` | `LaserInjection.draw_nocarrier2D` | $y = f_y l_y$ 的 $x$-$z$ 面上（三种入射方向下这个面都过光轴）电子-空穴对的体密度，viridis 色表画的二维图（零密度处留空，带色标），由式 (10)、(11) 的 $dN/ds$ 乘横向分布 $\frac{k}{\pi w^2}\exp(-k r^2/w^2)$ 在 $200 \times 200$ 的网格上直接算出，颜色为对每 $\mu\text{m}^3$（`Pair density [μm⁻³]`），轴标题 `x [μm]`、`z [μm]`；画布与格式按[出图](../supports/figures.md)；沿光路从入射面画到累积对数 $M(s)$ 达到全光路总数的 $0.99$ 处（这里的 $M(s)$ 不乘 $P_u P_v$），横向画到光轴两侧 $2 w_{\max}$（$w_{\max}$ 为这段光路上光斑半径的最大值，超出器件处截掉；光轴的 $x$、$y$ 或 $z$ 在器件外时，这个方向从最近的侧面往里画 $2 w_{\max}$；$f_y l_y$ 在器件外时画最近的侧面 $y = 0$ 或 $y = l_y$） | $\mu\text{m}$ |
 
 `<picture>.png` 与 TSG 驱动的 `<output>.png` 是白底的离屏图。执行绘图宏 `vis.mac` 后设圆周分段（`/vis/viewer/set/lineSegmentsPerCircle 36`）；辅助边不开，带孔的盒开了辅助边会从孔到四角画出成片的斜线。随后确保构造时已设为不可见的 `world` 框不被宏重新打开，设为视角 $(70^\circ, 25^\circ)$，再把镜头对到 `layout` 中全部槽位与物体的轴对齐包围盒中心：沿 $x$、$y$ 取 `offset` 加减半个 `side`（槽位倾角与 `rotation_z` 已计入 `PlacedSlot.side`），沿 $z$ 取 `z` 到 `z + thickness`（槽位取转动后包围盒的起点与长度）。包围盒只取槽位与物体，源到第一个槽位的空束流段留在画面之外。由于 `world` 不可见时 Geant4 的可见场景范围由装置包围盒与原点坐标轴共同决定，缩放取 `TARGET_FILL` 乘可见场景包围球半径（`scene_radius_um`，以世界包围球半径 $\sqrt{3}\,r_{\text{world}}$ 为上限）再除以装置包围球半径，钳在 `[MIN_ZOOM, MAX_ZOOM]`；没有槽位与物体时只设白底、圆周分段与视角，回退到全场景。`gdml_import` 下只设白底与圆周分段，视角、缩放与绘制样式均沿用 `vis.mac`（视角 $(150^\circ, 140^\circ)$，不额外缩放，取 Geant4 默认全场景）。非 `gdml_import` 装置的离屏图里，每个非探测器 `objects` 的每个 Geant4 体积由 `/vis/geometry/set/forceWireframe <体积名> 0 true` 画成线框（`ellipsoids` 物体的各壳 `<体积名>.shell<i>` 逐个设），不挡住其中的槽位和穿过它的径迹；未给颜色的物体用 `OBJECT_COLOUR` 的钢蓝色，探测器槽位仍用 `slot.colour` 绘制。线框只由离屏命令设，构造几何时不设，交互窗口仍按 `vis.mac` 的视角、坐标轴与绘制样式显示。物体的体积名是 Geant4 逻辑体的名字，构造几何与离屏命令都由 `object_volume_name` 给出：物体名中字母、数字、`_`、`.`、`-`、`~` 以外的字符写成 UTF-8 字节的 `%XX`，名为 `all` 的物体写成 `%61%6C%6C`，例如 `Copper shield` 的体积名是 `Copper%20shield`。Geant4 命令以空格分隔参数、把 `all` 当作全部逻辑体，这样含空格或名为 `all` 的物体只选中它自己；只含上述字符的物体名就是它的体积名。构造几何前，`geant4_volumes` 列出 Geant4 实际用的全部体积名及其所属：`world`、各槽位、槽位的金属层 `<槽位名>:<层名>`、各物体的体积名，以及 `ellipsoids` 物体的内层壳 `<体积名>.shell<k>`（属于该物体）。其中任两个同名时，构造几何与离屏命令都抛 `ValueError`（`<前者> would be the Geant4 volume '<体积名>', which is also <后者>; rename the object` 或 `rename the slot`），否则一个体积里的步会算进同名的另一个，或该物体随 `world` 一起不可见。离屏线框命令设的正是这份清单里属于物体的体积。
 

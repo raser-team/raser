@@ -145,6 +145,8 @@ raser dep --draw HPK-Si-PiN/timeres
    - 调用 `output(kwargs, "deposit")` 取得本环节节点目录 `nodes/deposit/<节点号>/` 下的 `deposit.h5` 输出路径。
    - 按各槽位构造 `windows`（每个槽位默认取 `(deposit.edep_min, deposit.edep_max)`，若给了 `deposit.<槽位>.edep_min` 或 `deposit.<槽位>.edep_max` 则覆盖对应一侧），读取 `require = kwargs["require"]` 与 `coincidence_window_ns = kwargs.get("coincidence_window_ns")`。
    - 带 `collimator` 的源使用 `writer = write_replayed_deposits`。它启动独立下游进程，在该进程内将按需读取的 `Replay` 传给 `write_simulated_deposits`。其他源直接使用 `writer = write_simulated_deposits`。
+   - 重放先单独读取或生成第 0 块。仅当请求后续块且缓存缺失时，程序才根据已完成各块的平均出射数和实际记录数，估算达到 `generated_per_job` 或 `events_per_job` 还需要多少块。按记录数运行时，估算同时受 `generated_limit` 限制。上一块为空或尚无可用统计时，程序只生成当前块。每批最多生成 80 块，并遵守[工作进程的核数与内存预算](../supports/README.md)。每个 Geant4 子进程按 1.5 GiB 估算，依据是 20 万次衰变的 Sr90 测试中单进程峰值为 738248 KiB，预留约一倍余量。
+   - 同一批中缺失的块由独立子进程并行生成，各自加锁并原子发布。任何一个子进程失败都会使作业失败。程序按块号重放，`node.json` 的 `emission_blocks` 只记录实际使用的块。估算多出的块保留在共享缓存中，不参与本次统计。
    - 调用 `recorded = writer(output(kwargs, "deposit"), devices, files["source"], files.get("g4setup"), None if events is None else int(events), kwargs["seed"], windows, require, coincidence_window_ns, kwargs["fano"], None if generated is None else int(generated), generated_limit=limit, picture=picture, drawn=drawn)`（单器件时 `devices` 为 `{"Device": my_d}`）。
    - `write_simulated_deposits` 按 `files["source"]["kind"]` 执行 Geant4 输运（`"beam"`、`"decay_source"`）或直线最小电离粒子计算（`"toy_mip"`），按 `windows`、`require` 与 `coincidence_window_ns` 筛选有效事例并调用 `ionized_pairs` 转化为电子-空穴对，将结果写入 `deposit.h5`，返回记录事例数 `recorded`。
 5. **判定记录事例数并发布节点**：

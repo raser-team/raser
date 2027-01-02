@@ -94,7 +94,7 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 | 常数名或固定项 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `PADS` | `24` 个位置（`I_-3_0` 至 `II_2_1`） | 个 | `src/raser_app/cflm/__init__.py`、`analysis.py`，两侧（`I`、`II`）$\times$ `6` 行（`i = -3..2`）$\times$ `2` 列（`j = 0..1`）焊盘位置元组 |
-| `RESULT_FORM` | `4` | 无 | `src/raser_app/cflm/analysis.py` 中 CFLM 分析节点的格式号，参与节点指纹计算。格式 3 将阈值改为十进制一次舍入。格式 4 重新检查缺失的重建表，避免复用格式 3 中可能错误的零计数。旧节点和旧代目录保留在原处 |
+| `RESULT_FORM` | `4` | 无 | `src/raser_app/cflm/analysis.py` 中 CFLM 分析节点的格式号，参与节点指纹计算。格式 3 将阈值改为十进制一次舍入。格式 4 重新检查缺失的重建表，避免复用格式 3 中可能错误的零计数。旧节点保留在原处 |
 | 沉积步固定时刻 `t` | `0.0` | $\text{s}$ | `src/raser_app/cflm/deposits.py`，`geant4` 沉积步未携带时间戳时写入 `deposit.h5` 的固定时刻 |
 
 ## 用到的环节和组件
@@ -121,10 +121,10 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 
 ```bash
 raser cflm -s 8 --seed 1
-raser analysis ./cflm -s 8 --seed 1
+raser analysis ./cflm
 ```
 
-`-s` 是每个扫描点的作业数，`--seed` 是主种子。重跑 `raser analysis` 时给出与原运行相同的 `-s` 与 `--seed`，前 7 环节的节点全部复用，只计算 `analysis`；不给 `--seed` 时主种子随机选定，会新跑一组作业，`analysis` 把它与已有作业一并统计。只改 `analysis` 段的阈值再跑时，前 7 环节的节点照样复用，`analysis` 按新设置建新节点。`analysis` 段的值在第 8 环节开始时由 `settings_of` 检查，非法值抛出 `ValueError`，信息写明 `config.json` 路径与键名。
+`-s` 是每个扫描点的作业数，`--seed` 是主种子。前 7 环节已完成时，直接运行 `raser analysis ./cflm`（无需 `-s` 或 `--seed`）即可只执行第 8 环节，汇总全部已完成作业而不新抽随机种子；只改 `analysis` 段的阈值再运行 `raser analysis ./cflm` 时，前 7 环节的节点全部复用，`analysis` 按新设置建新节点并原子切换视图；随后将阈值改回原值再跑同一命令时，只要原节点仍完整并通过复用核对，程序直接复用原节点并切回视图。需要追加新种子作业时再显式传入 `-s` 与 `--seed`（如 `raser analysis ./cflm -s 8 --seed 2`）。`analysis` 段的值在第 8 环节开始时由 `settings_of` 检查，非法值抛出 `ValueError`，信息写明 `config.json` 路径与键名。
 
 通用的扫描段是 `field`、`deposit`、`current`、`readout`（`chain.SCANNED`），扫描轴是这些段中写成列表的键。`cflm` 的 `deposit` 段没有使用者可设的键，须省略或写成空对象 `{}`，写入任何键都会报 `cflm has no settings for deposit`；因此本应用只有 `field`、`current`、`readout` 三段有可扫描的键。顶层 `device` 写一个器件名，全部焊盘使用该器件。
 

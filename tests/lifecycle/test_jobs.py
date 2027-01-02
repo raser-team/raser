@@ -32,6 +32,23 @@ def test_task_command_drops_the_listed_options_together_with_their_values() -> N
     assert tail == ["Device A", "--seed=4", "-vol", "200"]
 
 
+@pytest.mark.parametrize("workers", [1, 4])
+def test_child_priority_and_blas_environment(
+    monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    def run(command, *, env, **kwargs):
+        assert env["RASER_WORKER_NICE"] == "10"
+        assert env["RASER_LOCAL_WORKERS"] == str(2 * workers)
+        assert env["OPENBLAS_NUM_THREADS"] == ("1" if workers > 1 else "8")
+        assert "preexec_fn" not in kwargs
+
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "8")
+    monkeypatch.setenv("RASER_LOCAL_WORKERS", "2")
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+    jobs._run_local_job(("signal",), workers=workers)
+    assert os.environ["OPENBLAS_NUM_THREADS"] == "8"
+
+
 def test_each_task_runs_the_shared_command_with_its_own_index() -> None:
     plan = jobs.plan_indexed_jobs(
         ["signal"],
@@ -49,48 +66,152 @@ def test_each_task_runs_the_shared_command_with_its_own_index() -> None:
     )
 
 
-def test_cluster_run_submits_every_task_once_with_the_requested_memory(
+def test_cluster_run_submits_single_and_batch_tasks_with_the_requested_memory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    submitted: list[tuple] = []
-    monkeypatch.setattr(
-        scheduler,
-        "main",
-        lambda destination, command, level, is_test=False: submitted.append(
-            (destination, command[-1], level, is_test)
-        ),
-    )
+    single_calls: list[tuple] = []
+    batch_calls: list[tuple] = []
+    recorded: list[tuple[int, str | None]] = []
+
+    def fake_main(destination, command, level, is_test=False):
+        single_calls.append((destination, tuple(command), level, is_test))
+        return type("Plan", (), {"job_id": "500"})()
+
+    def fake_main_batch(destination, shared_command, indices, level, is_test=False):
+        batch_calls.append((destination, tuple(shared_command), list(indices), level, is_test))
+        return type(
+            "BatchPlan",
+            (),
+            {"job_ids": {idx: f"600.{pos}" for pos, idx in enumerate(indices)}},
+        )()
+
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    monkeypatch.setattr(scheduler, "main_batch", fake_main_batch)
 
     jobs.run_indexed_jobs(
-        ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=2, destination="signal"
+        ["signal"],
+        ["HPK-Si-PiN"],
+        1,
+        use_cluster=True,
+        mem=2,
+        destination="signal",
+        submitted=lambda idx, job_id: recorded.append((idx, job_id)),
+    )
+    jobs.run_indexed_jobs(
+        ["signal"],
+        ["HPK-Si-PiN"],
+        3,
+        use_cluster=True,
+        mem=2,
+        destination="signal",
+        submitted=lambda idx, job_id: recorded.append((idx, job_id)),
     )
 
-    assert submitted == [
-        ("signal", "0", 2, False),
-        ("signal", "1", 2, False),
-        ("signal", "2", 2, False),
+    assert single_calls == [
+        ("signal", ("signal", "HPK-Si-PiN", "--job-index", "0"), 2, False)
     ]
+    assert batch_calls == [
+        ("signal", ("signal", "HPK-Si-PiN"), [0, 1, 2], 2, False)
+    ]
+    assert recorded == [(0, "500"), (0, "600.0"), (1, "600.1"), (2, "600.2")]
 
 
-def test_failed_cluster_submission_does_not_stop_the_remaining_tasks(
+def test_cluster_submission_wraps_runtime_errors_and_propagates_value_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[str] = []
+    recorded: list[tuple[int, str | None]] = []
 
-    def submit(destination, command, level, is_test=False):
-        calls.append(command[-1])
-        if command[-1] == "1":
-            raise RuntimeError("scheduler rejected job")
+    def fail_runtime(destination, shared_command, indices, level, is_test=False):
+        raise RuntimeError("scheduler rejected batch")
 
-    monkeypatch.setattr(scheduler, "main", submit)
+    monkeypatch.setattr(scheduler, "main_batch", fail_runtime)
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
 
     with pytest.raises(
-        RuntimeError, match=r"accepted indices \[0, 2\]; failed indices \[1\]"
+        RuntimeError, match=r"Cluster accepted indices \[\]; failed indices \[0, 1, 2\]"
+    ):
+        jobs.run_indexed_jobs(
+            ["signal"],
+            ["HPK-Si-PiN"],
+            3,
+            use_cluster=True,
+            mem=1,
+            destination="signal",
+            submitted=lambda idx, job_id: recorded.append((idx, job_id)),
+        )
+    assert recorded == []
+
+    monkeypatch.setenv("RASER_SUBMIT_QUEUE", "queue.txt")
+    with pytest.raises(
+        RuntimeError, match=r"Cluster queued indices \[\]; failed indices \[0, 1, 2\]"
     ):
         jobs.run_indexed_jobs(
             ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
         )
-    assert calls == ["0", "1", "2"]
+
+    def fail_validation(destination, shared_command, indices, level, is_test=False):
+        raise ValueError("Invalid RASER_CLUSTER_CPUS")
+
+    monkeypatch.setattr(scheduler, "main_batch", fail_validation)
+    with pytest.raises(ValueError, match="Invalid RASER_CLUSTER_CPUS"):
+        jobs.run_indexed_jobs(
+            ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
+        )
+
+    def fail_unicode(destination, shared_command, indices, level, is_test=False):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad output")
+
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(scheduler, "main_batch", fail_unicode)
+    with pytest.raises(
+        RuntimeError,
+        match=r"Cluster submission status unknown for indices \[0, 1, 2\].*check the cluster queue",
+    ):
+        jobs.run_indexed_jobs(
+            ["signal"], ["HPK-Si-PiN"], 3, use_cluster=True, mem=1, destination="signal"
+        )
+
+
+def test_batch_submission_records_remaining_indices_when_one_callback_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(
+        scheduler,
+        "main_batch",
+        lambda destination, shared_command, indices, level, is_test=False: type(
+            "BatchPlan",
+            (),
+            {"job_ids": {idx: f"100.{pos}" for pos, idx in enumerate(indices)}},
+        )(),
+    )
+    recorded: list[tuple[int, str | None]] = []
+
+    def record(idx: int, job_id: str | None) -> None:
+        if idx == 1:
+            raise OSError(28, "No space left on device")
+        recorded.append((idx, job_id))
+
+    with pytest.raises(
+        RuntimeError,
+        match=(
+            r"Cluster accepted indices \[0, 1, 2\], "
+            r"recorded indices \[0, 2\], "
+            r"but failed to record indices \[1 \(100\.1\)\]"
+        ),
+    ) as caught:
+        jobs.run_indexed_jobs(
+            ["signal"],
+            ["HPK-Si-PiN"],
+            3,
+            use_cluster=True,
+            mem=1,
+            destination="signal",
+            submitted=record,
+        )
+
+    assert isinstance(caught.value.__cause__, OSError)
+    assert recorded == [(0, "100.0"), (2, "100.2")]
 
 
 def test_failed_local_task_does_not_stop_the_remaining_tasks(
@@ -188,41 +309,52 @@ def test_single_local_job_runs_directly_without_process_pool(
 def test_chosen_indices_run_alone_and_failures_name_the_task_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    submitted: list[str] = []
+    submitted_single: list[str] = []
+    submitted_batch: list[list[int]] = []
     started: list[str] = []
 
-    def submit(destination, command, level, is_test=False):
-        submitted.append(command[-1])
-        if command[-1] == "3":
-            raise RuntimeError("scheduler rejected job")
+    def submit_single(destination, command, level, is_test=False):
+        submitted_single.append(command[-1])
+        raise RuntimeError("scheduler rejected single job")
+
+    def submit_batch(destination, shared_command, indices, level, is_test=False):
+        submitted_batch.append(list(indices))
+        raise RuntimeError("scheduler rejected batch")
 
     def run(command, **kwargs):
         started.append(command[-1])
         if command[-1] == "3":
             raise subprocess.CalledProcessError(2, command)
 
-    monkeypatch.setattr(scheduler, "main", submit)
+    monkeypatch.delenv("RASER_SUBMIT_QUEUE", raising=False)
+    monkeypatch.setattr(scheduler, "main", submit_single)
+    monkeypatch.setattr(scheduler, "main_batch", submit_batch)
     monkeypatch.setattr(jobs, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(jobs.subprocess, "run", run)
 
-    def rerun(use_cluster: bool) -> None:
+    def rerun(use_cluster: bool, indices: list[int]) -> None:
         jobs.run_indexed_jobs(
             ["signal"],
             ["HPK-Si-PiN"],
-            2,
+            len(indices),
             use_cluster=use_cluster,
             mem=1,
             destination="signal",
-            indices=[2, 3],
+            indices=indices,
         )
 
     with pytest.raises(
-        RuntimeError, match=r"accepted indices \[2\]; failed indices \[3\]"
+        RuntimeError, match=r"Cluster accepted indices \[\]; failed indices \[2, 3\]"
     ):
-        rerun(use_cluster=True)
+        rerun(use_cluster=True, indices=[2, 3])
+    with pytest.raises(
+        RuntimeError, match=r"Cluster accepted indices \[\]; failed indices \[3\]"
+    ):
+        rerun(use_cluster=True, indices=[3])
     with pytest.raises(RuntimeError, match=r"failed for indices \[3\]$"):
-        rerun(use_cluster=False)
-    assert submitted == ["2", "3"]
+        rerun(use_cluster=False, indices=[2, 3])
+    assert submitted_batch == [[2, 3]]
+    assert submitted_single == ["3"]
     assert sorted(started) == ["2", "3"]
 
 

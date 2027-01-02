@@ -1040,6 +1040,7 @@ def test_make_shared_selects_points_only_from_config_json(
         ),
     )
     monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+    monkeypatch.setattr(chain.field, "refused", lambda options, files: None)
 
     toy = Workflow(
         name="toy",
@@ -1402,12 +1403,16 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
         seen.append(("start", here))
         made.add(here)
 
+    def refused(options: Any, files: Any) -> None:
+        seen.append(("refused", project_root().resolve()))
+
     monkeypatch.setattr(field, "ready", ready)
     monkeypatch.setattr(field, "start", start)
+    monkeypatch.setattr(field, "refused", refused)
     monkeypatch.setattr(field, "stamp", lambda options, files: "stub")
 
     assert cli_raser.main(["field", str(folder)]) == 0
-    assert seen == [("ready", home), ("start", home), ("ready", home)]
+    assert seen == [("ready", home), ("refused", home), ("start", home), ("refused", home), ("ready", home)]
 
 
 def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_device_project(
@@ -1469,7 +1474,12 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
     def read_of(options):
         device = options["_files"]["device"]
         reading = Reading(Detector(device["det_name"], device))
-        _ = reading.mobility_model, reading.bandgap_narrowing, reading.device_dict.get("field")
+        _ = (
+            reading.mobility_model,
+            reading.bandgap_narrowing,
+            reading.srh_lifetime,
+            reading.device_dict.get("field"),
+        )
         return {"read": reading.read}
 
     def write_solved_field(options):

@@ -9,6 +9,7 @@ from raser.cli.raser import main
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_file
 from raser.core.field.assets import field_pickle_path
+from raser.core.field.reading import noted
 from raser.core.readout import draw_network as network_plots
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.network import NETWORK_DT_S
@@ -514,6 +515,7 @@ def _solved_strip_field(project, device):
         "attributes": {
             "mobility_model": my_d.mobility_model,
             "bandgap_narrowing": my_d.bandgap_narrowing,
+            "srh_lifetime": noted(my_d.srh_lifetime),
             "impact_generation": my_d.impact_generation,
         },
         "keys": {"field": ["absent"]},

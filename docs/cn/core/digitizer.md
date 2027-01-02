@@ -62,7 +62,7 @@ $$\hat V = \left(c - 2^{N-1} + 0.5\right)\text{LSB} + V_{\text{off}} \tag{5}$$
 
 ### 量程由波形定
 
-槽位生效的满量程和量程中心都为 `null` 时（两个键各自按槽位键优先、缺省取共用键的规则取值，显式写 `null` 的槽位键也算写了），`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个事例的全部电极（含已存波形按式 (2) 采样以及未存电极与 `others_per_file` 逐文件对应补窗的纯噪声道按式 (6) 抽取，种子与主循环一致）采样一遍，取每个事例全部电极上的最大值 $M_i$ 和最小值 $m_i$；若传入作业本地的自动解链临时文件映射 `spool`，同时流式写入供写出阶段单次复用。同一作业的多个位置共用量程时（`same_job=True`），先按事例号合并各位置的极值，每个事例只计一次。其他情况下，命令行逐作业入口 `write_digitized` 传入本作业的单个读出文件及 `others` 并使用本地临时文件，各作业独立定量程；点级调用由 `stages/digitizer.py` 的 `digitized_point` 自动为每个作业收集各自的其他位置供窗，传给低层函数 `resolve_point_range(..., others_per_file=...)`（低层函数本身只计算量程，按调用方显式传入的逐文件 `others_per_file` 调用 `range_from_readout_files`，不从单个 `kwargs` 推断其他作业的供窗，也不复用临时文件而在写出阶段按同种子重采），再把唯一的 `resolved_range` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。量程直接取全部采样极值：
+槽位生效的满量程和量程中心都为 `null` 时（两个键各自按槽位键优先、缺省取共用键的规则取值，显式写 `null` 的槽位键也算写了），`job.py` 的 `range_from_readout_files` 按传入的一个或多个读出文件定一次量程：先把各文件中每个事例的全部电极（含已存波形按式 (2) 采样以及未存电极与 `others_per_file` 逐文件对应补窗的纯噪声道按式 (6) 抽取，种子与主循环一致）采样一遍，取每个事例全部电极上的最大值 $M_i$ 和最小值 $m_i$；若传入作业本地的自动解链临时文件映射 `spool`，同时流式写入供写出阶段单次复用。同一作业的多个位置共用量程时（`same_job=True`），先按事例号合并各位置的极值，每个事例只计一次。其他情况下，单个作业调用 `write_digitized` 时，程序直接使用已读入的波形、合并了 `others` 供窗的事例和噪声谱计算量程，并用本地临时文件保存采样值，无需再次读取输入文件；点级调用由 `stages/digitizer.py` 的 `digitized_point` 自动为每个作业收集各自的其他位置供窗，传给低层函数 `resolve_point_range(..., others_per_file=...)`（低层函数本身只计算量程，按调用方显式传入的逐文件 `others_per_file` 调用 `range_from_readout_files`，不从单个 `kwargs` 推断其他作业的供窗，也不复用临时文件而在写出阶段按同种子重采），再把唯一的 `resolved_range` 原样写进每个作业，使各作业共用同一组 `lsb_V`、`offset_V`。量程直接取全部采样极值：
 
 $$\text{upper} = \max_i M_i,\qquad \text{lower} = \min_i m_i$$
 
@@ -88,7 +88,7 @@ $$S_d^2(f) = \sum_{m=-\infty}^{\infty} Q\!\left(|f + m f_s|\right)\,\bigl|H(|f +
 - $Q(f)$：将噪声谱资产的幅度谱密度平方后分段线性插值所得的功率谱密度，$\text{V}^2/\text{Hz}$，资产频段之外取零；
 - $S_d(f)$：采样后序列的单边幅度谱密度，$\text{V}/\sqrt{\text{Hz}}$。
 
-纯噪声道只积分正频率通带。每个基带 FFT 频格映射到各混叠分支，与噪声谱资产的频段和滤波器通带求交后分别积分。映射到同一格的分支直接相加功率。所得格功率交给 [电子学读出](readout.md#给定谱的频域热噪声与时域合成)的等价精确平稳高斯噪声合成（`prepare_noise_plan` / `noise_from_bin_power`，与式 (10)–(13) 定义的扩展记录分布完全一致；`prepare_sampled_power` 在单线程作业内按 `(count, period)` 缓存不可变抽样计划），以 $T_s$ 为步长抽出 $K$ 个采样电压，再按式 (4) 量化。孔径抖动不改变平稳噪声的统计，这里不加。一个事例里 `readout` 没存波形的电极（最大摆幅不到该事例最大摆幅的 `PART_EDGE`，见[电子学读出](readout.md)）都走纯噪声道，无论在不在触发条件里；`readout` 存道的规则就是能量 cut，这里不另设。多位置实验里某位置在某事例未命中、而别的位置的 `readout` 有这个事例时，该位置的全部电极都走纯噪声道：`stages/digitizer` 把别的位置的读出文件以 `others` 交给 `write_digitized`，由它补窗。谱取本位置 `readout` 文件存下的噪声谱；没有事例的位置的 `readout` 文件也存谱。
+纯噪声道只积分正频率通带。每个基带 FFT 频格映射到各混叠分支，与噪声谱资产的频段和滤波器通带求交后分别积分。映射到同一格的分支直接相加功率。所得格功率交给 [电子学读出](readout.md#给定谱的频域热噪声与时域合成)的等价精确平稳高斯噪声合成（`prepare_noise_plan` / `noise_from_bin_power`，与式 (10)–(13) 定义的扩展记录分布完全一致；`prepare_sampled_power` 在同一作业的多个线程间按 `(count, period)` 缓存不可变抽样计划），以 $T_s$ 为步长抽出 $K$ 个采样电压，再按式 (4) 量化。孔径抖动不改变平稳噪声的统计，这里不加。一个事例里 `readout` 没存波形的电极（最大摆幅不到该事例最大摆幅的 `PART_EDGE`，见[电子学读出](readout.md)）都走纯噪声道，无论在不在触发条件里；`readout` 存道的规则就是能量 cut，这里不另设。多位置实验里某位置在某事例未命中、而别的位置的 `readout` 有这个事例时，该位置的全部电极都走纯噪声道：`stages/digitizer` 把别的位置的读出文件以 `others` 交给 `write_digitized`，由它补窗。谱取本位置 `readout` 文件存下的噪声谱；没有事例的位置的 `readout` 文件也存谱。
 
 ### 如何核对基线均值的标准差
 
@@ -160,6 +160,12 @@ $$\mathrm{E}\bigl[f(X)\bigr] = \sum_{j} p\,\mathrm{E}\!\left[\frac{f(X)}{K}\,\mi
 
 $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这个种子由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），进 `digitizer` 节点的指纹，和 `readout` 的种子各自独立。每台设备的 $\varphi$ 由种子、事例号和设备号决定；每个电极的 $\delta_k$ 和纯噪声由种子、事例号和该电极在 `electrodes` 里的下标决定。多位置实验里每个位置各用一个种子，由作业的种子、环节名和位置名派生，各位置的 $\varphi$、$\delta_k$ 和纯噪声互不相同。一个事例的采样点数 $K < 2$ 时报错。
 
+### 多线程采样
+
+`job.py` 在自动量程计算、没有临时采样文件的量化以及理想示波器记录中按事例并行。每个文件按每线程至少 16 个事例计算线程数上限，`worker_budget` 再按可用核数、批作业限制、`PYTHON_CPU_COUNT`、外层并发数 `RASER_LOCAL_WORKERS` 和可用内存的 80% 限制线程数，每线程按 192 MiB 估算。预算不足两个线程时串行处理。线程池不修改环境变量或进程优先级。
+
+`_NoisePowerCache` 按电极和噪声谱共享积分器，`_SampledPower` 缓存只读频格功率和抽样计划。两者用锁保护缓存，线程各自使用对应事例和电极的随机数生成器，在锁外抽样。等待写出的任务最多为线程数的两倍。主线程按原事例顺序合并极值、写入临时文件和 HDF5、收集绘图数据，并按此顺序报告首个失败事例。临时文件的回读和量化保持串行。同一输入和种子下，数据集和属性与串行计算逐位一致。
+
 ## 软件实现
 
 ### 模块与函数分工
@@ -172,8 +178,8 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 - `quantize.py`：式 (3)–(5)。
 - `noise_only.py`：式 (6)、纯噪声道的码，以及 `noise_statistics`：按式 (6) 的格功率 $P_k$ 给出每条谱采样后的 $\sigma$（$\sigma^2 = \sum_k P_k$）与相邻两采样的相关系数 $\rho = \sum_k P_k \cos(2\pi k / N) / \sigma^2$（Wiener–Khinchin），$N$ 是 $K$ 个采样的窗所取自的记录长度 `RECORD` $\cdot K$（式 (6)），$k$ 是格号（直流为 0，最后一格为奈奎斯特频率）；$\rho$ 按窗长 $K$ 各算一个，$\sigma$ 与窗长无关；没有噪声功率时 $\sigma = 0$、$\rho = 1$。`baseline_rms` 给前 $N_{\text{base}}$ 个采样的均值（基线）的标准差 $\sigma_b$，$\sigma_b^2 = \sum_k P_k \bigl[\sin(N_{\text{base}}\omega_k/2) / (N_{\text{base}} \sin(\omega_k/2))\bigr]^2$，$\omega_k = 2\pi k/N$（Fejér 核），按窗长 $K$ 各算一个；没有噪声功率时 $\sigma_b = 0$。
 - `conditional_noise.py`：式 (8)–(10)：`stationary_autocovariance`、`require_fixed_range_settings`、`sample_truncated_standard_normal_ge` 与 `sample_conditional_noise_volts`（返回冻结的 `ConditionalNoiseSample`：窗 `waveforms`（$(M, n)$，$\text{V}$）、`exceedance_counts`（$K$）、`expected_exceedances`（$S$）、`inv_k`、`envelope_weights`（$S/K$））；默认不被任何环节调用。
-- `digital_waveforms.py`：数字波形文件的写与读。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、`range_from` 不是单个 UTF-8 文本或不是该文件可有的来源（真实 ADC 为 `"config"`、`"waveforms"`、`"none"`，理想文件为 `"ideal"`）、有码却写着 `range_from = "none"`、写着 `"none"` 而 `lsb_V`、`offset_V` 不都是 NaN、`bits`、`channels`、`range_beyond` 不是单个非布尔整数、`pre_window`、`sampling_period`、`lsb_V`、`offset_V` 不是单个非布尔实数（按文件存的原值核对，复数、文本和数组不转换）、`pre_window` 不是非负有限值、`sampling_period` 不是正有限值、真实 ADC 的 `bits` 不在 1 至 15 或 `channels` 小于 1，以及真实 ADC 已定量程（`range_from` 不是 `"none"`）而 `lsb_V` 不是正有限值、`offset_V` 不是有限值或由二者与 `bits` 算出的 `rails_V` 两端不都有限、不分居 `offset_V` 两侧，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$。`require_representable` 在触发入口检查电平，规则见[触发](trigger.md#算法)；`require_reachable_amplitude` 在重建入口检查阈值，规则见[事件重建环节](../stages/reconstruction.md)。
-- `job.py`：`DonorWindows(dt, event, t0, count)` 冻结数据类与 `write_digitized`，一个作业从 `readout` 文件到数字波形文件，每个事例里没存波形的电极补成纯噪声道；给了 `others`（别的位置的读出文件路径或预计算的 `DonorWindows`）时，它们有、本文件没有的事例按事例号并入，补成纯噪声窗（读出文件路径只经 `read_windows` 读：交给数字化的是箱宽 `dt` 和各事例的事例号、`t0` 与窗长；为校验这些值另读 `stored` 列以及 `index`、`voltage` 两个数据集的形状；不读电压样点），写完后记下 `noise_statistics` 给的 `noise_rms_V`、文件里各窗长 `noise_count`（传入 `extra_noise_counts` 时一并纳入该窗长集合）与每个窗长一行的 `noise_correlation`，以及 `baseline_rms` 给的每个窗长一行的 `noise_baseline_rms_V`（$N_{\text{base}} = \lfloor T_{\text{pre}}/T_{\text{s}}\,(1+10^{-12})\rfloor$，$T_{\text{pre}}$ 为 `readout` 的 `pre_window`）；噪声谱只在要抽噪声时读（`others` 里有本文件没有的事例，或有事例没存全部电极），或在 `force_noise_stats=True` 且至少写出一个事例时读出并写出上述噪声统计属性（供惰性预筛在被筛选槽位全部留存事例均有信号时仍保留噪声统计）。
+- `digital_waveforms.py`：`DigitizedWriter` 逐事例写出数字波形，`append_digitized` 供脚本和测试单次追加，`read_digitized` 读取文件。读入时，码超出该文件 `bits` 的 $0$ 到 $2^N-1$、`pulse_edge` 不是一条条文本或取值不是 `"rising"`/`"falling"`、`range_from` 不是单个 UTF-8 文本或不是该文件可有的来源（真实 ADC 为 `"config"`、`"waveforms"`、`"none"`，理想文件为 `"ideal"`）、有码却写着 `range_from = "none"`、写着 `"none"` 而 `lsb_V`、`offset_V` 不都是 NaN、`bits`、`channels`、`range_beyond` 不是单个非布尔整数、`pre_window`、`sampling_period`、`lsb_V`、`offset_V` 不是单个非布尔实数（按文件存的原值核对，复数、文本和数组不转换）、`pre_window` 不是非负有限值、`sampling_period` 不是正有限值、真实 ADC 的 `bits` 不在 1 至 15 或 `channels` 小于 1，以及真实 ADC 已定量程（`range_from` 不是 `"none"`）而 `lsb_V` 不是正有限值、`offset_V` 不是有限值或由二者与 `bits` 算出的 `rails_V` 两端不都有限、不分居 `offset_V` 两侧，都报错并写明文件、槽位、电极、给定值和应有范围；非法方向不当作下降沿。`rails_V` 给出文件能表示的电压区间 $[\texttt{offset\_V} - \texttt{lsb\_V}\cdot 2^N/2,\ \texttt{offset\_V} + \texttt{lsb\_V}\cdot 2^N/2]$。`require_representable` 在触发入口检查电平，规则见[触发](trigger.md#算法)；`require_reachable_amplitude` 在重建入口检查阈值，规则见[事件重建环节](../stages/reconstruction.md)。
+- `job.py`：`DonorWindows(dt, event, t0, count)` 冻结数据类与 `write_digitized`，每个作业通过 `DigitizedWriter` 把 `readout` 波形写成数字波形，每个事例里没存波形的电极补成纯噪声道；给了 `others`（别的位置的读出文件路径或预计算的 `DonorWindows`）时，它们有、本文件没有的事例按事例号并入，补成纯噪声窗（读出文件路径只经 `read_windows` 读：交给数字化的是箱宽 `dt` 和各事例的事例号、`t0` 与窗长；为校验这些值另读 `stored` 列以及 `index`、`voltage` 两个数据集的形状；不读电压样点），写完后记下 `noise_statistics` 给的 `noise_rms_V`、文件里各窗长 `noise_count`（传入 `extra_noise_counts` 时一并纳入该窗长集合）与每个窗长一行的 `noise_correlation`，以及 `baseline_rms` 给的每个窗长一行的 `noise_baseline_rms_V`（$N_{\text{base}} = \lfloor T_{\text{pre}}/T_{\text{s}}\,(1+10^{-12})\rfloor$，$T_{\text{pre}}$ 为 `readout` 的 `pre_window`）；噪声谱只在要抽噪声时读（`others` 里有本文件没有的事例，或有事例没存全部电极），或在 `force_noise_stats=True` 且至少写出一个事例时读出并写出上述噪声统计属性（供惰性预筛在被筛选槽位全部留存事例均有信号时仍保留噪声统计）。
 - `draw.py`：本环节的图。
 - `regincr.py`：保留的 legacy 示例，用 `pymtl3` 实现 8 位寄存器自增，供纯数字逻辑开发参考。
 
@@ -195,6 +201,8 @@ $\varphi$、$\delta_k$ 和纯噪声由 `digitizer` 自己的种子抽取。这�
 ### 输出：`digitizer.h5`
 
 数字化环节把本模块的结果写进 `nodes/digitizer/<节点号>/digitizer.h5`（多位置实验为同节点下的 `digitizer.<位置>.h5`），沿用 `readout` 波形文件的稀疏存法：每个事例存全部电极：`readout` 文件里存了波形的电极，其余为纯噪声道。
+
+批量写出时，使用 `with DigitizedWriter(path, electrodes, attributes, pulse_edge) as writer`，逐事例调用 `writer.append(record)`。首次追加时，写入器检查已有文件的文件头或创建新文件，随后复用打开的 HDF5 文件和数据集。每次追加都先校验整个事例，再直接写入各列。写入失败时，写入器将本次扩展的列恢复到原长度。调用 `writer.create()` 可以在没有事例时创建空文件。作业入口和 `create_digitized` 使用 `writer.create(overwrite=True)` 重新创建输出文件。写入器关闭后，再次调用 `create`、`append` 或重新进入上下文都会抛出带文件路径的 `ValueError`。
 
 **文件属性（Attributes）**
 

@@ -476,9 +476,15 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 - 两类稀疏读取器都检查文件布局及每个事例的电极下标。空事例仍返回一条记录，下标和电荷为空，波形形状为 `(0, count)`。仅电荷的接口检查波形数据集的形状，跳过波形值的读取。
 - `read_currents_dt(path)` 以只读模式打开文件，只读取 `dt` 属性（s）。`dt` 须为正有限实数标量；缺失、非标量（含单元素与多元素数组）、布尔、字符串、复数、`timedelta64`、非正、`NaN` 或 `±Inf` 时统一抛出含文件路径与 `'dt'` 字段名的 `ValueError`。
 
+### 按事例分片计算
+
+`write_induced_currents` 接受可选关键字参数 `field_loader`。它是可用 pickle 序列化的无参函数或可调用对象，每个 `spawn` 子进程用它重新加载同一份场解。未提供加载器、没有作业种子或启用 `record_steps` 时，所有事例都在主进程计算。主进程始终按原顺序计算前 `plots` 个绘图事例。剩余事例按一维场每进程至少 32 个、多维场每进程至少 4 个计算进程数上限。雪崩器件在启动进程池前先检查击穿。
+
+`worker_budget` 按可用核数（含 `PYTHON_CPU_COUNT` 和批作业限制）、外层并发数 `RASER_LOCAL_WORKERS` 和可用内存的 80% 分配资源，每个子进程预留 512 MiB。预算不足两个进程时串行计算。每个子进程将 BLAS 和 OpenMP 限为单线程，首次启动时尝试将 nice 值增加 10，已降过优先级的作业不再累加。队列最多容纳进程数两倍的分片。各事例沿用原事例种子和作业空间种子，主进程逐事例按原顺序写入稀疏电流、累计停止统计并记录首个无场位置。同一输入和种子下，数据集、属性与串行计算逐位一致。分片失败时保留原电流文件。
+
 ### 绘图输出
 
-`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None, record_steps=False, extra_attrs=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；可选的 `extra_attrs` 映射在临时文件原子替换 `currents_path` 之前一并写入 HDF5 根属性（供惰性预筛记录 `pre_screened_by` 与 `pre_screened_skipped`）；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`；两者都先在 `currents_path` 同目录的临时文件夹里写出、在 `plot_path` 里的空临时文件夹里画图，核实每张图的 PNG、PDF 均为非空文件并移入 `plot_path` 后才替换 `currents_path`，增益超限、写出、画图、图缺失、目标冲突或移动任一步失败时原有目标文件逐字节不变。
+`write_induced_currents(deposits_path, currents_path, my_d, my_f, plots=0, plot_path=None, detector=None, *, seed=None, events=None, record_steps=False, extra_attrs=None, field_loader=None)` 把电流写进 `currents_path`，事例取自上游传入的 `events`，或在缺省时从 `deposits_path` 读取；`seed` 为作业种子，缺省取 `current_seed()`，并写入文件的 `seed` 属性与 `event_seed` 数据集；可选的 `extra_attrs` 映射在临时文件原子替换 `currents_path` 之前一并写入 HDF5 根属性（供惰性预筛记录 `pre_screened_by` 与 `pre_screened_skipped`）；缺省 `plots=0` 时不画图，`plot_path` 不用给。`plots > 0` 时先删掉 `<plot_path>` 里以 `current_`、`drift_path_`、`charge_per_electrode_` 开头的旧图，再为前 `plots` 个事例在 `<plot_path>` 下生成漂移路径图、电流波形图及（条形/像素布局下的）收集电荷图，图名后接事例号 `<event>`，环节传入的 `plots` 是 `current.plots`，`plot_path` 在 `current` 自己的节点里；`write_laser_currents`（命令行不调用，供脚本与测试直接使用）与 `write_laser_deposit_currents` 在提供 `plot_path` 时仅生成电流波形图，事例号为 `0`；两者都先在 `currents_path` 同目录的临时文件夹里写出、在 `plot_path` 里的空临时文件夹里画图，核实每张图的 PNG、PDF 均为非空文件并移入 `plot_path` 后才替换 `currents_path`，增益超限、写出、画图、图缺失、目标冲突或移动任一步失败时原有目标文件逐字节不变。
 
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |

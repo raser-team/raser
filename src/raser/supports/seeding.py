@@ -128,6 +128,82 @@ def subprocess_seed(ev_seed: int | np.integer, *tags: int | np.integer | str) ->
     return derive_seed(base, *tags)
 
 
+def _seed_sequence(entropy: list[int | np.ndarray]) -> np.ndarray:
+    """NumPy 2.0.2 random/bit_generator.pyx, one uint64 per independent column.
+
+    Fixed words broadcast across columns. Both encodings below have at least
+    four words, so SeedSequence never needs to pad the initial pool.
+    """
+    words = [np.asarray(word, dtype=np.uint32).reshape(-1) for word in entropy]
+    constant = 0x43B0D7E5
+
+    def hashmix(word: np.ndarray, multiplier: int = 0x931E8875) -> np.ndarray:
+        nonlocal constant
+        value = word ^ constant
+        constant = (constant * multiplier) & 0xFFFFFFFF
+        value *= constant
+        return value ^ (value >> 16)
+
+    def mix(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+        value = 0xCA01F9DD * left - 0x4973F715 * hashmix(right)
+        return value ^ (value >> 16)
+
+    pool = [hashmix(word) for word in words[:4]]
+    for src in range(4):
+        for dst in range(4):
+            if src != dst:
+                pool[dst] = mix(pool[dst], pool[src])
+    for word in words[4:]:
+        for dst in range(4):
+            pool[dst] = mix(pool[dst], word)
+
+    constant = 0x8B51F9DD
+    low, high = (hashmix(word, 0x58F38DED).astype(np.uint64) for word in pool[:2])
+    raw = low | (high << 32)
+    return (1 + raw % SEED_MODULUS).astype(np.int64)
+
+
+def _derive_seeds(
+    before: tuple[object, ...], values: np.ndarray, after: tuple[object, ...]
+) -> np.ndarray:
+    """Vectorize one integer part, retaining the scalar encoding of all others."""
+    prefix = [len(before) + 1 + len(after), *_parts(before)[1:-1]]
+    suffix = _parts(after)[1:]  # includes the nonzero terminator
+    negative = values < 0
+    unsigned = values.astype(np.uint64, copy=False)
+    magnitude = np.where(negative, -unsigned, unsigned)
+    # Zero has no limbs. Group by length, not by position in the batch.
+    lengths = (magnitude != 0).astype(np.uint8) + (magnitude > 0xFFFFFFFF)
+    result = np.empty(values.size, dtype=np.int64)
+    for length in range(3):
+        mask = lengths == length
+        if mask.any():
+            group = magnitude[mask]
+            tag = np.where(negative[mask], 2, 1)
+            limbs = [(group >> (32 * i)).astype(np.uint32) for i in range(length)]
+            result[mask] = _seed_sequence([*prefix, tag, length, *limbs, *suffix])
+    return result
+
+
+def _integer_array(values: np.ndarray) -> bool:
+    return isinstance(values, np.ndarray) and values.ndim == 1 and values.dtype.kind in "iu"
+
+
+def _event_seeds(slice_seed: int | np.integer, event_ids: np.ndarray) -> np.ndarray:
+    base = as_positive_seed(slice_seed)
+    if not _integer_array(event_ids):
+        raise ValueError("event_ids must be a one-dimensional integer array")
+    return _derive_seeds((base, "event"), event_ids, ())
+
+
+def _subprocess_seeds(ev_seeds: np.ndarray, *tags: int | np.integer | str) -> np.ndarray:
+    if not _integer_array(ev_seeds) or (ev_seeds <= 0).any():
+        raise ValueError("event seeds must be a one-dimensional positive integer array")
+    if not tags:
+        raise ValueError("at least one subprocess tag is required")
+    return _derive_seeds((), ev_seeds, tags)
+
+
 def generator_for_seed(seed: int | np.integer | None) -> SeededGenerator:
     if seed is None:
         return SeededGenerator(None)

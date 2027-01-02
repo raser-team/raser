@@ -162,6 +162,7 @@ The configuration keys users can set in `signal` are listed below (see [Simulati
 | Section.Key | Example Value | Unit | Meaning |
 | --- | --- | --- | --- |
 | `field.mesh` | omitted | spacings in cm | Optional 1D spacing table name or path. Omit it or use `null` for the built-in mesh. |
+| `field.device.srh_lifetime.tau_n`, `field.device.srh_lifetime.tau_p` | device settings if omitted | s | Set or scan silicon electron and hole SRH lifetimes independently. Two lists yield all combinations. See the [field stage](../stages/field.md). |
 | `field.voltage` | `200.0` (uses bias from the device file if set to `null`) | $\text{V}$ | Reverse bias voltage of the device under test |
 | `field.irradiation_flux` | `null` (uses irradiation fluence from the device file, or `0` if the device file has no `defect` block) | $\text{cm}^{-2}$ | Irradiation fluence of the device under test ($1\ \text{MeV}$ neutron-equivalent fluence) |
 | `deposit.g4setup` | `"device_alone"` | None | Geant4 setup component name or path; the setup's `source` block names the source it uses |

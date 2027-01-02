@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from raser.core.current.currents import EventCurrents, append_currents
+from raser.core.current.currents import CurrentsWriter, EventCurrents, append_currents
 from raser.core.field.device_circuit import planar_circuit, row_of_electrodes
 from raser.core.readout.cable import Cable, read_cable
 from raser.core.readout.circuit import chain_at, named_chain, read_chain_texts
@@ -172,6 +172,29 @@ def test_event_without_current_has_no_enc(tmp_path):
 
     assert np.isnan(enc).all() and index.tolist() == [-1]
     assert np.isfinite(injection).all()
+
+
+@pytest.mark.parametrize(
+    "before, after, fits", [(0, 0, False), (0, 1, False), (2, 0, False), (0, 2, True)]
+)
+def test_injection_needs_a_bin_after_the_baseline(tmp_path, before, after, fits):
+    source, target = tmp_path / "current.h5", tmp_path / "readout.h5"
+    with CurrentsWriter(source, ["top"], DT_S) as writer:
+        writer.create()
+    write_waveforms(
+        source,
+        target,
+        named_chain("Termination50"),
+        planar_circuit("top", 10e-12),
+        3,
+        None,
+        pre_window_s=before * DT_S,
+        post_window_s=after * DT_S,
+    )
+
+    enc, index, injection = read_enc(target)
+    assert enc.size == index.size == 0
+    assert math.isfinite(injection[0]) if fits else math.isnan(injection[0])
 
 
 def test_enc_of_an_output_still_rising_at_the_end_of_the_record(tmp_path):

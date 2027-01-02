@@ -15,16 +15,17 @@
 
 常规求解和重画均保留单偏压图。一个节点记录至少两档电势时，还会生成 `potential_by_bias`、`electric_field_by_bias` 和有非零俘获率时的一维 `trapping_rate_by_bias`（PNG 和 PDF）。重画还读取已有的 IV、CV、网格和 DEVSIM 权重场数据。一维节点不画 `mesh.png`，重画时删去目标目录里旧版留下的那张。电路图从附带的 JSON 重画，保留各自的电路指纹。旧版电路 JSON 若缺少绘图信息，命令会提示并保留原图。对于旧版一维 DEVSIM 场，命令按相邻节点的电势差恢复有符号边电场。旧节点若缺少施主和受主各自的浓度，命令只绘制净掺杂。若缺少准确的未耗尽区间或电极位置，命令会提示并省略相应的阴影或权重图。缺少必需的场文件或网格连接信息时报错。详见[器件场](../core/field.md)。
 
-下面的命令将一个已完成节点的图另存到 `comparison`。节点号以本机的求解结果为准。
+在新目录中，未设置 `RASER_PROJECT_PATH` 时，下面的命令先求解 `HPK-Si-PiN` 的 IV 曲线，再通过 `200 V` 的点名重画并将图片另存到 `comparison`。
 
 ```bash
-raser field --draw ./HPK-Si-PiN/field/nodes/ba34c2c9e8a1 --plot-dir ./comparison
+raser field HPK-Si-PiN -bias 200 -iv
+raser field --draw ./HPK-Si-PiN/field/points/voltage_200 --plot-dir ./comparison
 ```
 
 独立运行 `raser field [路径]`（或 `raser fld [路径]`）时，可以提供相对或绝对路径。省略路径时，当前目录必须包含 `config.json`。使用 `--draw` 时，绘图目标取代位置参数。器件网格图统一保存在 `<器件场项目>/field/mesh_check/plots/`，详见[选项与配置键](#选项与配置键)。常规求解根据目标路径是否属于某个实验（含实验 `config.json`）区分两类目标。
 
 - **器件或工程路径**：按[器件模型（`core/device`）](../core/device.md)的规则查找器件定义（project 里有自己的器件文件 `<project>/components/device/<名字>.json` 就用自己的，只写名字时到内置[探测器组件（`components/device`）](../components/device.md)里找），在 `./<器件>/field/nodes/<节点号>/`（或对应 project 根目录下的 `field/nodes/<节点号>/`）下求解或导入场节点。器件 JSON 保留几何和默认网格。求解一维场时，可以用 `field.mesh` 选择另一份步长表。独立运行 `raser field <器件>` 时使用其自身的直接命令行选项（`-bias`、`-irr`、`--mode`、`-iv`、`-cv`、`-wf`、`-umf`、`-ext`、`-flip`）指定偏压、辐照注量、场模式及求解子任务与导入选项。器件或工程写的是名字还是路径，按[公共基础设施（`supports`）](../supports/README.md)第 2 步的判据定。只写器件名时，config、器件、节点与点表都在同一个 project 里，project 按以下顺序定：设了 `RASER_PROJECT_PATH` 时取它（相对路径按命令所在目录化成绝对路径，交给作业的也是这个绝对路径）；否则当前文件夹名为 `field`、其 `config.json` 是这个器件的场（`workflow` 为 `"field"`，`device` 为这个名字）时取它的上一级；否则取命令所在目录下的 `./<器件>/`，它不存在而名字是内置模板时先把模板复制成 `./<器件>/`（模板带的 `field/config.json` 随之而来），不是模板时直接用 `./<器件>/`，没有就由这次运行建出。这个 project 的 `field/config.json` 不存在时（第一次求这个器件的场），命令以 `{"mode": "full", "irradiation_flux": null}`（与内置模板的场配置相同）求解，在占住要写的节点文件夹之后写出这份 `config.json`；`--dry-run` 与 `-b -t` 只打印，不建文件夹或文件；空的 `{}` 或断开软链接的 `config.json` 不覆盖，照样报 `config.json` 不存在。目标按这条判据是路径而不存在时，命令在读任何文件之前报 `FileNotFoundError: <目标>: no such file or directory`，不按同名器件求解，不建文件夹或锁。本页的 `<器件场项目>` 指按上述规则选定的项目，路径参数由 `project_of` 推断项目根目录。按名称绘图时跳过当前 `field/config.json` 的检查。网格缓存位于 `<器件场项目>/field/mesh/<M[:12]>/`，通常为 `./<器件>/field/mesh/<M[:12]>/`。
-- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready` 还是 `to be made`。
+- **实验文件夹路径**：当目标下存在实验的 `config.json` 时，命令读取其中的实验类定义、器件与分段配置，切到该实验所属的工程根目录与组件路径，按 `config.json` 的设置定这次跑哪些环节（`reconstruction.hits=deposit` 的链实验不跑 `field`，见[仿真链与环节入口](README.md#跑整链的实验类)），再按 `config.json` 中各扫描点的需求逐点检查并补算尚未就绪的共享场节点（实验的 `config.json` 保持原样）；配合 `--dry-run` 只打印各点共享场是 `ready`、`to be made`，还是因[电流上限](../core/field.md#偏压扫描与收敛)做不出来的原因。
 
 如果把共享场文件夹本身作为目标传入，命令立即中止：
 
@@ -41,7 +42,7 @@ raser field ./my-PiN/signal --dry-run
 raser field my-PiN -bias 200 -cv 200
 ```
 
-第一条命令逐点打印 `<实验文件夹绝对路径>: field ready for <options>` 或 `to be made`。第二条命令加载 `200.0V.devsim`，写出 `200.0V.cv.json` 并把 `200.0` 记入已完成求解的 `capacitance`，同时在终端打印写入的点记录字典：
+第一条命令逐点打印 `<实验文件夹绝对路径>: field ready for <options>`，未就绪时把 `ready` 换成 `to be made` 或场做不出来的原因。第二条命令加载 `200.0V.devsim`，写出 `200.0V.cv.json` 并把 `200.0` 记入已完成求解的 `capacitance`，同时在终端打印写入的点记录字典：
 
 ```text
 {'voltage_V': 200.0, 'specific_capacitance_pF': ..., 'per': 'cm^2', 'area_factor': 0.0169, 'frequency_Hz': 1000.0}
@@ -70,6 +71,27 @@ NotImplementedError: the <mode> mode of a field is not there yet: only field.mod
 | 权重场 | 读取同偏压的 `Conductive_<V>V.pkl`，求解各读出电极权重场（单单元条形电极另算条间互容） | `"weighting"` |
 
 跳过的子任务不重算，节点里没有的 `iv.csv`、`cv.csv` 也不补写；只求过 IV 的节点再做整套求解时，CV 按单点电容补算，不写 `cv.csv`。
+
+**电流达到上限时提前停止。** 升压途中偏压电极的电流达到 `current_limit`（缺省 100 µA）就停下，曲线保留到这一点，目标偏压没有场。以下是一次运行 `raser field SCIPP-DJ-LGAD-1D -bias 900 -iv` 的输出。
+
+```text
+the ramp stopped at 399.64599609375 V, where the current 0.000205 A reaches field.solver.current_limit = 0.0001 A: there is no field at 900.0 V, the curve is in <场目录>/iv.csv
+```
+
+这次扫描在 0、100、200、300 V 各保存一份场。程序将停止时的电流记入 `iv.csv`，只有停止偏压恰好是存盘点时才保存该处的场。
+
+- 整套求解和 IV 扫描打印上述限流提示后正常结束。整套求解跳过 900 V 的单点电容和权重场。再次运行时，程序打印相同的提示，不重新升压。
+- `raser field <device> -bias 900 -wf`、`-cv`、`-cv=500` 要的是没有到达的偏压处的结果，以这句话报 `RuntimeError`，曲线和已求出的场照常留在场节点里。`-cv=100` 要的是升压途中存过的 100 V，照常求解。
+- `raser signal`、`raser current` 等要用 900 V 场的扫描点记为失败，原因就是这句话，不再求解这个场；同一次扫描里其他偏压的点照常运行，命令最后以非零退出码列出失败的点。由集群作业重新拉起的命令，和 `-b` 且 `RASER_SUBMIT_QUEUE` 非空的命令只打印这句话，不因此以非零退出码结束，所以它们的退出码 0 不表示这个点有结果。
+- 集群（`-b`）上场作业正常结束，这句话在它的日志里；要用这个场的点不会再启动，其他偏压的点照常运行，`raser status` 在它的场一行写 `waiting [0]: ` 和这句话。
+
+停下时的电流可能远大于上限，要停得更准就调小 `voltage_step.maximum`，见[偏压扫描与收敛](../core/field.md#偏压扫描与收敛)第 10 步。
+
+上限写在器件文件里，单位 A，`null` 表示不设上限。它是整个器件的电流，所以器件文件要有 `area_factor`（3D 器件除外）：没有时不设上限，`current_limit` 写了数值则报 `ValueError`。改了上限会从 0 V 另算一个场节点，原来的节点保留，改回去仍可用：
+
+```json
+"field": {"solver": {"current_limit": 1e-3}}
+```
 
 单点电容子任务若在目录中找不到对应的 `<voltage>V.devsim` 状态归档，作业报错中止：
 
@@ -162,7 +184,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 ![HPK-Si-PiN IV 曲线](../../images/field/iv-HPK-Si-PiN.png)
 
-`10–200 V` 反向偏压下暗电流在 `7.5–8.4 pA` 之间。
+`10–200 V` 反向偏压下暗电流在 `63–71 pA` 之间。
 
 ![HPK-Si-PiN CV 曲线](../../images/field/cv-HPK-Si-PiN.png)
 
@@ -172,13 +194,37 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 
 电场只在 `1–50 μm` 的灵敏区里不为零，呈梯形，峰值约 `42.5 kV/cm`，在 `1 μm` 处。
 
+### 分别扫描硅的电子和空穴寿命
+
+在未设置 `RASER_PROJECT_PATH` 的新目录中，运行 `raser new --from HPK-Si-PiN ./HPK-Si-PiN` 创建工程。已有同名工程时直接使用该工程。在 `HPK-Si-PiN/field/config.json` 的 `field` 段内加入以下成员，保留原来的偏压、辐照注量和模式设置。
+
+```json
+"device": {"srh_lifetime": {"tau_n": [0.001, 0.007], "tau_p": [0.001, 0.007]}}
+```
+
+在工程的上一级运行 `raser field HPK-Si-PiN -bias 200 -iv --dry-run` 预览，再去掉 `--dry-run` 求解。电子寿命 `tau_n` 和空穴寿命 `tau_p` 的单位都是秒。程序计算两个列表的全部组合，本例得到 1/1、1/7、7/1、7/7 ms 四条 I–V。只扫描电子时，省略 `tau_p` 即可保留器件的空穴寿命，也可以把它设为固定秒数。两项均可用单值。在 `config.json` 中，`srh_lifetime` 至少要指定 `tau_n`、`tau_p` 中的一项，且只允许这两项。每个值都必须是有限正数，不能使用 `null`、空对象或空列表。若器件文件已用 `parameter` 指定 `taun` 或 `taup`，请先移除同一载流子的旧设置，再用新写法固定或扫描该项。沿用旧写法时，`parameter.value` 也必须提供有限正数。程序在启动作业前检查全部组合。
+
+每组寿命复用匹配的场，缺少时单独求解。硅器件的 DEVSIM 场在 `field/points.json` 的 `values.srh_lifetime` 中记录实际使用的两种秒数。例如 `field/points/tau_n_0.001_tau_p_0.007_voltage_200/iv.csv` 对应电子 1 ms、空穴 7 ms。`iv.csv` 保留 `voltage_V,current_A` 两列。导入 TCAD 场时，`field.device.srh_lifetime` 既不能设单值，也不能指定扫描列表。
+
+下表比较了未辐照的 `HPK-Si-PiN` 在 300 K 下的两组仿真。两组的电子和空穴寿命之和均为 8 ms。交换两种寿命后，反偏 200 V 时的整片漏电流只相差约 0.0033 pA。0 V 时，两个准中性区的[局部小信号 SRH 复合寿命](../core/model.md#为什么要分别设置电子和空穴寿命)向相反方向变化。
+
+| DEVSIM 2.10.0 仿真结果 | 电子 1 ms，空穴 7 ms | 电子 7 ms，空穴 1 ms |
+| --- | ---: | ---: |
+| 反偏 200 V，整片漏电流 (pA) | 17.7106 | 17.7139 |
+| 0 V，p 型区，深度 25.03 µm，局部寿命 (ms) | 1.02 | 7.02 |
+| 0 V，n 型区，深度 0.50 µm，局部寿命 (ms) | 7.00 | 1.00 |
+
+在 `field/points.json` 中核对这两个点的 `values.irradiation_flux` 均为 0。各点目录的 `0.0V.parameters.json` 中，`regions` 下 `HPK-Si-PiN` 的 `T` 均为 300 K。
+
+在每组的点目录中，读取 `iv.csv` 在 200 V 处的 `current_A`，取绝对值后乘以 $10^{12}$ 得到 pA。局部寿命来自同一目录下的 `0.0V.dd`。这个 Tecplot 文件按 `VARIABLES` 的顺序分块存储，每个节点变量有 `NODES` 个值。在 `x` 块中找到最接近表中深度的节点（单位为 cm，乘以 $10^4$ 换算为 µm），再从 `USRH:Electrons` 和 `USRH:Holes` 两个块中读取相同序号的偏导数（s⁻¹）。两者相加后取倒数，再乘以 1000 就得到毫秒数。
+
 ### 节点指纹复用、过期提示与下游联动
 
 场节点的身份由它的输入指纹决定（详见[片与重跑](../lifecycle/slices.md)与[架构总纲](../architecture.md#节点)）：
 
-- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、实验自带的场设置、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转与俘获率导入模式等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置，以及求解期间经 `Reading` 读取的 `mesh` 段键（包括选定的一维步长）、器件属性、JSON 键与外部网格文件 SHA-256）；对 Gmsh 场节点，`inputs.mesh` 另记网格身份：来源与完整 `M`（外部文件只记来源），文件字节 SHA-256 `D` 只在 `inputs.read.files` 按逻辑名记一次，合起来是 `(generated, M, D)` 或 `(external, D)`；`field` 的指纹只由上述输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的场节点，二维、三维带增益的器件没有记 `impact_generation`（雪崩产生率还用边上的场强和电流求出）的场节点，以及没有网格身份、或 `inputs.read.files` 未记本网格 `D` 的 Gmsh 场节点，同样不复用；这几条都不适用于 TCAD 导入的节点。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，`points.json` 和 `points/<点名>/field` 视图重新指回旧节点。器件含有 `defect` 块时，程序不会复用未记录该块的旧求解节点，即使两次注量都为零。
+- **输入指纹与只增不减**：`field` 节点的输入包括本环节用到的设置值（偏压、辐照注量、场模式、实验自带的场设置、UMFPACK 线性求解器开关、TCAD 导入文件的 SHA-256 及其坐标是否翻转与俘获率导入模式等）和器件组件文件里 `field` 用到的那一部分（含器件 `"field"` 段的求解器设置，以及求解期间经 `Reading` 读取的 `mesh` 段键（包括选定的一维步长）、器件属性、JSON 键与外部网格文件 SHA-256）；对 Gmsh 场节点，`inputs.mesh` 另记网格身份：来源与完整 `M`（外部文件只记来源），文件字节 SHA-256 `D` 只在 `inputs.read.files` 按逻辑名记一次，合起来是 `(generated, M, D)` 或 `(external, D)`；`field` 的指纹只由上述输入算出。`read` 里没有记 `"field"` 段的 DEVSIM 场节点不复用，器件的场另算一个节点；`read` 的属性里没有记 `mobility_model`（迁移率改由器件 `Material` 给出之前求出）或没有记 `bandgap_narrowing`（硅能带与禁带变窄更新之前求出）的场节点，硅器件没有记 `srh_lifetime`（硅寿命默认值还是 7 ms 时求出）的场节点，二维、三维带增益的器件没有记 `impact_generation`（雪崩产生率还用边上的场强和电流求出）的场节点，以及没有网格身份、或 `inputs.read.files` 未记本网格 `D` 的 Gmsh 场节点，同样不复用；这几条都不适用于 TCAD 导入的节点。偏压在指纹里，每个偏压是一个场节点：补算一个新偏压就多一个节点，已有偏压的节点和读它们的实验照常复用。对这些输入取指纹，指纹就是节点号。指纹相同就复用已有场节点，不论它是在哪个点、哪次运行里算出来的。节点只增不减：修改设置后算出新节点，旧节点保留；把设置改回去，工程内的 `field/points.json` 和 `field/points/<点名>` 重新指向原来的场节点。实验目录下的 `points/<点名>/field` 也指向这个场节点。器件含有 `defect` 块时，程序不会复用未记录该块的旧求解节点，即使两次注量都为零。
 - **单节点加锁与 `.part` 后缀**：每个节点单独加锁。写到一半的场节点带 `.part` 后缀（每个写者一份 `<节点号>.<进程号>_<随机数>.part`，持锁的写者先删掉中断的写者留下的那些），写完才改成正式节点名，正式节点名下总是完整的结果；带 `.part` 后缀的节点不参与复用。正式节点名下的文件不重写：TCAD 导入的场只补它缺的权重场文件；其余子任务各写各的文件，写完才记进 `node.json` 的 `solved`：权重场在每个读出电极的 `weightingfield/<电极>/Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都写完之后才记，记了而缺文件的节点重求权重场，求解权重场用的网格文件 `<器件名>.dat` 写在 `weightingfield/` 下；`node.json` 每次整份替换。
-- **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）、实验自带的场设置和节点号。自定义步长表的点名有 `mesh_<M[:12]>_` 前缀，表中另记 `values.mesh_id`。其余部分把要写的键按键名的字母序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法与长度上限同实验的点名：偏压和实验自带的场设置总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field`、实验补算场和实验复用已有场节点时都更新视图；复用时若另一个命令正在写 `field/points`，只打印一条提示。
+- **视图与点名**：节点放在 `field/nodes/<节点号>/` 下，人看的是 `field/points/<点名>`，指向这个点现在的节点；`field/points.json` 记下每个点的偏压、辐照注量、场模式、禁带变窄覆盖（仅与器件文件不同时记录）、实验自带的场设置和节点号。硅器件的 DEVSIM 场还记录 `values.srh_lifetime`。器件文件或本次配置只要明确指定了任一种寿命（包括旧的 `parameter` 写法），点名就包含 `tau_n` 和 `tau_p`。两者都未指定时仍使用原点名。自定义步长表的点名有 `mesh_<M[:12]>_` 前缀，表中另记 `values.mesh_id`。其余部分把要写的键按键名的字母序写成 `<键>_<取值>`，用 `_` 连起来，取值的写法与长度上限同实验的点名：偏压和实验自带的场设置总是写；`bandgap_narrowing` 只在被覆盖为与器件文件不同时写（关闭记为 `null`）；辐照注量只在不取器件文件自带的值时写；场模式只在不是 `"full"` 时写。例如 `voltage_200`、`bandgap_narrowing_Slotboom_voltage_200`、`irradiation_flux_1e+15_voltage_200`。器件文件里场读到的内容变了，同一个点名解出新节点，视图改指新节点，旧节点留在 `nodes/` 下；改回去，视图又指回旧节点。`raser field`、实验补算场和实验复用已有场节点时都更新视图；复用时若另一个命令正在写 `field/points`，只打印一条提示。
 - **跨布局共享截面复用**：当器件文件通过 `layout.sections.central` 声明了可复用的平移不变二维中央截面时，`stages/field` 在查找、指纹计算与求解前检查排间来源和继承许可，再经 `section_solve_device` 将其归约为规范化截面输入（统一截面区域名、采用截面深度 `depth_um` 与单位面外长度 `area_factor = 1.0 cm`，省略与该截面边界条件无关的器件名、排数和条长）。在相同几何、材料、温度、辐照、有效偏压与端口条件下，两种布局命中同一节点号，第二次请求不再触发 DEVSIM 求解（新求解次数为 `0`）；改变有效偏压或任一截面物理输入后，指纹变化并触发实际重算。当命令在显式 `RASER_PROJECT_PATH` 工程内运行时，共享截面节点存放在该工程的 `field/nodes/`；当未设 `RASER_PROJECT_PATH` 而分别运行 `raser field <器件>` 时，共享截面节点存放在 `work/<截面名>/field/nodes/`，各器件的 `field/points/<点名>` 软链接指向该共享节点。
 
 同一进程内再次求解共享截面时，`_parts` 在每个待求解部分开始前清除 DEVSIM 的上一个网格，保留线性求解器设置。已有完整结果时直接读取原节点。
@@ -215,7 +261,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 先检查实验视图布局。普通文件或目录占用 `analysis`、隐藏指针不是软链接或 `points.json` 是目录时，程序在求解前报错。
    - 按实验 `config.json` 的分段设置展开目标扫描点，实验的 `config.json` **保持原样**。
    - 收集各扫描点所需的共享场需求。
-   - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"` 或 `"to be made"`）后返回。
+   - 若 `kwargs["dry_run"]` 为真：逐点检查 `ready(options, files) is not None`，打印 `f"{root}: {piece.name} {state} for {options}"`（`state` 为 `"ready"`、`refused(options, files)` 给出的原因或 `"to be made"`）后返回。
    - 否则调用 `_make_shared` 补算全部未就绪的共享场节点。
 
 ### 节点指纹、加锁与进程启动
@@ -277,11 +323,12 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
    - 按顺序生成 `named`：`kwargs["iv"]` 为真加 `"iv"`、`kwargs["cv"] is not None` 加 `"cv"`、`kwargs["wf"]` 为真加 `"wf"`。
    - 令 `cv_at = _bias(kwargs)`（当 `kwargs["cv"] is True`）或 `kwargs["cv"]`（$\text{V}$）。
    - 调用 `_solved(kwargs, asset, at)` 读取当前场节点记录中的 `"solved"`，判断：
-     - `have["iv"] = _bias(kwargs) in solved.get("potential", [])`；
+     - `have["iv"]`：`_bias(kwargs) in solved.get("potential", [])`，或 `_stopped` 给出原因（节点记有 `stopped`，升压因电流上限停在目标偏压之前）；
      - `have["cv"] = cv_at in solved.get("capacitance", [])`；
      - `have["wf"] = _bias(kwargs) in solved.get("weighting", [])`，且 `_weighting_written` 为真：每个读出电极的 `Potential_<V>V.pkl` 与 `Capacitance_<V>V.json` 都在。
    - 令 `left = [part for part in (named or ["iv", "cv", "wf"]) if not have[part]]`。若 `left` 为空，打印 `f"{kwargs['_run_path']}: already solved"` 并返回。
 5. **逐项求解并清空 DEVSIM 状态**：遍历 `done, part in enumerate(left)`：
+   - 升压因电流上限停下时，跳过没有到达的偏压处的 `"cv"` 和 `"wf"`；`solve` 在节点写完、视图更新后打印原因，命令指定了这两项之一时改为抛出 `RuntimeError`。
    - 若 `done > 0`（或共用中心截面），先调用 `_empty_devsim()`：从 `devsim.get_parameter_list()` 读取存在的 `"direct_solver"` 与 `"solver_callback"`，调用 `devsim.reset_devsim()`，再把这两个参数写回 DEVSIM；每个实际运行的 `_capacitance` 与 `_ramp_or_weighting` 子任务也会在 `finally` 中（`devsim` 已加载时）调用 `_empty_devsim()`，使 `solve` 正常返回或中途抛出后 DEVSIM 中均无残留器件与网格。
    - 若 `part == "cv"`，调用 `_capacitance(kwargs)`：
      1. 令 `my_d = signal_device(kwargs["_files"]["device"], kwargs["det_name"])`、`voltage = _bias(kwargs)`（`kwargs["cv"] is True`）或 `float(kwargs["cv"])`（$\text{V}$）、`folder = Path(kwargs["_run_path"])`；
@@ -306,6 +353,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
      1. 组装 `raser field <device> -bias <偏压> --mode <模式>` 命令参数（`<device>` 是器件名；按名字找到的器件 JSON 不是本次运行的那份（[`device_file_of_run()`](../lifecycle/experiments.md)）时改给那份 JSON 的绝对路径，场在它旁边找网格），只求场的实验加上 `-iv`，显式指定线程数时加上 `--threads <N>`；把扫描点解析后的整份器件文件放进内部 `overlay` 的 `"files"` 交给子作业（`overlay["set"]["field.irradiation_flux"]` 是这个点的辐照注量，与器件文件里的值相同时为 `null`；实验自带的场设置合成一个对象，记在 `overlay["set"]["field.own"]`），不写回实验配置；子作业（`execute(..., register=False)`）不读场自己的 `config.json`，只有一个点，文件夹是 `field/runs/shared_<编号>/`，`<编号>` 是这个点的设置、器件文件与 `job_command` 选项的指纹（计算方法与节点号相同，不含 `--threads`）：输入相同的补算用同一个文件夹，输入不同的各有各的 `run.json`。场的 `config.json` 不存在时，子作业写出第一次 `raser field <器件>` 写的那份（`FIRST_SETTINGS`），供 `raser status` 读；已有的（含空的 `{}`、断开的软链接和旧格式）不读也不改。
      2. 写入 `batch=kwargs["batch"]`、`mem=kwargs["mem"]`、`jobs=1`（确保在独立子进程或集群作业中执行，DEVSIM 只在那里加载）、`_argv`（辐照注量不同于器件文件或有实验自带的场设置时为 `None`，否则为命令词）、`_first_settings=FIRST_SETTINGS`、`_entry_command_prefix=("field",)`、`overlay=overlay`、`_waiting=kwargs.get("_waiting")`（仅 `-b` 时非空）。
      3. 打印 `"solving the field first: " + " ".join(["raser", *words])`（辐照注量不同于器件文件时的 `field.irradiation_flux=<值>` 和实验自带的场设置在末尾括号中列出），启动场求解。
+   - 调用 `start` 之前和它返回之后，`_make_shared` 各问一次 `refused(options, files)`：这个点的场节点因电流上限停在目标偏压之前时，它返回原因，否则返回 `None`。有原因就打印 `f"{piece.name}: {why}"`，不求解，主命令把用这个场的点记为失败，其余点照常运行；只打印、不记失败的两种命令见[扫描点调度与作业启动](../lifecycle/jobs.md#扫描点调度与作业启动)第 1 条。
    - 若 `start` 因另一进程持有节点锁而抛出 `Running`，`_make_shared` 打印 `f"{piece.name}: {running}"` 并跳过；随后主命令检测到 `ready` 为 `None`，将对应下游作业移入等待并打印等待提示。
    - 若非 `-b` 且非 `--dry-run`，`start` 返回后再次检查 `ready(options, files)`；仍为 `None` 时抛出 `RuntimeError(f"{piece.name} was made in this process and is still not ready for a point of {root}: waiting would not help")`。
 5. **参数表记录、视图链接与作业内校验（`chain._field`）**：
@@ -369,6 +417,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 | --- | --- | --- | --- |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压 `bias.voltage`） | $\text{V}$ | 目标偏置电压（`float`）；缺场时链命令以 `-bias <值> --mode <模式>` 调用 `raser field`；TCAD 导入时核对 TDR 电极电压，或在 TDR 无电极电压时指定偏压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 辐照注量（`float`，$1\ \text{MeV}$ 中子等效注量）；不为 `0` 时器件文件要有 `defect` 块 |
+| `field.device.srh_lifetime.tau_n`、`field.device.srh_lifetime.tau_p` | 省略 | s | 硅的电子、空穴 SRH 寿命。各自接受有限正数或有限正数列表。 |
 | `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
 | `field.mode` | `"full"` | 无 | 场获取模式，可选 `"full"`、`"semi_fast"`、`"fast"`；当前只实现 `"full"` |
 
@@ -433,7 +482,7 @@ solving the field first: raser field HPK-Si-PiN -bias 200.0 --mode full
 - **`<器件场项目>/field/mesh_check/plots/{mesh,mesh_doping}.png`（与 `.pdf`）及 `<器件场项目>/field/mesh_check/<P[:12]>/node.json`**（写者：`raser field --draw` 与 `lifecycle/nodes.py`）：不求解仅校验网格与节点掺杂的 1:1 节点目录，输入指纹 `P` 覆盖网格、掺杂与已解析网格身份；相同输入且 `.png`/`.pdf` 齐全时复用，残缺节点持锁显式报错。`P` 还包括 `net_doping_scale`（`asinh`）和 `doping_layout`（`front_implants`）。浅表注入双面板使用新节点，旧图仍然保留。这两项都不参与场求解指纹。一维网格没有 `mesh.png`，其 `P` 另含 `figures`（`["mesh_doping"]`），与旧版画过 `mesh.png` 的一维节点分开。命令通过相对软链接 `<器件场项目>/field/mesh_check/plots/` 展示本次节点的图。
 - **`<场节点目录>/<voltage>V.cv.json`**（文件名保留浮点格式，如 `200.0V.cv.json`；写者：单点电容子任务 `_capacitance`）：JSON 对象，包含 `voltage_V`（`float`，$\text{V}$）、`specific_capacitance_pF`（`float`，1D $\text{pF/cm}^2$、2D $\text{pF/cm}$、3D $\text{pF}$）、`per`（`str`，`"cm^2"`/`"cm"`/`"device"`，无）、`area_factor`（`float`，1D $\text{cm}^2$、2D $\text{cm}$、3D 无量纲）、`frequency_Hz`（`float`，$\text{Hz}$）。
 - **`<场节点目录>/plots/device_circuit_<V>V.{png,pdf}`（软链接至 `device_circuit_<V>V_<C[:12]>.{png,pdf}`，附 `.json`）**（写者：`core/field/circuit_draw.py`）：在权重场电容 `weightingfield/<电极>/Capacitance_<V>V.json` 及所需未耗尽层数据（有 `z` 轴且未由器件文件自带未耗尽层时需 `<V>V.undepleted.json`；无 `z` 轴或器件自带未耗尽层时只需权重场）就绪后，按 `field_circuit` 与 `device_circuit_of` 真实网表支路生成的器件参数等效电路原理图与参数表；复用已有场节点但电路参数变化时生成新 `<C[:12]>` 产物并更新软链接、保留旧图且场节点指纹不变；`direct_edep`、HEMT、`outer_edge_section`、无 `strips`/`pads` 合成阻性层与不含条间互容的 TCAD 重复条行导入显式跳过。
-- **`./<器件>/field/points.json` 与 `./<器件>/field/points/<点名>`**（写者：本环节）：场的参数表与视图。`points.json` 是一个对象，键是点名，每个点有 `values`（`voltage`、`irradiation_flux`、`mode` 的取值，自定义步长表另有 `mesh_id`）和 `node`（节点号）；`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接。
+- **`./<器件>/field/points.json` 与 `./<器件>/field/points/<点名>`**（写者：本环节）：场的参数表与视图。`points.json` 是一个对象，键是点名，每个点有 `values`（`voltage`、`irradiation_flux`、`mode` 的取值，硅器件的 DEVSIM 场另有 `srh_lifetime`，自定义步长表另有 `mesh_id`）和 `node`（节点号）；`points/<点名>` 是指向 `../nodes/<节点号>` 的软链接。
 - 实验的 `field` 或 `points/<点名>/field` 指向本点使用的共享场节点，`points.json` 记录节点号。
 
 #### `core/field` 写出的场数据、归档与图

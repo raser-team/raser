@@ -7,7 +7,9 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from math import ceil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -34,6 +36,8 @@ from raser.supports.seeding import MAX_INT64, as_positive_seed
 
 VERSION = 3
 DEFAULT_DECAYS = emission.DEFAULT_EMISSION_BLOCK_DECAYS
+# Just over twice the peak RSS (738248 KiB) for 200000 Sr90 decays.
+EMISSION_WORKER_MEM_BYTES = 1536 * 2**20
 
 
 def emission_cache_root() -> Path:
@@ -168,7 +172,7 @@ def load_reusable_emission_block(folder: Path, inputs: dict) -> EmissionBlock | 
     return block
 
 
-def _produce(inputs):
+def _produce(inputs, *, workers=1):
     settings = inputs["settings"]
     size = settings.get("block_decays", DEFAULT_DECAYS)
 
@@ -184,6 +188,7 @@ def _produce(inputs):
         )
         subprocess.run(
             [sys.executable, "-m", "raser.core.deposit.geant4.collimator"],
+            env=process.worker_env(workers),
             input=json.dumps(request),
             text=True,
             check=True,
@@ -198,6 +203,7 @@ def publish_emission_block(
     *,
     job_meta: dict,
     notes: Mapping[str, Any] | None = None,
+    workers: int = 1,
 ) -> EmissionBlock:
     """Publish a complete .part directory or return the validated winner."""
     if block is not None:
@@ -211,7 +217,7 @@ def publish_emission_block(
         if cached is not None:
             return cached
         if block is None:
-            block, notes = _produce(inputs)
+            block, notes = _produce(inputs, workers=workers)
             _check_identity(inputs, block)
         job = {**job_meta, "seed": block.seed}
         noted = {"code": job.pop("code", raser.__version__), "job": job}
@@ -228,20 +234,78 @@ def publish_emission_block(
             held.close()
 
 
-def replay_stream(root, source, world, record):
+class _RecordCount:
+    """Observe the transport's final selection without changing it."""
+
+    def __init__(self):
+        self.kept = 0
+
+    def recorded(self, event, kept):
+        if kept:
+            self.kept += 1
+
+
+def replay_stream(root, source, world, record, *, counter=None):
     inputs = record["inputs"]
     if inputs["emission_version"] != VERSION:
         raise ValueError("unexpected emission version")
     s0 = inputs["emission_seed"]
     size = inputs.get("block_decays", DEFAULT_DECAYS)
+    job = {**record["job"], "code": record["code"]}
+    settings = inputs.get("settings", {})
+    events = settings.get("deposit.events_per_job")
+    generated = settings.get("deposit.generated_per_job")
+    limit = generated or settings.get("deposit.generated_limit")
+    emitted = 0
+    empty = False
 
-    def load(number):
+    def batch_size(number):
+        if not number or empty or not emitted or not limit:
+            return 1
+        # Replay requests another block only after exhausting all previous rows.
+        remaining = ceil((limit - emitted) * number / emitted)
+        if events:
+            if counter is None or not counter.kept:
+                return 1
+            remaining = min(
+                remaining, ceil((events - counter.kept) * number / counter.kept)
+            )
+        return process.worker_budget(
+            max(1, remaining),
+            mem_per_worker_bytes=EMISSION_WORKER_MEM_BYTES,
+            cap=emission.MAX_CONSECUTIVE_EMPTY_BLOCKS,
+        )
+
+    def target(number):
         seed = nodes.stage_seed(s0, f"block/{number}") if number else s0
         identity = emission_node_inputs(source, world, number, seed, size=size)
         folder = _folder(root, identity)
         refuse_in_templates(folder)
-        job = {**record["job"], "code": record["code"]}
-        return folder.name, publish_emission_block(folder, identity, job_meta=job)
+        return folder, identity
+
+    def load(number):
+        nonlocal emitted, empty
+        folder, identity = target(number)
+        block = load_reusable_emission_block(folder, identity)
+        if block is None:
+            missing = [(folder, identity)]
+            for other in range(number + 1, number + batch_size(number)):
+                path, data = target(other)
+                if not path.exists():
+                    missing.append((path, data))
+
+            def publish(item):
+                return publish_emission_block(*item, job_meta=job, workers=len(missing))
+
+            if len(missing) == 1:
+                block = publish(missing[0])
+            else:
+                with ThreadPoolExecutor(max_workers=len(missing)) as pool:
+                    # Exhaust the iterator so a failed speculative block fails this job.
+                    block = list(pool.map(publish, missing))[0]
+        emitted += block.emitted
+        empty = not block.emitted
+        return folder.name, block
 
     return Replay(load)
 
@@ -272,7 +336,9 @@ def _transport(path, root, experiment, devices, source, setup, args, kwargs):
     folder = Path(path).parent
     record = nodes.read(folder)
     world = (DEVICE_ALONE if setup is None else setup)["world"]
-    replay = replay_stream(root, source, world, record)
+    counter = _RecordCount()
+    replay = replay_stream(root, source, world, record, counter=counter)
+    kwargs["observers"] = [*(kwargs.get("observers") or []), counter]
     with component_directory(Path(experiment)):
         placed = {slot: Detector(dev["det_name"], dev) for slot, dev in devices.items()}
         write_simulated_deposits(

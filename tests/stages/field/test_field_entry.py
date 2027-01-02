@@ -98,6 +98,80 @@ def _write(folder: Path, config: dict[str, Any]) -> str:
     return text
 
 
+def test_electron_and_hole_lifetimes_scan_independently_on_a_builtin_device(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    axes = {"tau_n": [0.001, 0.007], "tau_p": [0.001, 0.007]}
+    root = work / DEVICE / "field"
+    original = _write(root, _field(device={"srh_lifetime": axes}))
+    assert main(["field", DEVICE, "-bias", "200", "-iv"]) == 0
+    pairs = [
+        json.loads((run["folder"] / "run.json").read_text())["files"]["device"][
+            "srh_lifetime"
+        ]
+        for run in started
+    ]
+    assert len(pairs) == 4
+    assert {(p["tau_n"], p["tau_p"]) for p in pairs} == {
+        (n, p) for n in axes["tau_n"] for p in axes["tau_p"]
+    }
+    assert (root / "config.json").read_text() == original
+
+
+@pytest.mark.parametrize(
+    "axes",
+    [
+        {"tau_n": [0.001, None]},
+        {"tau_p": None},
+        {"bad": None},
+        {"tau_n": []},
+        {},
+        {"tau_n": {}},
+        {"comment": "x"},
+        {"tau_p": 0.001, "comment": ["a", "b"]},
+    ],
+)
+def test_invalid_srh_lifetime_never_starts_a_partial_scan(
+    work: Path, started: list[dict[str, Any]], axes: dict
+) -> None:
+    _write(work / DEVICE / "field", _field(device={"srh_lifetime": axes}))
+    with pytest.raises(ValueError, match="srh_lifetime"):
+        main(["field", DEVICE, "-iv"])
+    assert not started
+
+
+@pytest.mark.parametrize("value", [[0.001, 0], [0.001, None], [], None])
+def test_invalid_parameter_lifetime_starts_no_jobs(
+    work: Path, started: list[dict[str, Any]], value
+) -> None:
+    root = work / DEVICE
+    content = {**_device(200), "parameter": {"name": "taup", "value": 0.001}}
+    _write(root / "field", _field(device={"parameter": {"value": value}}))
+    (root / "device.json").write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="parameter.value"):
+        main(["field", DEVICE, "-iv"])
+    assert not started
+
+
+def test_srh_scan_errors_start_no_jobs(
+    work: Path, started: list[dict[str, Any]]
+) -> None:
+    root = work / DEVICE / "field"
+    _write(root, _field(device={"srh_lifetime": {"tau_n": [0.001, 0]}}))
+    with pytest.raises(ValueError, match=r"srh_lifetime\.tau_n"):
+        main(["field", DEVICE, "-iv"])
+    for value in (0.001, [0.001, 0.002]):
+        _write(root, _field(device={"srh_lifetime": {"tau_p": value}}))
+        with pytest.raises(ValueError, match="cannot change a TCAD import"):
+            main(["field", DEVICE, "-ext", "unused.tdr"])
+    invalid: float | dict
+    for invalid in (0.001, {}, {"tau_n": {}}):
+        _write(root, _field(device={"srh_lifetime": invalid}))
+        with pytest.raises(ValueError, match="srh_lifetime"):
+            main(["field", DEVICE, "-ext", "unused.tdr"])
+    assert not started
+
+
 def test_a_first_field_of_a_device_writes_its_config_and_solves_it(
     work: Path, started: list[dict[str, Any]]
 ) -> None:
@@ -814,7 +888,11 @@ def test_queued_field_job_stops_when_another_bias_is_submitted(
         )
 
     monkeypatch.setattr(scheduler, "main", fake_main)
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
     monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=fake_solve))
 
     assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
@@ -950,7 +1028,11 @@ def test_field_job_finishing_before_record_switch_cannot_complete_the_next_bias(
         return SimpleNamespace(job_id=str(100 + len(submitted)))
 
     monkeypatch.setattr(scheduler, "main", submit)
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
     monkeypatch.setattr(field, "WORKFLOW", replace(field.WORKFLOW, job=lambda opts: solved.append(opts["voltage"])))
     assert main(["-b", "field", name, "-bias", "100", "-iv"]) == 0
     write_record = workflow._write_record
@@ -1123,7 +1205,11 @@ def test_field_shared_batch_reuses_same_folder_when_only_threads_changes(
         return types.SimpleNamespace(job_id=str(100 + len(submitted)))
 
     monkeypatch.setattr(scheduler, "main", submit)
-    monkeypatch.setattr(scheduler, "job_alive", lambda _job_id: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"101", "102"}), procs=frozenset()),
+    )
 
     assert main(["field", str(project / "signal"), "-b", "--threads", "16"]) == 0
     assert len(submitted) == 1

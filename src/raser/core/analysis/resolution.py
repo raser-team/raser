@@ -86,16 +86,36 @@ def truncated_gaussian(values, low, high):
     )
 
 
-def core_width(values, window=None):
+def coincidence_width(values):
+    """Find the time peak without truth labels. Keep failed rounds for diagnosis only."""
+    values = np.asarray(values, dtype="float64")
+    if values.ndim != 1:
+        raise ValueError(f"values have shape {values.shape}, expected (events,)")
+    ordered = np.sort(values[np.isfinite(values)])
+    size = len(ordered)
+    if size < MINIMUM_EVENTS:
+        return {"events": size, "error": f"{size} values, fewer than {MINIMUM_EVENTS}", "iterations": []}
+    history: list[dict] = []
+    try:
+        fit = core_width(ordered, peak_history=history)
+    except (TooFewValues, NoSpread, ArithmeticError, np.linalg.LinAlgError) as error:
+        fit = {"events": size, "rounds": len(history), "error": str(error)}
+    return {**fit, "iterations": history}
+
+
+def core_width(values, window=None, *, peak_history=None):
     """Width of the core of the values.
 
     The window starts at the median +- 8 median absolute deviations, or at
     the given one, and is narrowed to mean +- 2 sigma of a Gaussian fitted
     inside it, at most ROUNDS times; it stops when sigma changes by less
-    than 0.5 % or the window no longer shrinks.
+    than 0.5 % or the window no longer shrinks. For peak_history, allow
+    recentering within the initial window and require width convergence
+    within at most len(values) rounds.
 
     values : (events,)
     window : (low, high) of the first round, in the unit of the values
+    peak_history : for coincidence timing, record each step and require a stable width
 
     Returns a dict in the unit of the values:
       events        number of values
@@ -125,10 +145,15 @@ def core_width(values, window=None):
         raise ValueError(f"the window [{low}, {high}] is empty")
 
     fit = None
-    for round_ in range(1, ROUNDS + 1):
+    limit = ROUNDS if peak_history is None else len(values)
+    seen = set()
+    initial = low, high
+    for round_ in range(1, limit + 1):
         inside = values[(values >= low) & (values <= high)]
+        if peak_history is not None:
+            peak_history.append({"rounds": round_, "window": (float(low), float(high)), "window_events": len(inside)})
         if len(inside) < MINIMUM_EVENTS:
-            if fit is None:
+            if fit is None or peak_history is not None:
                 raise TooFewValues(
                     f"{len(inside)} of {len(values)} values are inside "
                     f"[{low}, {high}], fewer than {MINIMUM_EVENTS}"
@@ -147,9 +172,23 @@ def core_width(values, window=None):
             "sigma_error": sigma_error,
             "sigma68": float(np.diff(np.quantile(inside, [0.16, 0.84]))[0] / 2),
         }
+        if peak_history is not None:
+            if not all(math.isfinite(x) for x in (mean, mean_error, sigma, sigma_error)) or sigma <= 0:
+                raise ArithmeticError("invalid peak parameters or covariance")
+            peak_history[-1] = fit
         if previous is not None and abs(sigma - previous["sigma"]) <= 5e-3 * previous["sigma"]:
             break
         new_low, new_high = mean - 2 * sigma, mean + 2 * sigma
+        if peak_history is not None:
+            if round_ == limit:
+                raise ArithmeticError(f"width not stable after {limit} rounds")
+            if not initial[0] <= new_low < new_high <= initial[1]:
+                raise ArithmeticError("peak iteration left its initial window")
+            seen.add((low, high))
+            if (new_low, new_high) in seen:
+                raise ArithmeticError("peak window cycle")
+            low, high = new_low, new_high
+            continue
         if new_low < low or new_high > high:
             break
         if (high - low) - (new_high - new_low) <= 1e-3 * (high - low):

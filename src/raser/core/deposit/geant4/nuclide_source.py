@@ -73,14 +73,18 @@ class NuclideGeneratorAction(g4b.G4VUserPrimaryGeneratorAction):
             event.SetEventID(event.GetEventID() + self.start_event)
         if not self.ready:
             self._prepare()
+        primary_seed = self._primary_seed(event)
+        if primary_seed is not None:
+            reseed_clhep(primary_seed)
+        self.source.GeneratePrimaryVertex(event)
+
+    def _primary_seed(self, event):
         ev_seed = self.event_seed
         if ev_seed is None:
             slice_seed = self.seed if self.seed is not None else current_seed()
             if slice_seed is not None and hasattr(event, "GetEventID"):
                 ev_seed = derive_event_seed(slice_seed, event.GetEventID())
-        if ev_seed is not None:
-            reseed_clhep(subprocess_seed(ev_seed, "geant4_primary"))
-        self.source.GeneratePrimaryVertex(event)
+        return None if ev_seed is None else subprocess_seed(ev_seed, "geant4_primary")
 
 
 class DecayStackingAction(g4b.G4UserStackingAction):
