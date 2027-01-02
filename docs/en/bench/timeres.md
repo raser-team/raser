@@ -174,10 +174,10 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 Check progress with `raser status ./SICAR-1.4-PiN`. See [Jobs and cluster submission](../lifecycle/jobs.md) for batch settings. Once the three jobs finish, `timeres` runs analysis automatically. Find the fit histogram, `pair_events.csv` and the summary tables in `SICAR-1.4-PiN/timeres/analysis/plots/`. Other devices with exactly the positions `dut` and `ref` have the same single-point outputs. See [Statistical Analysis](../stages/analysis.md).
 
-The following commands are optional and independent. The first runs the experiment through analysis, reusing completed nodes with matching inputs and computing missing results. The second redraws the saved fit and exports tables to `saved/`.
+The following commands are optional and independent. The first runs stage 8 directly on the finished upstream jobs without `-s` or `--seed` (no upstream stages are re-run; it automatically refits into a new node and updates the views when upstream jobs or the analysis version change, and reuses the node when inputs match). The second redraws the saved fit and exports tables to `saved/`.
 
 ```bash
-raser analysis SICAR-1.4-PiN/timeres -s 3 --seed 1
+raser analysis SICAR-1.4-PiN/timeres
 raser analysis --draw SICAR-1.4-PiN/timeres --plot-dir saved
 ```
 

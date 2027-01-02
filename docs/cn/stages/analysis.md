@@ -6,7 +6,7 @@
 
 ### 双道时间差拟合与逐事例表
 
-`raser analysis` 与其他环节共用[实验选择规则](README.md#环节命令)。例如，`raser analysis ./timeres -s 3 --seed 1` 按实验目录中的 `config.json` 运行到统计分析环节。程序复用输入相同的已完成节点，计算缺失的部分。直接运行 `raser timeres` 也会执行这个环节。对于恰好包含 `dut` 和 `ref` 的单点，分析时就会拟合双道时间差，并将拟合图、逐事例表 `pair_events.csv` 和汇总表写入 `analysis/plots/`。扫描时，各点的结果位于 `points/<点名>/analysis/plots/`。
+`raser analysis` 与其他环节共用[实验选择规则](README.md#环节命令)。`analysis` 本身按扫描点跨全部种子汇总、没有随机种子，也不设单独的 `--refit` 开关。上游已完成时（例如跑完 `raser timeres` 或 `raser reconstruction` 后，不论此前使用单个、随机或多个种子），直接运行 `raser analysis ./timeres`（无需 `-s` 或 `--seed`）即可只执行第 8 环节，汇总当前 `config.json` 对应的全部已完成作业并刷新视图，不会新抽随机种子或重跑上游。若上游作业变化、分析格式或拟合版本升级（例如本版的 `single_trigger_counts=1` 与 `coincidence_fit=2`），或（在声明了 `analysis` 设置的实验中，如 `cflm`、`hbf`、`telescope`；`signal` 与 `timeres` 不声明该段键，须保持 `{}`）`config.json` 的 `analysis` 段变化，节点指纹随之改变，程序自动重新拟合并写出新的 `analysis` 节点、保留旧节点；指纹完全相同时与前 7 环节一样复用已有节点。若当前 `config.json` 存在未算完上游的扫描点（且实验已有历史运行），或存在不早于最新匹配完成运行的活跃运行尚未写出 `points.json`、或对当前 `config.json` 任一扫描点（含更宽扫描中的对应点）仍有未完成上游作业，未传作业选项时程序报错提示，不会混入半完成批次或静默新抽种子重跑上游（针对其他无关配置的已完成或未完成运行不阻止当前已完整配置的分析）；无运行历史的实验目录或显式传入 `-s`/`--seed`/`-b`/`-mem`（例如 `raser analysis ./timeres -s 3 --seed 1`）时按整链补算缺失上游。对于恰好包含 `dut` 和 `ref` 的单点，分析时就会拟合双道时间差，并将拟合图、逐事例表 `pair_events.csv` 和汇总表写入 `analysis/plots/`。扫描时，各点的结果位于 `points/<点名>/analysis/plots/`。
 
 程序按作业号和事例号核对 `trigger_stages.h5` 中的符合与记录清单、两道的 `events.*.h5` 及原有计数。`pair_events.csv` 逐条列出记录、双道选中、沉积分类和时间差（ps）。任一道缺少选中记录时，程序保留该行，并将 `class` 留空。双道都选中且有有效时间差才进入拟合。寻找主峰和拟合都不使用 S/B 标签。`fit_rounds.csv` 的 `low_ps` 和 `high_ps` 是本轮实际使用的双道时间差下限和上限（ps），两端都计入。表中分列本轮的 S、B 数量、试算宽度、相对变化和停止原因。未能拟合的轮次保留窗口与事例数，试算宽度留空。两道独立触发时，逐事例表列出任一道记录的事例。没有配置触发器时，逐事例表只列出至少一道选中的事例，`coincidence` 留空。
 
@@ -21,28 +21,28 @@
 单点和扫描都输出以下三张表。缺失的数值留空。输出目录不得为空字符串，也不能直接指定含 `node.json` 的节点根目录。
 
 - `selection.csv` 按本通道有无正沉积统计数字化、触发记录、单道选中、双道均选中的 S 和 B。`single_trigger` 统计符合前本通道的实际触发次数。S 表示本通道有正能量沉积，B 表示本通道没有正能量沉积。即使数字化波形只有噪声，只要本通道有正沉积，仍然计入 S。经过预筛的通道只统计参与触发判断的窗口。当 `trigger_mode=coincidence` 且 `require=all` 时，`recorded` 表示通过双道符合触发的窗口。单道选中不保证另一道也选中。
-  程序按作业号和事例号核对触发清单与沉积记录，在 `result.json` 的 `trigger_stages.single_trigger.<槽位>` 中保存 `S` 和 `B`，两者之和等于 `events`。旧节点没有这两项时，重绘时这两列留空。要获得分类，请保留上游数据，按原作业数和种子重新分析实验目录，例如 `raser analysis ./timeres -s 3 --seed 1`。缺少上游数据时，程序会重新模拟缺失的部分。
-  例如，单点实验的作业数和种子可以从 `timeres/runs/default/seed_1/run.json` 中的 `jobs` 和 `seed` 查看。在 `timeres` 目录中，按以下步骤核对 DUT 的假触发。
+  程序按作业号和事例号核对触发清单与沉积记录，在 `result.json` 的 `trigger_stages.single_trigger.<槽位>` 中保存 `S` 和 `B`，两者之和等于 `events`。旧节点没有这两项时，重绘时这两列留空。要获得分类并按当前版本重新拟合，请保留上游数据，直接对实验目录运行 `raser analysis ./timeres`（无需指定 `-s` 或 `--seed`）。若已有历史运行但上游节点缺失或不匹配当前配置，不传作业选项时程序会报错提醒，需先补齐上游或带原 `-s`、`--seed` 重跑上游。
+  若需按原运行补跑缺失上游，可从 `timeres/runs/default/seed_1/run.json` 中的 `jobs` 和 `seed` 查看作业数和种子。在 `timeres` 目录中，按以下步骤核对 DUT 的假触发。
   1. 在 `analysis/plots/selection.csv` 中找到 `channel=dut`、`stage=single_trigger` 的一行，`B` 就是符合前 DUT 的假触发数。
   2. 执行 `h5dump -d /single_trigger/dut analysis/trigger_stages.h5` 查看每次触发的分析作业号和事例号。将 `analysis/node.json` 的 `inputs.jobs` 中各组的 `deposit` 节点号按字典序升序排列，从 0 开始编号。这个编号可能与提交时的作业号、JSON 中的顺序都不同。
   3. 在 `nodes/deposit/<节点号>/deposit.h5` 中按 `event` 找到该事例。前面各事例的 `count` 之和是第一步的下标（从 0 开始），本事例的 `count` 是步数。其中只要有一步满足 `detector=dut` 且 `e > 0`，这次触发就计入 S。
 - `event_rates.csv` 分列单道和符合事例率。若 `timeres` [先用被测道预筛](../bench/timeres.md#惰性预筛)，参考道只处理被测道触发的窗口，无法计算参考道独立的 S 率。
 - `timing_resolution.csv` 列出各定时方法的单道真值残差及双道时间差的核心宽度、误差、拟合窗口和迭代轮数。双道分别列出 S、B 和 S+B。没有拟合时保留错误原因。
 
-对于阈值扫描，`raser analysis --draw scan/analysis` 按 `across` 节点保存的清单读取各点。独立保存的多个分析节点也可以放在同一目录下，使用 `raser analysis --draw scan`。此时程序读取目录下的全部直接子目录或节点链接，忽略没有节点的 `plots/` 和指定的图片输出目录。扫描只需各点的 `node.json` 和 `result.json`，只输出上述三张汇总表。各点必须共用沉积节点和两道的数字化节点，预筛选方向与跳过的窗口数也须相同。如果预筛选使参考道数字化节点随被测道电平变化，单个节点仍可绘图，程序拒绝将这些节点合并为一次阈值扫描。触发方式为 `coincidence`，`require` 为 `all`，符合时间窗、参考道电平和重建设置保持相同。每个点的被测道触发电平必须唯一，表中按被测道的触发设置值（mV）升序排列。
+对于阈值扫描，`raser analysis --draw scan/analysis` 按 `across` 节点保存的清单读取各点。独立保存的多个分析节点也可以放在同一目录下，使用 `raser analysis --draw scan`。此时程序读取目录下的全部直接子目录或节点链接，忽略没有节点的 `plots/` 和指定的图片输出目录。扫描只需各点的 `node.json` 和 `result.json`，只输出上述三张汇总表。各点必须共用沉积节点和两道的数字化节点，预筛选方向与跳过的窗口数也须相同。如果预筛选使参考道数字化节点随被测道电平变化，单个节点仍可绘图，程序拒绝将这些节点合并为一次阈值扫描。触发方式为 `coincidence`，`require` 为 `all`，符合时间窗、参考道电平和重建设置保持相同。每个点的被测道触发电平必须唯一，表中按被测道的实际触发电平（mV）升序排列。
 
 ### 运行
 
-`raser analysis [路径]` 在当前文件夹或给定路径的实验上跑到 `analysis`，缺的上游自动补上。`raser signal` 等测试命令跑完整条链，`analysis` 是最后一步。
+`raser analysis [路径]` 在当前文件夹或给定路径的实验上执行 `analysis`。上游已完成时，省略 `-s`、`--seed`、`-b`、`-mem` 直接汇总已有已完成作业；空实验目录或显式传入作业选项时按链补算缺失上游。`raser signal` 等测试命令跑完整条链，`analysis` 是最后一步。
 
-下面的例子先用 `raser new --from HPK-Si-PiN ./my-PiN` 复制示例，把副本 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`，每点跑 `2` 个作业；再以同样的作业数和种子单独重跑一次统计分析：
+下面的例子先用 `raser new --from HPK-Si-PiN ./my-PiN` 复制示例，把副本 `config.json` 的 `field.voltage` 设为 `[100, 200]`、`deposit.events_per_job` 设为 `50`，每点跑 `2` 个作业；再单独重跑一次统计分析（无需再给 `-s` 与 `--seed`）：
 
 ```bash
 raser signal my-PiN -s 2 --seed 1
-raser analysis ./my-PiN/signal -s 2 --seed 1
+raser analysis ./my-PiN/signal
 ```
 
-实验文件夹是 `./my-PiN/signal`。链上的 `digitizer` 把每个作业的波形采样、量化，写出 `digitizer.h5`；`trigger` 按幅度阈值把越过阈值的事例号写进 `trigger.h5`，只有这些事例进入 `reconstruction`。第二条命令的上游节点指纹和原来相同，全部复用；`analysis` 节点指纹也相同时同样复用。每个点写完后打印它的 `result.json` 路径；样本不足时，先打印缺了哪项结果及原因。
+实验文件夹是 `./my-PiN/signal`。第二条命令识别各点已完成的上游并直接运行第 8 环节，不新抽随机种子、不重跑前 7 个环节；`analysis` 节点指纹相同时直接复用，上游作业、格式号或（在声明了 `analysis` 设置的实验中）`analysis` 段变化时生成新节点并原子切换视图。若实验尚无运行历史，直接执行 `raser analysis ./my-PiN/signal` 也会按链补算上游（随机选主种子）；需要指定种子或向已有实验追加新种子作业时，传入 `-s` 与 `--seed`（如 `raser analysis ./my-PiN/signal -s 2 --seed 2`）。每个点写完后打印它的 `result.json` 路径；样本不足时，先打印缺了哪项结果及原因。
 
 ### 单点统计与分布图
 
@@ -130,7 +130,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
 
 ### 节点
 
-默认多位置分析在节点指纹中记录 `single_trigger_counts=1`，恰好包含 `dut` 和 `ref` 的分析还记录 `coincidence_fit=2`，表示双道拟合同时输出逐事例表。`analysis` 节点的其他输入包括 `config.json` 中 `analysis` 段用到的设置值，这个点各作业的切片名和节点号，以及 `result.json` 的格式号 `form`：默认写法单位置点用 `RESULT_FORM`，多位置点用 `POSITIONS_FORM`；应用自带写法时由应用给出格式号与 `settings` 的内容（例如 [cflm](../apps/cflm.md) 用 `form=3`，`settings` 另含固定均值与出处）。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀，每个写者写自己的一份（见[片与重跑](../lifecycle/slices.md#加锁)）。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
+默认多位置分析在节点指纹中记录 `single_trigger_counts=1`，恰好包含 `dut` 和 `ref` 的分析还记录 `coincidence_fit=2`，表示双道拟合同时输出逐事例表。`analysis` 节点的其他输入包括 `config.json` 中 `analysis` 段用到的设置值，这个点各作业的切片名和节点号，以及 `result.json` 的格式号 `form`：默认写法单位置点用 `RESULT_FORM`，多位置点用 `POSITIONS_FORM`；应用自带写法时由应用给出格式号与 `settings` 的内容（例如 [cflm](../apps/cflm.md) 用 `form=4`，`settings` 另含固定均值与出处）。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀，每个写者写自己的一份（见[片与重跑](../lifecycle/slices.md#加锁)）。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
 
 ### 内置常数
 
@@ -139,7 +139,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
 | 常数名 | 值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `RESULT_FORM` | `14` | 无 | `stages/analysis.py`；`result.json` 的基础格式号，`analysis` 节点的输入之一。`14`：边沿触发的每个位置新画合并全部作业的 `trigger_amplitude`（见[绘图输出](#绘图输出)），`result.json` 各键数值与 `13` 相同，使旧 `13` 及更早节点重算；`13`：收集效率纳入无重建表作业的电流文件，程序要求已记录的触发节点提供触发文件，并在零触发时也汇总 `drift_losses`（使旧单位置 `12` 及更早节点重算）；`12`：作业留有逐步漂移记录（`drift_steps.h5`）的点新增 `drift_losses`（各组载流子在漂移路上的损失，按组与深度统计），其中 `loss` 不为 `"none"` 且损失数之和大于 `0` 的点另画图 `drift_loss_depth`（见[绘图输出](#绘图输出)），使旧 `11` 及更早节点均重算，没有记录的点重算出的各键数值与 `11` 相同；`11`：逐像素读出的器件新增 `spatial_resolution`（团簇在 $x$、$y$ 上的残差）与四张像素图，使旧 `10` 及更早节点均重算，其他器件重算出的各键数值与 `10` 相同；`10`：`landau` 各量写 `attempted`、`converged` 与 `diagnostics`，优化成功的拟合都写参数及误差（含 `mpv_error`），不再要求 `20` 个样本，使旧 `9` 及更早节点均重算；`9`：曾按可信度略去部分朗道拟合结果的格式，已撤回，其节点不复用；`8`：在组合版 `7` 之上并入符合触发分析，多位置实验新增三级触发统计 `trigger_stages`、`trigger_stages.h5` 及纯噪声偶然符合率 `noise_and_noise_hz`，使旧 `7` 及更早节点均重算；`7`：组合版，合入 `WaveformStatistics` 朗道拟合 `landau`、分箱定时 `timing.binned_times`、多电极 `clusters`、条形器件 `spatial_resolution` 与多位置 S+B（按正能量沉积判 S/B、`windows` 以全部数字化窗为分母、顶层 `timing` 配对/`false_hits`（`level_V` 以作业下标为键）/`event_rates`）；历史编号 `6`、`5`、`4` 分别曾由旧 S+B 分支或 L42 分支使用；`3`：收集效率的分母是进入漂移的对数，`collection` 有 `left_out`；`2`：恒比定时的键名由 `cfd_label` 给出（`0.201` 为 `"CFD20.1"`）；此前的节点输入里没有格式号，键名是四舍五入的整数百分数（`0.201` 为 `"CFD20"`） |
-| `POSITIONS_FORM` | `RESULT_FORM + 1`（`15`） | 无 | `stages/analysis.py`；默认写法 `write_point` 写多位置点时的格式号：各位置的 `deposited_energy` 只计本位置的沉积，且 `trigger_stages.trigger.level_V` 按作业下标保存（含空作业占位 `None`），同时使旧多位置 `12`、`13` 与 `14` 节点不再复用；单位置点（用 `RESULT_FORM`）与应用经 `form` 自定的格式号（如 `cflm` 的 `form=3`）不受影响 |
+| `POSITIONS_FORM` | `RESULT_FORM + 1`（`15`） | 无 | `stages/analysis.py`；默认写法 `write_point` 写多位置点时的格式号：各位置的 `deposited_energy` 只计本位置的沉积，且 `trigger_stages.trigger.level_V` 按作业下标保存（含空作业占位 `None`），同时使旧多位置 `12`、`13` 与 `14` 节点不再复用；单位置点（用 `RESULT_FORM`）与应用经 `form` 自定的格式号（如 `cflm` 的 `form=4`）不受影响 |
 | `PICOSECOND` | `1.0e-12` | $\text{s}$ | `core/analysis/plots.py`、`core/analysis/across_points.py`（通过 `figures.UNIT["ps"]`）；将时间差、拟合窗口与时间分辨由 $\text{s}$ 换算为 $\text{ps}$ |
 | `MILLIVOLT` | `1.0e-3` | $\text{V}$ | `core/analysis/plots.py`（通过 `figures.UNIT["mV"]`）；将脉冲幅度与幅度阈值由 $\text{V}$ 换算为 $\text{mV}$（`core/analysis/timing.py` 的 `table_setting` 同按 `1.0e-3` 换算为 $\text{mV}$ 并 `round(..., 9)`） |
 | `KEV_PER_MEV` | `1.0e3` | $\text{keV}/\text{MeV}$ | `core/analysis/across_points.py`；将沉积能量由 $\text{MeV}$ 换算为 $\text{keV}$ |

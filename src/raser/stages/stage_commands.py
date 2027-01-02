@@ -355,6 +355,7 @@ def run(stage, kwargs):
                 )
         elif kwargs.get("run_job") is not None:
             raise SystemExit("raser deposit: does not support --run-job")
+    explicit_mem = stage == "analysis" and kwargs.get("mem") is not None
     if stage in ("deposit", "analysis") and kwargs.get("mem") is None:
         kwargs["mem"] = 1
     if stage == "readout":
@@ -422,6 +423,7 @@ def run(stage, kwargs):
         "until": stage,
         "_entry_command_prefix": (words[0],),
         "_application": workflow.application,
+        **({"_explicit_mem": True} if explicit_mem else {}),
     }
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment

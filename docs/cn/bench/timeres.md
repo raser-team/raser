@@ -174,10 +174,10 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 请用 `raser status ./SICAR-1.4-PiN` 查看作业进度，集群设置见[作业与集群提交](../lifecycle/jobs.md)。三个作业完成后，`timeres` 会自动执行统计分析。请在 `SICAR-1.4-PiN/timeres/analysis/plots/` 查看双道拟合图、逐事例表 `pair_events.csv` 和汇总表。其他器件恰好包含 `dut` 和 `ref` 的单点也会生成这些文件，详见[统计分析](../stages/analysis.md)。
 
-以下两条命令可以按需单独使用。第一条按实验配置运行到分析环节，复用输入相同的已完成节点，计算缺失的部分。第二条只重绘已保存的拟合，将图和表另存到 `saved/`。
+以下两条命令可以按需单独使用。第一条直接对已完成的上游作业运行第 8 环节分析（无需 `-s` 或 `--seed`，不重跑上游；上游作业或分析版本变化时自动重新拟合生成新节点并切换视图，输入完全相同时复用已有节点）。第二条只重绘已保存的拟合，将图和表另存到 `saved/`。
 
 ```bash
-raser analysis SICAR-1.4-PiN/timeres -s 3 --seed 1
+raser analysis SICAR-1.4-PiN/timeres
 raser analysis --draw SICAR-1.4-PiN/timeres --plot-dir saved
 ```
 

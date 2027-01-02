@@ -25,7 +25,7 @@
 | `raser trigger [路径]`（短命令 `trig`） | 在当前文件夹或给定路径的实验上跑到 `trigger`（按真实触发设备的条件决定记录哪些事例），缺的上游自动补上 | [stages/trigger.md](stages/trigger.md) |
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |
 | `raser analysis --draw TARGET [--plot-dir DIR]` | 重绘双道 S+B 拟合直方图，导出汇总 CSV。阈值扫描只导出 CSV。默认更新 `plots/`。 | [stages/analysis.md](stages/analysis.md) |
-| `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
+| `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上执行 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图）。省略 `-s`、`--seed`、`-b`、`-mem` 时，若 `config.json` 全部扫描点已有完整上游（不论此前使用何种或多少个种子），直接汇总已有已完成作业并跳过上游模拟；已有历史运行但不匹配当前配置或尚未完成时报错提醒，空实验目录或显式传入作业选项时按链补算上游 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |
 | `raser new --from <模板> <路径>` | 把内置模板 `<模板>` 的 `config.json` 原位复制成新 project `<路径>`，之后和模板互不影响 | [lifecycle/experiments.md](lifecycle/experiments.md) |
 | `raser model --draw <材料>` | 画材料（`Si`、`SiC` 或 `Diamond`）的漂移速度随电场、温度的曲线和碰撞电离系数随电场的曲线，图片写入 `./model/<材料>/plots/`，`node.json` 保存在指纹节点根目录 `./model/<材料>/<M>/` | [core/model.md](core/model.md) |
@@ -44,7 +44,7 @@
 ## 共用运行参数
 
 - `-s`：指定每个扫描点并行运行的作业数；`deposit` 至 `analysis` 的环节命令、`signal`、`timeres`、`tct`、`telescope`、`bmos`、`cflm`、`hbf`、`pimg` 接受，`field`、`hemt`、`status`、`new`、`model`、`device` 不接受。
-- `--seed` 指定整数随机种子，适用命令与 `-s` 相同。`deposit --draw` 和 `analysis --draw` 不接受这两个选项。常规运行省略种子时，程序以启动时间命名运行目录，并用 `secrets.randbits(31)` 随机选定主种子。
+- `--seed` 指定整数随机种子，适用命令与 `-s` 相同。`deposit --draw` 和 `analysis --draw` 不接受这两个选项。常规运行省略种子时，程序以启动时间命名运行目录，并用 `secrets.randbits(31)` 随机选定主种子；对已有完整上游的实验直接运行 `raser analysis` 时不抽取新种子，直接汇总全部已完成作业。
 - `--dry-run` 仅打印扫描点、环节和作业状态，不启动实际计算。`status`、`new`、`model`、`device` 及上述绘图命令不接受这个选项。
 
 `config.json` 是实验设置的唯一来源，普通命令只读 `config.json`、不写回它；环节段里键写单个值是固定取值，写列表是扫描取值（按笛卡尔积展开成扫描点）。配置文件分段规则、扫描点展开与集群作业调度的细节见 [lifecycle/experiments.md](lifecycle/experiments.md) 和 [lifecycle/jobs.md](lifecycle/jobs.md)。
