@@ -208,7 +208,7 @@ Collected-charge sign determination, amplifier-chain polarity probing, and gener
 With `electrode_rc`, the [position inputs](current.md) in the current file correspond to `DeviceCircuit.sources`. Outputs keep their physical electrode names. Readout matches currents by name regardless of file order. Both modes check all position inputs even when the file contains no events. A missing, duplicated or extra source raises `ValueError` before solving. The error identifies an offending name. Local circuits select whole strips around the sources carrying current, including every site on each selected strip. A point injection selects one electrode by its pitch cell and uses the same spatial interpolation as drift. For individually listed strips the [contact windows](device.md) determine the transverse order without reordering the file channels. This readout stage has no option or output for position-dependent ENC.
 
 
-The layout marks the strip readout end and any separate bias connection or the contacted cells of each sheet. It shows the injection point or the scan path. The scan axis is y along strips and x across sheets, in µm. For small circuits the schematic shows the same representative strip interval or cell branch as the device circuit figure.
+The strip layout marks the readout end. It also marks the bias end whenever a bias resistor is present. The layout of a two-dimensional electrode marks the cells under the metal. It shows the injection point or the scan path. The scan axis is y along strips and x across sheets, in µm. For small circuits the schematic shows the same representative strip interval or cell branch as the device circuit figure.
 
 ### The Readout Time Window
 
