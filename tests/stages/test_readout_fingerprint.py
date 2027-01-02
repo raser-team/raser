@@ -1191,9 +1191,11 @@ def test_validate_readout_amplifiers_supports_real_resistive_layer_devices(
 def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import importlib
     from dataclasses import replace
 
-    from raser_bench.telescope import WORKFLOW as TELESCOPE
+    # Imported by name: mypy run on tests/ takes tests/raser_bench/telescope for the package.
+    TELESCOPE = importlib.import_module("raser_bench.telescope").WORKFLOW
 
     cfg = {
         "workflow": "telescope",

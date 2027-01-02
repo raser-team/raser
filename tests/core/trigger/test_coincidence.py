@@ -720,7 +720,8 @@ def test_coincidence_settings_cable_delay_ns_defaults_scalar_and_per_slot():
     )
     assert direct.cable_delay_s == {"ref": 0.0, "dut": 0.0}
 
-    for bad_direct in ({}, False, [], 0, None, {"ref": 0.0}):
+    bad_directs: tuple[object, ...] = ({}, False, [], 0, None, {"ref": 0.0})
+    for bad_direct in bad_directs:
         with pytest.raises(ValueError, match="cable_delay_s"):
             CoincidenceSettings(
                 ("ref", "dut"),

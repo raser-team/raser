@@ -62,7 +62,7 @@ V_r[m]=V_{r,\mathrm{rest}}+\sum_k\sum_{j=0}^{m}h_{r,k}[j]\,\bar I_{k,m-j}.$$
 
 正向 $1\,\mathrm{fC}$ 探针本身也会引起非线性响应。在 `SantaCruz` 的测试中（3.608 pF、5 ps 时间箱），即使反向脉冲很小，最大波形偏差与参考峰值之比仍有约 $2\times10^{-4}$ 的下限，对应的电压偏差低于电子学噪声。
 
-同一次写出中，完整电路对每个用到的源只求解一次探针响应，响应长度为统一记录窗扣除前段后的箱数。程序分批对事例执行 `rfft` 和 `irfft`，补零到至少 $N_{\mathrm{in}}+N_h-1$ 点，截取相同长度的因果区间，恢复一次静态电压。探针网表包含无损线缆的延迟与反射。条形扩展与 `PART_EDGE` 筛选、线缆损耗、同种子噪声合成及 HDF5 布局沿用原有流程。无电流事例不触发探针求解。若电流文件中有非零电流的电极在求解电路中没有对应的电流源，`small_signal=True` 会直接抛出 `ValueError`。默认逐事例模式只使用电路已有的源，因此可能写出没有通道的事例。
+同一次写出中，完整电路对每个用到的源只求解一次探针响应，响应长度为统一记录窗扣除前段后的箱数。程序分批对事例执行 `rfft` 和 `irfft`，补零到至少 $N_{\mathrm{in}}+N_h-1$ 点，截取相同长度的因果区间，恢复一次静态电压。探针响应由 `solve` 求解，包含内联无损与有损电缆的延迟、反射、衰减与色散（含内联电缆时使用精确直流工作点 `dc_outputs` 与前置缓冲避免短有损电缆前振铃污染基线），以及旧式末级 `readout.cable` 的无损延迟与反射（其频域衰减随后照旧施加）。条形扩展与 `PART_EDGE` 筛选、同种子噪声合成及 HDF5 布局沿用原有流程。无电流事例不触发探针求解。若电流文件中有非零电流的电极在求解电路中没有对应的电流源，`small_signal=True` 会直接抛出 `ValueError`。默认逐事例模式只使用电路已有的源，因此可能写出没有通道的事例。
 
 条形行使用 `part_of` 时，主线程对每个局部电路的每个活跃源串行求解探针。事例少或命中位置分散时，这可能慢于最多使用四核并发的逐事例求解。只有大量事例反复命中相同局部电路和源，复用响应才有机会节省时间。每次写出最多缓存 64 个局部电路与源的组合（`PART_RESPONSES`）。缓存已满时，程序淘汰最久未使用的响应，再次需要时重新求解。每项的复数频谱占用 $16\times N_{\mathrm{out}}\times(\mathrm{nfft}/2+1)$ 字节，其中 $N_{\mathrm{out}}$ 是局部电路的输出数，`nfft` 是变换长度。完整电路不受此上限限制。
 
@@ -270,7 +270,7 @@ $$t_0^{\text{out}} = t_0 - n_{\text{pre}}\,\Delta t, \qquad \text{count} = n_{\t
 - $T_{\text{pre}}$、$T_{\text{post}}$、$T_{\max}$、$T_{\text{settle}}$：键里以 $\text{ns}$ 给出，进式 (20)、(21) 时乘 $10^{-9}$ 换成 $\text{s}$；
 - $\Delta t$：感应电流时间箱宽度，$\text{s}$；$n_{\text{bin}}$：`current` 的窗的时间箱数，箱；$t_0$：`current` 的窗首个时间箱的左边界，$\text{s}$；
 - $n_{\text{pre}}$、$n_{\text{post}}$：前段与后段的时间箱数，箱，感应电流在这两段为零；
-- $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$，其中 $\tau_{\max}$ 取所有输出通道的最大线缆延迟，无线缆时为零。
+- $n_{\text{extra}} = \lceil \tau_{\max} / \Delta t \rceil$，其中 $\tau_{\max}$ 取所有输出通道中各段电缆单程延时之和的最大值（无线缆时为零）。
 - $n_{\text{bin,max}}$ 是本作业最长的感应电流记录的箱数。`ceil_step` 将所需时长向上取到 $(1,2,2.5,4,5,8)\times 10^k$ 秒中的最近一档，档位比较的相对容差为 $10^{-12}$。例如，5 ps 的 18917 箱需要 94.585 ns，取 100 ns（20000 箱）。额外的箱在末尾填零电流，不改变前段或回落时间的上限。
 - $t_0^{\text{out}}$：写进 `readout.h5` 的 `t0`，$\text{s}$；`count` 为每条保存波形的时间箱数，箱，$n_{\text{tot}}$ 是补长后的总箱数，式 (3)、(4)、(12) 与噪声合成里的箱数 $n_{\text{bin}}$ 都取 $n_{\text{tot}}$。
 
@@ -334,8 +334,8 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
    - **校验阶段名**：在 `_chain(chain, circuit)` 中，若 `"load" in chain["stages"]`，抛出 `ValueError('A stage cannot be named "load"')`。
    - **首行标题与外部模型去重**：首行写 `" > ".join(["device", *stages, "load"])`。按顺序收集各放大级与负载中的 `"models"` 块，完全相同的模型块只保留首次出现的一份，原样展开到网表顶部。
    - **子电路定义与通道串联实例**：依次写出各放大级的 `subcircuit(name, stage)` 与末级负载的 `subcircuit("load", chain["load"])`。随后对 `circuit.outputs.values()` 中的第 $k$ 个器件输出节点 `output`（$k = 1, \dots, N_{\text{out}}$）：
-     - 若 `stages` 非空，构造节点序列 `nodes = [output, "in<k>_2", ..., "in<k>_<N_stages>", "out<k>"]`，依次实例化 `X<k>_<j> <nodes[j-1]> <nodes[j]> <stage_name>`（$j = 1, \dots, N_{\text{stages}}$）；若 `stages` 为空，`nodes = [output]`；
-     - 若配置了读出线缆且该通道线长 $\ell_r > 0$，在末级负载之前插入一段无损传输线（`ngspice` 的 `T` 元件，参数 `Z0` $= Z_0$ 与 `TD` $= \tau_r$，`T<k> <nodes[-1]> 0 <cable_out> 0 Z0=<Z_0> TD=<tau_r>`），并将 `<cable_out>` 作为接向末级负载的节点（$\ell_r = 0$ 的通道不插 `T` 元件）；
+     - 若 `stages` 非空，构造节点序列 `nodes = [output, "in<k>_2", ..., "in<k>_<N_stages>", "out<k>"]`，对每个普通放大级依次实例化 `X<k>_<j> <nodes[j-1]> <nodes[j]> <stage_name>`（$j = 1, \dots, N_{\text{stages}}$），对内联无损 `Cable` 级在对应位置按该通道长度写无损传输线 `T` 元件（零长直连；有损内联 `Cable` 级不由单张网表序列化，而是由 `spice.solve` 分块迭代求解）；若 `stages` 为空，`nodes = [output]`；
+     - 若配置了旧式末级 `readout.cable` 且该通道线长 $\ell_r > 0$，在末级负载之前插入一段无损传输线（`ngspice` 的 `T` 元件，参数 `Z0` $= Z_0$ 与 `TD` $= \tau_r$，`T<k> <nodes[-1]> 0 <cable_out> 0 Z0=<Z_0> TD=<tau_r>`），并将 `<cable_out>` 作为接向末级负载的节点（$\ell_r = 0$ 的通道不插 `T` 元件）；
      - 实例化末级负载 `Xload<k> <nodes[-1]> load`（接入传输线时为 `Xload<k> <cable_out> load`），并将该输入节点记录为该通道待测输出节点。
    - **器件等效电路与 PWL 电流源**：`_chain` 末尾追加 `circuit.lines`，其后接 `_current_sources(electrodes, dt, currents, circuit, *, compress_zeros=False)` 生成的电流源行（该函数在 `_chain` 之前已被调用）：
      - 若电流不是有限的二维数组（单电极的一维输入先转换成一行），抛出 `ValueError`。
