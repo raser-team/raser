@@ -474,6 +474,19 @@ def test_metal_of_a_part_of_a_row_has_the_strips_left_out_on_ground():
     )
 
 
+@pytest.mark.parametrize(
+    ("row", "total_pf"), [(ROW, 0.2), (ROW, 0.3125), (METAL_ROW, 0.32)]
+)
+def test_port_measurement_needs_positive_back_capacitance_in_the_long_row(
+    row, total_pf
+):
+    # Two strips alone need 0.125 pF each for their mutual capacitance.
+    # In the long row each strip needs 0.3125 pF plus 0.01 pF for separate metal.
+    device = _strips(capacitance_pF=total_pf, bias_resistance_ohm=1.5e6)
+    with pytest.raises(ValueError, match="implant.*back.*long row"):
+        device_circuit(device, ["top1", "top2"], row=row)
+
+
 def test_between_read_outs_is_the_joined_capacitance_without_bias_and_drops_with_it():
     # an ideal coupling and no bias resistance leave strips of one node: the
     # two next strips, and what goes to them through the floating ones

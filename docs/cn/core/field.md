@@ -279,7 +279,7 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
-其中 $I_{\pm1}$ 为两条相邻读出极流入器件的电流，$\text{A}$；$C_{\text{port}}$ 的单位为 $\text{F/cm}$。计算取整行中部的条，按全耗尽器件把 `undepleted` 当作地，不计金属条电阻。
+其中 $I_{\pm1}$ 为两条相邻读出极流入器件的电流，$\text{A}$；$C_{\text{port}}$ 的单位为 $\text{F/cm}$。程序按长条阵列中部的条计算，将全耗尽器件的 `undepleted` 视为地，忽略金属条电阻。即使实际阵列很短，计算 `between_ports` 时也要计入两侧所有参与耦合的近邻。扣除条间互容和金属对背面的电容后，如果注入条对背面的电容不大于零，程序抛出 `ValueError`。
 
 阻性电荷共享层（`resistive_layer`）把层切成宽为间距的 RC 格点，每个 RC 格点是一个节点，经耗尽层电容接到 `undepleted`；相邻 RC 格点之间接层电阻：
 

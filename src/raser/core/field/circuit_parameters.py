@@ -545,6 +545,10 @@ def between_ports(pads_f, back_f, bias_ohm, coupling_f, metals_f, metal_to_pad_f
         return toeplitz([0.0, *part_f, *[0.0] * (strips - 1 - len(part_f))])
 
     metal_back_f = metal_f - 2 * (sum(metals_f) + sum(metal_to_pad_f))
+    if not back_f > metal_back_f:
+        raise ValueError(
+            f"the implant has {back_f - metal_back_f} F to the back in the long row used for between_ports"
+        )
     joined = to_each_other(pads_f)
     to_ground = np.full(strips, back_f - metal_back_f)
     if coupling_f is not None:

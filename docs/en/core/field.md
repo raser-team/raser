@@ -279,7 +279,7 @@ The circuit record of a strip row also gives the capacitance between the read-ou
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
-where $I_{\pm1}$ are the currents from the two neighbouring read-out electrodes into the device, $\text{A}$, and $C_{\text{port}}$ is in $\text{F/cm}$. It is computed for a strip in the middle of a row, with `undepleted` taken as ground as in a fully depleted device, and without the resistance of the metal.
+where $I_{\pm1}$ are the currents from the two neighbouring read-out electrodes into the device, $\text{A}$, and $C_{\text{port}}$ is in $\text{F/cm}$. The calculation uses the middle strip of a long row with `undepleted` grounded as for a fully depleted device and ignores metal resistance. Even for a short device, `between_ports` includes all coupled neighbours on both sides. If the total minus those mutual capacitances and the metal-to-back capacitance leaves a nonpositive implant-to-back capacitance, the calculation raises `ValueError`.
 
 A resistive charge-sharing layer (`resistive_layer`) divides the layer into RC nodes of width equal to the pitch; each RC node is a node connected via a depletion-layer capacitance to `undepleted`, and adjacent RC nodes are connected by layer resistances:
 
