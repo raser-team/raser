@@ -473,7 +473,7 @@ def _draw_runtime_circuit_plots(
             )
         drawn[afe_cache_key] = str(plots_dir)
 
-    if "resistive_layer" in my_d.device_dict:
+    if "resistive_layer" in my_d.device_dict or "electrode_rc" in my_d.device_dict:
         net_cache_key = (
             "readout.runtime_network_plots",
             nodes.text(
@@ -488,7 +488,7 @@ def _draw_runtime_circuit_plots(
         )
         if net_cache_key not in drawn:
             network_plots.layout(my_d, plots_dir, sheet_ohm=sheet_ohm)
-            network_plots.schematic(circuit, plots_dir)
+            network_plots.device_schematic(my_d, circuit, plots_dir)
             drawn[net_cache_key] = str(plots_dir)
 
 
@@ -846,10 +846,12 @@ def draw_network(kwargs):
     det_name = settings["device_name"]
     device = settings["device"]
     my_d = bdv.Detector(det_name, device)
-    if "resistive_layer" not in my_d.device_dict:
+    if "electrode_rc" in my_d.device_dict:
+        if settings["sheet_resistance"] is not None:
+            raise ValueError("Use the device electrode_rc resistance instead of readout.sheet_resistance")
+    elif "resistive_layer" not in my_d.device_dict:
         raise ValueError(
-            f"{det_name} has no resistive_layer: --draw network is only for "
-            "devices with a resistive layer"
+            f"{det_name} has no resistive_layer or electrode_rc for --draw network"
         )
     point = impulse_point(my_d, kwargs.get("at"))
     if point is None:

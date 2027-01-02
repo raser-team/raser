@@ -275,6 +275,8 @@ For a circular opening, cells with centres at or beyond radius $a$ belong to the
 
 Independent pads or pixels each have a separate grid with no lateral resistor between them. A continuous sheet has one grid for all its metal contacts. In both cases cells count current sources and contacts count outputs.
 
+With `electrode_rc`, the circuit figure shows the first interval on the first strip or one branch next to the first sheet contact. The table counts all sources and outputs. The solver includes branches omitted from the drawing.
+
 ### Analytic Fields
 
 `simple.py` provides closed-form toy fields combining a 1D drift field with planar, strip/pixel, or 3D-column weighting potentials, using the same query names as `DevsimField`. This module is only for scripts and tests to construct reference fields directly; it does not take part in the `raser` command-line workflow and is not imported by any stage.
