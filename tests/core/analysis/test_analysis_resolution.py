@@ -1,7 +1,53 @@
 import numpy as np
 import pytest
 
-from raser.core.analysis.resolution import NoSpread, core_width, truncated_gaussian
+from raser.core.analysis.resolution import NoSpread, coincidence_width, core_width, truncated_gaussian
+
+
+def test_coincidence_fit_does_not_report_a_wide_unfinished_peak():
+    rng = np.random.default_rng(815)
+    peak = rng.normal(-150e-12, 65e-12, 580)
+    noise = rng.uniform(-20e-9, 200e-9, 690)
+    values = np.concatenate((peak, noise))
+    result = coincidence_width(values)
+    assert result["sigma"] == pytest.approx(65e-12, rel=0.15, abs=0)
+    assert result["events"] == len(values)
+    assert result == coincidence_width(values[::-1])
+    assert result == coincidence_width([np.nan, *values])
+    with pytest.raises(ValueError, match="shape"):
+        coincidence_width(values.reshape(2, -1))
+    assert len(result["iterations"]) == result["rounds"]
+    assert abs(result["sigma"] / result["iterations"][-2]["sigma"] - 1) <= 0.005
+
+
+def test_coincidence_starts_with_the_same_full_sample_window_as_core_width():
+    values = np.random.default_rng(815).normal(2e-10, 65e-12, 100)
+    center = np.median(values)
+    radius = 8 * np.median(abs(values - center))
+    fit = coincidence_width(values)
+    assert fit["iterations"][0]["window"] == (center - radius, center + radius)
+    assert fit["sigma"] == pytest.approx(65e-12, rel=0.25, abs=0)
+
+
+def test_failed_second_window_has_its_own_round(monkeypatch):
+    calls = iter([(0.0, 0.1, 0.01, 0.001)])
+    monkeypatch.setattr("raser.core.analysis.resolution.truncated_gaussian", lambda *args: next(calls))
+    result = coincidence_width(np.linspace(-1, 1, 40))
+    assert "fewer than" in result["error"] and "sigma" not in result
+    assert result["rounds"] == 2
+    assert result["iterations"][1]["window_events"] == 0
+    assert "sigma" not in result["iterations"][1]
+
+
+def test_unstable_coincidence_has_diagnostics_but_no_width(monkeypatch):
+    alternating = iter([1.0, 0.8, 1.0])
+    monkeypatch.setattr("raser.core.analysis.resolution.truncated_gaussian",
+                        lambda *args: (0.0, 0.1, next(alternating), 0.1))
+    result = coincidence_width(np.random.default_rng(42).normal(size=500))
+    assert "cycle" in result["error"]
+    assert "sigma" not in result and len(result["iterations"]) == 3
+    assert "error" in coincidence_width(np.zeros(50))
+    assert "error" in coincidence_width(np.full(50, np.nan))
 
 
 def test_values_inside_one_sigma_give_the_width_of_the_whole_gaussian() -> None:

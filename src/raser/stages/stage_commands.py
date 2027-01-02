@@ -48,6 +48,17 @@ _TEST = ("test", "-t/--test", bool)
 _DRY_RUN = ("dry_run", "--dry-run", bool)
 _MEM = ("mem", "-mem", lambda value: value is not None and value != 1)
 _DISALLOWED_DRAW_OPTIONS = {
+    "analysis": (
+        _BATCH,
+        _TEST,
+        _DRY_RUN,
+        ("jobs", "-s/--jobs", lambda v: v is not None),
+        ("seed", "--seed", lambda v: v is not None),
+        ("mem", "-mem", lambda v: v is not None),
+        ("seed_folder", "--seed-folder", lambda v: v is not None),
+        ("generation", "--generation", lambda v: v is not None),
+        ("run_id", "--run-id", lambda v: v is not None),
+    ),
     "field": (
         _BATCH,
         _TEST,
@@ -203,6 +214,18 @@ def _attach_stage_arguments(parser, stage: str) -> None:
         "'.' when config.json is in the current folder",
     )
     run_arguments(parser)
+    if stage == "analysis":
+        parser.add_argument(
+            "--draw",
+            metavar="TARGET",
+            help="redraw a saved DUT/reference fit and export CSV tables (CSV only for a threshold scan)",
+        )
+        parser.add_argument(
+            "--plot-dir",
+            metavar="DIR",
+            help="output directory for --draw (default: plots/)",
+        )
+        parser.set_defaults(mem=None)
     if stage == "deposit":
         parser.add_argument(
             "--draw",
@@ -298,6 +321,31 @@ def _reject_chain_options(kwargs):
 def run(stage, kwargs):
     target = kwargs["target"]
     draw = kwargs.get("draw")
+    if stage == "analysis":
+        if draw is not None:
+            if draw == "":
+                raise SystemExit("raser analysis --draw: expected a target directory")
+            flags = disallowed_draw_flags(kwargs, "analysis")
+            if flags or target is not None:
+                raise SystemExit(
+                    f"raser analysis --draw: does not support {', '.join(flags or [target])}"
+                )
+            from raser.stages import analysis
+
+            output = kwargs.get("plot_dir")
+            if output == "":
+                raise SystemExit(
+                    "raser analysis --plot-dir: expected an output directory"
+                )
+            folder = calling_folder() / Path(draw).expanduser()
+            destination = (
+                calling_folder() / Path(output).expanduser() if output else None
+            )
+            path = analysis.redraw(folder, destination)
+            print(f"raser: wrote analysis outputs in {path}")
+            return
+        if kwargs.get("plot_dir") is not None:
+            raise SystemExit("raser analysis: --plot-dir requires --draw")
     if stage == "deposit":
         if draw:
             flags = disallowed_draw_flags(kwargs, "deposit")
@@ -307,8 +355,9 @@ def run(stage, kwargs):
                 )
         elif kwargs.get("run_job") is not None:
             raise SystemExit("raser deposit: does not support --run-job")
-        if kwargs.get("mem") is None:
-            kwargs["mem"] = 1
+    explicit_mem = stage == "analysis" and kwargs.get("mem") is not None
+    if stage in ("deposit", "analysis") and kwargs.get("mem") is None:
+        kwargs["mem"] = 1
     if stage == "readout":
         if draw == "impulse":
             draw = kwargs["draw"] = "impulse_response"
@@ -374,6 +423,7 @@ def run(stage, kwargs):
         "until": stage,
         "_entry_command_prefix": (words[0],),
         "_application": workflow.application,
+        **({"_explicit_mem": True} if explicit_mem else {}),
     }
     if (folder / "config.json").is_file():
         # A job on the cluster starts the command again from the experiment

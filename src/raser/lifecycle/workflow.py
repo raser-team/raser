@@ -598,6 +598,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     given = {**given, **fixed_here}
     # The stages of this run, chosen from the settings before any point is
     # made: all of them, or only those the settings name.
+    base_workflow = WORKFLOWS.get(workflow.name, workflow)
     workflow = of_run(workflow, {**own.get("set", {}), **given})
     scan, points, asked = _points(
         workflow, kwargs, own, given, overlay_scan=None if register else overlay.get("scan", {})
@@ -616,6 +617,10 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
             for name, (options, files, given_here, held_in, values) in points.items()
         }
         asked = [renamed[name] for name in asked]
+
+    if _seedless_analysis_eligible(workflow, kwargs, register):
+        if _analyse_existing(workflow, base_workflow, kwargs, root, config, scan, points, asked, release):
+            return None
 
     # The seed folder of this command in every point, and the jobs left in it.
     # Without seeds the point folder itself holds the run, and its one job.
@@ -915,6 +920,439 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
     return None
 
 
+def _seedless_analysis_eligible(workflow, kwargs, register: bool) -> bool:
+    """Whether `raser analysis` may run stage 8 directly on finished upstream jobs
+    without drawing a new master seed."""
+    return (
+        register
+        and workflow.seeds
+        and workflow.analysis is not None
+        and any(not piece.shared for piece in workflow.slices)
+        and kwargs.get("until") == "analysis"
+        and all(
+            kwargs.get(key) is None
+            for key in ("jobs", "seed", "seed_folder", "generation", "run_id")
+        )
+        and not any(kwargs.get(key) for key in ("batch", "test", "_explicit_mem"))
+    )
+
+
+def _point_measures(workflow, record) -> dict[str, str]:
+    """`measured_thing` of every non-shared slice of `record`, independent of seed."""
+    found: dict[str, str] = {}
+    for piece in workflow.slices:
+        if piece.shared:
+            continue
+        reads = record["slices"][piece.name]
+        inputs: dict = {
+            "slice": piece.name,
+            "settings": reads["options"],
+            "components": reads["files"],
+            "upstream": dict(reads.get("shared", {})),
+        }
+        if "settings" in record:
+            inputs["command_line"] = record["settings"]
+        if piece.version > 0:
+            inputs["version"] = piece.version
+        if piece.extra_inputs:
+            inputs.update(piece.extra_inputs(reads["files"], None, None))
+        found[piece.name] = measured_thing(workflow, inputs)
+    return found
+
+
+def _row_matches_point(row, expected_measure: dict[str, str], expected_shared: dict[str, str | None]) -> bool:
+    return row.get("measures") == expected_measure and all(
+        row.get("nodes", {}).get(piece_name) == node_id
+        for piece_name, node_id in expected_shared.items()
+    )
+
+
+def _table_matches_plan(
+    table,
+    expected_order,
+    expected_values,
+    expected_measures,
+    expected_shared,
+) -> bool:
+    return set(table) == set(expected_order) and all(
+        _row_matches_point(table[view], expected_measures[view], expected_shared[view])
+        and nodes.fingerprint(table[view].get("values")) == nodes.fingerprint(expected_values[view])
+        for view in expected_order
+    )
+
+
+def _active_matching_generation(
+    root: Path,
+    expected_order: list[str],
+    expected_values: dict[str, dict],
+    expected_measures: dict[str, dict[str, str]],
+    expected_shared: dict[str, dict[str, str | None]],
+) -> tuple[str | None, dict | None, list[str], str | None]:
+    """Inspect active generations against `config.json`.
+
+    Returns `(source_gen, source_table, incomplete, starting_tag)`:
+    - `starting_tag` is set when an active generation at or after the newest
+      complete match has not written `points.json` yet;
+    - `incomplete` lists requested views whose matching row in any active
+      generation at or after the newest complete match (including a broader
+      scan or a timestamp-tied run) still has unfinished upstream jobs;
+    - `source_gen` and `source_table` give the newest complete active
+      generation matching the full requested table and its already-read table.
+    """
+    views = root / VIEWS
+    if not views.is_dir():
+        return None, None, [], None
+    seen: dict[str, tuple[int, str]] = {}
+    for pointer in views.iterdir():
+        if not (pointer.name.startswith(".") and pointer.name.count(".") == 1):
+            continue
+        try:
+            if not pointer.is_symlink():
+                continue
+            target = os.readlink(pointer)
+            mtime = pointer.lstat().st_mtime_ns
+            if not generation_active(root, target):
+                continue
+        except FileNotFoundError:
+            continue
+        parts = target.split(".", 2)
+        stamp = parts[2][:15] if len(parts) > 2 else ""
+        time_key = (mtime, stamp)
+        if target not in seen or time_key > seen[target]:
+            seen[target] = time_key
+
+    entries: list[tuple[tuple[int, str], str, dict, set[str]]] = []
+    best_gen: str | None = None
+    best_table: dict | None = None
+    best_time: tuple[int, str] | None = None
+
+    for generation in sorted(seen, key=lambda name: (seen[name], name), reverse=True):
+        time_key = seen[generation]
+        table = _table(root, generation)
+        done = set(complete_points(root, generation)) if table else set()
+        entries.append((time_key, generation, table, done))
+        if not table:
+            continue
+        full_match = _table_matches_plan(
+            table, expected_order, expected_values, expected_measures, expected_shared
+        )
+        if full_match and len(done) == len(expected_order) and best_gen is None:
+            best_gen = generation
+            best_table = table
+            best_time = time_key
+
+    incomplete: list[str] = []
+    for time_key, generation, table, done in entries:
+        if best_time is not None and time_key < best_time:
+            continue
+        if not table:
+            return None, None, [], _tag_of(generation)
+        for view in expected_order:
+            if view in incomplete:
+                continue
+            for old_view, row in table.items():
+                if (
+                    _row_matches_point(row, expected_measures[view], expected_shared[view])
+                    and old_view not in done
+                ):
+                    incomplete.append(view)
+                    break
+
+    if incomplete:
+        return None, None, incomplete, None
+    return best_gen, best_table, [], None
+
+
+def _has_existing_work(root: Path, workflow: Workflow) -> bool:
+    """Whether `root` already holds prior run records, active views, or stage/analysis nodes."""
+    runs = root / RUNS
+    if any(
+        any(runs.glob(pattern))
+        for pattern in ("*/run.json", "*/*/run.json", "*/run.*.json", "*/*/run.*.json")
+    ):
+        return True
+    views = root / VIEWS
+    if (views / CURRENT).is_symlink():
+        return True
+    if views.is_dir():
+        for pointer in views.iterdir():
+            if not (pointer.name.startswith(".") and pointer.name.count(".") == 1):
+                continue
+            try:
+                if pointer.is_symlink() and generation_active(root, os.readlink(pointer)):
+                    return True
+            except FileNotFoundError:
+                continue
+    stages = {stage_of(piece.name) for piece in workflow.slices if not piece.shared} | {"analysis"}
+    return any(
+        True
+        for stage in stages
+        for _ in (root / "nodes" / stage).glob("*/node.json")
+    )
+
+
+def _create_analysis_generation(
+    root: Path,
+    links: list,
+    rows: dict,
+    files_by_view: dict[str, dict],
+    expected_order: list[str],
+    expected_measures: dict[str, dict[str, str]],
+    expected_shared: dict[str, dict[str, str | None]],
+) -> str:
+    """Atomically populate a new `.analysis.<time>_<rand>` generation with its
+    table and frozen component snapshot before switching `.views/.analysis` and
+    fencing all earlier overlapping generations under `views_lock`."""
+    table_file = _table_node(root, rows) / "points.json"
+    points = Path(root) / VIEWS
+    with views_lock(root):
+        points.mkdir(parents=True, exist_ok=True)
+        base = f".analysis.{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+        name, number = base, 1
+        while True:
+            try:
+                os.mkdir(points / name)
+                break
+            except FileExistsError:
+                number += 1
+                name = f"{base}_{number}"
+        place = points / name
+        swapped = False
+        try:
+            _write(place / "files.json", files_by_view)
+            for parts, target in [*links, (("points.json",), table_file)]:
+                nodes.link(place.joinpath(*parts), target)
+            _swap(points / ".analysis", name)
+            swapped = True
+            for pointer in points.iterdir():
+                if not (pointer.name.startswith(".") and pointer.name.count(".") == 1):
+                    continue
+                if pointer.name == ".analysis":
+                    continue
+                try:
+                    if not pointer.is_symlink():
+                        continue
+                    old_gen = os.readlink(pointer)
+                    if old_gen == name or not generation_active(root, old_gen):
+                        continue
+                    old_table = _table(root, old_gen)
+                except FileNotFoundError:
+                    continue
+                if old_table and any(
+                    _row_matches_point(row, expected_measures[view], expected_shared[view])
+                    for view in expected_order
+                    for row in old_table.values()
+                ):
+                    try:
+                        pointer.unlink()
+                    except FileNotFoundError:
+                        pass
+        except BaseException:
+            if not swapped:
+                shutil.rmtree(place, ignore_errors=True)
+            raise
+    return name
+
+
+def _analyse_existing(workflow, base_workflow, kwargs, root, config, scan, points, asked, release) -> bool:
+    """Run stage 8 directly on finished upstream jobs when `raser analysis` is
+    invoked without seed/job/batch flags; return False only for a fresh experiment."""
+    titles = config.get("names", {})
+    expected_order: list[str] = []
+    expected_values: dict[str, dict] = {}
+    expected_measures: dict[str, dict[str, str]] = {}
+    expected_shared: dict[str, dict[str, str | None]] = {}
+    point_snaps: dict[str, dict[str, tuple[Path | None, object]]] = {}
+    point_meta: dict[str, tuple[dict, dict]] = {}
+    seen_cache: dict[tuple[str, str], tuple[Path | None, object]] = {}
+    shared_pieces = [piece for piece in workflow.slices if piece.shared is not None]
+    shared_by_name = {piece.name: piece for piece in shared_pieces}
+    with ExitStack() as stack:
+        entered: set[int] = set()
+        for piece in shared_pieces:
+            if piece.shared is not None and piece.shared.cache is not None and id(piece.shared.cache) not in entered:
+                entered.add(id(piece.shared.cache))
+                stack.enter_context(piece.shared.cache())
+        for name in asked:
+            options, files, given_here, _, values = points[name]
+            view = nodes.check_name(
+                "_".join(
+                    f"{_label(key, titles, workflow)}_{_text(options.get(key, given_here.get(key)))}"
+                    for key in scan
+                )
+                or DEFAULT
+            )
+            record: dict = {"options": options, "files": files, "slices": {}}
+            if workflow.settings:
+                record["settings"] = workflow.settings(kwargs)
+            left_out = set(scan) - set(values)
+            for k, piece in enumerate(workflow.slices):
+                slice_read = _read_by(workflow, kwargs, given_here, k, left_out)
+                if piece.version > 0:
+                    slice_read["version"] = piece.version
+                if piece.extra_inputs:
+                    slice_read.update(piece.extra_inputs(slice_read["files"], None, None))
+                record["slices"][piece.name] = slice_read
+            snap: dict[str, tuple[Path | None, object]] = {}
+            for piece in shared_pieces:
+                assert piece.shared is not None
+                seen = flat(workflow, options, stage_of(piece.name))
+                cache_key = (piece.name, json.dumps([seen, files], sort_keys=True, default=str))
+                if cache_key not in seen_cache:
+                    place, stamped = piece.shared.snapshot(seen, files)
+                    seen_cache[cache_key] = (None if place is None else Path(place), stamped)
+                snap[piece.name] = seen_cache[cache_key]
+            _stamp(workflow, record, options, files, snapshot=snap)
+            record = json.loads(json.dumps(record))
+            expected_order.append(view)
+            expected_values[view] = {key: record["options"].get(key) for key in scan}
+            expected_measures[view] = _point_measures(workflow, record)
+            expected_shared[view] = {
+                piece.name: (None if (sp := snap[piece.name][0]) is None else sp.name)
+                for piece in shared_pieces
+            }
+            point_snaps[view] = snap
+            point_meta[view] = (record["options"], record["files"])
+
+    source_gen, source_table, incomplete, starting = _active_matching_generation(
+        root, expected_order, expected_values, expected_measures, expected_shared
+    )
+    if starting is not None:
+        raise SystemExit(
+            f"{root}: upstream run {starting!r} is still starting (points.json not written yet); "
+            "wait for it to finish or re-run with --seed (and -s) to complete missing upstream stages"
+        )
+    if incomplete:
+        raise SystemExit(
+            f"{root}: upstream jobs are not all done for {', '.join(incomplete)}; "
+            "wait for them to finish or re-run with --seed (and -s) to complete missing upstream stages"
+        )
+    files_by_view = {view: point_meta[view][1] for view in expected_order}
+    if source_gen is not None and source_table is not None:
+        if kwargs["dry_run"]:
+            for point_name, _, jobs_found, others in _jobs_for_table(
+                root, workflow, base_workflow, config.get("set", {}), source_table
+            ):
+                for line in set_apart(others):
+                    print(f"{root}: {point_name}: {line}")
+                count = len(jobs_found)
+                print(
+                    f"{root}: {point_name}: analysis of {count} finished "
+                    f"{'job' if count == 1 else 'jobs'} (upstream reused, no new seed)"
+                )
+            return True
+        _check_layout(root, workflow)
+        rows: dict = {}
+        links: list = []
+        for view in expected_order:
+            source_row = source_table[view]
+            nodes_of = {
+                piece: listed
+                for piece, listed in source_row["nodes"].items()
+                if piece != "analysis"
+            }
+            for piece, listed in nodes_of.items():
+                if isinstance(listed, list):
+                    for index, node in enumerate(listed):
+                        place = nodes.node_dir(root, stage_of(piece), node)
+                        if (place / "node.json").is_file():
+                            links.append((_job_parts(view, piece, index, len(listed)), place))
+                elif piece in shared_by_name:
+                    place = point_snaps[view][piece][0]
+                    if place is not None:
+                        options, files = point_meta[view]
+                        shared_piece = shared_by_name[piece]
+                        assert shared_piece.shared is not None
+                        shared_piece.shared.view_at(
+                            flat(workflow, options, stage_of(piece)), files, place
+                        )
+                        links.append(((*_point_parts(view), piece), Path(place)))
+            rows[view] = {
+                "values": source_row["values"],
+                "nodes": nodes_of,
+                "measures": source_row["measures"],
+            }
+        new_gen = _create_analysis_generation(
+            root, links, rows, files_by_view, expected_order, expected_measures, expected_shared
+        )
+        release()
+        workflow.analysis(root, new_gen)
+        return True
+
+    missing_shared = {
+        view
+        for view in expected_order
+        if any(point_snaps[view].get(piece.name, (None, None))[0] is None for piece in shared_pieces)
+    }
+    present_table = {
+        view: {"values": expected_values[view], "measures": expected_measures[view]}
+        for view in expected_order
+        if view not in missing_shared
+    }
+    planned = (
+        _jobs_for_table(root, workflow, base_workflow, config.get("set", {}), present_table)
+        if present_table
+        else []
+    )
+    by_view = {view: (jobs_found, others) for view, _, jobs_found, others in planned}
+    missing = [
+        view
+        for view in expected_order
+        if view in missing_shared or not by_view.get(view, ([], []))[0]
+    ]
+    if missing:
+        if _has_existing_work(root, workflow):
+            raise SystemExit(
+                f"{root}: no finished upstream jobs matching config.json for {', '.join(missing)}; "
+                "pass --seed (and -s) or run the experiment command to compute missing upstream stages"
+            )
+        return False
+    if kwargs["dry_run"]:
+        for view in expected_order:
+            jobs_found, others = by_view[view]
+            for line in set_apart(others):
+                print(f"{root}: {view}: {line}")
+            count = len(jobs_found)
+            print(
+                f"{root}: {view}: analysis of {count} finished "
+                f"{'job' if count == 1 else 'jobs'} (upstream reused, no new seed)"
+            )
+        return True
+    _check_layout(root, workflow)
+    rows = {}
+    links = []
+    own = [piece for piece in workflow.slices if not piece.shared]
+    for view in expected_order:
+        jobs_found, _ = by_view[view]
+        nodes_of = {}
+        for piece in own:
+            listed = [chain.get(piece.name, "none") for _, chain in jobs_found]
+            nodes_of[piece.name] = listed
+            for index, node in enumerate(listed):
+                place = nodes.node_dir(root, stage_of(piece.name), node)
+                if (place / "node.json").is_file():
+                    links.append((_job_parts(view, piece.name, index, len(listed)), place))
+        options, files = point_meta[view]
+        for piece in shared_pieces:
+            assert piece.shared is not None
+            place = point_snaps[view][piece.name][0]
+            assert place is not None
+            piece.shared.view_at(flat(workflow, options, stage_of(piece.name)), files, place)
+            links.append(((*_point_parts(view), piece.name), Path(place)))
+            nodes_of[piece.name] = Path(place).name
+        rows[view] = {
+            "values": expected_values[view],
+            "nodes": nodes_of,
+            "measures": expected_measures[view],
+        }
+    new_gen = _create_analysis_generation(
+        root, links, rows, files_by_view, expected_order, expected_measures, expected_shared
+    )
+    release()
+    workflow.analysis(root, new_gen)
+    return True
+
+
 def _table(root, generation=None) -> dict:
     """points.json of the generation `generation` of the experiment in
     `root`, or that of the published view."""
@@ -928,9 +1366,16 @@ def _table(root, generation=None) -> dict:
 
 def _generation_files_by_view(root: Path, generation: str | None) -> dict[str, dict]:
     """Map view name to frozen component snapshot (`record["files"]`) recorded
-    by `generation`, scanning `runs/` once."""
+    by `generation`, reading `.views/<generation>/files.json` or scanning `runs/`."""
     if not generation:
         return {}
+    saved = _read(root / VIEWS / generation / "files.json")
+    if isinstance(saved, dict) and saved:
+        return {
+            view: files
+            for view, files in saved.items()
+            if isinstance(view, str) and isinstance(files, dict)
+        }
     by_view: dict[str, dict] = {}
     for depth in ("*/run.json", "*/*/run.json"):
         for path in sorted((root / RUNS).glob(depth)):
@@ -948,6 +1393,11 @@ def _generation_files(root: Path, generation: str | None) -> dict | None:
     """First frozen component snapshot (`record["files"]`) recorded by `generation`."""
     if not generation:
         return None
+    saved = _read(root / VIEWS / generation / "files.json")
+    if isinstance(saved, dict):
+        for files in saved.values():
+            if isinstance(files, dict):
+                return files
     for depth in ("*/run.json", "*/*/run.json"):
         for path in sorted((root / RUNS).glob(depth)):
             record = _read(path)
@@ -1590,15 +2040,21 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
     if not table:
         raise ValueError(f"{root}: no points.json; run the experiment first")
     config = _read(root / "config.json")
-    workflow = WORKFLOWS[config["workflow"]]
+    base = WORKFLOWS[config["workflow"]]
     # The stages config.json asks now (or the frozen snapshot of `generation`).
     with (
-        project_root_context(active_project_root(workflow, root)),
+        project_root_context(active_project_root(base, root)),
         component_directory(root),
     ):
-        asked = read_config(workflow, root).get("set", {})
-        if workflow.reslice is not None:
-            workflow = of_run(workflow, asked, _generation_files(root, generation))
+        asked = read_config(base, root).get("set", {})
+        workflow = of_run(base, asked, _generation_files(root, generation)) if base.reslice is not None else base
+    return _jobs_for_table(root, workflow, base, asked, table)
+
+
+def _jobs_for_table(
+    root: Path, workflow: Workflow, base_workflow: Workflow, asked: dict, table: dict
+) -> list[tuple[str, dict, list[tuple[Path, dict]], list[tuple[int, dict]]]]:
+    """Collect finished jobs for each point row in `table` using `workflow`'s slice plan."""
 
     def own_of(flow) -> list:
         """The slices a run of `flow` runs itself."""
@@ -1628,7 +2084,7 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
     # chose: runs/<point>/<label>, or runs/<point> without seeds.
     runs = []
     with (
-        project_root_context(active_project_root(workflow, root)),
+        project_root_context(active_project_root(base_workflow, root)),
         component_directory(root),
     ):
         for folder in sorted({path.parent for depth in ("*/run.json", "*/*/run.json") for path in (root / RUNS).glob(depth)}):
@@ -1636,7 +2092,7 @@ def jobs_of_points(root, generation=None) -> list[tuple[str, dict, list[tuple[Pa
             if not record or (workflow.seeds and "seed" not in record):
                 continue
             options = record.get("options", {})
-            flow = of_run(workflow, options, record.get("files"))
+            flow = of_run(base_workflow, options, record.get("files"))
             runs.append((folder, record, options, flow, sign_of(flow)))
 
     for run in runs:

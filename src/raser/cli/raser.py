@@ -252,8 +252,8 @@ def main(argv=None):
     if (kwargs["global_batch"] != 0 or kwargs["test"]) and not {"batch", "dry_run", "mem"}.issubset(kwargs):
         flags = [f for f, on in (("-b/--batch", kwargs["global_batch"] != 0), ("-t/--test", kwargs["test"])) if on]
         raise SystemExit(f"raser {command}: does not support {', '.join(flags)}")
-    if command == "deposit" and kwargs.get("draw"):
-        # Let the preview report explicit options before batch implies -mem or --dry-run.
+    if command in ("deposit", "analysis") and kwargs.get("draw"):
+        # Report explicit drawing options before batch implies -mem or --dry-run.
         kwargs["batch"] = kwargs["batch"] or bool(kwargs["global_batch"])
     elif kwargs["global_batch"] != 0:
         # Every command splits into jobs and submits each job itself: -b, -bb,

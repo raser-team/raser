@@ -1,4 +1,5 @@
 import collections
+import csv
 import errno
 import hashlib
 import json
@@ -695,6 +696,21 @@ def _coincidence_point(folder, level_b=-0.002, source=None, window_s=1e-8):
             file["event"], file["trigger_time"] = [0, 1, 2], [0.0, 0.0, 0.0]
             file["seen_event"], file["slot_event"], file["coincidence_event"] = [0, 1, 2, 3], single, [0, 2]
     return seed, nodes
+
+
+def test_single_triggers_use_positive_deposits_per_job(tmp_path):
+    jobs = [_coincidence_point(tmp_path / name) for name in ("first", "second")]
+    # b triggers on 0 and 2 in each job. Only the first job has a positive
+    # deposit at b in event 2, whose digitized trace contains noise alone.
+    for index, (seed, chain) in enumerate(jobs):
+        with h5py.File(_positioned_slice(seed, chain, "deposit"), "r+") as data:
+            data["detector"][:] = [b"a", b"a", b"b" if index == 0 else b"a", b"a"]
+            data.attrs["edep_min.b"] = 0.2  # 0.1 MeV falls below the cut but counts as S.
+    write_point(jobs, tmp_path / "out")
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    singles = result["trigger_stages"]["single_trigger"]
+    assert (singles["b"]["S"], singles["b"]["B"], singles["b"]["events"]) == (1, 3, 4)
+    assert (singles["a"]["S"], singles["a"]["B"], singles["a"]["events"]) == (5, 1, 6)
 
 
 def test_missing_recorded_trigger_in_a_shared_node_is_an_error(tmp_path) -> None:
@@ -1396,6 +1412,69 @@ def test_each_position_takes_the_deposited_energy_of_its_own_deposits(tmp_path) 
     assert positions["ref"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.2), "std": pytest.approx(spread)}
     assert positions["dut"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.6), "std": pytest.approx(spread)}
 
+    folder = tmp_path / "out"
+    with (folder / "plots" / "pair_events.csv").open(
+        newline="", encoding="utf-8"
+    ) as file:
+        rows = list(csv.DictReader(file))
+    assert [(r["event"], r["coincidence"], r["class"]) for r in rows] == [
+        ("0", "", "S"),
+        ("1", "", "S"),
+    ]
+    record = {"stage": "analysis", "state": "done", "inputs": {"coincidence_fit": 2}}
+    (folder / "node.json").write_text(json.dumps(record))
+    redrawn = ana.redraw(folder, tmp_path / "elsewhere")
+    for name in (
+        "selection.csv",
+        "event_rates.csv",
+        "timing_resolution.csv",
+        "fit_counts.csv",
+        "fit_rounds.csv",
+        "pair_events.csv",
+        "pair_time_difference_dut_ref.png",
+    ):
+        assert (redrawn / name).read_bytes() == (folder / "plots" / name).read_bytes()
+
+
+def test_saved_threshold_scan_matches_the_tables_of_normal_analysis(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "timeres"
+    seed, chain = _ref_dut_job(root / "seed_1")
+    points: list[tuple[str, dict[str, float], list, list]] = []
+    for name, level in (("low", -0.002), ("high", -0.004)):
+        job = {**chain, "trigger": name}
+        folder = seed / "nodes" / "trigger" / name
+        folder.mkdir(parents=True)
+        for slot in ("dut", "ref"):
+            with h5py.File(folder / f"trigger.{slot}.h5", "w") as file:
+                file.attrs.update(events_seen=2, mode="coincidence", require="all", slope="falling",
+                                  level_V=level if slot == "dut" else -0.003, coincidence_window_s=1e-8)
+                file["event"], file["trigger_time"] = [0, 1], [0.0, 0.0]
+                for column in ("seen_event", "slot_event", "coincidence_event"):
+                    file[column] = [0, 1]
+        points.append((name, {"trigger.device.level_V.dut": level}, [(seed, job)], []))
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda *args: points)
+    monkeypatch.setattr(ana, "complete_points", lambda *args: ["low", "high"])
+    ana.collect(root, _generation(root))
+    view = _generation(root, view=True)
+    for name in ("low", "high"):
+        table = view / "points" / name / "analysis" / "plots" / "pair_events.csv"
+        with table.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        assert [(r["event"], r["coincidence"], r["both_selected"]) for r in rows] == [
+            ("0", "1", "1"),
+            ("1", "1", "1"),
+        ]
+    monkeypatch.setattr(
+        ana, "pair_timing", lambda *a, **k: pytest.fail("refitted a completed point")
+    )
+    ana.collect(root, _generation(root))
+    across = view / "analysis"
+    assert not (across / "plots" / "pair_events.csv").exists()
+    redrawn = ana.redraw(across, tmp_path / "redrawn")
+    for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv"):
+        assert (redrawn / name).read_bytes() == (across / "plots" / name).read_bytes()
+
 
 # Deliberate change: the form of a point of several positions stays RESULT_FORM, so the node of summed
 # energies is reused.
@@ -1453,6 +1532,9 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     assert views[names[0]] != old_dir.resolve()
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
+        assert nodes.read(view)["inputs"]["coincidence_fit"] == 2
+        assert (view / "plots" / "pair_events.csv").is_file()
+        assert nodes.read(view)["inputs"]["single_trigger_counts"] == 1
         assert _deposited_means(json.loads((view / "result.json").read_text())) == {
             "ref": pytest.approx(0.2), "dut": pytest.approx(0.6),
         }
@@ -1550,4 +1632,4 @@ def test_trigger_stages_require_the_generated_count(tmp_path):
     with h5py.File(_positioned_slice(job[0], job[1], "deposit"), "r+") as data:
         del data.attrs["generated_events"]
     with pytest.raises(KeyError, match="generated_events"):
-        ana._write_trigger_stages([job], [], tmp_path)
+        ana._write_trigger_stages([job], [], tmp_path, [])
