@@ -31,7 +31,6 @@ from raser.core.analysis.pairs import false_hit_probability
 from raser.core.analysis.pairs import pair_timing as _core_pair_timing
 from raser.core.analysis.pixel_position import write_pixel_position as _core_write_pixel_position
 from raser.core.analysis.resolution import TooFewValues
-from raser.core.analysis.resolution import coincidence_width
 from raser.core.analysis.signals import energy_spread
 from raser.core.analysis.strip_position import write_strip_position as _core_write_strip_position
 from raser.core.analysis.timing import check_table_settings
@@ -120,6 +119,7 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 #     `event_rates.positions.<slot>.S_hz` / `noise_share`).
 RESULT_FORM = 14
 POSITIONS_FORM = RESULT_FORM + 1
+COINCIDENCE_FIT = 2  # Starting with 2, the point also writes pair_events.csv.
 
 
 def positions(jobs):
@@ -785,7 +785,9 @@ def rate_of_events(jobs):
     return event_rate(source["inputs"]["components"]["source"], generated, fraction), recorded
 
 
-def pair_timing(jobs, times, amplitudes, folder, summaries, *, pre_screened=None):
+def pair_timing(
+    jobs, times, amplitudes, folder, summaries, *, pre_screened=None, point=None
+):
     """What `core.analysis.pairs.pair_timing` gives for the events selected
     at every position of a point, read from the digitizer files of its jobs,
     and the picture pair_time_difference_<a>_<b> of each pair in `folder`.
@@ -794,6 +796,7 @@ def pair_timing(jobs, times, amplitudes, folder, summaries, *, pre_screened=None
     times  : position -> what `event_times` gives for its selected events
     amplitudes : position -> the amplitude threshold [V] of its selection
     summaries  : what `deposit_summaries` gives of `jobs` at every position
+    point      : position results and trigger counts for the per-event table
     pre_screened : optional position -> (by_position, skipped_count) mapping for
                lazily pre-screened positions
     """
@@ -886,13 +889,17 @@ def pair_timing(jobs, times, amplitudes, folder, summaries, *, pre_screened=None
     for pair, (values, signal) in differences.items():
         widths = result["differences"][pair]
         if pair == "dut-ref" and len(times) == 2:
-            _draw_pair(values, signal, widths, folder)
+            audit: dict | None = None
+            if point is not None:
+                audit = {}
+                _check_recorded(folder.parent, point, selected, times, audit)
+            _draw_pair(values, signal, widths, folder, audit=audit)
         else:
             plots.draw_pair_differences(pair, values, signal, widths, folder)
     return result
 
 
-def _draw_pair(values, signal, widths, folder):
+def _draw_pair(values, signal, widths, folder, *, audit=None):
     """Use exactly the same inclusive window in seconds for the histogram and the counts."""
     windows = {}
     masks = {}
@@ -939,6 +946,8 @@ def _draw_pair(values, signal, widths, folder):
                     writer.writerow([name, step["rounds"], _ps(low), _ps(high), s, b, _ps(step.get("mean")),
                                      _ps(sigma), change, status])
                     previous = sigma
+    if audit is not None:
+        _write_pair_events(folder, audit, values, masks)
     return masks
 
 
@@ -1357,28 +1366,18 @@ def _saved_scan(folder, destination):
 
 def redraw(target, plot_dir=None):
     """Render saved two-channel summaries without executing a workflow."""
-    return saved_analysis(target, plot_dir, fit=False)
-
-
-def saved_analysis(target, plot_dir, *, fit):
-    """Run the time fit on a saved point or only redraw the existing fit."""
     folder = Path(target).resolve(strict=True)
     if not (folder / "node.json").exists() and (folder / "analysis").is_dir():
         folder = (folder / "analysis").resolve()
-    destination = Path(plot_dir).resolve() if plot_dir is not None else folder / ("fit" if fit else "plots")
-    if fit and destination.resolve() == (folder / "plots").resolve():
-        raise ValueError("choose a separate fit output directory to preserve the saved plots")
+    destination = Path(plot_dir).resolve() if plot_dir is not None else folder / "plots"
     if (destination / "node.json").exists():
         raise ValueError(f"{destination}: choose an output directory outside the node root with --plot-dir")
     single = (folder / "node.json").is_file() and nodes.read(folder)["stage"] == "analysis"
-    audit: dict | None = {} if fit else None
     if single:
-        _, _, result = _saved_point(folder)
+        _, record, result = _saved_point(folder)
+        version = record.get("inputs", {}).get("coincidence_fit", 0)
+        audit: dict | None = {} if version >= 2 else None
         values, signal, widths = _saved_pair(folder, result, audit=audit)
-        if fit:
-            widths["S+B"] = {name: coincidence_width(x) for name, x in values.items()}
-    elif fit:
-        raise ValueError(f"{folder}: expected a single completed analysis node")
     else:
         scan = _saved_scan(folder, destination)
     refuse_in_templates(destination)
@@ -1386,10 +1385,8 @@ def saved_analysis(target, plot_dir, *, fit):
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         output = Path(tmp)
         if single:
-            masks = _draw_pair(values, signal, widths, output)
+            _draw_pair(values, signal, widths, output, audit=audit)
             _write_tables([result], output)
-            if audit is not None:
-                _write_pair_events(output, audit, values, masks)
         else:
             _write_tables([point for _, point in scan], output)
         files = sorted(output.iterdir())
@@ -1688,7 +1685,13 @@ def write_point(jobs, folder):
             for position in found
         }
         written["timing"] = pair_timing(
-            jobs, times, amplitudes, folder / "plots", summaries, pre_screened=screened
+            jobs,
+            times,
+            amplitudes,
+            folder / "plots",
+            summaries,
+            pre_screened=screened,
+            point=written,
         )
         if set(found) == {"dut", "ref"}:
             _write_tables([written], folder / "plots")
@@ -1796,7 +1799,7 @@ def collect(
         if slots:
             inputs["single_trigger_counts"] = 1
         if slots == ["dut", "ref"]:
-            inputs["coincidence_fit"] = 1
+            inputs["coincidence_fit"] = COINCIDENCE_FIT
         if settings is not None:
             inputs["settings"] = settings
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))

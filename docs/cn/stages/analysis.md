@@ -4,26 +4,24 @@
 
 ## 行为
 
-### 从已保存的双道事例重新拟合
+### 双道时间差拟合与逐事例表
 
-`raser analysis timeres/analysis --plot-dir DIR` 直接使用一个已完成的被测道与参考道分析节点。程序每次都重新拟合两道时间差的 S+B 主峰，采用首次分析的同一算法。它不运行上游仿真或重建，也不修改原来的 `result.json` 和 HDF5 文件。省略 `--plot-dir` 时，输出写入节点的 `fit/`。给定实验目录时仍按实验设置执行和复用节点。加上 `--draw` 时只重绘已保存的拟合。
+`raser analysis` 与其他环节共用[实验选择规则](README.md#环节命令)。例如，`raser analysis ./timeres -s 3 --seed 1` 按实验目录中的 `config.json` 运行到统计分析环节。程序复用输入相同的已完成节点，计算缺失的部分。直接运行 `raser timeres` 也会执行这个环节。对于恰好包含 `dut` 和 `ref` 的单点，分析时就会拟合双道时间差，并将拟合图、逐事例表 `pair_events.csv` 和汇总表写入 `analysis/plots/`。扫描时，各点的结果位于 `points/<点名>/analysis/plots/`。
 
-程序按作业号和事例号核对 `trigger_stages.h5` 中的符合与记录清单、两道的 `events.*.h5` 及原有计数。`pair_events.csv` 逐条列出记录、双道选中、沉积分类和时间差（ps）。任一道缺少选中记录时，程序保留该行，并将 `class` 留空。双道都选中且有有效时间差才进入拟合。寻找主峰和拟合都不使用 S/B 标签。`fit_rounds.csv` 的 `low_ps` 和 `high_ps` 是本轮实际使用的双道时间差下限和上限（ps），两端都计入。表中分列本轮的 S、B 数量、试算宽度、相对变化和停止原因。未能拟合的轮次保留窗口与事例数，试算宽度留空。两道独立触发时，逐事例表列出任一道记录的事例。没有配置触发器时，逐事例表只列出至少一道选中的事例，`coincidence` 留空。单道、纯 S 和纯 B 统计沿用原节点结果。旧算法只记录轮数，第六轮有结果也不能证明宽度已收敛。
+程序按作业号和事例号核对 `trigger_stages.h5` 中的符合与记录清单、两道的 `events.*.h5` 及原有计数。`pair_events.csv` 逐条列出记录、双道选中、沉积分类和时间差（ps）。任一道缺少选中记录时，程序保留该行，并将 `class` 留空。双道都选中且有有效时间差才进入拟合。寻找主峰和拟合都不使用 S/B 标签。`fit_rounds.csv` 的 `low_ps` 和 `high_ps` 是本轮实际使用的双道时间差下限和上限（ps），两端都计入。表中分列本轮的 S、B 数量、试算宽度、相对变化和停止原因。未能拟合的轮次保留窗口与事例数，试算宽度留空。两道独立触发时，逐事例表列出任一道记录的事例。没有配置触发器时，逐事例表只列出至少一道选中的事例，`coincidence` 留空。
 
-在 `pair_events.csv` 中，`coincidence=1` 表示两道通过符合，`both_selected=1` 表示两道都通过重建筛选。`class` 只按沉积分类，`dut_noise_only` 和 `ref_noise_only` 单列波形是否只有噪声。有沉积的噪声波形仍按有沉积处理。`CFD70_in_fit` 为 1 表示事例进入 CFD 70% 末轮窗口，0 表示有有效时间差但在窗口外。该方法没有收敛或该事例缺少有效时间差时留空。图例中每类的前一个数是末轮计数，后一个数是输入计数。重绘旧结果不会重建缺失的逐轮历史。
-
-首次双道分析的节点指纹包含拟合算法版本 `coincidence_fit`。升级后原实验会复用上游节点，重新生成双道分析节点。用已保存节点重复拟合时请使用独立输出目录，原节点的 `plots/` 留给 `--draw`。
+在 `pair_events.csv` 中，`coincidence=1` 表示两道通过符合，`both_selected=1` 表示两道都通过重建筛选。两道都有正能量沉积时，`class=S`。筛选双道选中的背景时，使用 `both_selected=1` 且 `class=B`，表示至少一道没有正能量沉积。`dut_noise_only` 和 `ref_noise_only` 分别记录波形是否只有噪声，不影响沉积分类。`CFD70_in_fit` 为 1 表示事例进入 CFD 70% 末轮窗口，0 表示有有效时间差但在窗口外。该方法没有收敛或该事例缺少有效时间差时留空。图例中每类的前一个数是末轮计数，后一个数是输入计数。重绘旧结果不会重建缺失的逐轮历史。
 
 ### 从已有结果重新绘图
 
-首次分析被测道与参考道时，程序自动输出拟合直方图和 CSV。使用 `raser analysis --draw TARGET` 可以重新生成这些文件。`TARGET` 可以是实验目录、已完成的分析节点或指向节点的软链接，例如 `timeres/analysis`。对于单点，程序读取 `node.json`、`result.json`、`events.dut.h5` 和 `events.ref.h5`，按作业号和事例号配对。程序直接读取已有计数、事例率和拟合参数，不执行仿真、重建或拟合。默认更新节点 `plots/` 下的同名文件，也可以用 `--plot-dir DIR` 另存。缺少文件或事例数不一致时，程序报错并保留原图。
+`raser analysis --draw TARGET` 只重绘已保存的拟合并导出表格。`TARGET` 可以是实验目录、已完成的分析节点或指向节点的软链接。对于单点，程序读取 `node.json`、`result.json`、`events.dut.h5` 和 `events.ref.h5`。包含逐事例表的节点还需 `trigger_stages.h5`，程序按作业号和事例号核对触发与选中记录。旧节点按原有统计重绘。程序不执行仿真、重建或拟合。默认更新节点 `plots/` 下的同名文件，只有重绘时可以用 `--plot-dir DIR` 另存。缺少必需文件或事例数不一致时，程序报错并保留原图。
 
 单点的 `pair_time_difference_dut_ref`（PNG 和 PDF）显示两道均选中且定时有效的事例。每道的 `truth` 是最早一次正能量沉积的时刻，没有正沉积时为 `NaN`。两道的 `truth` 都有效时计为 S，否则计为 B。横轴覆盖 S+B 末轮拟合窗口。直方图按 S 和 B 堆叠，橙色短线标出每个 B 的时间差，黑线表示该窗口的 S+B 截断高斯拟合。`fit_counts.csv` 分列输入和末轮的 S、B 数量。末轮包含窗口两端，合计须与 `window_events` 一致。
 
 单点和扫描都输出以下三张表。缺失的数值留空。输出目录不得为空字符串，也不能直接指定含 `node.json` 的节点根目录。
 
 - `selection.csv` 按本通道有无正沉积统计数字化、触发记录、单道选中、双道均选中的 S 和 B。`single_trigger` 统计符合前本通道的实际触发次数。S 表示本通道有正能量沉积，B 表示本通道没有正能量沉积。即使数字化波形只有噪声，只要本通道有正沉积，仍然计入 S。经过预筛的通道只统计参与触发判断的窗口。当 `trigger_mode=coincidence` 且 `require=all` 时，`recorded` 表示通过双道符合触发的窗口。单道选中不保证另一道也选中。
-  程序按作业号和事例号核对触发清单与沉积记录，在 `result.json` 的 `trigger_stages.single_trigger.<槽位>` 中保存 `S` 和 `B`，两者之和等于 `events`。旧节点没有这两项时，重绘和重新拟合会将这两列留空。要获得分类，请保留上游数据，按原作业数和种子重新分析实验目录，例如 `raser analysis ./timeres -s 3 --seed 1`。缺少上游数据时，程序会重新模拟缺失的部分。
+  程序按作业号和事例号核对触发清单与沉积记录，在 `result.json` 的 `trigger_stages.single_trigger.<槽位>` 中保存 `S` 和 `B`，两者之和等于 `events`。旧节点没有这两项时，重绘时这两列留空。要获得分类，请保留上游数据，按原作业数和种子重新分析实验目录，例如 `raser analysis ./timeres -s 3 --seed 1`。缺少上游数据时，程序会重新模拟缺失的部分。
   例如，单点实验的作业数和种子可以从 `timeres/runs/default/seed_1/run.json` 中的 `jobs` 和 `seed` 查看。在 `timeres` 目录中，按以下步骤核对 DUT 的假触发。
   1. 在 `analysis/plots/selection.csv` 中找到 `channel=dut`、`stage=single_trigger` 的一行，`B` 就是符合前 DUT 的假触发数。
   2. 执行 `h5dump -d /single_trigger/dut analysis/trigger_stages.h5` 查看每次触发的分析作业号和事例号。将 `analysis/node.json` 的 `inputs.jobs` 中各组的 `deposit` 节点号按字典序升序排列，从 0 开始编号。这个编号可能与提交时的作业号、JSON 中的顺序都不同。
@@ -31,7 +29,7 @@
 - `event_rates.csv` 分列单道和符合事例率。若 `timeres` [先用被测道预筛](../bench/timeres.md#惰性预筛)，参考道只处理被测道触发的窗口，无法计算参考道独立的 S 率。
 - `timing_resolution.csv` 列出各定时方法的单道真值残差及双道时间差的核心宽度、误差、拟合窗口和迭代轮数。双道分别列出 S、B 和 S+B。没有拟合时保留错误原因。
 
-对于阈值扫描，`raser analysis --draw scan/analysis` 按 `across` 节点保存的清单读取各点。独立保存的多个分析节点也可以放在同一目录下，使用 `raser analysis --draw scan`。此时程序读取目录下的全部直接子目录或节点链接，忽略没有节点的 `plots/` 和指定的图片输出目录。扫描只需各点的 `node.json` 和 `result.json`，只输出上述三张汇总表。各点必须共用沉积节点和两道的数字化节点，预筛选方向与跳过的窗口数也须相同。如果预筛选使参考道数字化节点随被测道电平变化，单个节点仍可绘图，程序拒绝将这些节点合并为一次阈值扫描。触发方式为 `coincidence`，`require` 为 `all`，符合时间窗、参考道电平和重建设置保持相同。每个点的被测道触发电平必须唯一，表中按实际电平（mV）升序排列。
+对于阈值扫描，`raser analysis --draw scan/analysis` 按 `across` 节点保存的清单读取各点。独立保存的多个分析节点也可以放在同一目录下，使用 `raser analysis --draw scan`。此时程序读取目录下的全部直接子目录或节点链接，忽略没有节点的 `plots/` 和指定的图片输出目录。扫描只需各点的 `node.json` 和 `result.json`，只输出上述三张汇总表。各点必须共用沉积节点和两道的数字化节点，预筛选方向与跳过的窗口数也须相同。如果预筛选使参考道数字化节点随被测道电平变化，单个节点仍可绘图，程序拒绝将这些节点合并为一次阈值扫描。触发方式为 `coincidence`，`require` 为 `all`，符合时间窗、参考道电平和重建设置保持相同。每个点的被测道触发电平必须唯一，表中按被测道的触发设置值（mV）升序排列。
 
 ### 运行
 
@@ -132,7 +130,7 @@ B 的事例率由噪声谱算出：纯噪声窗要被本位置的触发记下、
 
 ### 节点
 
-默认多位置分析在节点指纹中记录 `single_trigger_counts=1`，双道 `dut` 和 `ref` 还记录 `coincidence_fit=1`。`analysis` 节点的其他输入包括 `config.json` 中 `analysis` 段用到的设置值，这个点各作业的切片名和节点号，以及 `result.json` 的格式号 `form`：默认写法单位置点用 `RESULT_FORM`，多位置点用 `POSITIONS_FORM`；应用自带写法时由应用给出格式号与 `settings` 的内容（例如 [cflm](../apps/cflm.md) 用 `form=3`，`settings` 另含固定均值与出处）。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀，每个写者写自己的一份（见[片与重跑](../lifecycle/slices.md#加锁)）。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
+默认多位置分析在节点指纹中记录 `single_trigger_counts=1`，恰好包含 `dut` 和 `ref` 的分析还记录 `coincidence_fit=2`，表示双道拟合同时输出逐事例表。`analysis` 节点的其他输入包括 `config.json` 中 `analysis` 段用到的设置值，这个点各作业的切片名和节点号，以及 `result.json` 的格式号 `form`：默认写法单位置点用 `RESULT_FORM`，多位置点用 `POSITIONS_FORM`；应用自带写法时由应用给出格式号与 `settings` 的内容（例如 [cflm](../apps/cflm.md) 用 `form=3`，`settings` 另含固定均值与出处）。指纹相同就复用。上游任一节点变了，或格式号变了，节点号跟着变，`analysis` 重算成新节点，原来的节点留在原处。节点单独加锁，写到一半带 `.part` 后缀，每个写者写自己的一份（见[片与重跑](../lifecycle/slices.md#加锁)）。代码版本和 `node.json` 记录的不一致时只给一条提示，结果照常复用。
 
 ### 内置常数
 

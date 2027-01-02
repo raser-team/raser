@@ -1,4 +1,4 @@
-"""Only saved inputs may contribute to an analysis redraw."""
+"""Normal analysis runs the stage. Redraw reads only saved inputs."""
 
 import csv
 import json
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from raser.cli.raser import main
-from raser.core.analysis import plots
+from raser.core.analysis import plots, resolution
 from raser.stages import analysis, stage_commands
 
 
@@ -98,6 +98,10 @@ def _events(path):
 
 
 def _triggers(folder):
+    record = folder / "node.json"
+    meta = json.loads(record.read_text())
+    meta["inputs"]["coincidence_fit"] = 2
+    record.write_text(json.dumps(meta))
     # Both jobs have an event numbered 3. Only two of the five coincidences
     # were selected on both channels. The fifth was selected on neither.
     recorded = [(0, 3), (0, 7), (1, 3), (1, 7), (1, 8)]
@@ -118,31 +122,38 @@ def _triggers(folder):
     path.write_text(json.dumps(result))
 
 
-def test_node_repeats_fit_and_audits_every_record_without_running_a_job(
-    tmp_path, monkeypatch
-):
+def test_analysis_node_is_not_an_experiment(tmp_path, monkeypatch):
+    folder = _node(tmp_path / "node")
+    _events(folder)
+    _triggers(folder)
+    link = tmp_path / "analysis"
+    link.symlink_to(folder)
+    monkeypatch.setattr(stage_commands, "execute", lambda *a: pytest.fail("upstream"))
+    with pytest.raises(SystemExit, match="experiment folder"):
+        main(["analysis", str(link)])
+    with pytest.raises(SystemExit, match="requires --draw"):
+        main(["ana", str(folder), "--plot-dir", str(tmp_path / "out")])
+    monkeypatch.chdir(folder)
+    with pytest.raises(SystemExit, match="experiment folder"):
+        main(["ana"])
+    assert not (folder / "fit").exists()
+
+
+def test_redraw_audits_every_record_without_fitting(tmp_path, monkeypatch):
     folder = _node(tmp_path / "node")
     _events(folder)
     _triggers(folder)
     before = {f: f.read_bytes() for f in folder.iterdir()}
     monkeypatch.setattr(stage_commands, "execute", lambda *a: pytest.fail("upstream"))
     monkeypatch.setattr(plots.figures, "save", lambda fig, *a: plt.close(fig))
-    fit = analysis.coincidence_width
-    calls = []
-
-    def spy(values):
-        calls.append(values.copy())
-        return fit(values)
-
-    monkeypatch.setattr(analysis, "coincidence_width", spy)
+    monkeypatch.setattr(
+        "raser.core.analysis.pairs.coincidence_width", lambda *a: pytest.fail("fit")
+    )
     link = tmp_path / "analysis"
     link.symlink_to(folder)
     for _ in range(2):
-        assert main(["analysis", str(link)]) == 0
-    assert len(calls) == 2
-    for times in calls:
-        np.testing.assert_allclose(times * 1e12, [-3, 19])
-    rows = _rows(folder / "fit", "pair_events")
+        assert main(["analysis", "--draw", str(link)]) == 0
+    rows = _rows(folder / "plots", "pair_events")
     assert len(rows) == 5
     assert [
         (r["job"], r["event"], r["class"]) for r in rows if r["both_selected"] == "1"
@@ -150,20 +161,16 @@ def test_node_repeats_fit_and_audits_every_record_without_running_a_job(
     assert [r["coincidence"] for r in rows] == ["1"] * 5
     assert rows[-1]["class"] == rows[-1]["CFD70_ps"] == ""
     assert all(r["CFD70_in_fit"] == "" for r in rows)
-    assert _rows(folder / "fit", "fit_counts")[0]["error"] == "2 values, fewer than 20"
-    assert main(["analysis", "--draw", str(link)]) == 0
-    assert len(calls) == 2
+    np.testing.assert_allclose(
+        [float(r["CFD70_ps"]) for r in rows if r["both_selected"] == "1"], [-3, 19]
+    )
     assert _rows(folder / "plots", "fit_counts")[0]["error"] == "too few"
     assert {f: f.read_bytes() for f in before} == before
-    with pytest.raises(ValueError, match="separate"):
-        main(["analysis", str(link), "--plot-dir", str(link / "plots")])
-    with pytest.raises(SystemExit, match="does not support"):
-        main(["analysis", str(link), "--seed", "1"])
     with h5py.File(folder / "trigger_stages.h5", "r+") as data:
         data["coincidence_trigger"][1] = (1, 5)
     with pytest.raises(ValueError, match="two-channel trigger IDs"):
-        main(["analysis", str(link)])
-    assert _rows(folder / "fit", "pair_events") == rows
+        main(["analysis", "--draw", str(link)])
+    assert _rows(folder / "plots", "pair_events") == rows
 
 
 @pytest.mark.parametrize("mode", ["coincidence", "oscilloscope"])
@@ -188,7 +195,7 @@ def test_audit_checks_trigger_logic_and_individual_record_counts(
             del file.attrs["require"]
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="recorded"):
-        analysis.saved_analysis(folder, None, fit=True)
+        analysis.redraw(folder)
     if mode == "coincidence":
         with h5py.File(folder / "trigger_stages.h5", "r+") as file:
             del file["triggered"]
@@ -196,14 +203,14 @@ def test_audit_checks_trigger_logic_and_individual_record_counts(
         stages["triggered"]["events"] = 8
         path.write_text(json.dumps(data))
         with pytest.raises(ValueError, match="recorded"):
-            analysis.saved_analysis(folder, None, fit=True)
+            analysis.redraw(folder)
     for slot, n in (("dut", 7), ("ref", 6)):
         timing = data["positions"][slot]["timing"]
         timing["events"] = 8 if mode == "coincidence" else n
         timing["windows"]["S"]["triggered"] = 5
         timing["windows"]["B"]["triggered"] = timing["events"] - 5
     path.write_text(json.dumps(data))
-    out = analysis.saved_analysis(folder, None, fit=True)
+    out = analysis.redraw(folder)
     rows = _rows(out, "pair_events")
     assert len(rows) == 8
     assert sum(row["coincidence"] == "1" for row in rows) == 5
@@ -217,7 +224,7 @@ def test_failed_window_has_no_trial_width_in_its_csv_row(tmp_path, monkeypatch):
         lambda *args: (0.0, 0.1, 0.01, 0.001),
     )
     values = np.linspace(-1, 1, 40)
-    fit = analysis.coincidence_width(values)
+    fit = resolution.coincidence_width(values)
     widths = {k: {"CFD70": {"events": 20}} for k in ("S", "B")}
     widths["S+B"] = {"CFD70": fit}
     analysis._draw_pair({"CFD70": values}, values < 0, widths, tmp_path)
@@ -240,7 +247,7 @@ def test_fit_mask_for_background_matches_plotted_window_and_rounds(
     times = np.random.default_rng(815).normal(-150e-12, 65e-12, 580)
     data = {"CFD70": np.r_[times, -150e-12, 1e-9, np.nan]}
     flags = np.arange(len(times) + 3) < len(times)
-    fit = analysis.coincidence_width(data["CFD70"])
+    fit = resolution.coincidence_width(data["CFD70"])
     assert "error" not in fit
     widths = {k: {"CFD70": {"events": n}} for k, n in (("S", 580), ("B", 2))}
     widths["S+B"] = {"CFD70": fit}
@@ -555,9 +562,13 @@ def test_analysis_without_draw_runs_the_chain(tmp_path, monkeypatch, signal_conf
         stage_commands, "execute", lambda flow, options: runs.append(options)
     )
     assert main(["analysis", str(folder), "--seed", "1"]) == 0
+    (folder / "node.json").write_text("{}")
+    assert main(["analysis", str(folder), "--seed", "1"]) == 0
+    monkeypatch.chdir(folder)
+    assert main(["ana", "--seed", "1"]) == 0
     assert [(run["until"], run["seed"], run["mem"]) for run in runs] == [
         ("analysis", 1, 1)
-    ]
+    ] * 3
 
 
 def _point(folder):

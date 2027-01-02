@@ -24,7 +24,6 @@
 | `raser digitizer [路径]`（短命令 `digi`） | 在当前文件夹或给定路径的实验上跑到 `digitizer`（按示波器或数字化板的采样和量化把波形变成数字波形），缺的上游自动补上 | [stages/digitizer.md](stages/digitizer.md) |
 | `raser trigger [路径]`（短命令 `trig`） | 在当前文件夹或给定路径的实验上跑到 `trigger`（按真实触发设备的条件决定记录哪些事例），缺的上游自动补上 | [stages/trigger.md](stages/trigger.md) |
 | `raser reconstruction [路径]`（短命令 `reco`） | 在当前文件夹或给定路径的实验上跑到 `reconstruction`（从波形里取击中时间和幅度，束流测试里做径迹拟合），缺的上游自动补上 | [stages/reconstruction.md](stages/reconstruction.md) |
-| `raser analysis NODE [--plot-dir DIR]` | 从已完成的双道分析节点重新拟合 S+B 时间差。默认另存到节点的 `fit/`，保留原结果。 | [stages/analysis.md](stages/analysis.md) |
 | `raser analysis --draw TARGET [--plot-dir DIR]` | 重绘双道 S+B 拟合直方图，导出汇总 CSV。阈值扫描只导出 CSV。默认更新 `plots/`。 | [stages/analysis.md](stages/analysis.md) |
 | `raser analysis [路径]`（短命令 `ana`） | 在当前文件夹或给定路径的实验上跑到 `analysis`（统计效率、时间分辨，并在 `<实验>/analysis/` 下出趋势图），缺的上游自动补上 | [stages/analysis.md](stages/analysis.md) |
 | `raser status [路径]` | 打印 project 的参数表：各实验、各扫描点、各环节的状态和节点号 | [lifecycle/slices.md](lifecycle/slices.md) |

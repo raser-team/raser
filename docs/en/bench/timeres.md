@@ -35,7 +35,7 @@ where:
 
 Eq. (2) is implemented by [`stages/analysis`](../stages/analysis.md) calling `core_width` and `truncated_gaussian` in [`core/analysis/resolution.py`](../core/analysis.md). Measuring time differences by coincidence between a reference device and a DUT is described in Ref. [1] (N. Cartiglia et al., “Beam test results of a 16 ps timing system based on ultra-fast silicon detectors”, *Nucl. Instrum. Methods Phys. Res. A* 850 (2017) 83, doi:10.1016/j.nima.2017.01.021, which uses a 180 GeV/c π beam) and the 4H-SiC PIN detector time-resolution study in Ref. [2] (T. Yang et al., “Time Resolution of the 4H-SiC PIN Detector”, *Front. Phys.* 10 (2022) 718071, doi:10.3389/fphy.2022.718071).
 
-For DUT/reference S+B, the [peak window and convergence rules](../core/analysis.md#multi-round-window-shrinking-iteration-for-core-width-and-insufficient-event-handling) use all finite time differences to seed the window, recenter it and require a relative width change of at most 0.5%. The six-round limit below applies only to the other distributions. Pass a completed two-channel node to `raser analysis timeres/analysis` to repeat the fit and inspect individual coincidences.
+For DUT/reference S+B, the [peak window and convergence rules](../core/analysis.md#multi-round-window-shrinking-iteration-for-core-width-and-insufficient-event-handling) use all finite time differences to seed the window, recenter it and require a relative width change of at most 0.5%. The six-round limit below applies only to the other distributions.
 
 ### `time_resolution` Setup Geometry
 
@@ -172,11 +172,13 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 `-s 3` requests three jobs with master seed `1`. Each job keeps 10,000 events with an energy deposit in at least one device. The DUT (−300 V) must cross +9.17 mV on a rising edge and the reference (+80 V) must cross −11.3 mV on a falling edge in the same event. There is no additional cable or limit on the time between the two triggers.
 
-Check progress with `raser status ./SICAR-1.4-PiN`. See [Jobs and cluster submission](../lifecycle/jobs.md) for batch settings. Once the jobs finish and `timeres/analysis/result.json` exists in the project, run the following commands in the same directory. The first repeats the fit of the time difference using the saved triggers and reconstructed events. It writes the plots and the per-event table `pair_events.csv` to `refit/`. The second only redraws the saved fit. The same commands apply to single analysis points with positions `dut` and `ref` for other devices. See [Statistical Analysis](../stages/analysis.md) for the inputs and tables.
+Check progress with `raser status ./SICAR-1.4-PiN`. See [Jobs and cluster submission](../lifecycle/jobs.md) for batch settings. Once the three jobs finish, `timeres` runs analysis automatically. Find the fit histogram, `pair_events.csv` and the summary tables in `SICAR-1.4-PiN/timeres/analysis/plots/`. Other devices with exactly the positions `dut` and `ref` have the same single-point outputs. See [Statistical Analysis](../stages/analysis.md).
+
+The following commands are optional and independent. The first runs the experiment through analysis, reusing completed nodes with matching inputs and computing missing results. The second redraws the saved fit and exports tables to `saved/`.
 
 ```bash
-raser analysis SICAR-1.4-PiN/timeres/analysis --plot-dir refit
-raser analysis --draw SICAR-1.4-PiN/timeres/analysis --plot-dir saved
+raser analysis SICAR-1.4-PiN/timeres -s 3 --seed 1
+raser analysis --draw SICAR-1.4-PiN/timeres --plot-dir saved
 ```
 
 Reusing an output directory replaces files with the same names. To preserve the original project, start with the preview command in another empty directory. To change the thresholds, edit `trigger.device.level_V` in `SICAR-1.4-PiN/timeres/config.json` and repeat the `timeres` submission command above.

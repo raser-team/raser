@@ -35,7 +35,7 @@ $$\mathcal{L}(\tilde{\mu}, \ln\tilde{\sigma}) = \frac{1}{2}\sum_{i=1}^{n}\left(\
 
 式 (2) 由 [`stages/analysis`](../stages/analysis.md) 调用 [`core/analysis/resolution.py`](../core/analysis.md) 的 `core_width` 和 `truncated_gaussian` 实现。用参考器件与被测器件符合测时间差的做法见文献 [1]（N. Cartiglia et al., “Beam test results of a 16 ps timing system based on ultra-fast silicon detectors”, *Nucl. Instrum. Methods Phys. Res. A* 850 (2017) 83, doi:10.1016/j.nima.2017.01.021，这篇用的是 180 GeV/c π 束流）及 4H-SiC PIN 探测器时间分辨研究文献 [2]（T. Yang et al., “Time Resolution of the 4H-SiC PIN Detector”, *Front. Phys.* 10 (2022) 718071, doi:10.3389/fphy.2022.718071）。
 
-双道 S+B 使用[主峰初窗与收敛规则](../core/analysis.md#核心宽度多轮缩窗迭代与事例不足处理)。程序从全部有效时间差估计初窗，逐轮重新居中，宽度相对变化不超过 0.5% 才报告结果。下文六轮上限仅适用于原有的其他分布。传入已完成的双道节点，可以用 `raser analysis timeres/analysis` 重复拟合并核对每个符合事例。
+双道 S+B 使用[主峰初窗与收敛规则](../core/analysis.md#核心宽度多轮缩窗迭代与事例不足处理)。程序从全部有效时间差估计初窗，逐轮重新居中，宽度相对变化不超过 0.5% 才报告结果。下文六轮上限仅适用于原有的其他分布。
 
 ### `time_resolution` 装置几何
 
@@ -172,11 +172,13 @@ raser timeres SICAR-1.4-PiN -s 3 --seed 1 -b
 
 `-s 3` 指定三个作业，主种子为 `1`。每个作业记录任一器件有能量沉积的 10 000 个事例。被测道（−300 V）上穿 +9.17 mV、参考道（+80 V）下穿 −11.3 mV，且两道在同一事例内都触发时才记录符合。示例没有额外电缆，也不限制两次触发的时间差。
 
-请用 `raser status ./SICAR-1.4-PiN` 查看作业进度，集群设置见[作业与集群提交](../lifecycle/jobs.md)。作业完成并生成 `timeres/analysis/result.json` 后，可在原目录中用以下命令重新拟合双道时间差。程序沿用原来的触发与重建结果，将图和逐事例表 `pair_events.csv` 写入 `refit/`。加上 `--draw` 只重绘已保存的拟合。其他器件的 `dut` 和 `ref` 双位置单点分析也使用这两条命令，输入文件和输出表见[统计分析](../stages/analysis.md)。
+请用 `raser status ./SICAR-1.4-PiN` 查看作业进度，集群设置见[作业与集群提交](../lifecycle/jobs.md)。三个作业完成后，`timeres` 会自动执行统计分析。请在 `SICAR-1.4-PiN/timeres/analysis/plots/` 查看双道拟合图、逐事例表 `pair_events.csv` 和汇总表。其他器件恰好包含 `dut` 和 `ref` 的单点也会生成这些文件，详见[统计分析](../stages/analysis.md)。
+
+以下两条命令可以按需单独使用。第一条按实验配置运行到分析环节，复用输入相同的已完成节点，计算缺失的部分。第二条只重绘已保存的拟合，将图和表另存到 `saved/`。
 
 ```bash
-raser analysis SICAR-1.4-PiN/timeres/analysis --plot-dir refit
-raser analysis --draw SICAR-1.4-PiN/timeres/analysis --plot-dir saved
+raser analysis SICAR-1.4-PiN/timeres -s 3 --seed 1
+raser analysis --draw SICAR-1.4-PiN/timeres --plot-dir saved
 ```
 
 重复使用输出目录会覆盖同名结果。若要保留原项目，请在另一个空目录中先执行预览命令。调整阈值时，请修改 `SICAR-1.4-PiN/timeres/config.json` 中的 `trigger.device.level_V`，然后重新执行上面的 `timeres` 提交命令。

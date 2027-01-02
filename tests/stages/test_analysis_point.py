@@ -1413,16 +1413,27 @@ def test_each_position_takes_the_deposited_energy_of_its_own_deposits(tmp_path) 
     assert positions["dut"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.6), "std": pytest.approx(spread)}
 
     folder = tmp_path / "out"
-    (folder / "node.json").write_text(json.dumps({"stage": "analysis", "state": "done"}))
-    redrawn = ana.redraw(folder, tmp_path / "elsewhere")
-    fitted = ana.saved_analysis(folder, None, fit=True)
-    with (fitted / "pair_events.csv").open(newline="", encoding="utf-8") as file:
+    with (folder / "plots" / "pair_events.csv").open(
+        newline="", encoding="utf-8"
+    ) as file:
         rows = list(csv.DictReader(file))
-    assert [(r["event"], r["coincidence"], r["class"]) for r in rows] == [("0", "", "S"), ("1", "", "S")]
-    for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv", "fit_counts.csv", "fit_rounds.csv",
-                 "pair_time_difference_dut_ref.png"):
+    assert [(r["event"], r["coincidence"], r["class"]) for r in rows] == [
+        ("0", "", "S"),
+        ("1", "", "S"),
+    ]
+    record = {"stage": "analysis", "state": "done", "inputs": {"coincidence_fit": 2}}
+    (folder / "node.json").write_text(json.dumps(record))
+    redrawn = ana.redraw(folder, tmp_path / "elsewhere")
+    for name in (
+        "selection.csv",
+        "event_rates.csv",
+        "timing_resolution.csv",
+        "fit_counts.csv",
+        "fit_rounds.csv",
+        "pair_events.csv",
+        "pair_time_difference_dut_ref.png",
+    ):
         assert (redrawn / name).read_bytes() == (folder / "plots" / name).read_bytes()
-        assert (fitted / name).read_bytes() == (folder / "plots" / name).read_bytes()
 
 
 def test_saved_threshold_scan_matches_the_tables_of_normal_analysis(tmp_path, monkeypatch) -> None:
@@ -1445,7 +1456,21 @@ def test_saved_threshold_scan_matches_the_tables_of_normal_analysis(tmp_path, mo
     monkeypatch.setattr(ana, "jobs_of_points", lambda *args: points)
     monkeypatch.setattr(ana, "complete_points", lambda *args: ["low", "high"])
     ana.collect(root, _generation(root))
-    across = _generation(root, view=True) / "analysis"
+    view = _generation(root, view=True)
+    for name in ("low", "high"):
+        table = view / "points" / name / "analysis" / "plots" / "pair_events.csv"
+        with table.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        assert [(r["event"], r["coincidence"], r["both_selected"]) for r in rows] == [
+            ("0", "1", "1"),
+            ("1", "1", "1"),
+        ]
+    monkeypatch.setattr(
+        ana, "pair_timing", lambda *a, **k: pytest.fail("refitted a completed point")
+    )
+    ana.collect(root, _generation(root))
+    across = view / "analysis"
+    assert not (across / "plots" / "pair_events.csv").exists()
     redrawn = ana.redraw(across, tmp_path / "redrawn")
     for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv"):
         assert (redrawn / name).read_bytes() == (across / "plots" / name).read_bytes()
@@ -1507,7 +1532,8 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     assert views[names[0]] != old_dir.resolve()
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
-        assert nodes.read(view)["inputs"]["coincidence_fit"] == 1
+        assert nodes.read(view)["inputs"]["coincidence_fit"] == 2
+        assert (view / "plots" / "pair_events.csv").is_file()
         assert nodes.read(view)["inputs"]["single_trigger_counts"] == 1
         assert _deposited_means(json.loads((view / "result.json").read_text())) == {
             "ref": pytest.approx(0.2), "dut": pytest.approx(0.6),
