@@ -182,7 +182,7 @@ $\rho_0$ 是固定的，不随信号频率变：电阻率为 $\rho$ 的区域在
 
 器件在电子学网表中表示为电容、电阻与感应电流源组成的网络（`DeviceCircuit`）。每个读出电极 `<e>` 的耗尽层电容 $C_{\text{dep}}$ 接在 `<e>_pad` 与耗尽层背面的节点 `undepleted` 之间，感应电流源与它并联；所有读出电极共用这一个 `undepleted` 节点。未耗尽体区为 $R_{\text{und}} \parallel C_{\text{und}}$，接在 `undepleted` 与地之间。可选的偏置电阻 $R_{\text{bias}}$ 从 `<e>_pad` 接地，可选的耦合电容 $C_{\text{c}}$ 接在 `<e>_pad` 与读出端 `<e>_port` 之间。
 
-条形器件与阻性层器件用同一组节点名：
+未启用 `electrode_rc` 时，条形器件与阻性层器件使用以下节点名。
 
 - 接收极：注入条为 `<e>_pad`，阻性层的 RC 格点为 `layer_<格点>`；感应电流源只接在接收极上；
 - 读出极：隔着介质时为 `<e>_port`；直接接触时与接收极是同一个节点 `<e>_pad`；
@@ -192,7 +192,7 @@ $r_{\text{m}}$ 为金属条单位长度的电阻，$\Omega/\text{cm}$，$L$ 为�
 
 器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
 
-结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
+结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`。分段微条的横截面给出 F/cm 时，程序改用实际导体长度（cm）换算。常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
 
 $C_{\text{dep}}$ 是读出网表里一条支路的参数，不是器件端口上量到的电容。它与权重场同源：未耗尽的导电节点并进电极后，式 (17) 给出耗尽部分的几何电容，网表把它与未耗尽体区的 $R_{\text{und}} \parallel C_{\text{und}}$ 串联，平板下这个网络与 Riegler 的含时权重场 [10] 等价。LCR 表量的、`saved_point.capacitance` 与 `loop_section` 的小信号解给出的，是整个器件的端口导纳
 
@@ -230,11 +230,11 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 一维的集总模型是精确的。二维、三维中共用节点只保留所有电极同相的那一部分，对所有电极信号之和是精确的，对单个电极在成形时间远大于 $\max(\tau_0, 2\tau_r)$ 时趋于精确，对相邻电极的信号不准（$\tau_r = \varepsilon\rho$，$\tau_0 = \tau_r\,l_z/d_0$，$d_0 = l_z - W_{\text{und}}$ 为耗尽深度）。二维、三维器件有未耗尽层时，组装器件电路的一步打印一条警告，给出偏压、$d_0$、$\tau_r$ 与 $\tau_0$，说明偏压过低、未耗尽层的集总参数对相邻电极不准。
 
-条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长 `l_y`（换成 cm）；每条接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
+条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长（cm）。启用 `electrode_rc` 时，$L$ 为 `y_um` 中本排的终点与起点之差乘以 $10^{-4}$。未分段的单排使用 `l_y`，多排使用各排的名义条长，换算方法见[读出计算](../stages/readout.md)。每条连接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
 
 读出极是金属的条形行，$C_k$ 按式 (17a) 拆成三类：注入条之间接 $\tfrac12C^{\text{ii}}_kL$，金属之间接 $\tfrac12C^{\text{mm}}_kL$，每根条的金属到对方的注入条接 $\tfrac12C^{\text{mi}}_kL$。金属接到 `undepleted` 的电容（`C<条>_port_depleted`）是第二个解里金属除耦合电容以外的电容之和，减去它到行内其他条的部分；注入条的这份电容是整条的那一份再减去金属的。段外的条同样在虚地上（`C<条>_port_left_out`）。耦合电容取 `coupling_capacitance_pF`，没有写时取 $C_{\text{c}}L$。
 
-条形行的电路记录另给出读出端之间的电容 `between_ports`，与 LCR 表的测法相同：中间一条的读出极加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，左右相邻两条的读出极接地并量电流，其余读出极悬空，各注入条经偏置电阻接地，
+分段微条的 `between_ports` 为 `null`。未分段的完整条形行另在 `between_ports` 中记录读出端之间的电容。计算时采用 LCR 表的测量方法，在中间一条的读出极施加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，将左右相邻两条的读出极接地并测量电流。其余读出极悬空，各注入条经偏置电阻接地。
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
@@ -260,6 +260,31 @@ $$a(T_a) = \min\!\Bigl[1,\ \exp\Bigl(b + \frac{s}{k_B T_a}\Bigr)\Bigr] \tag{22}$
 - $p$：自由空穴浓度，由 [model.md](model.md) 的 `free_holes("SiC", "Al", N_A, N_D, T)` 按不完全电离求得，$\text{cm}^{-3}$；$T$：器件温度，K。
 
 近似：退火温度在 $1675$–$1825\ ^\circ\text{C}$ 以外时，式 (22) 是外推（代码注释举例 sicar3 的 $1500\ ^\circ\text{C}$）。
+
+#### 沿条长的电阻
+
+长为 $L$ cm 的微条分成 $n$ 段。沿 y 从小到大编号，共 $n+1$ 个位置。相邻节点之间的电阻等于该导体单位长度电阻（Ω/cm）乘以 $L/n$。电路不再串联整条金属电阻的三分之一。
+
+- **直流读出。** 金属沿全长直接接触注入区时，第 `k` 个位置共用节点 `<e>_rc<k>_pad`。按金属主导纵向导电的近似，每段只计算金属电阻。前端直接连接指定端的节点。这一近似不描述局部接触和接触电阻。
+- **交流读出。** 注入条节点 `<e>_rc<k>_pad` 与金属节点 `<e>_rc<k>_port` 通过耦合电容连接。两层各有自己的纵向电阻。前端连接指定端的金属节点。
+
+每个端点分得总电容的 $1/(2n)$，每个内部节点分得 $1/n$。耗尽电容、层间耦合电容、条间互容和对局部范围外电极的电容均按此分摊。条间互容只连接同一排的对应位置。感应电流源与各位置的耗尽电容并联。交流读出需要偏置电阻，直流读出可不设。偏置电阻只在指定端连接一次，从注入条节点通向信号地。未连接的端点开路。未耗尽体区仍共用一组并联 RC。
+
+[Gadomski 等人（1993）](https://doi.org/10.1016/0168-9002%2893%2990358-O)图 1 的简化电路可用于检查直流读出。条长 78 mm，金属电阻估计为 100 Ω/cm，电容为 1.6 pF/cm。相同电流分别注入距读出端 5 mm 处和末端时，末端脉冲更低、更宽、达峰更晚。均匀 RC 条的两次负载电流时间重心相差 $r c (L-x)^2/2$，其中 $r$、$c$ 为单位长度电阻和电容，$x$ 是近端注入位置到读出端的距离。第一项测试按论文每厘米 8 个单元搭建电路，最后一个单元缩短至条端。第二项由器件定义生成 78 个等长段。两项均采用 1 fC 三角电流脉冲和 50 Ω 负载，只对照图 2 的实测趋势。
+
+```bash
+python -m pytest -q -s tests/core/readout/test_linear_mna.py tests/core/readout/test_electrode_positions.py -k gadomski
+```
+
+#### 一个电极内部的横向导电
+
+金属只覆盖高阻导电层的一部分时，击中位置会改变感应电流到达金属之前经过的电阻和沿途充放电的电容。二维网格按上面的方块电阻公式计算相邻格点的电阻。每个格点按所占面积分得耗尽电容，正电流从耗尽层背面流入该格点。一个金属接触覆盖的所有格点共用一个输出节点。没有金属的外界面保持开路。
+
+对于圆形开窗，按格点中心到开窗中心的距离判断覆盖。距离大于或等于半径的格点属于同一外侧金属。网格细化时，短路金属边界内的最慢弛豫时间应当趋近 $R_\square c a^2/j_{0,1}^2$。这里 $c$ 是单位面积耗尽电容，$a$ 是开窗半径，$j_{0,1}$ 是零阶贝塞尔函数的第一个正零点。这个检验只涉及导电层，外部串联电阻不计入方块电阻。
+
+每个独立 pad 或像素各自使用一张网格。相邻像素之间没有横向电阻。各格点的耗尽电容与电流源并联，另一端在完全耗尽时接地，部分耗尽时连接全器件共用的 `undepleted` 节点。未覆盖的节点为 `layer_<e>_rc<k>`，金属覆盖下的格点共用 `<e>_pad`，各自保留电流输入。沿 x 和 y 的电阻分别以 `Rxlayer_` 和 `Rylayer_` 开头。
+
+启用 `electrode_rc` 时，器件参数图展示第一根条的第一段，或第一个二维电极靠近金属的一条支路。参数表列出整个电路的电流输入和输出数。图中省略的其他支路仍参与求解。
 
 ### 解析场
 
@@ -570,7 +595,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `det_name`, `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 器件名与求解维数（1、2、3） |
-| `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为条长 |
+| `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为器件沿 y 的尺寸，也是未分段单排微条的条长 |
 | `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接单元宽度 |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$，2D cm，3D 无 | 网格比电流、比电容换成器件值的因子 |
 | `temperature` | 无（必选） | K | 器件温度 |
@@ -593,7 +618,8 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | 平行板估计的耗尽深度 |
 | `bias_resistance_ohm` | `None` | $\Omega$ | 单电极偏置电阻；读出极隔着介质时必须给 |
 | `coupling_capacitance_pF` | `None` | pF | 单电极耦合电容，需同时给 `bias_resistance_ohm`，否则抛出 `ValueError`；优先于场给出的 $C_{\text{c}}$ |
-| `metal_resistance_ohm_per_cm` | `None` | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻；其他布局写了抛出 `ValueError` |
+| `electrode_rc` | 可选 | 见[器件定义](device.md) | 沿条长分段或在单个电极内部划分二维网格 |
+| `metal_resistance_ohm_per_cm` | 分段微条必填 | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻；其他布局写了抛出 `ValueError` |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | 未耗尽层，必须成对给出 |
 | `resistive_layer.sheet_resistance` | 无 | $\Omega$ | 方块电阻 |
 | `resistive_layer.implanted`, `.thickness`, `.anneal` | 无 | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 无 `sheet_resistance` 时按式 (21) 计算 |

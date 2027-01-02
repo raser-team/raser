@@ -153,6 +153,14 @@ The 1D steady-state two-carrier multiplication integral is from Ref. [7]. Impact
 
 ## Algorithms
 
+### Current within each independent electrode
+
+With [device](device.md) `electrode_rc`, compute signed induced charge separately with each electrode's weighting potential. Split each primary or gain step at its midpoint in space before the usual time-bin overlap calculation, without new random draws. Summing sites in each bin recovers the electrode current.
+
+Interpolate only in y along each strip, including both ends. Neighbouring strips already have their own weighting potentials. Inside a pad or pixel multiply linear x and y weights, assigning outer half cells to the nearest centre. A nonzero step whose midpoint is outside the target conductor raises `ValueError`, including induction from another pixel cell. A whole-electrode weighting potential cannot localize such current or recover cancelling local currents.
+
+The existing `current.h5` format stores `<electrode>_rc<index>` in physical electrode order, from 0 to `segments` in increasing y, or `i * ny + j` on a grid. Strip charge plots sum the sites and use the physical transverse order. Recompute from deposits and seed when only summed currents remain.
+
 ### Seed Tree
 
 A job sets its job seed with `seed_generators(seed)`, and `current_seed()` returns it (`None` before that). Seeds are 63-bit positive integers in $[1, 2^{63}-1]$ derived transparently with `numpy.random.SeedSequence`, no longer by hashing: integers are encoded with their sign and strings with their byte length, without ambiguity, as the entropy. The two levels are
@@ -199,7 +207,7 @@ When an event enters `CalCurrent`, it initializes in the following steps:
 
 1. **Select profile**: if the 2D mesh in the device `mesh` section lies in the transverse $x$-$y$ plane (i.e. `mesh.plugin` is true and `my_d.is_plugin()` returns `True`), use `t_bin[1]` and `delta_t[1]`; otherwise select the profile by `my_d.dimension`.
 2. **The window is set after the drift**: no time window is set at this point. Once all clusters have drifted to a stop, $t_{\text{start}}$, $n_{\text{bin}}$, and $t_{\text{end}}$ are set by Eqs. (10) and (11) at the opening of "Induced Charge Binning".
-3. **Determine readout electrode names**: the channel names of the currents file come from `channel_names(my_d)` (on a device with a `resistive_layer` the channels are the RC nodes, a different table from its [metal pads](device.md#physical-electrodes-and-outputs)). If `len(read_out_contact) == read_ele_num`, take each entry's `"name"`; if length is `1`, generate `"<name>1"` through `"<name><read_ele_num>"`; otherwise raise `ValueError`. For a single repeated electrode with a `"name"`, the names are not generated at construction but on the first read of `electrodes`, with the same result.
+3. **Determine readout electrode names**: `current_channels(my_d)` uses the names from `channel_names(my_d)` and expands them to position inputs for devices with `electrode_rc` (on a device with a `resistive_layer` the channels are the RC nodes, a different table from its [metal pads](device.md#physical-electrodes-and-outputs)). If `len(read_out_contact) == read_ele_num`, take each entry's `"name"`; if length is `1`, generate `"<name>1"` through `"<name><read_ele_num>"`; otherwise raise `ValueError`. For a single repeated electrode with a `"name"`, the names are not generated at construction but on the first read of `electrodes`, with the same result.
 4. **Total pair count and spatial filtering**: sum all input `ionized_pairs` into `pairs`. Retain only deposition steps $(x, y, z, t)$ satisfying both:
    - inside the device bounds: $0 \le x \le l_x$, $0 \le y \le l_y$, $0 \le z \le l_z$;
    - inside the projection of the centered electrode array (`electrode_under` of the [device model](device.md#physical-electrodes-and-outputs)): for each of $x$ and $y$, let the left edge of the first electrode be $u_{\text{first}} = (l_u - N_u p_u)/2$ and electrode index $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$ (with the far edge $u = u_{\text{first}} + N_u p_u$ assigned to $N_u - 1$), requiring $0 \le i_x < N_x$ and $0 \le i_y < N_y$. Deposits in the guard region outside the array projection count towards `pairs` and launch no drift.
@@ -382,6 +390,7 @@ Users can configure only the keys listed in the table below; the mobility model 
 | --- | --- | --- | --- |
 | `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Maps to `dimension`, which together with the truthiness of `mesh.plugin` (indicating a transverse $x$-$y$ plane for a 2D mesh) selects the time-bin width (`t_bin`) and drift time step (`delta_t`) |
 | `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device bounds $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
+| `electrode_rc` | Optional | µm and counts | Distribute step charges by `y_um` and `segments`, or `grid`, from the [device](device.md) |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | see [device.md](device.md) | $\mu\text{m}$ / count | Layout, pitch, and counts of the centered readout electrode array; `electrodes` (`"strip"`/`"pixel"`) also determines the charge-collection plot type, and `"pixel"` is required for `collect_by_diffusion` |
 | `read_out_contact` | None (required) | None | List of readout electrode dicts, each containing `"name"`; for a single repeated electrode, optional `"y_span"` (default `0`) sets neighbor span along `y` (`x` span comes from `cells_either_side` of the field object) |
 | `det_name`, `det_model` | `det_name` defaults to filename stem; `det_model` has no default (required for plotting) | None | Device name (used in error messages) and model identifier (used in `<det_model>_drift_path` filenames) |

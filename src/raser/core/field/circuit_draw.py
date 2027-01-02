@@ -360,6 +360,53 @@ def _atomic_symlink(link_path: Path, target_name: str) -> None:
         raise
 
 
+def draw_electrode_rc(ax, electrode, circuit, rc):
+    """Show an actual interval or contacted branch, leaving other branches implicit."""
+    branches = _parse_spice_branches(circuit)
+    x, y = 2.0, 2.0
+    if "segments" in rc:
+        first = f"{electrode}_rc0"
+        coupled = f"C{first}_coupling" in branches
+        layers = [(y, "Implant", "pad"), (y + 1.6, "Metal", "port")] if coupled else [(y, "Metal", "pad")]
+        for h, layer, node in layers:
+            r = branches[f"R{first}_{node}_line"][2]
+            _resistor_h(ax, x, x + 4, h, f"{layer}  {_fmt_res(r)}")
+        for i, site in enumerate((x, x + 4)):
+            name = f"{electrode}_rc{i}"
+            _capacitor_v(ax, site, y, 0, _fmt_cap(branches[f"C{name}_depleted"][2]))
+            if coupled:
+                _capacitor_v(ax, site, y + 1.6, y, _fmt_cap(branches[f"C{name}_coupling"][2]))
+                _node(ax, site, y)
+            _node(ax, site, y + 1.6 if coupled else y, f"y{i}")
+        _wire(ax, x, 0, x + 4, 0)
+        bias = f"    Bias at {rc['bias_end']} y" if "bias_end" in rc else ""
+        note = f"First of {rc['segments']} intervals{bias}    Readout at {rc['readout_end']} y"
+    else:
+        port = circuit.outputs[electrode]
+        link = next((r for name, (a, b, r) in branches.items()
+                     if name.startswith(("Rxlayer_", "Rylayer_")) and port in (a, b)), None)
+        cell = branches[f"Clayer_{electrode}_rc0"][2]
+        _capacitor_v(ax, x, y, 0, _fmt_cap(cell))
+        if link is not None:
+            _resistor_h(ax, x, x + 4, y, _fmt_res(link))
+            _node(ax, x, y, "Free cell")
+            _node(ax, x + 4, y, "Metal")
+        else:
+            _node(ax, x, y, "Metal")
+        nx, ny = rc["grid"]
+        note = f"One of {nx} × {ny} cells    Sheet resistance {_fmt_sheet(rc['sheet_resistance'])}"
+    _wire(ax, x - 1.5, 0, x, 0)
+    _wire(ax, x - 1.5, y, x, y)
+    _current_source_v(ax, x - 1.5, y, 0)
+    bulk = None
+    if "R_undepleted" in branches:
+        bulk = {"ohm": branches["R_undepleted"][2], "farad": branches["C_undepleted"][2]}
+    floor = _draw_undepleted_block(ax, x, 0, bulk)
+    ax.text(x + 2, floor - 0.3, f"{electrode}    {note}", ha="center", va="top", fontsize=8)
+    ax.set_xlim(-2.5, 10.5)
+    ax.set_ylim(floor - 0.9, 4.5 if "segments" in rc else 3.2)
+
+
 def _draw_planar_schematic(
     ax, electrodes: list[str], circuit: Any, values: dict[str, Any]
 ) -> None:
@@ -800,6 +847,8 @@ def _parameter_rows(
         rows.append(
             (
                 "Topology",
+                f"{len(circuit.sources)} inputs, {len(circuit.outputs)} outputs, {len(circuit.lines)} SPICE elements"
+                if "electrode_rc" in values else
                 f"{len(electrodes)} electrodes, {len(circuit.outputs)} outputs, {len(circuit.lines)} SPICE elements",
                 det.electrodes,
             )
@@ -837,7 +886,9 @@ def render_saved(file: Path, plots_dir: Path) -> None:
 
     ax_sch.set_aspect("equal")
     ax_sch.axis("off")
-    if data["resistive_layer"] is not None:
+    if "electrode_rc" in values:
+        draw_electrode_rc(ax_sch, electrodes[0], circuit, values["electrode_rc"])
+    elif data["resistive_layer"] is not None:
         _draw_resistive_schematic(ax_sch, data["resistive_layer"], circuit, values)
     elif _between_farads(values):
         _draw_strip_row_schematic(ax_sch, electrodes, circuit, values)

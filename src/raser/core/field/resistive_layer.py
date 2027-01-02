@@ -3,6 +3,8 @@ or the pads of a grid, read out through the layer."""
 
 import numpy as np
 
+from ..device.geometry import electrode_under, first_edge, source_names, strip_channels_by_x
+
 from .device_circuit import DeviceCircuit, resistor
 
 
@@ -156,7 +158,8 @@ def resistive_grid(
     capacitance_per_area_f_m2 : capacitance of the depleted layer per area
         [F / m^2].
     pads : for each pad, by its name, the numbers (from 0) of its first and
-        last RC node along x and of its first and last RC node along y.
+        last RC node along x and of its first and last RC node along y. A direct contact can instead
+        cover an explicit frozenset of cells (i, j) on the same metal.
     coupling_per_area_f_m2 : capacitance per area [F / m^2] between the layer
         and a pad that lies on a dielectric; the layer goes on under the pad.
         Not given, the pads are in contact with the layer, and the RC nodes
@@ -184,7 +187,12 @@ def resistive_grid(
     under = {}
     for pad, span in pads.items():
         if coupling_per_area_f_m2 is None:
-            _on(node, [span], f"{pad}_pad", counts)
+            if isinstance(span, frozenset):
+                if not span:
+                    raise ValueError(f"No RC cell touches the contact {pad}")
+                _on(node, ((i, i, j, j) for i, j in span), f"{pad}_pad", counts)
+            else:
+                _on(node, [span], f"{pad}_pad", counts)
         else:
             _inside(span, counts)
             x_first, x_last, y_first, y_last = span
@@ -248,6 +256,22 @@ def resistive_grid(
     )
 
 
+def electrode_grid(electrode, counts, size_um, contact, sheet_ohm, depleted_f, back, temperature_k):
+    """One isolated, directly read sheet. Its entire capacitance is depleted_f [F]."""
+    width, length = size_um
+    nx, ny = counts
+    return resistive_grid(
+        source_names(electrode, nx * ny),
+        counts,
+        (width * 1e-6 / nx, length * 1e-6 / ny),
+        sheet_ohm,
+        depleted_f / (width * length * 1e-12),
+        {electrode: contact},
+        back=back,
+        temperature_k=temperature_k,
+    )
+
+
 def _along(here_um, length_um, pitch_um, count, axis):
     """Parts of a charge at here_um that go to the RC nodes of one axis, by the
     number of the RC node: `count` RC nodes at pitch_um, centred on length_um."""
@@ -258,8 +282,11 @@ def _along(here_um, length_um, pitch_um, count, axis):
             f"The point lies at {axis} = {here_um} um, and the RC nodes of the "
             f"layer reach from {first_edge} to {last_edge} um"
         )
-    # in RC node widths, from the middle of the first RC node
-    place = (here_um - first_edge) / pitch_um - 0.5
+    return _linear((here_um - first_edge) / pitch_um - 0.5, count)
+
+
+def _linear(place, count):
+    """Linear weights in grid steps measured from the first site."""
     if place <= 0:
         return {0: 1.0}
     if place >= count - 1:
@@ -269,6 +296,42 @@ def _along(here_um, length_um, pitch_um, count, axis):
     if to_next == 0:
         return {number: 1.0}
     return {number: 1 - to_next, number + 1: to_next}
+
+
+def electrode_shares(device, point_um, electrode=None):
+    """A step already weighted for electrode, or one test pulse in its pitch cell."""
+    rc = device.electrode_rc
+    x, y = point_um
+    if not (0 <= x <= device.l_x and 0 <= y <= device.l_y):
+        raise ValueError(f"Point {point_um} um lies outside the device")
+    if device.is_strip:
+        if electrode is None:
+            i, _ = electrode_under(x, y, device)
+            row = next((r for r, (a, b) in enumerate(rc["y_um"]) if a <= y <= b), None)
+            if row is None or not 0 <= i < device.x_ele_num:
+                raise ValueError(f"No strip at {point_um} um")
+            electrode = row * device.x_ele_num + strip_channels_by_x(device)[i]
+        low, high = rc["y_um"][electrode // device.x_ele_num]
+        if not low <= y <= high:
+            raise ValueError(f"y = {y} um outside strip interval [{low}, {high}] um")
+        n = rc["segments"]
+        weights = _linear((y - low) / (high - low) * n, n + 1)
+        return {electrode * (n + 1) + k: part for k, part in weights.items()}
+
+    if electrode is None:
+        i, j = electrode_under(x, y, device)
+        if not (0 <= i < device.x_ele_num and 0 <= j < device.y_ele_num):
+            raise ValueError(f"No electrode at {point_um} um")
+        electrode = i * device.y_ele_num + j
+    column, row = divmod(electrode, device.y_ele_num)
+    nx, ny = rc["grid"]
+    x0 = first_edge(device.l_x, device.p_x, device.x_ele_num) + column * device.p_x
+    y0 = first_edge(device.l_y, device.p_y, device.y_ele_num) + row * device.p_y
+    if not x0 <= x <= x0 + device.p_x or not y0 <= y <= y0 + device.p_y:
+        raise ValueError(f"Cannot localize induction on electrode {electrode} from outside its cell at {point_um} um")
+    wx = _linear((x - x0) * nx / device.p_x - 0.5, nx)
+    wy = _linear((y - y0) * ny / device.p_y - 0.5, ny)
+    return {electrode * nx * ny + i * ny + j: a * b for i, a in wx.items() for j, b in wy.items()}
 
 
 def shares(my_d, point_um):
@@ -291,6 +354,8 @@ def shares(my_d, point_um):
     point = np.atleast_1d(np.asarray(point_um, dtype=np.float64))
     x_um = float(point[0])
     y_um = float(point[1]) if len(point) > 1 else float(my_d.l_y) / 2
+    if getattr(my_d, "electrode_rc", None) is not None:
+        return electrode_shares(my_d, (x_um, y_um))
     along_x = _along(x_um, float(my_d.l_x), float(my_d.p_x), int(my_d.x_ele_num), "x")
     along_y = _along(y_um, float(my_d.l_y), float(my_d.p_y), int(my_d.y_ele_num), "y")
     return {

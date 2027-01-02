@@ -249,7 +249,10 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 `table_from_deposits(deposits, slot, device)` 从 `deposit.h5` 读取指定槽位的能量窗。每个事例在该槽位的沉积能量之和必须大于零，并且处于文件所给的上下限内（含边界）。通过判定的事例取该槽位中位于器件与居中像素阵列内且 `pairs > 0` 的步，按 $(\lfloor(x-x_0)/p_x\rfloor,\lfloor(y-y_0)/p_y\rfloor)$ 归入像素，护边区域的步不计入，阵列最远边界上的步归入最后一格。每个像素的权重取这些步的电子-空穴对数之和，用于选种子，种子阈值为 `0`。有权重的像素成簇，团簇坐标按式 (15) 取成员像素中心的算术平均。输出为 `hits="deposit"` 的事件表，含 `event`、`selected`（`clusters > 0`）和五个团簇列。该槽位有合格事例时仍保留每个记录事例一行，窗外事例的团簇数为零。整份作业没有合格事例时写出保留七列的零行表。这个沉积入口只接受独立像素器件，其他器件会引发 `ValueError`。
 
-`table_from_charges(currents, device, threshold, seed_threshold)` 用电流文件里各电极的净电荷 $Q_k$（$\text{C}$）成簇。事例的符号 $s=\operatorname{sign}(\sum_k Q_k)$，像素权重 $w_k = sQ_k$，$w_k \ge$ `threshold` 的像素过阈，团簇须含 $w_k \ge$ `seed_threshold` 的像素；总净电荷为 `0` 的事例没有过阈像素。求和用 `math.fsum`，近零净电荷的符号不随像素顺序变；净电荷非有限（`NaN`、`inf`）时抛出 `ValueError`，报出事例号与电极名。阈值须有限、`threshold > 0`、`seed_threshold >= threshold`，电极数须等于 $n_x n_y$，否则抛出 `ValueError`；只接受独立像素器件。输出 `hits="charge"` 的事件表，每个事例一行，含 `event`、`selected`、五个团簇列和形状为 `(events, electrodes)` 的 `charge`（$\text{C}$），`electrodes` 取电流文件的电极名，两个阈值写进 `charge_threshold` 与 `seed_charge_threshold`。
+`table_from_charges(currents, device, threshold, seed_threshold)` 用电流文件里各电极的净电荷 $Q_k$（$\text{C}$）成簇。事例的符号 $s=\operatorname{sign}(\sum_k Q_k)$，像素权重 $w_k = sQ_k$，$w_k \ge$ `threshold` 的像素过阈，团簇须含 $w_k \ge$ `seed_threshold` 的像素；总净电荷为 `0` 的事例没有过阈像素。求和用 `math.fsum`，近零净电荷的符号不随像素顺序变；净电荷非有限（`NaN`、`inf`）时抛出 `ValueError`，报出事例号与电极名。阈值须有限、`threshold > 0`、`seed_threshold >= threshold`，电极数须等于 $n_x n_y$，否则抛出 `ValueError`；只接受独立像素器件。输出 `hits="charge"` 的事件表，每个事例一行，含 `event`、`selected`、五个团簇列和形状为 `(events, electrodes)` 的 `charge`（$\text{C}$），未分段时 `electrodes` 使用电流文件的电极名，两个阈值写进 `charge_threshold` 与 `seed_charge_threshold`。
+
+启用 `electrode_rc` 的独立像素先按电流文件中的源名称核对位置顺序，逐像素累加所有格点的带符号净电荷，再判断像素阈值和种子阈值。事件表的 `electrodes` 使用器件定义的物理像素名，`charge` 每个像素占一列。电流源名称或顺序与器件不符时程序报错。
+
 
 ## 软件实现
 

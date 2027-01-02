@@ -13,13 +13,15 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.transforms import Bbox
 
+from raser.core.device.geometry import outside_opening
+from raser.core.field.circuit_draw import draw_electrode_rc
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_M
 from raser.core.field.circuit_parameters import sheet_resistance
 from raser.supports import figures
 from raser.supports.paths import refuse_in_templates
 
 from . import schematic as schematic_module
-from .network import NETWORK_DT_S
+from .network import NETWORK_DT_S, scan_points
 
 # The largest network whose schematic can be drawn in a few seconds. Measured
 # on lxlogin: 1D 40 nodes draws in 0.63 s and 2D 4x4 (16 nodes) in 0.36 s,
@@ -50,7 +52,7 @@ def sharing(points_um, voltage, electrodes, dt, folder):
     into folder/network_sharing.png, and return that path.
 
     points_um : the points of the impulses [um], shape (points, 2),
-        (points, 1) or (points,); the x of each is the abscissa.
+        (points, 1) or (points,); the varying coordinate is the abscissa.
     voltage : output voltages [V], shape (points, outputs, bins).
     electrodes : names of the read-outs, in the order of the second axis of
         voltage.
@@ -60,7 +62,10 @@ def sharing(points_um, voltage, electrodes, dt, folder):
     Left: the largest absolute value of the waveform of each read-out [mV].
     Right: the integral of the waveform [mV ns].
     """
-    x_um = np.asarray(points_um, dtype=np.float64).reshape(len(voltage), -1)[:, 0]
+    points = np.asarray(points_um, dtype=np.float64).reshape(len(voltage), -1)
+    along_y = points.shape[1] == 2 and np.ptp(points[:, 0]) == 0 and np.ptp(points[:, 1]) > 0
+    coordinate = "y" if along_y else "x"
+    x_um = points[:, 1 if along_y else 0]
     amplitude_mv = np.abs(voltage).max(axis=-1) / figures.UNIT["mV"]
     integral = voltage.sum(axis=-1) * dt / (figures.UNIT["mV"] * figures.UNIT["ns"])
     colors = figures.series(len(electrodes), ordered=False)
@@ -69,7 +74,7 @@ def sharing(points_um, voltage, electrodes, dt, folder):
         left.plot(x_um, amplitude_mv[:, number], color=colors[number], label=name)
         right.plot(x_um, integral[:, number], color=colors[number])
     for axis in (left, right):
-        axis.set_xlabel(figures.label("x of the impulse", "um"))
+        axis.set_xlabel(figures.label(f"{coordinate} of the impulse", "um"))
     left.set_ylabel(figures.label("Amplitude", "mV"))
     right.set_ylabel("Integral of the waveform [mV ns]")
     left.legend()
@@ -475,6 +480,56 @@ def _place_readout_labels(
         placed_boxes.append(cand_box_px(best_x, best_y))
 
 
+def _electrode_layout(device, folder, point, scan):
+    """Geometry of independent strips or contacted sheets, in device coordinates."""
+    figure, axis = figures.new()
+    rc = device.electrode_rc
+    x0, x1 = _edges(device.l_x, device.x_ele_num, device.p_x)
+    xs = np.linspace(x0, x1, device.x_ele_num + 1)
+    if device.is_strip:
+        centres = (xs[:-1] + xs[1:]) / 2
+        for row, bounds in enumerate(rc["y_um"]):
+            low, high = bounds
+            axis.vlines(centres, low, high, color="0.55", lw=1.5)
+            axis.hlines(np.linspace(low, high, rc["segments"] + 1), x0, x1, color="0.8", lw=0.5)
+            for key, label, marker, colour in (
+                ("readout_end", "Readout", "s", figures.ELECTRON),
+                ("bias_end", "Bias", "+", figures.HOLE),
+            ):
+                if key not in rc:
+                    continue
+                y = low if rc[key] == "low" else high
+                axis.plot(centres, np.full_like(centres, y), marker, color=colour,
+                          mfc="none", markersize=8, label=label if row == 0 else None)
+    else:
+        nx, ny = rc["grid"]
+        y0, y1 = _edges(device.l_y, device.y_ele_num, device.p_y)
+        cells = np.zeros((ny, nx))
+        if "contact" in rc:
+            a, b, c, d = rc["contact"]
+            cells[c:d + 1, a:b + 1] = 1
+        else:
+            for i, j in outside_opening(rc["grid"], (device.p_x, device.p_y), rc["opening_radius_um"]):
+                cells[j, i] = 1
+        axis.imshow(np.tile(cells, (device.y_ele_num, device.x_ele_num)), extent=(x0, x1, y0, y1),
+                    origin="lower", interpolation="nearest", vmin=0, vmax=1, cmap="Blues", aspect="auto")
+        axis.plot([], [], "s", color=matplotlib.colormaps["Blues"](1.), label="Metal contact")
+        axis.vlines(xs, y0, y1, color="0.45", lw=0.6)
+        axis.hlines(np.linspace(y0, y1, device.y_ele_num + 1), x0, x1, color="0.45", lw=0.6)
+        if max(device.l_x, device.l_y) <= 2.5 * min(device.l_x, device.l_y):
+            axis.set_aspect("equal", adjustable="box")
+    if point is not None:
+        x, y = point
+        axis.plot(x, y, "*", color="black", mec="white", ms=13, label=f"Impulse ({x:g}, {y:g}) μm")
+    elif scan:
+        positions = scan_points(device)
+        axis.plot(*positions.T, "o--", ms=3, color="black", label="Scan")
+    axis.set(xlabel=figures.label("x", "um"), ylabel=figures.label("y", "um"),
+             xlim=(-0.03 * device.l_x, 1.03 * device.l_x), ylim=(-0.03 * device.l_y, 1.03 * device.l_y))
+    axis.legend(loc="upper left", bbox_to_anchor=(1, 1))
+    return figures.save(figure, folder, "network_layout")
+
+
 def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
     """Draw the physical layout of the resistive layer of a device into
     folder/network_layout.png and .pdf, and return the png path.
@@ -495,6 +550,8 @@ def layout(my_d, folder, *, point_um=None, sheet_ohm=None, scan_y_um=None):
     are noted in the side margin below the legend (no figure title, per
     `raser.supports.figures`).
     """
+    if "electrode_rc" in my_d.device_dict:
+        return _electrode_layout(my_d, folder, point_um, scan_y_um is not None)
     geometry = layout_geometry(my_d)
     layer = my_d.device_dict["resistive_layer"]
     is_grid = geometry["is_grid"]
@@ -725,6 +782,17 @@ def schematic(circuit, folder):
     return path
 
 
+def device_schematic(device, circuit, folder):
+    """Isolated electrodes have no shared signal path between their ports."""
+    if "electrode_rc" not in device.device_dict or not schematic_drawn(circuit):
+        return schematic(circuit, folder)
+    figure, axis = figures.new()
+    axis.set_aspect("equal")
+    axis.axis("off")
+    draw_electrode_rc(axis, next(iter(circuit.outputs)), circuit, device.electrode_rc)
+    return figures.save(figure, folder, "network_schematic")
+
+
 def draw_network_figures(folder, my_d, circuit, points_um, voltage, mode, sheet_ohm):
     """The layout, the sharing and the waveforms of a network run, and its
     schematic when the circuit is small enough. Returns the paths written."""
@@ -746,7 +814,7 @@ def draw_network_figures(folder, my_d, circuit, points_um, voltage, mode, sheet_
         )
     else:
         written.append(waveforms(voltage[0], electrodes, NETWORK_DT_S, folder))
-    drawn_schematic = schematic(circuit, folder)
+    drawn_schematic = device_schematic(my_d, circuit, folder)
     if drawn_schematic is not None:
         written.append(drawn_schematic)
     return written

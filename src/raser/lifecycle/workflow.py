@@ -27,7 +27,7 @@ import raser
 from raser.supports.components import load_component
 from raser.supports.components import component_directory
 from raser.supports.components import config_path
-from raser.core.device.build_device import device_file, device_json, validate_device_keys
+from raser.core.device.build_device import device_file, device_inputs, device_json, validate_device_keys
 from raser.supports.seeding import MAX_INT64
 from raser.lifecycle import jobs
 from raser.lifecycle import nodes
@@ -2243,6 +2243,12 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
         {key: value for key, value in given.items() if key in mine},
         left_out=left_out,
     )
+    stage = stage_of(workflow.slices[k].name)
+    if "device" in files:
+        files["device"] = device_inputs(files["device"], stage)
+    for slot in workflow.devices:
+        if slot in files and "device" in files[slot]:
+            files[slot]["device"] = device_inputs(files[slot]["device"], stage)
     return {"options": {key: options[key] for key in options if key in mine}, "files": files}
 
 

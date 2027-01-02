@@ -182,7 +182,7 @@ $\rho_0$ is fixed and does not follow the frequency of the signal: a region of r
 
 In the electronics netlist, the device is represented as a network of capacitors, resistors, and induced current sources (`DeviceCircuit`). For each readout electrode `<e>`, the depletion-layer capacitance $C_{\text{dep}}$ is connected between `<e>_pad` and node `undepleted` at the back of the depletion layer, with the induced current source in parallel; all readout electrodes share this single `undepleted` node. The undepleted bulk is $R_{\text{und}} \parallel C_{\text{und}}$ connected between `undepleted` and ground. An optional bias resistor $R_{\text{bias}}$ connects `<e>_pad` to ground, and an optional coupling capacitor $C_{\text{c}}$ connects `<e>_pad` to the readout port `<e>_port`.
 
-Strip devices and resistive-layer devices share one set of node names:
+Without `electrode_rc`, strips and resistive layers use the following node names.
 
 - collecting electrode: `<e>_pad` for an implant, `layer_<RC node>` for an RC node of a resistive layer; the induced current sources are on the collecting electrodes only;
 - read-out electrode: `<e>_port` across a dielectric; in direct contact it is the same node as the collecting electrode, `<e>_pad`;
@@ -192,7 +192,7 @@ $r_{\text{m}}$ is the resistance per unit length of the metal, $\Omega/\text{cm}
 
 The thermal noise of every resistor of the device (the bias resistor, the segments of the resistive layer, the undepleted bulk) is at the device temperature: its element line is made ending in `dtemp=<temperature - 300.15>`, where `temperature` is the key of the device file (K, a finite positive number; a boolean, a string or `null` is not a number; otherwise `ValueError`, also for a device without a resistor) and `300.15` is the circuit temperature $27\ ^\circ\text{C}$ (`CIRCUIT_TEMPERATURE_C`). `dtemp` leaves the resistance unchanged. `planar_circuit`, `resistive_row` and `resistive_grid` take it as the argument `temperature_k`; with its default `None` the resistors are at the circuit temperature.
 
-The junction capacitance $C_{\text{dep}}$ is obtained by `junction_capacitance` in order of preference from: an explicit `capacitance_pF` in the device file, the capacitance the field gives at that bias voltage, and the parallel-plate estimate of `Detector.capacitance` (readout area divided by `depletion_depth`, defaulting to `l_z`); if none of the three is available, a `ValueError` is raised. The field capacitance is `total` in `Capacitance_<V>V.json`, which the weighting field stores by Eq. (17), times `area_factor`: an ordinary device takes that of each of its readout electrodes, a device with a `resistive_layer` the one of `resistive_layer.contact`; fields solved by DEVSIM and fields imported from TCAD both write this file. Where a field node has no weighting field at that bias, the junction capacitance is the parallel-plate estimate.
+The junction capacitance $C_{\text{dep}}$ is obtained by `junction_capacitance` in order of preference from: an explicit `capacitance_pF` in the device file, the capacitance the field gives at that bias voltage, and the parallel-plate estimate of `Detector.capacitance` (readout area divided by `depletion_depth`, defaulting to `l_z`); if none of the three is available, a `ValueError` is raised. The field capacitance is `total` in `Capacitance_<V>V.json`, which the weighting field stores by Eq. (17), times `area_factor`. For a segmented strip with a transverse field in F/cm, use the actual conductor length in cm instead. An ordinary device takes that of each of its readout electrodes, a device with a `resistive_layer` the one of `resistive_layer.contact`; fields solved by DEVSIM and fields imported from TCAD both write this file. Where a field node has no weighting field at that bias, the junction capacitance is the parallel-plate estimate.
 
 $C_{\text{dep}}$ is the parameter of one branch inside the readout netlist, not the capacitance measured at the port of the device. It has the same origin as the weighting field: with the undepleted conductive nodes taken into the electrodes, Eq. (17) gives the geometric capacitance of the depleted part, and the netlist puts it in series with $R_{\text{und}} \parallel C_{\text{und}}$ of the undepleted bulk; for a planar device this network is equivalent to the time-dependent weighting field of Riegler [10]. What an LCR meter measures, and what the small-signal solves of `saved_point.capacitance` and `loop_section` give, is the admittance of the whole device at its port,
 
@@ -230,11 +230,11 @@ At full depletion $W_{\text{und}} = 0$, and the `undepleted` node is connected d
 
 The lumped model is exact in 1D. In 2D and 3D, the shared node retains only the in-phase part across all electrodes: it is exact for the sum of all electrode signals, approaches exactness for a single electrode when the shaping time is much greater than $\max(\tau_0, 2\tau_r)$, and is inaccurate for signals on neighboring electrodes ($\tau_r = \varepsilon\rho$, $\tau_0 = \tau_r\,l_z/d_0$, where $d_0 = l_z - W_{\text{und}}$ is the depletion depth). When a 2D or 3D device has an undepleted layer, the device-circuit assembly step prints a warning reporting the bias voltage, $d_0$, $\tau_r$, and $\tau_0$, noting that the bias is too low and the lumped undepleted-layer parameters are inaccurate for neighboring electrodes.
 
-In a row of strip electrodes (a device that repeats one read-out electrode and has no `resistive_layer`, for which `field_circuit` reads `Capacitance_<V>V.json`), two strips separated by $k$ positions are connected by a capacitance $C_k = \tfrac12 C_{\text{neighbour}k}\,L$ for $k \le$ `neighbours_coupled`, where $L$ is the strip length `l_y` (converted to cm); each strip's capacitance to `undepleted` is $C_{\text{total}}L$ (or `capacitance_pF`) minus the sum of its mutual capacitances to all other strips in the row, a strip at an end of the row counting only the neighbours it has; a strip of the row for which this capacitance is not positive raises `ValueError`. When building the circuit only for a section of strips near the hit strip (`part_of_row`), every strip keeps the value of this capacitance that it has at its position in the whole row, and the strips outside the section are at virtual ground: the mutual capacitances of a strip of the section to the strips outside it are connected between that strip and ground (`C<strip>_left_out`), and the sum of the capacitances to `undepleted` of the strips outside the section is connected between `undepleted` and ground (`C_undepleted_rest`).
+In a row of strip electrodes (a device that repeats one read-out electrode and has no `resistive_layer`, for which `field_circuit` reads `Capacitance_<V>V.json`), two strips separated by $k$ positions are connected by a capacitance $C_k = \tfrac12 C_{\text{neighbour}k}\,L$ for $k \le$ `neighbours_coupled`, where $L$ is the strip length in cm. With `electrode_rc`, $L$ is the strip length given by `(end - start) * 1e-4` for that row in `y_um`. Unsegmented strips use `l_y` in a single row or the nominal length per row in a multi-row layout. See the [readout calculation](../stages/readout.md) for the conversion. Each strip's capacitance to `undepleted` is $C_{\text{total}}L$ (or `capacitance_pF`) minus the sum of its mutual capacitances to all other strips in the row, a strip at an end of the row counting only the neighbours it has; a strip of the row for which this capacitance is not positive raises `ValueError`. When building the circuit only for a section of strips near the hit strip (`part_of_row`), every strip keeps the value of this capacitance that it has at its position in the whole row, and the strips outside the section are at virtual ground: the mutual capacitances of a strip of the section to the strips outside it are connected between that strip and ground (`C<strip>_left_out`), and the sum of the capacitances to `undepleted` of the strips outside the section is connected between `undepleted` and ground (`C_undepleted_rest`).
 
 In a strip row read out from its metals, $C_k$ is split in three by Eq. (17a): $\tfrac12C^{\text{ii}}_kL$ between the implants, $\tfrac12C^{\text{mm}}_kL$ between the metals, and $\tfrac12C^{\text{mi}}_kL$ from the metal of each strip to the implant of the other. The capacitance of a metal to `undepleted` (`C<strip>_port_depleted`) is the sum of its capacitances in the second solve other than the coupling capacitance, less its part to the other strips of the row; that of the implant is the capacitance of the whole strip less that of the metal. Strips outside the section are at virtual ground here too (`C<strip>_port_left_out`). The coupling capacitance is `coupling_capacitance_pF`, or $C_{\text{c}}L$ when it is not given.
 
-The circuit record of a strip row also gives the capacitance between the read-outs, `between_ports`, as an LCR meter measures it: an AC voltage of $1\ \text{V}$ at $100\ \text{kHz}$ on the read-out electrode of a strip in the middle, those of its two neighbours grounded with their currents measured, the other read-out electrodes floating, and every implant grounded through its bias resistor,
+For segmented strips, `between_ports` is `null`. For a full row of unsegmented strips, `between_ports` records the capacitance between the readouts as an LCR meter would measure it. Apply $1\ \text{V}$ at $100\ \text{kHz}$ to the central readout electrode, ground the two neighbouring readouts and measure their currents. Leave the other readouts floating and ground each implant through its bias resistor.
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
@@ -260,6 +260,31 @@ where:
 - $p$: free hole concentration obtained by incomplete ionization from `free_holes("SiC", "Al", N_A, N_D, T)` in [model.md](model.md), $\text{cm}^{-3}$; $T$: device temperature, K.
 
 Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
+
+#### Resistance along a strip
+
+Divide the length $L$ in cm into $n$ intervals with $n+1$ sites numbered in order of increasing y. Each conductor has its resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance.
+
+- **DC readout.** With continuous contact along the strip, the metal and implant share node `<e>_rc<k>_pad` at site `k`. The metal dominates longitudinal conduction, so each interval uses just the metal resistance. The front end connects directly to the chosen end. This approximation excludes local contacts and contact resistance.
+- **AC readout.** At each site the implant `<e>_rc<k>_pad` and metal `<e>_rc<k>_port` are linked by the coupling capacitor. Each layer has its own longitudinal resistance. The front end connects at the chosen metal end.
+
+Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coupling, mutual and omitted-neighbour capacitance. Mutual capacitors join corresponding sites in the same row. The induced current enters the implant in parallel with its local depleted capacitance. The bias resistor is required for AC readout and optional for DC readout. It connects the chosen implant end to signal ground once. Unconnected ends are open. All sites share the same undepleted bulk circuit.
+
+The simplified line in Fig. 1 of [Gadomski et al. (1993)](https://doi.org/10.1016/0168-9002%2893%2990358-O) gives a DC readout check. The strip is 78 mm long with an estimated 100 Ω/cm metal resistance and 1.6 pF/cm capacitance. For the same current injected 5 mm from the readout and at the far end, the far pulse is lower, broader and peaks later. The difference in load current centroids on a uniform RC line is $r c (L-x)^2/2$, where $r$ and $c$ are resistance and capacitance per unit length and $x$ is the near injection distance from the readout. The first test uses the paper’s eight cells per cm, shortening the last cell at the far end. The second builds 78 equal intervals from a device definition. Both use a triangular 1 fC current pulse and a 50 Ω load to compare the trend in Fig. 2 only.
+
+```bash
+python -m pytest -q -s tests/core/readout/test_linear_mna.py tests/core/readout/test_electrode_positions.py -k gadomski
+```
+
+#### Lateral conduction within an electrode
+
+The hit position determines the resistive path and the capacitances charged on the way to the metal. The grid uses the sheet resistance above and assigns depleted capacitance in proportion to cell area. Current flows from the back of the depleted layer to each cell. All cells under one direct metal contact share one output node. Uncontacted outer edges are open.
+
+For a circular opening, cells with centres at or beyond radius $a$ belong to the same metal. With that metal shorted, the slowest relaxation time should approach $R_\square c a^2/j_{0,1}^2$ on refinement, where $c$ is the depleted capacitance per area and $j_{0,1}$ is the first positive zero of the order-zero Bessel function. External series resistance is separate from the sheet resistance.
+
+Independent pads or pixels each have a separate grid with no lateral resistor between them. Each current source is in parallel with its cell's depleted capacitance. Their return is ground at full depletion or the device-wide `undepleted` node at partial depletion. Uncovered nodes are `layer_<e>_rc<k>`. Contacted cells share `<e>_pad` and retain separate current inputs. Resistors along x and y use the prefixes `Rxlayer_` and `Rylayer_`, respectively.
+
+With `electrode_rc`, the circuit figure shows the first interval on the first strip or one branch next to the first sheet contact. The table counts all sources and outputs. The solver includes branches omitted from the drawing.
 
 ### Analytic Fields
 
@@ -570,7 +595,7 @@ Users can configure the device file keys in the table below, the solver settings
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `det_name`, `default_dimension`, `field_dimension` | see [device.md](device.md) | None | Device name and solve dimension (1, 2, 3) |
-| `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device dimensions; `l_z` used in Eq. (16), `l_y` is strip length |
+| `l_x`, `l_y`, `l_z` | None (required) | $\mu\text{m}$ | Device dimensions; `l_z` used in Eq. (16), `l_y` is the device extent along y and the strip length in an unsegmented single row |
 | `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | see [device.md](device.md) | $\mu\text{m}$ / count | Electrode layout; `p_x` is stitched cell width |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$, 2D cm, 3D None | Factor converting specific mesh current and capacitance to device values |
 | `temperature` | None (required) | K | Device temperature |
@@ -593,7 +618,8 @@ Users can configure the device file keys in the table below, the solver settings
 | `depletion_depth` | `l_z` | $\mu\text{m}$ | Depletion depth for parallel-plate estimate |
 | `bias_resistance_ohm` | `None` | $\Omega$ | Single-electrode bias resistance; required when the read-out electrode lies across a dielectric |
 | `coupling_capacitance_pF` | `None` | pF | Single-electrode coupling capacitance; requires `bias_resistance_ohm`, otherwise raises `ValueError`; takes the place of the $C_{\text{c}}$ of the field |
-| `metal_resistance_ohm_per_cm` | `None` | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device; `ValueError` for other layouts |
+| `electrode_rc` | Optional | See [device](device.md) | Longitudinal strip segments or a 2D grid inside each electrode |
+| `metal_resistance_ohm_per_cm` | Required for segmented strips | $\Omega/\text{cm}$ | Resistance per unit length of the metal of a strip device; `ValueError` for other layouts |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | `None` | $\Omega$, pF | Undepleted layer; must be given as a pair |
 | `resistive_layer.sheet_resistance` | None | $\Omega$ | Sheet resistance |
 | `resistive_layer.implanted`, `.thickness`, `.anneal` | None | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | Computed via Eq. (21) when `sheet_resistance` is absent |

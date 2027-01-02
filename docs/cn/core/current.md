@@ -153,6 +153,14 @@ $E_z > 0$ 时电子向小 $z$ 漂移、$b = z_0$；$E_z < 0$ 时电子向大 $z$
 
 ## 算法
 
+### 独立电极内的电流
+
+启用 [器件定义](device.md) 的 `electrode_rc` 后，程序仍按各自的权重势计算每个电极的带符号感应电荷。原生载流子和倍增载流子采用同一规则。每一步先按中点分配电荷，再按原有时间箱的重叠时长计算电流，不增加随机抽样。各位置的电流逐箱求和应还原本电极的电流。
+
+微条只沿 y 在相邻节点间线性分配，按较小 y 端起算，端点归该端。相邻条已有独立的权重势，不再按 x 分配。pad 和像素在各自单元内沿 x、y 线性分配，两个方向的份额相乘，超出最外格点中心但仍在单元内的部分归最外格点。非零感应步的中点超出目标电极的导电范围时抛出 `ValueError`，包括相邻像素上的跨单元感应。整电极权重势无法给出这一份电流在邻像素内的位置，也无法还原同一电极上相互抵消的局部电流。
+
+`current.h5` 沿用原有格式，通道依次为各物理电极的输入位置 `<电极>_rc<编号>`。微条从 0 到 `segments`，网格编号为 `i * ny + j`。微条电荷图先累加同条各位置的电荷，再按器件的横向位置绘制。只有整条汇总电流的旧文件须从沉积和种子重新计算。
+
 ### 随机种子树
 
 一次作业在 `seed_generators(seed)` 设定作业种子，`current_seed()` 返回它（未设时为 `None`）。种子由 `numpy.random.SeedSequence` 透明派生为 $[1, 2^{63}-1]$ 的 63 位正整数，不再使用哈希：整数按符号、字符串按字节长度无歧义编码后作熵。事例与子过程两层派生为
@@ -199,7 +207,7 @@ $$\text{ev} = \texttt{event\_seed}(\text{slice\_seed},\ \text{event}), \qquad \t
 
 1. **选取档位**：若器件 `mesh` 段的二维网格位于横向 $x$-$y$ 平面（即 `mesh.plugin` 为真，`my_d.is_plugin()` 返回 `True`），取 `t_bin[1]`、`delta_t[1]`；否则按 `my_d.dimension` 取对应档位。
 2. **窗在漂移之后确定**：此时不定时间窗。全部团簇漂移到停止之后，再按“感应电荷分箱”一节开头的式 (10)、(11) 定 $t_{\text{start}}$、$n_{\text{bin}}$ 与 $t_{\text{end}}$。
-3. **确定读出电极名**：电流文件的通道名由 `channel_names(my_d)` 给出（带 `resistive_layer` 的器件，通道是 RC 格点，与[金属焊盘](device.md#物理电极与输出)是两张表）。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
+3. **确定读出电极名**：`current_channels(my_d)` 使用 `channel_names(my_d)` 给出的电极名。启用 `electrode_rc` 后，程序将每个名称展开为各个位置的输入名（带 `resistive_layer` 的器件，通道是 RC 格点，与[金属焊盘](device.md#物理电极与输出)是两张表）。若 `read_out_contact` 长度等于 `read_ele_num`，取各项 `"name"`；若长度为 `1`，生成 `"<name>1"` 至 `"<name><read_ele_num>"`；其余情况抛出 `ValueError`。单个带 `"name"` 的重复电极在初始化时不生成名字，首次读取 `electrodes` 时才生成，结果相同。
 4. **统计总对数并筛选空间位置**：将全部输入 `ionized_pairs` 之和记为 `pairs`。随后仅保留同时满足以下条件的沉积步 $(x, y, z, t)$：
    - 位于器件边界内：$0 \le x \le l_x$、$0 \le y \le l_y$、$0 \le z \le l_z$；
    - 位于居中电极阵列投影范围内（[器件模型](device.md#物理电极与输出)的 `electrode_under`）：对 $x$、$y$ 轴分别令首电极左边界 $u_{\text{first}} = (l_u - N_u p_u)/2$，计算电极索引 $i_u = \lfloor (u - u_{\text{first}})/p_u \rfloor$（最远边界 $u = u_{\text{first}} + N_u p_u$ 归入 $N_u - 1$），要求 $0 \le i_x < N_x$ 且 $0 \le i_y < N_y$。阵列投影外的护边沉积计入 `pairs`，但不启动漂移。
@@ -382,6 +390,7 @@ $$t_{\text{end}} = t_{\text{start}} + n_{\text{bin}}\,t_{\text{bin}} \tag{11}$$
 | --- | --- | --- | --- |
 | `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 映射为 `dimension`，与 `mesh.plugin` 的真值（用于二维网格时表示横向 $x$-$y$ 平面）一起决定时间箱宽度（`t_bin`）与漂移时间步长（`delta_t`） |
 | `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件边界 $[0, l_x] \times [0, l_y] \times [0, l_z]$ |
+| `electrode_rc` | 可选 | µm、数量 | 按[器件定义](device.md)的 `y_um` 与 `segments` 或 `grid` 分配各步感应电荷 |
 | `electrodes`, `p_x`, `p_y`, `x_ele_num`, `y_ele_num`, `read_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 居中读出电极布局、间距与数量；`electrodes` 为 `"strip"`/`"pixel"` 时同时决定绘图类型，`"pixel"` 为 `collect_by_diffusion` 前提 |
 | `read_out_contact` | 无（必选） | 无 | 读出电极字典列表，每项含 `"name"`；单电极重复排布时可选 `"y_span"`（默认 `0`，控制 `y` 向近邻跨度；`x` 向跨度取场对象 `cells_either_side`） |
 | `det_name`, `det_model` | `det_name` 默认文件名词干；`det_model` 无（绘图必选） | 无 | 器件名称（用于报错信息）与模型标识（用于 `<det_model>_drift_path` 文件名） |

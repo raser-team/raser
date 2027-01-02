@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.linalg import toeplitz
 
-from ..device.geometry import layout_rows, mesh_axes
+from ..device.geometry import layout_rows, mesh_axes, outside_opening
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
@@ -17,12 +17,13 @@ from . import implanted_aluminium
 from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .resistive_layer import resistive_grid
+from .resistive_layer import electrode_grid
 from .resistive_layer import resistive_row
 from .device_circuit import behind_metal
 from .device_circuit import device_temperature_k
 from .device_circuit import planar_circuit
 from .device_circuit import resistor
-from .device_circuit import row_of_electrodes
+from .device_circuit import strip_array
 from .device_circuit import side_by_side
 from .solved import solved_undepleted
 from .solved import record_of
@@ -96,6 +97,9 @@ def metal_resistance(my_d):
 
 def _strip_length_cm(my_d):
     """Length [cm] of a strip: the area factor of a device laid out in rows."""
+    if "electrode_rc" in my_d.device_dict:
+        start, end = my_d.device_dict["electrode_rc"]["y_um"][0]
+        return (end - start) * 1e-4
     if layout_rows(my_d):
         return float(my_d.device_dict["area_factor"])
     return float(my_d.l_y) * 1e-4
@@ -178,6 +182,11 @@ def weighting_capacitance(folder, my_d):
             )
         return None
     unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
+    factor = (
+        _strip_length_cm(my_d)
+        if "electrode_rc" in my_d.device_dict and my_d.is_strip and mesh_axes(my_d) == ("z", "x")
+        else float(my_d.device_dict.get("area_factor", 1.0))
+    )
     capacitance = {}
     for contact, path in paths.items():
         stored = json.loads(path.read_text(encoding="utf-8"))
@@ -186,9 +195,7 @@ def weighting_capacitance(folder, my_d):
                 f"{path} gives the capacitance in {stored['unit']}; a mesh of "
                 f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
             )
-        capacitance[contact] = float(stored["total"]) * float(
-            my_d.device_dict.get("area_factor", 1.0)
-        )
+        capacitance[contact] = float(stored["total"]) * factor
     return capacitance
 
 
@@ -271,6 +278,8 @@ def part_of_row(
     layers lie between the shared node of the undepleted layer of the whole
     device and ground, as device_circuit takes them with `rest` and `first`.
     """
+    if "electrode_rc" in my_d.device_dict:
+        hit = {source.rsplit("_rc", 1)[0] for source in hit}
     places = [list(electrodes).index(name) for name in hit]
     first = max(min(places) - margin, 0)
     last = min(max(places) + margin, len(electrodes) - 1)
@@ -340,7 +349,14 @@ def device_circuit(
     temperature_k = device_temperature_k(my_d.device_dict["temperature"])
     bias_ohm, coupling_f = bias_and_coupling(my_d)
     coupling_from = "device file"
-    metal_ohm = metal_resistance(my_d)
+    rc = my_d.device_dict.get("electrode_rc")
+    metal_ohm = None if rc else metal_resistance(my_d)
+    line_ohm = None
+    if rc and my_d.is_strip:
+        length = _strip_length_cm(my_d)
+        implant = rc.get("implant_resistance_ohm_per_cm")
+        line_ohm = (None if implant is None else implant * length,
+                    my_d.device_dict["metal_resistance_ohm_per_cm"] * length)
     ports = None
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
     back = "0" if undepleted is None else "undepleted"
@@ -361,19 +377,26 @@ def device_circuit(
         else:
             farad, source = junction_capacitance(my_d, solved_f)
             farad_by_electrode = {electrode: farad for electrode in electrodes}
-        circuit = side_by_side(
-            [
-                planar_circuit(
-                    electrode,
-                    farad_by_electrode[electrode],
-                    back=back,
-                    bias_resistance_ohm=bias_ohm,
-                    coupling_capacitance_f=coupling_f,
-                    temperature_k=temperature_k,
-                )
-                for electrode in electrodes
-            ]
-        )
+        if rc and any(not math.isfinite(c) or c <= 0 for c in farad_by_electrode.values()):
+            raise ValueError("electrode_rc needs a finite positive junction capacitance per electrode")
+        if line_ohm:
+            shunts: dict[str, tuple[float, float | None, float, float, bool]] = {
+                e: (c, None, 0, 0, True) for e, c in farad_by_electrode.items()
+            }
+            circuit = strip_array(shunts, ((), (), ()), back, bias_ohm, coupling_f, temperature_k, rc, line_ohm)
+        elif rc:
+            size = (my_d.p_x, my_d.p_y)
+            contact = (rc["contact"] if "contact" in rc
+                       else outside_opening(rc["grid"], size, rc["opening_radius_um"]))
+            circuit = side_by_side(
+                electrode_grid(e, rc["grid"], size, contact, rc["sheet_resistance"], c, back, temperature_k)
+                for e, c in farad_by_electrode.items()
+            )
+        else:
+            circuit = side_by_side(
+                planar_circuit(e, c, back, bias_ohm, coupling_f, temperature_k)
+                for e, c in farad_by_electrode.items()
+            )
         between = None
     else:
         if not my_d.is_strip:
@@ -397,6 +420,10 @@ def device_circuit(
 
         between_f = to_a_strip(row["to"])
         metal = row.get("metal")
+        if rc and metal is not None and coupling_f is None:
+            coupling = metal.get("coupling")
+            if type(coupling) not in (int, float) or not math.isfinite(coupling) or coupling <= 0:
+                raise ValueError("electrode_rc needs a positive field coupling or coupling_capacitance_pF")
         metals_f = to_a_strip(metal["to"]) if metal else []
         metal_to_pad_f = to_a_strip(metal["to_implants"]) if metal else []
         # what is left between the implants
@@ -417,11 +444,11 @@ def device_circuit(
                 f"A strip of {my_d.det_name} has {farad} F in all, from the "
                 f"{source}, and {most_f} F to the other strips, from the field"
             )
-        circuits, of_metals, to_left_out, parts = [], [], [], []
+        # Resolve the shunts once per physical strip, before splitting any capacitance.
+        shunts = {}
         for place, electrode in enumerate(electrodes):
             column = (first + place) % width
             in_row_f = _to_others(between_f, column, width)
-            # the part of the metal across the depleted layer
             of_metal_f = (
                 metal_f - _to_others(metals_f, column, width) - _to_others(metal_to_pad_f, column, width)
                 if metal else 0.0
@@ -431,40 +458,27 @@ def device_circuit(
                     f"The strip {electrode} of {my_d.det_name} has {farad - in_row_f} F to the back, "
                     f"from the {source}, and its metal alone {of_metal_f} F, from the field"
                 )
-            circuits.append(
-                planar_circuit(
-                    electrode,
-                    farad - in_row_f - of_metal_f,
-                    back=back,
-                    bias_resistance_ohm=bias_ohm,
-                    coupling_capacitance_f=coupling_f,
-                    temperature_k=temperature_k,
-                )
-            )
-            # the strips left out are on virtual ground
-            inside = len(circuits) - 1
+            left = min(column, place)
             right = min(width - 1 - column, len(electrodes) - 1 - place)
-            nodes = [("", circuits[-1].sources[electrode][1], (pads_f, metal_to_pad_f) if metal else (pads_f,))]
-            if metal:
-                port = circuits[-1].outputs[electrode]
-                of_metals.append(f"C{electrode}_port_depleted {port} {back} {of_metal_f:.9g}")
-                nodes.append(("_port", port, (metals_f, metal_to_pad_f)))
-            for which, node, parts_f in nodes:
-                left_out_f = sum(
-                    _to_others(part_f, column, width) - _to_others(part_f, inside, inside + right + 1)
-                    for part_f in parts_f
+
+            def outside(parts):
+                return sum(
+                    _to_others(part, column, width) - _to_others(part, left, left + right + 1)
+                    for part in parts
                 )
-                if left_out_f > 0:
-                    to_left_out.append(f"C{electrode}{which}_left_out {node} 0 {left_out_f:.9g}")
-            if right == 0:
-                parts.append(row_of_electrodes(circuits, pads_f, metals_f, metal_to_pad_f))
-                circuits = []
-        circuit = side_by_side(parts)
-        circuit = dataclasses.replace(circuit, lines=circuit.lines + tuple(of_metals + to_left_out))
+
+            shunts[electrode] = (
+                farad - in_row_f - of_metal_f, of_metal_f if metal else None,
+                outside((pads_f, metal_to_pad_f)), outside((metals_f, metal_to_pad_f)), right == 0,
+            )
+        circuit = strip_array(
+            shunts, (pads_f, metals_f, metal_to_pad_f), back, bias_ohm, coupling_f,
+            temperature_k, rc, line_ohm,
+        )
         between = {"farad": between_f, "from": "field"}
         if metal:
             between.update(metals_farad=metals_f, metal_to_implant_farad=metal_to_pad_f)
-        if not rest:
+        if not rest and not rc:
             ports = {
                 "farad_per_cm": between_ports(
                     pads_f, farad - 2 * sum(between_f), bias_ohm, coupling_f, metals_f, metal_to_pad_f, metal_f
@@ -517,6 +531,10 @@ def device_circuit(
         "between_ports": ports,
         "undepleted_layer": _undepleted_value(undepleted, undepleted_from),
     }
+    if rc:
+        values["electrode_rc"] = dict(rc)
+        if line_ohm:
+            values["electrode_rc"]["metal_resistance_ohm_per_cm"] = my_d.device_dict["metal_resistance_ohm_per_cm"]
     return circuit, values
 
 

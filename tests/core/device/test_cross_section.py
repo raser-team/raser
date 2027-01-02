@@ -109,6 +109,22 @@ def test_metal_on_a_dielectric_reads_out_its_implant_and_metal_on_silicon_joins_
     assert cross_section.coupled_electrodes(raw) == set()
 
 
+def test_segmenting_a_strip_keeps_the_contact_of_its_cross_section() -> None:
+    raw = device()
+    raw["metal_resistance_ohm_per_cm"] = 100
+    raw["electrode_rc"] = {"segments": 4, "y_um": [[0, 10000]], "readout_end": "low"}
+    with pytest.raises(ValueError, match="implant_resistance"):
+        Detector("ATLAS18SS", raw)
+    # The same narrow strip of metal can now touch the implant along its length.
+    layers = raw["cross_section"]["front_layers"]
+    layers.pop(0)
+    layers[0]["width_um"] = 12
+    direct = Detector("ATLAS18SS", raw)
+    assert direct.is_strip and direct.electrode_rc == raw["electrode_rc"]
+    with pytest.raises(ValueError, match="metal touching"):
+        Detector("ATLAS18SS", dict(raw, coupling_capacitance_pF=10))
+
+
 def test_metal_on_a_dielectric_is_that_of_a_row() -> None:
     raw = device()
     raw["read_ele_num"] = 1

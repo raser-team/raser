@@ -10,6 +10,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from raser.core.device.geometry import current_channels, first_edge
 from raser.core.field.resistive_layer import shares
 
 from . import linear_mna
@@ -42,7 +43,22 @@ def impulse_point(my_d, spec):
 
 
 def scan_points(my_d):
-    """The middle of every RC cell along x, on the middle line y = l_y / 2."""
+    """Scan the first row along a strip or across the centres of sheet cells."""
+    if getattr(my_d, "electrode_rc", None) is not None:
+        rc = my_d.electrode_rc
+        x0 = first_edge(my_d.l_x, my_d.p_x, my_d.x_ele_num)
+        if my_d.is_strip:
+            x = x0 + (my_d.x_ele_num // 2 + 0.5) * my_d.p_x
+            low, high = rc["y_um"][0]
+            y = np.linspace(low, high, rc["segments"] + 1)
+            return np.column_stack((np.full_like(y, x), y))
+        pitch = my_d.p_x / rc["grid"][0]
+        x = x0 + (np.arange(my_d.x_ele_num * rc["grid"][0]) + 0.5) * pitch
+        y = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num) + my_d.p_y / 2
+        x = x[(x >= 0) & (x <= my_d.l_x)]
+        if not len(x) or not 0 <= y <= my_d.l_y:
+            raise ValueError("No grid centres in the first row inside the device")
+        return np.column_stack((x, np.full_like(x, y)))
     count = int(my_d.x_ele_num)
     pitch = float(my_d.p_x)
     first = (float(my_d.l_x) - count * pitch) / 2.0
@@ -76,11 +92,14 @@ def impulse_response(
         first bin, shared among the RC nodes as shares gives it.
     """
     rc_nodes = list(circuit.sources)
-    count = int(my_d.x_ele_num) * int(my_d.y_ele_num)
-    if len(rc_nodes) != count:
+    count = len(rc_nodes)
+    if getattr(my_d, "electrode_rc", None) is not None:
+        if rc_nodes != current_channels(my_d):
+            raise ValueError("The position inputs do not match the ordered device circuit sources")
+    elif count != int(my_d.x_ele_num) * int(my_d.y_ele_num):
         raise ValueError(
             f"The circuit has the currents of {len(rc_nodes)} RC nodes, and "
-            f"{my_d.det_name} has {count}"
+            f"{my_d.det_name} has {int(my_d.x_ele_num) * int(my_d.y_ele_num)}"
         )
     voltages = []
     for point_um in points_um:

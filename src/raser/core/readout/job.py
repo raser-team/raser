@@ -299,6 +299,18 @@ def write_waveforms(
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
     currents = read_currents(currents_path)
+    # Each independent segmented electrode has its own site zero, even
+    # when the caller omits the optional circuit_values record.
+    if circuit.outputs and all(f"{e}_rc0" in circuit.sources for e in circuit.outputs):
+        missing = set(circuit.sources)
+        for name in currents.electrodes:
+            if name not in circuit.sources:
+                raise ValueError(f"No readout current source for {name!r}. Recompute currents for the circuit sources.")
+            if name not in missing:
+                raise ValueError(f"Duplicate name {name!r} in the current file sources")
+            missing.remove(name)
+        if missing:
+            raise ValueError(f"Current file missing {len(missing)} circuit sources including {min(missing)!r}")
     if noise_seed is not None:
         frequencies, densities = noise_spectra(
             chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
