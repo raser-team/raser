@@ -282,7 +282,8 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `--draw [模式]` | `schematic`（默认） | 无 | `schematic`（或不写模式）画放大器链静态前端原理图，不启动 `ngspice`；`impulse` 或 `impulse_response` 按电路选择求解器，计算 $1\ \text{fC}$ 确定性冲激响应；`network` 绘制阻性层器件的冲激响应、俯视布局和小型网络的电路图 |
 | `--at <x,y>` | 无（沿中线扫描） | $\mu\text{m}$ | `--draw network` 的冲击点，2 个有限浮点数为 $(x, y)$，1 个为 $x$ 且 $y = l_y/2$；非数字、空值、多于 2 个或 `NaN`/`Inf` 报错，落在 RC 格点范围外报错；只与 `--draw network` 连用 |
 | `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
-| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载；也可写成带 `"name"` 的对象以 `readout.amplifier.<级名>.<元件名>` 覆盖或扫描主子电路内元件的国际单位制数值（扫描链名列表时不可同时在对象内写元件覆盖） |
+| `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链（前几项是双端口放大级或内联 `cable`，末项是单端口负载）；可写成带 `"name"` 的对象以 `readout.amplifier.<级名>.<元件名>` 覆盖或扫描主子电路内元件的国际单位制数值，或在 `cable`、`cable_2` 等键下配置内联电缆型号 `name` 与长度 `length_m`（扫描链名列表时不可同时在对象内写内部覆盖）。多位置实验中所有信号位置均给出各自 `<位置>.amplifier` 时可省略 |
+| `readout.<位置>.amplifier` | 省略（继承公共 `readout.amplifier`） | 无 | 多位置实验的按位置完整放大器链槽位（如 `ref.amplifier`、`dut.amplifier`），写法与 `readout.amplifier` 相同（支持元件覆写与内联 `cable`）；设为 `null` 或省略时沿用公共 `readout.amplifier`；每个位置只将自身实际使用的链、元件覆写与组件摘要写入该位置的 `readout.<位置>` 节点指纹 |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 仅接受布尔值，`true` 启用小信号卷积。字符串、数字和 `null` 均引发 `ValueError` |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
@@ -299,7 +300,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 器件文件键 `undepleted_resistance_ohm`、`undepleted_capacitance_pF` | 不写（可选） | $\Omega$, $\text{pF}$ | 常规器件未耗尽层并联电阻与电容，必须成对给出；不给时从场里读 |
 | 器件文件键 `resistive_layer` | 无（可选） | $\Omega$, $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 阻性层配置块，含方阻 `sheet_resistance`（或铝注入参数 `implanted`、`thickness`、`anneal`）、读出条 `strips` 或焊盘 `pads`、接地接触 `grounded` 及可选介质层 `coupling`（`thickness`、`permittivity`） |
 
-### 按位置连接电缆（设计，尚未实现）
+### 按位置连接电缆
 
 `amplifier` 中的 `+` 按器件到负载的顺序连接元件。下面的 `readout` 片段只在被测道的前放和主放之间加入一段电缆。型号和位置仅用于说明写法。
 
@@ -313,9 +314,9 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 }
 ```
 
-- 每个位置优先使用自己的完整电路，未指定的位置沿用公共 `amplifier`。所有位置都已指定时可以省略公共设置。缺少电路时报告位置名。
-- 把 `cable` 放在前放之前、两级之间或负载之前。最后一项必须是负载。每段都在连接顺序中写作 `cable`，参数按出现顺序分别写在 `cable`、`cable_2` 等对象下。每段都要指定型号 `name` 和长度 `length_m`。单输出直接填写米数，多输出按本位置的输出名逐一填写。长度必须有限且非负，零长度表示直接相连。
-- 旧配置的 `readout.cable` 仍对所有位置生效，沿用原有的负载前电缆算法。若它非空且同一电路又列出 `cable`，在求解前报告冲突。每个位置只记录实际使用的元件顺序、参数和组件文件摘要。模拟传播已包含在波形里，触发只计数字化之后的额外传播延时。
+- 每个信号位置优先使用自己的 `readout.<位置>.amplifier`，未指定或设为 `null` 的位置沿用公共 `readout.amplifier`。所有信号位置都已指定非空配置时可以省略公共 `readout.amplifier`。任一活动信号位置缺少电路时，程序在启动作业前报错并指出缺失的位置名。
+- 把 `cable` 放在前放之前、两级之间或负载之前。最后一项必须是负载。每段都在连接顺序中写作 `cable`，参数按出现顺序分别写在 `cable`、`cable_2` 等对象下。每段都要指定型号 `name`（对应 `afe/<型号>.json`）和长度 `length_m`。单输出直接填写米数（或按该输出名给对象），多输出按本位置的输出名逐一填写。长度必须有限且非负，零长度表示直接相连；`cable.length_m` 与 `cable.name` 同样支持列表扫描。
+- 旧配置的 `readout.cable` 仍对所有位置生效，沿用原有的负载前电缆算法。若它非空且任一活动位置的有效电路又列出内联 `cable`，在作业启动前报告冲突。每个位置只在自身的 `readout.<位置>` 节点中记录实际使用的元件顺序、参数与组件文件 SHA-256 摘要（修改 `dut.amplifier` 不改变 `ref` 节点指纹，修改未使用的公共 `amplifier` 不改变已单独配置的节点指纹）；`timeres` 的延迟预筛供窗同样读取参考道的有效放大器链并计入其内联电缆延时。模拟传播已包含在波形里，触发只计数字化之后的额外传播延时。
 
 ### 读写的文件
 

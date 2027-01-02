@@ -222,7 +222,7 @@ $$
 
 为避免大衰减下对地电阻过小影响直流工作点，电容位于对地支路的输入端，电阻位于地端。`ngspice` 将衰减器等分为串联的匹配衰减器，每段的电压传输系数至少为双精度机器精度的平方根。传输线仍只计算一次相移。若该段电缆在最高分析频点的电压传输系数已下溢为零，程序抛出 `ValueError`。
 
-核心函数 `named_chain(amplifier, outputs=...)` 接受[读出配置草案](../stages/readout.md#按位置连接电缆设计尚未实现)中单个位置的 `amplifier` 对象，`outputs` 提供该位置的实际输出名。调用 `solve`、`write_waveforms` 或 `noise_spectra(chain, circuit, lowest_hz, highest_hz)` 时，`chain` 是返回的电路，`circuit` 是器件等效电路，频率上下限满足 $0<f_\mathrm{min}<f_\mathrm{max}<\infty$。`noise_spectra` 返回频率序列（Hz）和按 `circuit.outputs` 排列的单边电压噪声幅度谱密度（V/√Hz），数组形状为 `(输出数, 频点数)`。电缆长度不全、含负值或组件损耗系数为负时，计算会报错。原有 `readout.cable` 仍使用上一节的末级滤波算法。
+核心函数 `named_chain(amplifier, outputs=...)` 接受[按位置连接电缆](../stages/readout.md#按位置连接电缆)中单个位置的 `amplifier` 对象，`outputs` 提供该位置的实际输出名。调用 `solve`、`write_waveforms` 或 `noise_spectra(chain, circuit, lowest_hz, highest_hz)` 时，`chain` 是返回的电路，`circuit` 是器件等效电路，频率上下限满足 $0<f_\mathrm{min}<f_\mathrm{max}<\infty$。`noise_spectra` 返回频率序列（Hz）和按 `circuit.outputs` 排列的单边电压噪声幅度谱密度（V/√Hz），数组形状为 `(输出数, 频点数)`。电缆长度不全、含负值或组件损耗系数为负时，计算会报错。原有 `readout.cable` 仍使用上一节的末级滤波算法。
 
 单频校验取等温的 $50\,\Omega$ 源和负载。令 $G=|p|^2$，以 $k_\mathrm{B}TZ_0$ 为单位，负载两端的电压噪声功率谱中，源、电缆和负载分别贡献 $G$、$1-G$ 和 $1$，总和为 $2$。用 1 m Belden 8259 在 1 GHz 的插入损耗构造匹配的电阻 T 型衰减器，可以独立核对这三项。该校验只涉及匹配条件下的单频噪声功率。
 

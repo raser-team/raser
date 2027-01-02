@@ -8,6 +8,8 @@ time resolution study of the same SiC PIN (Yang et al., Front. Phys. 10
 (2022) 718071), on the UCSC board with a broadband amplifier.
 """
 
+from functools import partial
+
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.experiment import Slot
 from raser.lifecycle.workflow import Workflow
@@ -39,10 +41,16 @@ class Cflm(Experiment):
     def build(cls) -> Workflow:
         devices = cls.table()
         full_scales = chain.digitizer_slot_keys(devices)
+        amp_keys = chain.readout_amplifier_keys(devices)
+        amp_slots = chain.readout_amplifier_slots(devices)
+        amp_components = chain.readout_amplifier_components(devices)
+        amp_readers = chain.readout_amplifier_readers(devices)
+        amp_accessors = chain.readout_amplifier_accessors(devices)
         return Workflow(
             name=cls.name,
             keys=(
                 *(key for key in chain.KEYS if not key.startswith("deposit.")),
+                *amp_keys,
                 "deposit.source",
                 *full_scales,
                 "analysis.current_thresholds_uA",
@@ -50,16 +58,47 @@ class Cflm(Experiment):
             ),
             sections=chain.SECTIONS,
             scanned=chain.SCANNED,
-            slots={key: kind for key, kind in chain.SLOTS.items() if not key.startswith("deposit.")},
+            slots={
+                **{
+                    key: kind
+                    for key, kind in chain.SLOTS.items()
+                    if not key.startswith("deposit.")
+                },
+                **amp_slots,
+            },
             # The bunch, a source component, is named in config.json as tct names its laser.
             components={
                 "source": "deposit.source",
-                **{kind: key for kind, key in chain.COMPONENTS.items() if not key.startswith("deposit.")},
+                **{
+                    kind: key
+                    for kind, key in chain.COMPONENTS.items()
+                    if not key.startswith("deposit.")
+                },
+                **amp_components,
             },
-            readers={kind: reader for kind, reader in chain.READERS.items() if kind != "g4setup"},
-            accessors={"afe": chain.ACCESSORS["afe"]},
-            nullable=(*chain.NULLABLE, *full_scales, "analysis.voltage_thresholds_mV"),
-            optional=(chain.SMALL_SIGNAL, *full_scales, *OPTIONAL_ANALYSIS),
+            readers={
+                **{
+                    kind: reader
+                    for kind, reader in chain.READERS.items()
+                    if kind != "g4setup"
+                },
+                **amp_readers,
+            },
+            accessors={"afe": chain.ACCESSORS["afe"], **amp_accessors},
+            nullable=(
+                *chain.NULLABLE,
+                *(("readout.amplifier",) if amp_keys else ()),
+                *amp_keys,
+                *full_scales,
+                "analysis.voltage_thresholds_mV",
+            ),
+            optional=(
+                chain.SMALL_SIGNAL,
+                *(("readout.amplifier",) if amp_keys else ()),
+                *amp_keys,
+                *full_scales,
+                *OPTIONAL_ANALYSIS,
+            ),
             in_file=chain.IN_FILE,
             # Its own deposits until the Geant4 world scripts place the pads.
             # The 24 pads of a job are one readout chain: one range and one
@@ -76,6 +115,7 @@ class Cflm(Experiment):
             analysis=analyse,
             layout=draw_layout,
             devices=devices,
+            stage_validate=(partial(chain.validate_readout_amplifiers, devices, ()),),
         )
 
 

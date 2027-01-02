@@ -12,7 +12,7 @@ from pathlib import Path
 
 from raser.supports.paths import component_path
 
-from .cable import Cable, cable_of
+from .cable import Cable, cable_of, component_of_snapshot, read_cable_snapshot
 
 # what an element is, by the quantity it carries: the letter SPICE knows it by
 KINDS = {"ohm": "R", "farad": "C", "henry": "L", "volt": "V"}
@@ -122,7 +122,9 @@ def read_subcircuit(path):
     their models, goes into "models" as it is written.
     """
     path = Path(path)
-    return read_subcircuit_text(path.stem, path.read_text(encoding="utf-8"), source=path)
+    return read_subcircuit_text(
+        path.stem, path.read_text(encoding="utf-8"), source=path
+    )
 
 
 def read_chain_texts(parts):
@@ -235,31 +237,224 @@ def named_chain(name, *, outputs=()):
     return chain
 
 
+def afe_has_inline_cable(afe):
+    """Whether an ``afe`` snapshot or runtime chain includes an inline cable stage."""
+    if not isinstance(afe, dict):
+        return False
+    return any(
+        isinstance(stage, Cable)
+        or (isinstance(stage, dict) and stage.get("cable") is True)
+        for stage in afe.get("stages", {}).values()
+    )
+
+
+def _is_cable_stage(stage):
+    return isinstance(stage, Cable) or (
+        isinstance(stage, dict) and stage.get("cable") is True
+    )
+
+
+def _non_negative_length(value, address):
+    number = _finite_value(value, address)
+    if number < 0:
+        raise ValueError(
+            f"{address} must be a finite non-negative number in m, not {value!r}"
+        )
+    return number
+
+
 def read_afe(name):
     """Snapshot of the front-end amplifier chain `name` for run.json and
-    node.json: its "name", "sha256" mapping each unique component name to the
-    SHA-256 hex digest of its `.cir` file bytes, and the parsed "stages" and
-    "load" from read_chain. Each unique component is read from disk once and
-    reused across repeated stages as independent dicts so per-stage overrides
-    remain isolated. Content enters the fingerprint; file paths do not."""
-    resolved = chain_paths(name)
-    digests: dict[str, str] = {}
-    cached: dict[str, tuple[str, Path]] = {}
-    items: list[tuple[str, str, Path]] = []
-    for part, path in resolved:
-        path_obj = Path(path)
-        if part not in cached:
-            raw_bytes = path_obj.read_bytes()
-            digests[part] = hashlib.sha256(raw_bytes).hexdigest()
-            cached[part] = (raw_bytes.decode("utf-8"), path_obj)
-        text, src_path = cached[part]
-        items.append((part, text, src_path))
-    chain = read_chain_texts(items)
+    node.json: its "name", "sha256" mapping each unique `.cir` component name
+    to the SHA-256 hex digest of its `.cir` file bytes, and the parsed
+    "stages" and "load" from read_chain. Inline ``cable`` parts are recorded
+    as JSON placeholders populated via ``set_afe_element_value`` with their
+    component snapshot (including ``sha256``) and ``length_m``. Each unique
+    `.cir` component is read from disk once and reused across repeated stages
+    as independent dicts so per-stage overrides remain isolated. Content
+    enters the fingerprint; file paths do not."""
+    sequence = str(name)
+    parts = sequence.split("+")
+    if parts[-1] == "cable":
+        raise ValueError("A cable must precede the load")
+    if "cable" not in parts:
+        resolved = chain_paths(sequence)
+        digests: dict[str, str] = {}
+        cached: dict[str, tuple[str, Path]] = {}
+        items: list[tuple[str, str, Path]] = []
+        for part, path in resolved:
+            path_obj = Path(path)
+            if part not in cached:
+                raw_bytes = path_obj.read_bytes()
+                digests[part] = hashlib.sha256(raw_bytes).hexdigest()
+                cached[part] = (raw_bytes.decode("utf-8"), path_obj)
+            text, src_path = cached[part]
+            items.append((part, text, src_path))
+        chain = read_chain_texts(items)
+        return {
+            "name": sequence,
+            "sha256": digests,
+            **chain,
+        }
+
+    digests = {}
+    cached = {}
+    stages: dict = {}
+    *stage_parts, load_part = parts
+    for place, part in enumerate(stage_parts, start=1):
+        if part == "cable":
+            stage_obj: dict = {"cable": True, "component": None, "length_m": None}
+        else:
+            if part not in cached:
+                path_obj = Path(component_path("afe", f"{part}.cir"))
+                raw_bytes = path_obj.read_bytes()
+                digests[part] = hashlib.sha256(raw_bytes).hexdigest()
+                cached[part] = (raw_bytes.decode("utf-8"), path_obj)
+            text, src_path = cached[part]
+            stage_obj = read_subcircuit_text(part, text, source=src_path)
+            if "out" not in stage_obj["ports"]:
+                raise ValueError(
+                    f"{src_path} has no output: it can only be the load, the last of "
+                    f"the chain, not its part {place} of {len(parts)}"
+                )
+        stage_name, number = part, 1
+        while stage_name in stages:
+            number += 1
+            stage_name = f"{part}_{number}"
+        stages[stage_name] = stage_obj
+
+    if load_part not in cached:
+        load_path = Path(component_path("afe", f"{load_part}.cir"))
+        raw_bytes = load_path.read_bytes()
+        digests[load_part] = hashlib.sha256(raw_bytes).hexdigest()
+        cached[load_part] = (raw_bytes.decode("utf-8"), load_path)
+    load_text, load_src = cached[load_part]
+    load = read_subcircuit_text(load_part, load_text, source=load_src)
+    if "out" in load["ports"]:
+        raise ValueError(
+            f"{load_src} is the last of the chain and has to be a load, with "
+            "the node in alone"
+        )
     return {
-        "name": str(name),
+        "name": sequence,
         "sha256": digests,
-        **chain,
+        "stages": stages,
+        "load": load,
     }
+
+
+def validate_afe_cables(
+    afe, outputs=None, *, address="readout.amplifier", det_name=None
+):
+    """Validate every inline cable stage inside an ``afe`` snapshot before
+    jobs start or before constructing runtime ``Cable`` instances."""
+    if not isinstance(afe, dict):
+        return
+    out_list = None if outputs is None else list(outputs)
+    for stage_name, stage in afe.get("stages", {}).items():
+        if not (isinstance(stage, dict) and stage.get("cable") is True):
+            continue
+        comp_snap = stage.get("component")
+        if not isinstance(comp_snap, dict) or not comp_snap.get("name"):
+            raise ValueError(
+                f"{address}.{stage_name}.name is missing: give a cable component name"
+            )
+        comp = component_of_snapshot(comp_snap)
+        raw_len = stage.get("length_m")
+        if raw_len is None:
+            raise ValueError(
+                f"{address}.{stage_name}.length_m is missing: give a cable length in m"
+            )
+        if isinstance(raw_len, dict):
+            if not raw_len:
+                raise ValueError(
+                    f"{address}.{stage_name}.length_m is missing: give a cable length in m"
+                )
+            for ch, val in raw_len.items():
+                _non_negative_length(val, f"{address}.{stage_name}.length_m.{ch}")
+            if out_list is not None:
+                missing = [ch for ch in out_list if ch not in raw_len]
+                if missing:
+                    target = f" of {det_name}" if det_name else ""
+                    raise ValueError(
+                        f"{address}.{stage_name}.length_m.{missing[0]} is missing: "
+                        f"give a cable length in m for each output{target} ({out_list})"
+                    )
+                unknown = [ch for ch in raw_len if ch not in out_list]
+                if unknown:
+                    target = f" of {det_name}" if det_name else ""
+                    raise ValueError(
+                        f"{address}.{stage_name}.length_m has unknown channels {unknown}; "
+                        f"the outputs{target} are {out_list}"
+                    )
+                line = Cable(comp, {ch: float(raw_len[ch]) for ch in out_list})
+                for ch in out_list:
+                    line.line_parameters(ch)
+            else:
+                line = Cable(comp, {ch: float(v) for ch, v in raw_len.items()})
+                for ch in raw_len:
+                    line.line_parameters(ch)
+        else:
+            length = _non_negative_length(raw_len, f"{address}.{stage_name}.length_m")
+            if out_list is not None:
+                if len(out_list) != 1:
+                    target = f" of {det_name}" if det_name else ""
+                    raise ValueError(
+                        f"{address}.{stage_name}.length_m needs a length per output{target} "
+                        f"({out_list}), not a single number"
+                    )
+                Cable(comp, {out_list[0]: length}).line_parameters(out_list[0])
+            else:
+                Cable(comp, {"_probe": length}).line_parameters("_probe")
+
+
+def chain_from_afe(afe, outputs, *, address="readout.amplifier", det_name=None):
+    """Build a runtime amplifier chain ``{"stages": ..., "load": ...}`` from
+    an ``afe`` snapshot, converting inline cable stage dicts into ``Cable``
+    instances mapped onto ``outputs``."""
+    out_list = list(outputs)
+    if not afe_has_inline_cable(afe):
+        return {"stages": afe["stages"], "load": afe["load"]}
+    validate_afe_cables(afe, out_list, address=address, det_name=det_name)
+    stages = {}
+    for stage_name, stage in afe["stages"].items():
+        if isinstance(stage, dict) and stage.get("cable") is True:
+            comp = component_of_snapshot(stage["component"])
+            raw_len = stage["length_m"]
+            if isinstance(raw_len, dict):
+                lengths = {ch: float(raw_len[ch]) for ch in out_list}
+            else:
+                lengths = {out_list[0]: float(raw_len)}
+            stages[stage_name] = Cable(comp, lengths)
+        else:
+            stages[stage_name] = stage
+    return {"stages": stages, "load": afe["load"]}
+
+
+def serializable_chain(chain):
+    """JSON-serializable representation of a runtime ``chain`` (converting
+    any ``Cable`` stage objects into plain dicts for cache keys and node
+    fingerprints)."""
+    if not afe_has_inline_cable(chain):
+        return chain
+    stages = {}
+    for stage_name, stage in chain["stages"].items():
+        if isinstance(stage, Cable):
+            comp = stage.component
+            stages[stage_name] = {
+                "cable": True,
+                "component": {
+                    "name": comp.name,
+                    "impedance_ohm": comp.impedance_ohm,
+                    "velocity": comp.velocity,
+                    "skin": comp.skin,
+                    "dielectric": comp.dielectric,
+                },
+                "length_m": dict(stage.length_m),
+            }
+        else:
+            stages[stage_name] = stage
+    return {"stages": stages, "load": chain["load"]}
 
 
 _ELEMENT_QUANTITIES = ("ohm", "farad", "henry", "volt", "gain")
@@ -294,12 +489,12 @@ def _locate_afe_element(afe, steps, address, amplifier_name=None):
         place = f"the load {load_stem}" if load_stem else "the load"
     elif stage_name in afe["stages"]:
         stage = afe["stages"][stage_name]
-        if isinstance(stage, Cable):
+        if _is_cable_stage(stage):
             raise ValueError(f"{label}: a cable has no adjustable SPICE elements")
         elements = stage["elements"]
         place = f"the stage {stage_name}"
     else:
-        names = [k for k, v in afe["stages"].items() if not isinstance(v, Cable)]
+        names = [k for k, v in afe["stages"].items() if not _is_cable_stage(v)]
         stages = ", ".join([*names, *([load_stem] if load_stem else [])])
         raise ValueError(
             f"{label}: the chain has the stages {stages}, not {stage_name}"
@@ -315,17 +510,73 @@ def _locate_afe_element(afe, steps, address, amplifier_name=None):
     return element, quantities[0]
 
 
+def _cable_stage_get(stage, rest, label):
+    if len(rest) == 1 and rest[0] == "name":
+        comp = stage.get("component")
+        return comp.get("name") if isinstance(comp, dict) else None
+    if len(rest) == 1 and rest[0] == "length_m":
+        return stage.get("length_m")
+    if len(rest) == 2 and rest[0] == "length_m":
+        lengths = stage.get("length_m")
+        return lengths.get(rest[1]) if isinstance(lengths, dict) else None
+    raise ValueError(
+        f"{label}: a cable stage accepts only 'name' and 'length_m', not {'.'.join(rest)}"
+    )
+
+
+def _cable_stage_set(stage, rest, value, label):
+    if len(rest) == 1 and rest[0] == "name":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{label} must be a cable component name, not {value!r}")
+        stage["component"] = read_cable_snapshot(value)
+        return
+    if len(rest) == 1 and rest[0] == "length_m":
+        if isinstance(stage.get("length_m"), dict):
+            raise ValueError(
+                f"{label}: cannot mix scalar and per-channel cable lengths"
+            )
+        stage["length_m"] = _non_negative_length(value, label)
+        return
+    if len(rest) == 2 and rest[0] == "length_m":
+        channel = rest[1]
+        current = stage.get("length_m")
+        if current is None:
+            current = {}
+            stage["length_m"] = current
+        if not isinstance(current, dict):
+            raise ValueError(
+                f"{label}: cannot mix scalar and per-channel cable lengths"
+            )
+        current[channel] = _non_negative_length(value, label)
+        return
+    raise ValueError(
+        f"{label}: a cable stage accepts only 'name' and 'length_m', not {'.'.join(rest)}"
+    )
+
+
 def afe_element_value(afe, steps, address="", *, amplifier_name=None):
-    """Read the unique SI numeric value of ``<stage>.<element>`` from an
-    amplifier chain or ``read_afe`` snapshot."""
+    """Read the unique SI numeric value of ``<stage>.<element>``, or inline
+    cable ``name`` / ``length_m``, from an amplifier chain or ``read_afe``
+    snapshot."""
+    label = address or ".".join(("readout.amplifier", *steps))
+    if steps and steps[0] in afe.get("stages", {}):
+        stage = afe["stages"][steps[0]]
+        if isinstance(stage, dict) and stage.get("cable") is True:
+            return _cable_stage_get(stage, list(steps[1:]), label)
     element, quantity = _locate_afe_element(afe, steps, address, amplifier_name)
     return element[quantity]
 
 
 def set_afe_element_value(afe, steps, value, address="", *, amplifier_name=None):
-    """Update the unique SI numeric value of ``<stage>.<element>`` in an
-    amplifier chain or ``read_afe`` snapshot."""
+    """Update the unique SI numeric value of ``<stage>.<element>``, or inline
+    cable ``name`` / ``length_m``, in an amplifier chain or ``read_afe``
+    snapshot."""
     label = address or ".".join(("readout.amplifier", *steps))
+    if steps and steps[0] in afe.get("stages", {}):
+        stage = afe["stages"][steps[0]]
+        if isinstance(stage, dict) and stage.get("cable") is True:
+            _cable_stage_set(stage, list(steps[1:]), value, label)
+            return
     element, quantity = _locate_afe_element(afe, steps, label, amplifier_name)
     element[quantity] = _finite_value(value, label)
 
@@ -424,7 +675,7 @@ def amplifier_overrides(chain, amplifier_name, overrides):
     for address, value in overrides.items():
         if not address.startswith(prefix):
             continue
-        steps = address[len(prefix):].split(".")
+        steps = address[len(prefix) :].split(".")
         if value is None:
             afe_element_value(chain, steps, address, amplifier_name=amplifier_name)
             continue

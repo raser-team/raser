@@ -270,6 +270,8 @@ class Workflow:
     # A check of the experiment on each point, (options, files, left_out),
     # once its options and files are resolved and before any job starts.
     validate: Callable[[Mapping, Mapping, Collection[str]], None] | None = None
+    # Stage-level point checks run before `validate` without replacing it.
+    stage_validate: tuple[Callable[[Mapping, Mapping, Collection[str]], None], ...] = ()
 
     @property
     def words(self):
@@ -707,7 +709,7 @@ def _execute(workflow, kwargs, register, root, config, identity, release):
                     slice_read["axes"] = {
                         key: options[key]
                         for key in values
-                        if slices.reads(workflow.slices, key, k, _idle(workflow))
+                        if slices.reads(workflow.slices, key, k, _idle(workflow), options)
                     }
                 record.setdefault("slices", {})[piece.name] = slice_read
                 record.setdefault("held_in", {})[piece.name] = held_in[k]
@@ -2154,13 +2156,17 @@ def _points(workflow, kwargs, config, given, overlay_scan=None) -> tuple[dict, d
                 read = {
                     key: v
                     for key, v in values.items()
-                    if slices.reads(workflow.slices, key, k, _idle(workflow))
+                    if slices.reads(workflow.slices, key, k, _idle(workflow), options)
                 }
                 held_in.append(name if len(read) == len(values) else point(read))
         return name
 
     asked = list(dict.fromkeys(point(dict(zip(scan, combination))) for combination in itertools.product(*scan.values())))
-    # The experiment's own check sees every point asked, whole, before any job starts.
+    # Stage-level checks and the experiment's own check see every point asked,
+    # whole, before any job starts.
+    for check in workflow.stage_validate:
+        for name in asked:
+            check(*points[name][:2], set())
     if workflow.validate is not None:
         for name in asked:
             workflow.validate(*points[name][:2], set())
@@ -2320,7 +2326,7 @@ def _read_by(workflow, kwargs, given, k, left_out=()) -> dict:
     slices it reads, when the options `given` were set. The options of the
     other slices are not given here: the files they name are left out, and a
     value they would write into a file stays as the file has it."""
-    mine = {key for key in [*given, *workflow.keys] if slices.reads(workflow.slices, key, k, _idle(workflow))}
+    mine = {key for key in [*given, *workflow.keys] if slices.reads(workflow.slices, key, k, _idle(workflow), given)}
     named = {kind: key for kind, key in workflow.components.items() if key in mine}
     options, files = _point(
         replace(workflow, components=named),

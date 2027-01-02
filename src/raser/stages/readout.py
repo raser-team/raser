@@ -28,13 +28,18 @@ from raser.core.readout import draw_chain
 from raser.core.readout import draw_network as network_plots
 from raser.core.readout import schematic as schematic_module
 from raser.core.readout.cable import cable_of
+from raser.core.readout.cable import max_inline_delay_s
 from raser.core.readout.circuit import afe_element_value
+from raser.core.readout.circuit import afe_has_inline_cable
 from raser.core.readout.circuit import amplifier_overrides
+from raser.core.readout.circuit import chain_from_afe
 from raser.core.readout.circuit import chain_paths
 from raser.core.readout.circuit import finite
 from raser.core.readout.circuit import named_chain
+from raser.core.readout.circuit import read_afe
 from raser.core.readout.circuit import read_chain_texts
 from raser.core.readout.circuit import read_subcircuit_text
+from raser.core.readout.circuit import serializable_chain
 from raser.core.readout.circuit import set_afe_element_value
 from raser.core.readout.job import write_waveforms
 from raser.core.readout.network import NETWORK_BINS
@@ -133,12 +138,19 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
             return part_of_row(my_d, electrodes, hit, margin, solved_f, row, solved_undepleted=undepleted)
 
     afe = kwargs.get("_files", {}).get("afe")
+    amp_address = str(kwargs.get("_amplifier_address") or "readout.amplifier")
     if isinstance(afe, dict) and "stages" in afe and "load" in afe:
-        chain = {"stages": afe["stages"], "load": afe["load"]}
+        chain = chain_from_afe(
+            afe,
+            list(circuit.outputs),
+            address=amp_address,
+            det_name=my_d.det_name,
+        )
         chain_name = str(afe.get("name") or kwargs["amplifier"])
     else:
-        chain_name = str(kwargs["amplifier"])
-        chain = named_chain(chain_name)
+        raw_amp = kwargs["amplifier"]
+        chain_name = str(raw_amp["name"] if isinstance(raw_amp, dict) else raw_amp)
+        chain = named_chain(raw_amp, outputs=list(circuit.outputs))
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
     else:
@@ -149,7 +161,7 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
             "readout.post_window",
             nodes.text(
                 {
-                    "chain": chain,
+                    "chain": serializable_chain(chain),
                     "farad": farad,
                     "dt": dt,
                     "max_post_ns": max_post_ns,
@@ -235,6 +247,8 @@ def donor_duration(
     cable,
     outputs: list[str],
     drift_margin_s: float = 0.0,
+    *,
+    chain=None,
 ) -> tuple[float, int]:
     """Standard ceil_step window duration [s] and bin count for a deferred slot,
     computed strictly from its own pre + post + cable delay + drift upper bound."""
@@ -245,6 +259,8 @@ def donor_duration(
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
+    if chain is not None:
+        delay = max(delay, max_inline_delay_s(chain, outputs))
     drift_bins = math.ceil(round(drift_margin_s / dt, 9)) if drift_margin_s > 0 else 0
     base_needed = before + after + math.ceil(round(delay / dt, 9)) + drift_bins
     base_s = base_needed * dt
@@ -270,13 +286,13 @@ def donor_windows_from_deposits(
     if dimension is None or dimension not in t_bin:
         raise ValueError(f"{my_d.det_name}: unsupported detector dimension {dimension!r}")
     dt = t_bin[dimension]
-    _, circuit, _, _, _, _, _, _, _, pre_ns, post_s, cable = _prepare_readout(
+    _, circuit, _, _, _, _, chain, _, _, pre_ns, post_s, cable = _prepare_readout(
         slot_kwargs, dt, my_d=my_d, cache_post_window=True
     )
     drift_s = _drift_margin_s(my_d, slot_kwargs, cache_in_job=True)
     before = math.ceil(round(pre_ns * 1e-9 / dt, 9))
     _, count = donor_duration(
-        dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s
+        dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s, chain=chain
     )
     numbers = np.array([record.event for record in events], dtype=np.int64)
     starts = np.array(
@@ -351,7 +367,7 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
     if pre_screened_window:
         drift_s = _drift_margin_s(my_d, kwargs, cache_in_job=False)
         min_duration_s, _ = donor_duration(
-            dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s
+            dt, pre_ns, post_s, cable, list(circuit.outputs), drift_margin_s=drift_s, chain=chain
         )
         strict_min_duration = True
     slice_name = "readout" if position is None else f"readout.{position}"
@@ -387,17 +403,25 @@ def waveforms(kwargs, position=None, *, pre_screened_window: bool = False):
 
 def _read_cir_snapshots(
     chain_name: str,
-) -> tuple[list[tuple[str, str, Path]], dict[str, str], list[dict]]:
+) -> tuple[list[tuple[str, str, Path | None]], dict[str, str], list[dict | None]]:
     """Read each `.cir` component of ``chain_name`` once into memory, returning
-    ``(part_texts, sha256_digests, hints_by_part)`` from the exact same bytes."""
-    resolved = chain_paths(chain_name)
+    ``(part_texts, sha256_digests, hints_by_part)`` from the exact same bytes.
+    Inline ``cable`` parts have no `.cir` file and emit ``None`` hints."""
+    parts = str(chain_name).split("+")
+    if parts[-1] == "cable":
+        raise ValueError("A cable must precede the load")
     digests: dict[str, str] = {}
     raw_by_part: dict[str, tuple[bytes, str, Path]] = {}
-    items: list[tuple[str, str, Path]] = []
-    hints_by_part: list[dict] = []
-    for part, path in resolved:
-        path_obj = Path(path)
+    items: list[tuple[str, str, Path | None]] = []
+    hints_by_part: list[dict | None] = []
+    for part in parts:
+        if part == "cable":
+            items.append(("cable", "", None))
+            hints_by_part.append(None)
+            continue
         if part not in raw_by_part:
+            (_, path), = chain_paths(part)
+            path_obj = Path(path)
             raw_bytes = path_obj.read_bytes()
             text = raw_bytes.decode("utf-8")
             digests[part] = hashlib.sha256(raw_bytes).hexdigest()
@@ -438,7 +462,7 @@ def _apply_single_stage_overrides(
 
 def _afe_node_snapshot(
     chain_name: str, amp_overrides: dict, mode: str
-) -> tuple[dict, dict | None, list[dict], list[dict]]:
+) -> tuple[dict, dict | None, list, list[dict | None]]:
     """Build canonical fingerprint payload, resolved chain, stage list, and
     layout hints from one in-memory `.cir` read, and validate schematic layout
     before acquiring any node lock.
@@ -465,6 +489,33 @@ def _afe_node_snapshot(
                 [sub],
                 hints_by_part,
             )
+    if any(part == "cable" for part, _, _ in items):
+        afe_snap = read_afe(chain_name)
+        if amp_overrides:
+            amplifier_overrides(afe_snap, chain_name, amp_overrides)
+        probe_outputs: list[str] = ["probe"]
+        for stage in afe_snap["stages"].values():
+            if isinstance(stage, dict) and stage.get("cable") is True:
+                raw_len = stage.get("length_m")
+                if isinstance(raw_len, dict) and raw_len:
+                    probe_outputs = list(raw_len)
+                    break
+        chain = chain_from_afe(afe_snap, probe_outputs)
+        resolved_stages = [*chain["stages"].values(), chain["load"]]
+        if mode == "schematic":
+            for stage_obj, hints in zip(resolved_stages, hints_by_part, strict=True):
+                schematic_module.validate_stage(stage_obj, hints)
+        return (
+            {
+                "name": chain_name,
+                "sha256": digests,
+                "stages": afe_snap["stages"],
+                "load": afe_snap["load"],
+            },
+            chain,
+            resolved_stages,
+            hints_by_part,
+        )
     chain = read_chain_texts(items)
     if amp_overrides:
         amplifier_overrides(chain, chain_name, amp_overrides)
@@ -579,7 +630,7 @@ def _draw_runtime_circuit_plots(
     capacitance_pf = float(farad) * 1e12
     job_cache = kwargs.get("_job_cache")
     digests: dict[str, str] | None = None
-    hints_by_part: list[dict] | None = None
+    hints_by_part: list[dict | None] | None = None
     recorded_digests = (
         dict(afe_snapshot["sha256"])
         if isinstance(afe_snapshot, dict) and isinstance(afe_snapshot.get("sha256"), dict)
@@ -608,14 +659,19 @@ def _draw_runtime_circuit_plots(
         if disk_digests is not None:
             digests = disk_digests
             hints_by_part = disk_hints
+    serialized = serializable_chain(chain)
     amp_payload = (
         None
         if digests is None
         else {
             "name": chain_name,
             "sha256": digests,
-            "stages": chain["stages"],
-            "load": chain["load"],
+            "stages": (
+                afe_snapshot["stages"]
+                if isinstance(afe_snapshot, dict) and afe_has_inline_cable(afe_snapshot)
+                else serialized["stages"]
+            ),
+            "load": serialized["load"],
         }
     )
 
@@ -625,7 +681,7 @@ def _draw_runtime_circuit_plots(
             {
                 "chain_name": chain_name,
                 "sha256": digests,
-                "chain": chain,
+                "chain": serialized,
                 "det_name": my_d.det_name,
                 "capacitance_pf": capacitance_pf,
             }
@@ -675,9 +731,18 @@ def _draw_runtime_circuit_plots(
             drawn[net_cache_key] = str(plots_dir)
 
 
+def _flatten_overrides(prefix: str, values: dict, out: dict) -> None:
+    for key, value in values.items():
+        address = f"{prefix}.{key}"
+        if isinstance(value, dict):
+            _flatten_overrides(address, value, out)
+        else:
+            out[address] = value
+
+
 def _parse_amplifier_spec(amplifier):
     """Parse ``readout.amplifier`` into ``(chain_name, amp_overrides)``."""
-    amp_overrides = {}
+    amp_overrides: dict = {}
     if isinstance(amplifier, dict):
         if "name" not in amplifier or not amplifier["name"]:
             raise ValueError(
@@ -690,10 +755,7 @@ def _parse_amplifier_spec(amplifier):
                 raise ValueError(
                     f"readout.amplifier.{stage_name} must map element names to values"
                 )
-            for element_name, element_value in stage_values.items():
-                amp_overrides[f"readout.amplifier.{stage_name}.{element_name}"] = (
-                    element_value
-                )
+            _flatten_overrides(f"readout.amplifier.{stage_name}", stage_values, amp_overrides)
         return amplifier["name"], amp_overrides
     return amplifier, amp_overrides
 
@@ -1061,18 +1123,19 @@ def draw_network(kwargs):
         with field_project(scoped):
             field_dir = folder_of(scoped)
         row, solved_f, undepleted = field_circuit(field_dir, my_d)
-        chain = named_chain(settings["amplifier"])
+        afe_snap = read_afe(settings["amplifier"])
+        amplifier_overrides(afe_snap, settings["amplifier"], settings["amp_overrides"])
     circuit, values = device_circuit_of(
         my_d, electrodes, solved_f, row, undepleted, sheet_ohm
     )
-    amplifier_overrides(chain, settings["amplifier"], settings["amp_overrides"])
     outputs = list(circuit.outputs)
+    chain = chain_from_afe(afe_snap, outputs, det_name=my_d.det_name)
 
     inputs = {
         "device": {"det_name": my_d.det_name, "definition": device},
         "field_node": field_dir.name,
         "version": 1,
-        "amplifier": {"name": settings["amplifier"], "chain": chain},
+        "amplifier": {"name": settings["amplifier"], "chain": serializable_chain(chain)},
         "sheet_resistance": sheet_ohm,
         "mode": mode,
         "points_um": points_um.tolist(),

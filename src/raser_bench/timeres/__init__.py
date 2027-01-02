@@ -42,7 +42,23 @@ def _prescreened_slices(base, *, coincidence: bool, ref_name: str) -> tuple:
     by_name = {piece.name: piece for piece in base}
     digitizer_dut = replace(
         by_name["digitizer.dut"],
-        run=partial(by_name["digitizer.dut"].run, donor_windows_of=(("ref", ref_name),)),
+        run=partial(
+            by_name["digitizer.dut"].run, donor_windows_of=(("ref", ref_name),)
+        ),
+        keys=(
+            *by_name["digitizer.dut"].keys,
+            "readout.amplifier",
+            "readout.ref.amplifier",
+        ),
+        kinds=(
+            *by_name["digitizer.dut"].kinds,
+            "readout.amplifier",
+            "readout.ref.amplifier",
+        ),
+        fallbacks=(
+            *by_name["digitizer.dut"].fallbacks,
+            ("readout.ref.amplifier", "readout.amplifier"),
+        ),
         needs=("readout.dut", "deposit", "field.ref"),
     )
     readout_ref = replace(
@@ -134,7 +150,9 @@ class Timeres(chain.Chain):
             if not _dut_required(options):
                 return base
             coincidence = options.get("trigger.device") is not None
-            return _prescreened_slices(pieces, coincidence=coincidence, ref_name=ref_name)
+            return _prescreened_slices(
+                pieces, coincidence=coincidence, ref_name=ref_name
+            )
 
         return replace(built, reslice=reslice)
 

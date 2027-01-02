@@ -5,6 +5,8 @@ Description:  tct/__init__.py
 @version    : 2.0
 """
 
+from functools import partial
+
 from raser.lifecycle.workflow import Workflow
 from raser.stages import chain
 
@@ -13,7 +15,11 @@ from raser.stages import chain
 KEYS = (
     *(key for key in chain.KEYS if key.startswith("field.")),
     "deposit.laser",
-    *(key for key in chain.KEYS if key.split(".")[0] in ("readout", "digitizer", "trigger", "reconstruction")),
+    *(
+        key
+        for key in chain.KEYS
+        if key.split(".")[0] in ("readout", "digitizer", "trigger", "reconstruction")
+    ),
 )
 COMPONENTS = {
     "laser": "deposit.laser",
@@ -94,6 +100,7 @@ class Tct(chain.Chain):
             slices=SLICES,
             analysis=cls.analysis,
             reslice=_without_trigger_device,
+            stage_validate=(partial(chain.validate_readout_amplifiers, {}, ()),),
         )
 
 
