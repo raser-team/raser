@@ -32,7 +32,7 @@ When `HPK-Si-PiN` is not present in the current folder, the command first copies
 - `pre_window = 1.5e-08` (in `s`)
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "metal_resistance": null, "between_ports": null, "undepleted_layer": null}'`
 
 The datasets (`datasets`) are:
 
@@ -274,9 +274,11 @@ Follow the message to run `raser field <det_name>` first, then rerun.
 | Key | Applicable device and structure | Unit | Meaning |
 | --- | --- | --- | --- |
 | `"junction_capacitance"` | Standard devices: `{"farad": {electrode name: float}, "from": str}` | $\text{F}$ | Depleted junction capacitance of each readout electrode and source (`"device file"`, `"field"`, or `"parallel plate"`) |
-| `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | One-sided coupling capacitances to the $1, \dots, N$-th nearest neighboring strips in a strip row (`null` for non-strip-row devices) |
+| `"between_electrodes"` | Standard devices: `{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | `farad` lists total mutual capacitances to neighbours $1, \dots, N$ on one side. Separate metal readout also records metal-to-metal `metals_farad` and metal-to-neighbouring-implant `metal_to_implant_farad`. This entry is `null` without a strip-row field solution. |
 | `"bias_resistance"` | Standard devices: `{"ohm": float} \| None` | $\Omega$ | Per-electrode bias resistance (`null` if unconfigured) |
-| `"coupling_capacitance"` | Standard devices: `{"farad": float} \| None` | $\text{F}$ | Per-electrode AC coupling capacitance (`null` if unconfigured) |
+| `"coupling_capacitance"` | Standard devices: `{"farad": float, "from": str} \| None` | $\text{F}$ | Coupling per electrode. The `"device file"` value takes precedence over the `"field"` value. `null` for no coupling. |
+| `"metal_resistance"` | `{"ohm": float} \| None` | $\Omega$ | Effective series resistance of the strip metal $r_{\mathrm m}L/3$, or `null` if omitted. |
+| `"between_ports"` | `{"farad_per_cm": float, "frequency_hz": float} \| None` | F/cm, Hz | For a full row, the circuit records the combined capacitance per unit length from the central read-out electrode to its two nearest neighbours in a long row model and the calculation frequency (100 kHz). Otherwise `null`. |
 | `"undepleted_layer"` | Standard devices: `{"ohm": float, "farad": float, "from": str} \| None` | $\Omega$, $\text{F}$ | Undepleted-layer parallel resistance, capacitance, and source (`null` when fully depleted) |
 | `"rc_node_capacitance"` | Resistive-layer devices: `{"farad": float, "from": str}` | $\text{F}$ | Capacitance from a single resistive-layer RC node to the backside, and its source |
 | `"sheet_resistance"` | Resistive-layer devices: `{"ohm": float, "from": str}` | $\Omega$ | Resistive-layer sheet resistance and source (`"chosen"`, `"device file"`, or `"implanted layer"`) |

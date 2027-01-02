@@ -98,15 +98,15 @@ The tables below list the general keys used in a device JSON file; devices that 
 | Key | Default | Unit | Meaning |
 | --- | --- | --- | --- |
 | `bulk` | None (required) | None | The bulk: `type` (`"n"` or `"p"`) and `concentration_cm3` (cm⁻³) |
-| `implants[]` | None (required) | None | Implants with a rectangular profile: `name`, `side` (`"front"`, the default, or `"back"`), `type`, `concentration_cm3`, `depth_um`, `width_um`, `centre_um`, `electrode` |
-| `front_layers[]` | `[]` | None | Layers on the front, from the silicon outwards: `name`, `material` (`"SiO2"`, `"air"` or `"Al"`), `thickness_um`, `width_um`, `centre_um`, `electrode` |
+| `implants[]` | None (required) | None | Each rectangular implant requires `name`, `type`, `concentration_cm3` and `depth_um`. `side` defaults to `"front"`. Use `"back"` for the back face. An implant with an `electrode` must fit within one pitch. |
+| `front_layers[]` | `[]` | None | List layers from the silicon outwards. Each requires `name`, `material` (`"SiO2"`, `"air"` or `"Al"`) and `thickness_um`. |
 | `width_um` | The whole face | `um` | Width across, below `p_x` |
-| `centre_um` | `0` | `um` | Distance of the middle of the interval from the middle of the strip; what passes the end of the pitch continues at the other side |
-| `electrode` | None | None | Contact name of the electrode it belongs to, that of its implant. A metal layer needs `electrode` and `width_um` |
+| `centre_um` | `0` | `um` | Offset of the interval centre from the strip centre. Specifying `centre_um` requires `width_um`. An interval that crosses a pitch boundary continues on the other side. |
+| `electrode` | None | None | A metal layer requires `width_um` and the same `electrode` as its implant. Omit `electrode` for dielectrics. |
 
 Beside a layer that covers part of the width lies the material of the next layer outwards that covers the whole face, or air when there is none. The aluminium strips above therefore have the `SiO2` of the passivation beside them.
 
-The section decides whether a metal is a read-out electrode of its own. A metal on the silicon is one conductor with the implant, which is read out directly. When every metal of an electrode lies on a dielectric, as above, the implant is the collecting electrode and the metal the read-out electrode, and the field solve gives the coupling capacitance between them; such a device needs `bias_resistance_ohm` and is a row that repeats one read-out electrode. The circuit is in [`core/field`](../core/field.md#device-circuit-parameters).
+If any metal layer of an electrode touches the silicon, its metals and implant form a single conductor for direct readout. When a dielectric separates all the metal layers of that electrode from the silicon, as above, the implant collects charge and the metal reads out the signal. This arrangement requires a row of strips repeating one read-out electrode and a `bias_resistance_ohm` value. The circuit uses `coupling_capacitance_pF` from the device file if given, otherwise the coupling capacitance from the field solve. The circuit is in [`core/field`](../core/field.md#device-circuit-parameters).
 
 Reading the device file generates `doping` and `mesh.2D_mesh` from it; `ValueError` is raised when the file also gives either and it differs. `cross_section` is for silicon devices whose `electrodes` is `"strip"`; it excludes `metal_layers.front` and may stand beside `metal_layers.back`. The weighting field is also solved in the layers and the air outside them (see [`core/field`](../core/field.md#per-region-solve)), and Geant4 builds the layers and every metal strip from the same section (see [`core/deposit`](../core/deposit.md)).
 

@@ -66,7 +66,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `cell_x`、`cell_y` | 单元范围：阵列里分给这个电极的一个节距单元。用于判断沉积在哪个电极下、给通道排序，它比电极本身宽 | 阻性层上的焊盘和条没有单元，两项为空 |
 | `extent_x`、`extent_y` | 器件文件给出的电极本身的范围；`extent_of` 说明它是什么 | 器件文件没给的轴为空；两个轴都没给时 `extent_of` 也为空 |
 
-`extent_of` 取值：`"contact window"` 是求场用的接触窗，不代表金属的外形（金属外形器件文件里没有）；`"pad"`、`"strip"` 是阻性层列出的焊盘和条。
+`extent_of` 取值：`"contact window"` 是求场用的接触窗，不代表金属的外形；`"pad"`、`"strip"` 是阻性层列出的焊盘和条。
 
 `physical_electrodes` 按器件定义给出这张表。它只覆盖按单元阵列或阻性层读出的器件：HEMT（`AlGaN_GaN_HEMT_TRANSPORT_V1`，三个端口对一个单元，抛出 `ValueError`）和直接能损器件（`pCT_calorimeter`，没有 `read_out_contact`，抛出 `AttributeError`）不在其内。器件上的单元阵列有 $N_x \times N_y$ 个单元，居中排在器件上，沿一个轴的第一个单元左边为 $e_0 = (l - N p)/2$。
 

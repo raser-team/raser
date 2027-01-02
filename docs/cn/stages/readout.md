@@ -32,7 +32,7 @@ raser signal ./my-PiN/signal -s 2 --seed 1
 - `pre_window = 1.5e-08`（单位 `s`）
 - `electrodes = ['top']`
 - `pulse_edge = ['falling']`
-- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "undepleted_layer": null}'`
+- `device_circuit = '{"junction_capacitance": {"farad": {"top": 3.6078997035238106e-12}, "from": "field"}, "between_electrodes": null, "bias_resistance": null, "coupling_capacitance": null, "metal_resistance": null, "between_ports": null, "undepleted_layer": null}'`
 
 数据集（`datasets`）如下：
 
@@ -274,9 +274,11 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | 键名 | 适用器件与结构 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `"junction_capacitance"` | 常规器件：`{"farad": {电极名: float}, "from": str}` | $\text{F}$ | 各读出电极的耗尽层结电容及来源（`"device file"`、`"field"` 或 `"parallel plate"`） |
-| `"between_electrodes"` | 常规器件：`{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | 条形行与第 $1, \dots, N$ 近邻单侧条间的耦合电容（非条形行为 `null`） |
+| `"between_electrodes"` | 常规器件：`{"farad": list[float], "from": "field"} \| None` | $\text{F}$ | `farad` 给出单侧第 $1, \dots, N$ 近邻的总互容。独立金属读出还记录金属间互容 `metals_farad` 和金属与相邻注入条的互容 `metal_to_implant_farad`。未使用条阵列场解时为 `null`。 |
 | `"bias_resistance"` | 常规器件：`{"ohm": float} \| None` | $\Omega$ | 单电极偏置电阻（未配置为 `null`） |
-| `"coupling_capacitance"` | 常规器件：`{"farad": float} \| None` | $\text{F}$ | 单电极交流耦合电容（未配置为 `null`） |
+| `"coupling_capacitance"` | 常规器件：`{"farad": float, "from": str} \| None` | $\text{F}$ | 单电极耦合电容，优先使用器件值 `"device file"`，其次使用场解 `"field"`，无耦合时为 `null`。 |
+| `"metal_resistance"` | `{"ohm": float} \| None` | $\Omega$ | 金属条等效串联电阻 $r_{\mathrm m}L/3$，未设置时为 `null`。 |
+| `"between_ports"` | `{"farad_per_cm": float, "frequency_hz": float} \| None` | F/cm，Hz | 构建整行电路时，程序按长条阵列模型计算中间读出极与左右两个近邻读出极的合计电容，记录单位长度电容及频率（100 kHz）。其他情况为 `null`。 |
 | `"undepleted_layer"` | 常规器件：`{"ohm": float, "farad": float, "from": str} \| None` | $\Omega$, $\text{F}$ | 未耗尽层并联电阻、电容及来源（已全耗尽为 `null`） |
 | `"rc_node_capacitance"` | 阻性层器件：`{"farad": float, "from": str}` | $\text{F}$ | 阻性层单个 RC 格点对背面的电容及来源 |
 | `"sheet_resistance"` | 阻性层器件：`{"ohm": float, "from": str}` | $\Omega$ | 阻性层方阻及来源（`"chosen"`、`"device file"` 或 `"implanted layer"`） |
