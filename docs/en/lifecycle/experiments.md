@@ -97,7 +97,7 @@ warning: <lock_file_path> cannot be locked here (Operation not supported): nothi
 
 When this warning appears, avoid launching concurrent write commands against the same experiment manually.
 
-When changing electrode resistance or its metal contact in a device file, the same seed, field boundaries and other inputs allow the deposit and position currents to be reused. Changing the grid or conductor intervals requires new currents and readout. See [slices](slices.md) for what each stage retains.
+With `electrode_rc` and the same seed, field boundaries and other inputs, a change to resistance, metal contact or readout end reuses deposits and position currents and recomputes from readout onward. A change to the grid, segment count or conductor intervals reuses deposits and recomputes from current onward. The [readout node and run record](slices.md) retain the full device definition.
 
 ### Seeds
 

@@ -80,6 +80,8 @@ A device with a resistive layer (its file has `resistive_layer`) has one more ob
 
 With `electrode_rc`, `raser readout --draw network --at x,y` uses device coordinates (µm) to select a physical electrode and input sites. Strip intervals determine the row. Points in gaps fail. Giving only x uses the device midline. With no coordinates the scan follows y on the middle strip of the first row or x through the first row of pad or pixel cells at grid centres. Point injection tests the circuit alone, without deposition, drift or multiplication. Resistance comes from the device, with no `readout.sheet_resistance` override.
 
+The `network` fingerprint includes the full device definition and injection coordinates. In `network.h5`, the `device_circuit` attribute records the segmentation and contacts under `electrode_rc`, including `metal_resistance_ohm_per_cm` for strips. The schematic limits below count current inputs and elements. Circuits containing `Rylayer_` use the 2D limit. Exceeding a limit omits only the schematic. The solve includes every branch.
+
 
 ## Rules
 

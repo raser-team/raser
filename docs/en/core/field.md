@@ -269,11 +269,11 @@ Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coup
 
 #### Lateral conduction within an electrode
 
-A partially metallized resistive sheet can deliver similar integrated charge with different rise times and peaks. Its grid uses the sheet resistance above and assigns depleted capacitance in proportion to cell area. Current flows from the back of the depleted layer to each cell. All cells under one direct metal contact share one output node. Uncontacted outer edges are open.
+The hit position determines the resistive path and the capacitances charged on the way to the metal. The grid uses the sheet resistance above and assigns depleted capacitance in proportion to cell area. Current flows from the back of the depleted layer to each cell. All cells under one direct metal contact share one output node. Uncontacted outer edges are open.
 
 For a circular opening, cells with centres at or beyond radius $a$ belong to the same metal. With that metal shorted, the slowest relaxation time should approach $R_\square c a^2/j_{0,1}^2$ on refinement, where $c$ is the depleted capacitance per area and $j_{0,1}$ is the first positive zero of the order-zero Bessel function. External series resistance is separate from the sheet resistance.
 
-Independent pads or pixels each have a separate grid with no lateral resistor between them. A continuous sheet has one grid for all its metal contacts. In both cases cells count current sources and contacts count outputs.
+Independent pads or pixels each have a separate grid with no lateral resistor between them. Each current source is in parallel with its cell's depleted capacitance. Their return is ground at full depletion or the device-wide `undepleted` node at partial depletion. Every cell under the same metal still has its own current input.
 
 With `electrode_rc`, the circuit figure shows the first interval on the first strip or one branch next to the first sheet contact. The table counts all sources and outputs. The solver includes branches omitted from the drawing.
 

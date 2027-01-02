@@ -80,6 +80,8 @@ raser rdo ./my-PiN/signal -s 2 --seed 1
 
 独立电极使用 `electrode_rc` 时，`raser readout --draw network --at x,y` 按器件坐标（µm）选择电极及电流输入，求解物理读出端的波形。微条按实际导体范围确定排，排间空隙报错。只提供 x 时 y 取器件中心。不提供坐标时，微条沿第一排中央条的 y 方向逐节点注入，pad 和像素沿第一行单元的中心线按 x 格点中心扫描。点注入只检验电路，不计算沉积、漂移或倍增。独立电极的电阻由器件定义，不能用连续阻性层的 `readout.sheet_resistance` 覆盖。
 
+`network` 节点的指纹包含完整器件定义和注入坐标。`network.h5` 的 `device_circuit` 属性在 `electrode_rc` 中记录分段与接触参数，微条还记录 `metal_resistance_ohm_per_cm`。原理图按电流输入数和元件数执行下表的上限。有 `Rylayer_` 支路时使用二维上限。超过上限时只省略原理图，求解仍包含全部支路。
+
 
 ## 规则
 
