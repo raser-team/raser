@@ -120,6 +120,8 @@ def test_parallel_noise_keeps_event_order_and_one_probe_across_batches(
     monkeypatch.setenv(job.process.LOCAL_WORKERS_ENV, "1")
     main = current_thread()
     solve = job.solve
+    # the charge injected for the ENC has solutions of its own
+    monkeypatch.setattr(job, "_injected", lambda *args: (0.0, 1.0))
 
     def probe(*args, **kwargs):
         assert current_thread() is main
@@ -254,7 +256,9 @@ def test_cable_delay_losses_and_seeded_noise_are_shared(tmp_path, monkeypatch):
                 b[key].dtype,
                 b[key].compression,
             )
-            if key != "voltage":
+            if key == "enc":  # from the peak of the voltage, compared below
+                np.testing.assert_allclose(a[key][:], b[key][:], rtol=1e-3)
+            elif key != "voltage":
                 np.testing.assert_array_equal(a[key][:], b[key][:])
         delay = int(np.ceil(cable.delay_s("top") / DT))
         assert 400 < 332 + delay < 500

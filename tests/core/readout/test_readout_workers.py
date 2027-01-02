@@ -64,6 +64,8 @@ def test_parallel_events_keep_input_order_and_seeded_noise(tmp_path, monkeypatch
     monkeypatch.setattr(job, "ThreadPoolExecutor", pool, raising=False)
     monkeypatch.setattr(job, "solve", solve)
     monkeypatch.setattr(job, "_append_waveforms_to_file", write)
+    # the charge injected for the ENC is solved before the events
+    monkeypatch.setattr(job, "_injected", lambda *args: (0.0, 1.0))
     monkeypatch.setattr(
         job,
         "noise_spectra",
@@ -176,3 +178,86 @@ def test_parallel_ngspice_replays_both_polarities_with_noise(tmp_path, monkeypat
             old.electrodes,
         )
         assert new.voltage.tobytes() == old.voltage.tobytes()
+
+
+def test_six_distinct_20k_spectra_across_four_threads_build_once_each(
+    tmp_path, monkeypatch
+):
+    from raser.core.field.device_circuit import DeviceCircuit
+
+    dt = 5e-12
+    n_channels = 6
+    names = [f"ch{i}" for i in range(n_channels)]
+    source = tmp_path / "six_ch.current.h5"
+    with CurrentsWriter(source, names, dt) as writer:
+        # 20,000 bins (100 ns at 5 ps) with 4 events activating all 6 channels.
+        for ev in range(4):
+            current = np.zeros((n_channels, 19995), dtype=np.float64)
+            current[:, 10] = 1e-6
+            writer.append(EventCurrents(ev, 0.0, current, current.sum(axis=1) * dt, 0))
+
+    circuit = DeviceCircuit(
+        lines=(),
+        sources={name: (name, "0") for name in names},
+        outputs={name: name for name in names},
+        alike=(),
+    )
+    freqs = np.geomspace(1e3, 0.5 / dt, 200)
+    densities = np.array(
+        [
+            (1.0 + 0.1 * ch)
+            * 1e-8
+            * np.sqrt(1.0 + (1e6 * (ch + 1)) / freqs)
+            / np.sqrt(1.0 + (freqs / (3e9 + 0.5e9 * ch)) ** 2)
+            for ch in range(n_channels)
+        ]
+    )
+
+    monkeypatch.setattr(process, "available_cpus", lambda: 8)
+    monkeypatch.delenv(process.LOCAL_WORKERS_ENV, raising=False)
+    monkeypatch.setattr(job, "solve", lambda *args, **kwargs: 50.0 * args[3])
+    monkeypatch.setattr(
+        job, "noise_spectra", lambda chain, circ, low, high: (freqs, densities)
+    )
+
+    par_out = tmp_path / "par.readout.h5"
+    with patch.object(
+        job, "prepare_noise_plan", wraps=job.prepare_noise_plan
+    ) as build_plan:
+        job.write_waveforms(
+            source,
+            par_out,
+            named_chain("Termination50"),
+            circuit,
+            41,
+            None,
+            pulse_edge=["rising"] * n_channels,
+            pre_window_s=2 * dt,
+            post_window_s=3 * dt,
+        )
+    assert build_plan.call_count == n_channels
+
+    monkeypatch.setenv(process.LOCAL_WORKERS_ENV, "8")
+    ser_out = tmp_path / "ser.readout.h5"
+    with patch.object(
+        job, "prepare_noise_plan", wraps=job.prepare_noise_plan
+    ) as build_plan_ser:
+        job.write_waveforms(
+            source,
+            ser_out,
+            named_chain("Termination50"),
+            circuit,
+            41,
+            None,
+            pulse_edge=["rising"] * n_channels,
+            pre_window_s=2 * dt,
+            post_window_s=3 * dt,
+        )
+    assert build_plan_ser.call_count == n_channels
+
+    par_wf = read_waveforms(par_out)
+    ser_wf = read_waveforms(ser_out)
+    assert len(par_wf.events) == 4
+    for a, b in zip(par_wf.events, ser_wf.events, strict=True):
+        assert a.voltage.shape == (n_channels, 20000)
+        np.testing.assert_array_equal(a.voltage, b.voltage)

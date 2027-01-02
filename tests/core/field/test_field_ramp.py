@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             "HoleContinuityEquation",
         ),
         get_contact_current=lambda **asked: 1.0 if asked["contact"] == "top" else -1.0,
+        get_region_list=lambda **_: (),
         get_node_model_values=lambda **_: [0.0],
         set_node_values=lambda **_: None,
         get_circuit_node_value=lambda **_: 1.0,
@@ -44,8 +46,8 @@ def solved(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize(
     ("solve_model", "each_step"),
     [
-        (None, ["dc"]),
-        ("cv", ["dc", "ac"]),
+        (None, ["dc", "dc"]),  # the solve and its uncut step
+        ("cv", ["dc", "dc", "ac"]),
         ("wf", ["dc"]),
     ],
 )
@@ -98,6 +100,35 @@ def test_the_capacitance_of_a_step_is_the_current_of_the_source_over_its_excitat
     assert ramp.get_cap_values() == pytest.approx([1.5], rel=1e-12, abs=0)
 
 
+def test_a_capacitance_that_fails_is_told_as_such_and_is_no_failed_bias_step(
+    solved: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ramp takes an error of devsim for a step that is too long and
+    tries a shorter one: this one is raised as another."""
+
+    class DevsimError(Exception):
+        pass
+
+    def solve(**asked):
+        if asked["type"] == "ac":
+            raise DevsimError("Convergence failure")
+
+    monkeypatch.setattr(loop_section.devsim, "error", DevsimError)
+    monkeypatch.setattr(loop_section.devsim, "solve", solve)
+    paras = {
+        "absolute_error_VoltageSteps": 1.0,
+        "relative_error_VoltageSteps": 1.0,
+        "maximum_iterations_VoltageSteps": 1,
+        "frequency": 1.0,
+        "acreal": 1.0,
+        "acimag": 0.0,
+    }
+    ramp = loop_section.loop_section(paras, "d", "r", "cv", False, "folder")
+
+    with pytest.raises(RuntimeError, match="the AC solve at 1.0 V failed: Convergence failure"):
+        ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=1.0)
+
+
 @pytest.mark.parametrize(("dimension", "unit"), [(1, "A/cm^2"), (2, "A/cm"), (3, "A")])
 @pytest.mark.parametrize("top_current", [2.0, math.nan, math.inf])
 def test_a_failed_current_balance_is_not_recorded(
@@ -130,7 +161,7 @@ def test_a_failed_current_balance_is_not_recorded(
     with pytest.raises(loop_section.Unbalanced) as refusal:
         ramp.loop_solver(circuit_contact="top", v_trial=1.0, area_factor=1.0)
 
-    assert solved == ["dc"]
+    assert solved == ["dc", "dc"]
     assert str(refusal.value).endswith(f"1e-18 {unit}")
     assert saved == ["folder/last_solvable.dd"]
     assert ramp.get_voltage_values() == []
@@ -194,6 +225,7 @@ def _ramp_on_a_line(monkeypatch: pytest.MonkeyPatch, fails_at: float | None = No
         write_devices=lambda **_: None,
     )
     monkeypatch.setattr(loop_section, "devsim", devsim)
+    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: None)
     monkeypatch.setattr(
         loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
     )
@@ -315,6 +347,7 @@ def _ramp_with_transient_retry(
         write_devices=lambda **_: None,
     )
     monkeypatch.setattr(loop_section, "devsim", backend)
+    monkeypatch.setattr(loop_section, "solve_uncut", lambda *_, **__: attempts.append({"kind": "uncut"}))
     monkeypatch.setattr(
         loop_section.physics_drift_diffusion, "PrintCurrents", lambda **_: None
     )
@@ -352,8 +385,12 @@ def test_dc_retry_starts_from_the_saved_nodes_and_extrapolates_the_trial_potenti
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
     }
-    assert (attempts[-1]["kind"], attempts[-1]["damping"]) == ("dc", "log_damp")
-    assert attempts[-1]["nodes"]["Electrons"] == [30.0] * 3
+    # the uncut step follows each DC solve that converged, the one after the transient too
+    assert [attempt["kind"] for attempt in attempts] == [
+        "dc", "uncut", "dc", "uncut", "dc", "transient_dc", *["transient_bdf1"] * 6, "dc", "uncut"
+    ]
+    assert attempts[-2]["damping"] == "log_damp"
+    assert attempts[-2]["nodes"]["Electrons"] == [30.0] * 3
     assert equation_updates == ["default", "log_damp"]
     assert circuit_changes == []
     assert ramp.get_voltage_values() == [3.0]
@@ -379,8 +416,8 @@ def test_bdf1_error_restores_damping_and_propagates_the_initial_dc_failure(
     assert ramp.get_voltage_values() == []
 
     ramp.loop_solver("bot", 2.0, area_factor=1.0)
-    assert (attempts[-1]["bias"], attempts[-1]["damping"]) == (2.0, "log_damp")
-    assert attempts[-1]["nodes"] == {
+    assert (attempts[-2]["bias"], attempts[-2]["damping"]) == (2.0, "log_damp")
+    assert attempts[-2]["nodes"] == {
         "Potential": [0.0, 1.0, 2.0],
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
@@ -402,7 +439,7 @@ def test_second_dc_failure_allows_a_smaller_step_without_changing_the_circuit(
     assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
     assert ramp.get_voltage_values() == []
     ramp.loop_solver("bot", 2.0, area_factor=1.0)
-    assert attempts[-1]["nodes"] == {
+    assert attempts[-2]["nodes"] == {
         "Potential": [0.0, 1.0, 2.0],
         "Electrons": [11.0] * 3,
         "Holes": [21.0] * 3,
@@ -423,7 +460,7 @@ def test_avalanche_scan_uses_dc_continuation_after_a_failed_step(
     with pytest.raises(RuntimeError, match="Convergence failure in initial DC"):
         ramp.loop_solver("bot", 3.0, area_factor=1.0)
 
-    assert [attempt["kind"] for attempt in attempts] == ["dc", "dc", "dc"]
+    assert [attempt["kind"] for attempt in attempts] == ["dc", "uncut", "dc", "uncut", "dc"]
     assert equation_updates == []
     assert circuit_changes == []
     assert [bias for bias, _ in ramp.solved] == [0.0, 1.0]
@@ -431,7 +468,7 @@ def test_avalanche_scan_uses_dc_continuation_after_a_failed_step(
 
 def test_field_solver_uses_enabled_avalanche_and_includes_final_bias() -> None:
     disabled = SimpleNamespace(has_avalanche=False, avalanche_model="vanOverstraeten")
-    enabled = SimpleNamespace(has_avalanche=True, avalanche_model="vanOverstraeten")
+    enabled = SimpleNamespace(has_avalanche=True, avalanche_model="vanOverstraeten", dimension=1)
 
     assert _resolve_impact_model(disabled) is None
     assert _resolve_impact_model(enabled) == "vanOverstraeten"
@@ -539,15 +576,20 @@ def test_the_solver_settings_of_a_ramp_that_would_not_end_are_refused(
 
 
 def _ramp(
-    tmp_path: Path, goal: float, monkeypatch: pytest.MonkeyPatch, fails=(), limit=20, tried=None, solves=True, **solver
+    tmp_path: Path, goal: float, monkeypatch: pytest.MonkeyPatch, fails=(), limit=20, tried=None, solves=True, changed=None, **solver
 ):
-    """Run a 1D ramp of HPK-Si-PiN with 1 V curve and saved intervals; the
+    """Run a 1D ramp of HPK-Si-PiN, its json given to `changed` first when
+    there is one, with 1 V curve and saved intervals; the
     biases in `fails` do not converge and, with `solves` false, no other bias
     is solved either, so that whether a step converges depends on `fails`
     alone. Returns the biases tried, also appended to `tried` if given."""
     from raser.core.device.build_device import SOLVER
+    from raser.core.device.build_device import device_json
     from raser.core.field import solver_section
 
+    device = device_json("HPK-Si-PiN")
+    if changed is not None:
+        changed(device)
     tried = [] if tried is None else tried
     solve = loop_section.loop_section.loop_solver
 
@@ -565,6 +607,7 @@ def _ramp(
         solver_section.main(
             {
                 "target": "HPK-Si-PiN",
+                "_files": {"device": device},
                 "solver": settings,
                 "bias": goal,
                 "cv": False,
@@ -593,7 +636,8 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
     from raser.core.device.build_device import Detector
     from raser.core.field import solver_section
 
-    tried = _ramp(tmp_path, goal, monkeypatch)
+    # -2 V is forward bias here: its current is above the default limit
+    tried = _ramp(tmp_path, goal, monkeypatch, current_limit=None)
     expected = [0.0] if goal == 0 else [0.0, -1.0, -2.0]
     if goal == 0:
         assert tried == [0]
@@ -613,6 +657,182 @@ def test_a_ramp_to_its_goal_records_each_bias_once(
             solver_section._forget_devices()
     assert math.isfinite(specifics[0]) and specifics[0] > 0.0
     assert specifics[1] == pytest.approx(specifics[0], rel=1e-9)
+
+
+# Deliberate change: another silicon lifetime in core/model, or one that does not reach DEVSIM.
+@pytest.mark.devsim
+def test_the_leakage_of_depleted_silicon_is_that_of_one_millisecond_lifetimes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without carriers the traps generate n_i/(tau_n + tau_p) pairs per volume,
+    here between the junction, 1 um deep, and the back contact layer at 50 um."""
+    from raser.core.device.build_device import Detector
+    from raser.core.model.band_structure import BAND_STRUCTURE
+    from raser.core.model.constants import ELEMENTARY_CHARGE_C
+
+    _ramp(
+        tmp_path,
+        100.0,
+        monkeypatch,
+        curve_voltage_interval=100.0,
+        saved_voltage_interval=100.0,
+    )
+    device = Detector("HPK-Si-PiN").device_dict
+    n_i = BAND_STRUCTURE["Si"]["n_i"].value(T=device["temperature"])
+    generated = (
+        ELEMENTARY_CHARGE_C * n_i / (1e-3 + 1e-3) * 49e-4 * device["area_factor"]
+    )
+    bias, leakage = (tmp_path / "iv.csv").read_text().splitlines()[-1].split(",")
+    assert float(bias) == 100.0
+    assert float(leakage) == pytest.approx(generated, rel=0.01)
+
+
+@pytest.mark.devsim
+def test_electron_and_hole_lifetimes_reach_the_saved_solution_and_its_iv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ramp(
+        tmp_path,
+        100.0,
+        monkeypatch,
+        changed=lambda device: device.update(
+            srh_lifetime={"tau_n": 0.002, "tau_p": 0.005}
+        ),
+        curve_voltage_interval=100.0,
+        saved_voltage_interval=100.0,
+    )
+    saved = json.loads((tmp_path / "100.0V.parameters.json").read_text())
+    region = saved["regions"]["HPK-Si-PiN"]
+    assert (region["taun"], region["taup"]) == (0.002, 0.005)
+    # Same depleted volume as above, with 7 ms instead of 2 ms in the denominator.
+    assert _iv(tmp_path)[-1][1] == pytest.approx(70.82e-12 * 2 / 7, rel=0.01, abs=0)
+
+
+def _iv(folder: Path) -> list[tuple[float, float]]:
+    rows = (folder / "iv.csv").read_text().splitlines()[1:]
+    return [(float(bias), float(current)) for bias, current in (row.split(",") for row in rows)]
+
+
+@pytest.mark.devsim
+def test_a_ramp_ends_at_the_first_bias_whose_current_reaches_the_limit_and_keeps_it_on_the_curve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is the very current at 1 V, the first step, which lies
+    between two curve points, 10 V apart."""
+    import json
+
+    _ramp(tmp_path / "to_1V", 1.0, monkeypatch)
+    limit = abs(_iv(tmp_path / "to_1V")[-1][1])
+    folder = tmp_path / "to_10V"
+    _ramp(folder, 10.0, monkeypatch, curve_voltage_interval=10.0, saved_voltage_interval=10.0, current_limit=limit)
+
+    (zero, below), (stop, current) = _iv(folder)
+    assert (zero, stop) == (0.0, 1.0)
+    assert abs(below) < limit == abs(current)
+    record = json.loads((folder / "node.json").read_text())
+    assert record["stopped"] == {"voltage_V": stop, "current_A": current, "limit_A": limit}
+    assert record["solved"]["potential"] == [0.0]
+    assert "read" in record
+    assert [row["voltage_V"] for row in json.loads((folder / "contact_currents.json").read_text())] == [0.0, 1.0]
+
+
+@pytest.mark.devsim
+def test_a_ramp_below_the_limit_goes_to_its_goal_and_records_no_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    _ramp(tmp_path, 2.0, monkeypatch)
+
+    assert [bias for bias, _ in _iv(tmp_path)] == [0.0, 1.0, 2.0]
+    assert "stopped" not in json.loads((tmp_path / "node.json").read_text())
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize("goal", [0.0, 10.0])
+def test_a_device_above_the_limit_at_0_V_is_not_ramped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, goal: float
+) -> None:
+    """The current at 0 V is that of the carriers generated in the bulk; a
+    goal of 0 V is reached all the same."""
+    import json
+
+    tried = _ramp(tmp_path, goal, monkeypatch, changed=lambda device: device.update(G_const=1e19))
+
+    assert tried == [0]
+    ((bias, current),) = _iv(tmp_path)
+    assert bias == 0.0 and abs(current) > 1e-4
+    record = json.loads((tmp_path / "node.json").read_text())
+    assert record["solved"]["potential"] == [0.0]
+    stop = {"voltage_V": 0.0, "current_A": current, "limit_A": 1e-4}
+    assert record.get("stopped") == (None if goal == 0 else stop)
+
+
+@pytest.mark.devsim
+def test_the_limit_is_a_current_of_a_whole_device(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without area_factor the currents of a 1D device are per cm^2: the
+    default limit, in A, does not stop it, and one of its own is refused."""
+    import json
+
+    def per_area(device):
+        del device["area_factor"]
+        device["G_const"] = 1e19  # more than 1e-4 A/cm^2 at every bias
+
+    _ramp(tmp_path, 1.0, monkeypatch, changed=per_area)
+    assert [bias for bias, _ in _iv(tmp_path)] == [0.0, 1.0]
+    assert min(abs(current) for _, current in _iv(tmp_path)) > 1e-4
+    assert "stopped" not in json.loads((tmp_path / "node.json").read_text())
+
+    def with_a_limit(device):
+        del device["area_factor"]
+        device["field"] = {"solver": {"current_limit": 1e-3}}
+
+    with pytest.raises(ValueError, match="current_limit is a current in A.*without area_factor"):
+        _ramp(tmp_path / "limited", 1.0, monkeypatch, changed=with_a_limit)
+
+
+class _Above:
+    """Every bias above 1 V."""
+
+    def __contains__(self, bias):
+        return bias > 1.0
+
+
+@pytest.mark.devsim
+@pytest.mark.parametrize(("interval", "curve"), [(1.0, [0.0, 1.0]), (10.0, [0.0])])
+def test_a_ramp_that_cannot_go_on_keeps_the_curve_it_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interval: float, curve: list[float]
+) -> None:
+    """The error names the last bias of the curve, not the last one solved."""
+    with pytest.raises(RuntimeError, match=rf"Step size too small .* The curve up to {curve[-1]} V is in .*iv.csv"):
+        _ramp(tmp_path, 20.0, monkeypatch, fails=_Above(), limit=40, curve_voltage_interval=interval)
+
+    assert [bias for bias, _ in _iv(tmp_path)] == curve
+
+
+@pytest.mark.devsim
+def test_a_curve_that_cannot_be_written_does_not_hide_why_the_ramp_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "iv.csv").mkdir()
+
+    with pytest.raises(RuntimeError, match=r"Step size too small .* could not be written: IsADirectoryError"):
+        _ramp(tmp_path, 20.0, monkeypatch, fails=_Above(), limit=40)
+
+
+@pytest.mark.parametrize("limit", [0, -1e-4, math.inf, math.nan, True, "1e-4"])
+def test_a_current_limit_that_is_not_a_finite_positive_number_is_refused(limit: Any) -> None:
+    from raser.core.device.build_device import SOLVER
+    from raser.core.field.solver_section import _legacy_solver_parameters
+
+    def used(value: Any) -> float:
+        return _legacy_solver_parameters(
+            {"solver": {**SOLVER, "current_limit": value}, "area_factor": 1.0}, weightfield=False
+        )["current_limit"]
+
+    assert (used(1e-3), used(None)) == (1e-3, math.inf)
+    with pytest.raises(ValueError, match="field.solver.current_limit"):
+        used(limit)
 
 
 @pytest.mark.devsim

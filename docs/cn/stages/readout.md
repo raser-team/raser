@@ -8,11 +8,15 @@
 
 ### 器件等效电路与前端波形
 
-程序根据器件与前端组成的完整电路自动选择求解器。`Termination50` 单独使用或与 `BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道、条形行和阻性层 RC 网络均可使用 SciPy 修正节点分析（MNA）。瞬态采用时域 Radau IIA 积分，无线缆时通过 FFT 卷积或直接平移冲激响应计算波形，有线缆时按子步计算延迟和反射。热噪声谱与端口导纳采用频域求解。含 `SantaCruz` 等非线性模型或超出[线性求解范围](../core/readout.md)的电路使用 `ngspice`，缺少程序时会提示安装方法。
+程序根据器件与前端组成的完整电路自动选择求解器。`Termination50` 单独使用或与 `ABCStar`、`BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道、条形行和阻性层 RC 网络均可使用 SciPy 修正节点分析（MNA）。瞬态采用时域 Radau IIA 积分，无线缆时通过 FFT 卷积或直接平移冲激响应计算波形，有线缆时按子步计算延迟和反射。热噪声谱与端口导纳采用频域求解。含 `SantaCruz` 等非线性模型或超出[线性求解范围](../core/readout.md)的电路使用 `ngspice`，缺少程序时会提示安装方法。
 
 `readout.small_signal` 是选填布尔值。省略或设为 `false` 时，程序逐事例求解瞬态。设为 `true` 时，程序在静态工作点计算冲激响应，再对事例分批卷积。两种模式都根据电路选择求解器。对于线性时不变电路，卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，程序使用 `ngspice` 求解瞬态或探针响应。它的卷积仅适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
 
-省略该键时，`readout` 节点的设置中不包含它。显式写入的值进入每个 `readout` 切片的节点指纹。省略、`false` 和 `true` 三种配置共用上游电流，各自复用版本 `6` 的读出节点及其下游结果。
+对于 `ABCStar+Termination50` 等支持调温的电路，放大级和末级负载默认采用本槽位器件文件中的 `temperature`（K）计算电阻热噪声。这是前端和传感器同温的近似。在 `config.json` 的 `readout` 段设置 `amplifier_temperature_K` 可以单独指定前端温度。例如，设置 `300.15` 可恢复原来的前端噪声基准（27 °C），设置 `[243.15, 300.15]` 可扫描两档温度。此参数只接受所有槽位共用的值。含 `SantaCruz` 的电路沿用整条放大器链的原电路温度，请省略此项。
+
+每个有噪电阻的实际温度等于所用前端温度加上原有的 `dtemp`。前端温度和各电阻的实际温度都必须是有限正数。单独调整前端温度会改变热噪声及相应的 ENC，器件电阻仍采用传感器温度。无噪声脉冲和增益保持不变。计算方法见[电子学读出](../core/readout.md)。
+
+省略 `small_signal` 或 `amplifier_temperature_K` 时，读出节点的设置中省去对应的键。显式值进入节点指纹。在支持调温的电路中，如果其他输入和噪声种子相同，显式指定与传感器相同的温度和省略该项会得到相同结果。两者共用上游电流，分别计算和保存读出及后续结果，恢复原配置时可以复用。列表扫描的温度值参与生成读出种子，噪声样本可能不同。
 
 本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，在确定性参数树上由主种子、作业号、走到本环节为止实际读过的扫描参数和环节名经 `numpy.random.SeedSequence` 派生（明文记入 `run.json` 的 `job_seeds` 与 `node.json` 的 `inputs.seed`、`job.seed`，见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），控制热噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。读出阶段沿用沉积事例的相对时间；准直源重放保留同一次衰变中各粒子的时间差，源出射概率只用于计数率换算，不改变单条波形的幅度。
 
@@ -112,7 +116,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 读出计算（`readout.waveforms`）
 
-1. **校验器件并检查位置**。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。给了位置且该位置本作业没有电流文件时，返回 `{"events": 0}`。
+1. **校验设置、器件并检查位置**。先检查 `small_signal` 是否为布尔值，以及显式设置的 `amplifier_temperature_K` 是否为有限正数，不符合时抛出 `ValueError`。提供器件定义时先调用 `signal_device`。器件设有 `direct_edep: true` 时抛出含器件名及 `direct_edep` 的 `ValueError`。如果指定位置没有电流文件，但提供了器件或显式设置了温度，程序仍会执行第 4 步的温度检查。检查通过后返回 `{"events": 0}`。
 2. **构造电极名**：
    - `electrodes = channel_names(my_d)`，命名规则见[载流子漂移与感应电流（`core/current`）](../core/current.md)。
    - `part_of = None`，`sheet_ohm = kwargs.get("sheet_resistance")`。
@@ -186,7 +190,14 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
         - `row` 非 `None` 时要求 `row["unit"] == "F/cm"`，否则抛出 `ValueError: The capacitances of the row are in <unit>`。通过后按条长 `l_y * 1e-4`（$\text{cm}$）换算近邻条间互容、组装 `row_of_electrodes`，并定义 `part_of(hit, margin) = part_of_row(my_d, electrodes, hit, margin, solved_f, row)`。
 4. **放大器链与脉冲方向**：
    - 生命周期在准备节点输入时经 `READERS["afe"]`（`read_afe`）按 `"+"` 拆开 `amplifier`，从组件目录（优先 project 的 `components/afe/`，再 `RASER_COMPONENT_PATH` 与内置 `afe/`）依次解析 `afe/<part>.cir`（子电路语法与内置组件见[前端读出电路组件（`components/readout`）](../components/readout.md)），算出各 `.cir` 文件字节流的 SHA-256 摘要 `"sha256"` 与解析后的 `"stages"`、`"load"`，一并写入 `files["afe"]`（不含磁盘路径）；若 `config.json` 或覆盖项经槽位 `readout.amplifier` 给出 `readout.amplifier.<级名>.<元件名>`，生命周期再经 `ACCESSORS["afe"]`（`afe_element_value` / `set_afe_element_value`）读写该快照里对应级（末级负载支持 `.cir` 词干或 `"load"`）唯一物理量键的有限国际单位制数值，改后的 `"stages"` / `"load"` 直接进入 `readout` 节点指纹（在对象里把 `"name"` 写成列表扫描链名时同时写内部元件覆盖会报错）；`waveforms` 优先取 `kwargs["_files"]["afe"]` 里记下的 `"stages"` 与 `"load"`，未传入时回退调用 `named_chain(str(kwargs["amplifier"]))`。找不到 `.cir` 时抛出 `FileNotFoundError: Cannot find RASER component afe/<part>.cir:`，检查子电路名的拼写，或确认文件放进了 `afe/`。
-   - `pulse_edges(my_d, chain, list(circuit.outputs))` 给出与 `circuit.outputs` 一一对应的脉冲方向。
+   - 程序在计算时间窗前调用 `chain_at`，快照和原理图保留原电路。只要有一级或末级负载的主子电路含 `X` 实例，或主子电路外有模型、元件等非注释内容，省略温度时整条链沿用原电路。此时显式设置 `amplifier_temperature_K` 会引发以下错误，即使指定 `300.15` 或省略噪声种子也一样。错误信息中的 `load` 表示末级负载。
+
+     ```text
+     ValueError: readout.amplifier_temperature_K: the stage <级名> has device models, X instances or content outside its subcircuit. Omit this setting
+     ```
+
+     若错误信息包含 `temperature in K of <级名>.<电阻名> must be a finite positive number`，请检查器件温度或显式指定的前端温度与该电阻的 `dtemp` 之和。
+   - `pulse_edges(my_d, active_chain, list(circuit.outputs))` 按输出通道顺序给出脉冲方向。`active_chain` 是 `chain_at` 返回的求解电路。
 5. **读出线缆、校验线长与换算损耗**：
    - 生命周期在准备节点输入时经 `READERS["cable"]`（`_read_cable`，转调 `read_cable_snapshot`）读取 `readout.cable` 命名的 `afe/<线缆名>.json`，算出该文件字节流的 SHA-256 摘要 `"sha256"`，并连同校验过的数据表键 `"impedance_ohm"`、`"velocity_factor"`、`"attenuation_db_per_m"`、`"source"` 一起写入 `files["cable"]`（不含磁盘路径）；`waveforms` 调用 `core/readout/cable.py` 的 `cable_of`，优先取 `kwargs["_files"]["cable"]` 里记下的这个快照并按同一公式换算特性阻抗与损耗，未传入时回退调用 `read_cable(<线缆名>)`。`readout.cable` 为 `null` 时不接线缆；否则按槽位名字读取组件目录下的 `afe/<线缆名>.json`（键格式见[前端读出电路组件（`components/readout`）](../components/readout.md)），取特性阻抗 $Z_0$（$\Omega$）、速度因子 $\text{VF}$ 与两个频率处的衰减，按[电子学读出（`core/readout`）](../core/readout.md)式 (13)–(15) 换算传播速度 $v$（$\text{m/s}$）与损耗系数 $a_s$、$a_d$。
    - 校验 `readout.cable.length_m`（“通道名 $\to$ 线长（$\text{m}$）”映射）：
@@ -238,7 +249,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 ### 源文件分工
 
-- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None)` 做多位置预检、构造 `Detector` 与电极名、定位场节点后委托 `core/field/circuit_parameters.py:device_circuit_of` 与 `core/readout/cable.py:cable_of` 组装器件等效电路与读出线缆，加载前端子电路链、判定脉冲方向并调用 `write_waveforms`；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，委托 `core/readout/circuit.py:amplifier_overrides`、`core/readout/network.py` 与 `core/readout/draw_network.py` 求解冲激响应并绘制网络图，本模块只留切片读写、`--draw` 目标与选项解析以及 `network` 节点锁与复用。
+- `src/raser/stages/readout.py`：`waveforms(kwargs, position=None, *, pre_screened_window=False)` 做多位置预检、构造 `Detector` 与电极名、定位场节点后委托 `core/field/circuit_parameters.py:device_circuit_of` 与 `core/readout/cable.py:cable_of` 组装器件等效电路与读出线缆，加载前端子电路链、判定脉冲方向并调用 `write_waveforms`；延迟预筛模式（如 `timeres`）通过共享辅助函数 `donor_duration` 与 `donor_windows_from_deposits` 在本槽位 `readout` 运行前只依据本槽位自身的 `deposit.h5`、求解场（含 `core/current/drift.py:drift_window_margin_of` 给出的物理漂移上界余量）与读出设置给出纯噪声供窗元数据，并在延迟运行 `readout.<位置>` 时经 `pre_screened_window=True` 向 `write_waveforms` 传入同一标准窗长作为严格下界 `min_duration_s`（实际漂移超出该下界时抛出 `ValueError`，不静默截断）；`draw_network(kwargs)` 解析目标与 `--set` 覆盖，委托 `core/readout/circuit.py:amplifier_overrides`、`core/readout/network.py` 与 `core/readout/draw_network.py` 求解冲激响应并绘制网络图，本模块只留切片读写、`--draw` 目标与选项解析以及 `network` 节点锁与复用。
 - `src/raser/stages/chain.py`：定义按需导入 `readout` 模块的入口 `_waveforms`，在 `COMPONENTS["afe"]`、`SLOTS["readout.amplifier"]`、`READERS["afe"]` 与 `ACCESSORS["afe"]` 注册 `readout.amplifier` → `"afe"`、`read_afe` 与 `(afe_element_value, set_afe_element_value)`，在 `COMPONENTS["cable"]` 与 `READERS["cable"]` 注册 `readout.cable` → `_read_cable`（转调 `read_cable_snapshot`），并在 `readout` 切片设置 `kinds=("readout.amplifier", "readout.cable")`（`tct` 与 `cflm` 同样接入 `"readout.amplifier"` 槽位与 `"afe"`、`"cable"` 读取器/访问器）。
 - `src/raser/stages/stage_commands.py`：注册各环节命令；解析目标实验，核对实验含目标环节，设截止环节并切入实验文件夹执行。
 - `src/raser/stages/files.py`：给出各环节在当前作业下的输入输出文件路径。
@@ -252,6 +263,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `"det_name"` | `str` | 无 | 当前器件名称 |
 | `"_files"` | `dict` | 随器件键 | 组件文件内容，`_files["device"]` 是已写入本次偏压的器件配置字典；由生命周期调度时 `_files["afe"]` 还带放大器链快照（`name`、`sha256`、`stages`、`load`） |
 | `"small_signal"` | `bool` | 无 | 是否使用小信号卷积，缺省为 `False` |
+| `"amplifier_temperature_K"` | `float` | $\text{K}$ | 放大器链电阻的热噪声温度，支持调温时默认采用本槽位的器件温度 |
 | `"amplifier"` | `str` | 无 | 以 `"+"` 连接的前端放大器与末级负载子电路链 |
 | `"sheet_resistance"` | `float \| None` | $\Omega$ | 阻性层器件的方阻覆盖值 |
 | `"irradiation_flux"` | `float \| None` | $\text{cm}^{-2}$ | 本次运行的辐照注量（`field.irradiation_flux`，$1\ \text{MeV}$ 中子等效注量）；为 `None` 时取 `my_d.irradiation_flux` |
@@ -284,6 +296,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `--set <地址>=<值>` | 无（读取实验设置） | 随设置而定 | 只覆盖本次 `--draw network` 的设置，可重复传入 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `"+"` 连接的 `afe/<名称>.cir` 子电路链，前几项是双端口放大级，末项是单端口负载；也可写成带 `"name"` 的对象以 `readout.amplifier.<级名>.<元件名>` 覆盖或扫描主子电路内元件的国际单位制数值（扫描链名列表时不可同时在对象内写元件覆盖） |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 仅接受布尔值，`true` 启用小信号卷积。字符串、数字和 `null` 均引发 `ValueError` |
+| `readout.amplifier_temperature_K` | 省略（支持调温时采用器件 `temperature`） | $\text{K}$ | 各放大级和末级负载的电阻热噪声温度，可扫描。布尔值、字符串、`null`、非有限值和非正数均引发 `ValueError`。 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖阻性层器件的方阻；对常规器件给出会抛出 `ValueError` |
 | `readout.cable` | `null`（不接线缆） | 无 | 读出线缆组件槽位：填线缆组件名（如 `"Belden8259"`）或含 `name` 与 `length_m` 的对象；显式写 `null` 时不接线缆 |
 | `readout.cable.length_m` | 接 `readout.cable` 时必选（如 `{"top": 1.5}`，条形器件 `{"strip1": 2.0, "strip2": 2.0, ...}`） | $\text{m}$ | “通道名 $\to$ 线长”对象；`readout.cable` 不为 `null` 时必须覆盖电路全部输出通道，不能含电路里没有的通道名，值须为非负有限数 |
@@ -292,7 +305,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 属于 `field` 段：偏压，用来找场并判定收集电荷的极性 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 属于 `field` 段：找场时用的辐照注量 |
 | 器件文件键 `read_out_contact`、`read_ele_num`、`electrodes`、`l_y`、`p_x`、`p_y`、`x_ele_num`、`y_ele_num` | 见 `components/device` 页 | $\mu\text{m}$ / 个 | 决定读出电极名称、布局（`"pad"`、`"strip"`、`"pixel"`）、条长与 RC 格点尺寸 |
-| 器件文件键 `temperature` | 见器件文件 | $\text{K}$ | 噪声分析中器件电阻的工作温度；组装器件电路时就写进各电阻行，不加噪声的运行也要有这个键 |
+| 器件文件键 `temperature` | 见器件文件 | $\text{K}$ | 器件电阻的工作温度，也是支持调温的前端的默认温度。组装器件电路时就写入各电阻行，无噪声运行也需要这个键 |
 | 器件文件键 `capacitance_pF` | 无（可选） | $\text{pF}$ | 直接给出的单电极耗尽层结电容（或阻性层 RC 格点电容），优先于场电容与平板估算 |
 | 器件文件键 `bias_resistance_ohm` | 不写（可选） | $\Omega$ | 常规器件单电极偏置电阻；读出极经耦合电容接出时必须给 |
 | 器件文件键 `coupling_capacitance_pF` | 不写（可选） | $\text{pF}$ | 常规器件单电极交流耦合电容，优先于场给出的值 |
@@ -321,7 +334,9 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
   | 数据集（`datasets`） | `noise_frequency` | `(frequencies,)`，`float64` | $\text{Hz}$ | 噪声谱的频率点 |
   | 数据集（`datasets`） | `noise_density` | `(outputs, frequencies)`，`float64` | $\text{V}/\sqrt{\text{Hz}}$ | 各输出的噪声幅度谱密度，含电缆，即给存了的波形加噪声所用的谱；`digitizer` 从它抽未命中事例的纯噪声窗 |
-  `readout` 采用节点版本 `6`，冲激响应图和阻性网络节点的输入包含 `version: 1`。这样可以避免复用旧求解器生成的波形、噪声谱和曲线。版本 `5` 开始，每个作业在同一位置共用标准记录窗长。版本 `4` 中，事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
+  | 数据集（`datasets`） | `enc`、`enc_index` | `(events,)`，`float64`、`int64` | $e$、无 | 各事例的等效噪声电荷和对应电极的下标；加噪声且各输出与电极同名时才有，见[等效噪声电荷](../core/readout.md#等效噪声电荷) |
+  | 数据集（`datasets`） | `enc_injection` | `(outputs,)`，`float64` | $e$ | 各输出对瞬间注入的等效噪声电荷，条件同上 |
+  `readout` 采用节点版本 `9`，支持调温的前端默认跟随传感器温度。所有电路都需要重新计算旧版本的读出及下游结果，包括含 `SantaCruz` 的电路。上游输入相同时仍可复用已有电流。冲激响应图和阻性网络节点仍采用 `version: 1`。历次版本变化见[节点与指纹](../lifecycle/slices.md#节点与指纹)。
 
 - **写：`nodes/readout/<节点号>/plots/`**。本次实际生效的前端电路图，同一作业内链、`.cir` 摘要、器件与电容相同的槽位只在第一个槽位的节点里留一份：`schematic.png`（与 `.pdf`）、`impulse_response.png`（与 `.pdf`）与 `impulse_response_<安全器件名>.png`（与 `.pdf`，文件名按 `device_figure_stem` 扁平编码并在过长时截断加摘要，图例保留原器件名）；阻性层器件额外含 `network_layout.png`（与 `.pdf`）及未超上限时的 `network_schematic.png`。
 - **写：`./afe/<链名>/nodes/<节点号>/`**（只在 `--draw schematic` 或 `--draw impulse_response` 时；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`）。含 `node.json` 与 `plots/` 下的 `schematic.png`/`.pdf`（`--draw schematic`）或 `impulse_response.png`/`.pdf` 及有器件时的 `impulse_response_<安全器件名>.png`/`.pdf`（`--draw impulse_response`）。

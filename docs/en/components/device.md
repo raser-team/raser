@@ -116,7 +116,7 @@ Reading the device file generates `doping` and `mesh.2D_mesh` from it; `ValueErr
 | --- | --- | --- | --- |
 | `bias` | None (required for ordinary devices) | `V` for `voltage` | Bias object containing the biased contact name `"electrode"` and bias voltage `"voltage"`; may be omitted when `direct_edep: true` (ignored if present) |
 | `temperature` | None (required) | `K` | Detector operating temperature $T$ |
-| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads depth-dependent expressions (mesh coordinates in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`; pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
+| `doping` | None (required for field solving and pure-diffusion collection) | `cm^-3` | Doping object; field solving reads the expressions of the mesh coordinates (in `cm`) `"Acceptors"` and `"Donors"` plus optional irradiation additions `"Acceptors_ir"` and `"Donors_ir"`, with names for the quantities in them in `"define"` (see [Doping expressions](#doping-expressions)); pure-diffusion collection reads numeric `"Donors"` and `"Acceptors"` |
 | `defect` | No defects and zero fluence if omitted | `neq/cm^2` for `irradiation_flux` | `irradiation_model` selects `Perugia`, `Schwandt`, `CommonDefect` or the `custom` mode |
 | `bandgap_narrowing` | `null` (`"Slotboom"` automatically when `"Schwandt"` is used and the key is omitted) | None | Silicon bandgap-narrowing model name: `null` or `"Slotboom"` (supported only for `"Si"` with $T \ge 250\ \text{K}$); explicitly setting another value (including explicit `null`) with `"Schwandt"`, using `"Slotboom"` on non-`"Si"`, or $T < 250\ \text{K}$ raises `ValueError` |
 | `enable_trapping` | When omitted, whether `irradiation_model` is non-`None` | None | When true, carriers are trapped at the field's trapping rate; once written, independent of `irradiation_model` |
@@ -130,7 +130,62 @@ Reading the device file generates `doping` and `mesh.2D_mesh` from it; `ValueErr
 | `gain_max_carriers` | `50000` | clusters | Maximum number of gain clusters allowed per event in multidimensional-field `"local_path"` multiplication mode; unlimited when $\le 0$ |
 | `local_gain_emit_slices` | `1` | clusters | Number of sub-clusters evenly split along the sub-segment per emission in multidimensional-field `"local_path"` multiplication mode (at least `1`) |
 | `G_const` | `0` | $\text{cm}^{-3}\,\text{s}^{-1}$ | Positive values give uniform bulk carrier generation with the sign of TCAD `ConstantCarrierGeneration`. Internally, `U_const = -G_const`. A number or a DEVSIM node expression string applies to all semiconductor regions. A dictionary sets rates by material, e.g. `{"GaN": 1e12, "AlGaN": 0}`. An omitted key or material gives `0`. Use `Si`, `SiC`, `Diamond`, `GaN` or `AlGaN` as material keys. Loading rejects the old key `U_const`. Negate the value or the entire expression when migrating. |
+| `srh_lifetime` | `0.001` each for silicon | s | Silicon devices can set `{"tau_n":0.002,"tau_p":0.001}` for electrons and holes, respectively. Either key may be omitted. Values must be finite and positive. Do not set the same carrier again through `parameter`. See [field scans](../stages/field.md). |
 | `parameter` | None (optional) | parameter-dependent | `{"name": <str>, "value": <float>}` overrides one existing region parameter. For 4H-SiC, `taun` or `taup` also replaces that carrier’s local lifetime with a constant in seconds |
+
+### Doping expressions
+
+`Donors`, `Acceptors`, `Donors_ir`, and `Acceptors_ir` are each an expression that gives a concentration (`cm^-3`) from the mesh coordinates. When an expression is long, define a name in `doping.define` for each distance, radius, and region in it, and write only the names in the expression. This excerpt from `3d_column_series` shows only the keys that the acceptors use: there are acceptors within `doped_radius_um` of the centre of the read-out column and none elsewhere.
+
+```json
+"column_radius_um": 3,
+"column_diffusion_um": 0.5,
+"readout_column_x_um": 25,
+"readout_column_y_um": 25,
+
+"doping": {
+    "define": {
+        "tolerance_um": 1e-4,
+        "x_um": "1e4*x",
+        "y_um": "1e4*y",
+        "from_readout_um": "((x_um - readout_column_x_um)^2 + (y_um - readout_column_y_um)^2)^0.5",
+        "doped_radius_um": "column_radius_um + column_diffusion_um"
+    },
+    "Acceptors": "ifelse(from_readout_um <= doped_radius_um + tolerance_um, 1e19, 0)"
+}
+```
+
+`tolerance_um` keeps a node that lies exactly on a boundary from falling outside by rounding; in a device written this way every boundary is moved outwards by 0.0001 µm.
+
+**What may be written.** The four expressions and the values of `define` may hold:
+
+- The coordinates `x`, `y`, `z`, in `cm`. They do not pair with `l_x`, `l_y`, `l_z` by letter, and a wrong pairing raises no error:
+
+  | Coordinate | Most devices | Two-dimensional cross-section with `mesh.plugin` true (as above) |
+  | --- | --- | --- |
+  | `x` | depth, as `l_z` | lateral, as `l_x` |
+  | `y` | lateral, as `l_x` | lateral, as `l_y` |
+  | `z` | lateral, as `l_y` (3D only) | not used |
+
+- The names defined in `define`, written in any order. A name consists of letters, digits, and underscores, does not start with a digit, and differs from `x`, `y`, `z`, and every top-level key of the device file. Its value is an expression or a number.
+- The top-level keys of the device file whose value is a number, in the unit of the file. `l_x`, `l_y`, `l_z`, and the keys ending in `_um` are in `µm`, so a coordinate is written `1e4*x` to be compared with them.
+- The operators `+ - * / ^`, the comparisons `< <= > >= ==`, the logical `&&`, `||`, `!`, and the functions `ifelse(condition, then, else)`, `step(a)` (1 for `a >= 0`, otherwise 0), `min(a, b)`, `max(a, b)`, `pow(a, b)`, `exp`, `log` (natural), `abs`, `erf`, `erfc`.
+
+Two things differ from common usage in DEVSIM. It has no `sqrt`: write `^0.5`. A leading minus sign is applied before the power, so `exp(-a^2)` is computed as `exp((-a)^2)`: write `exp(-(a^2))`. The difference `b - a^2` is not affected.
+
+**Scanning a dimension.** The doping follows the scan of a key that its expressions refer to. With this in `config.json`
+
+```json
+"field": {"device": {"column_radius_um": [3, 4]}}
+```
+
+each of the two points gets the mesh and the doping of its own column radius. A number in `define` is scanned in the same way, under `field.device.doping.define`. A mesh of your own in the project's `components/device/` is not made again: rewrite it after changing a dimension, or the mesh and the doping no longer match.
+
+**Errors.**
+
+- A name that breaks the rules above, names that refer to each other in a circle, and a value that is neither an expression nor a number raise `ValueError` when the device is loaded.
+- A misspelt name is not found on loading: the solve or the drawing stops there, and the error message gives the name. `raser device --draw <device>` shows the doping before a solve.
+- The `by_region` doping of a [HEMT](../apps/hemt.md#the-hemt-branch-of-the-field-solve) and the `profiles_cm3` of an [outer-edge section](#cnm-run-9088-s1m-2-outer-edge-section) take no `define`: it is refused as an unknown key.
 
 ### Custom defect levels
 
@@ -312,7 +367,7 @@ The `Virtual-` prefix in the filename and `det_name` identifies a simulated vari
 
 | Component Name | Description | Source | Applicable Devices or Experiments |
 | --- | --- | --- | --- |
-| `3D-LGAD` | Si `lgad_pixel` device ($35 \times 35 \times 30\ \mu\text{m}$, 3D) | The Liu Manwen group (IMECAS): a 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon, M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`; an enclosed deep trench round a central column, the 3D Gmsh mesh made by `3D-LGAD.py` in the same folder (see below the table) | |
+| `3D-LGAD` | Si `lgad_pixel` device ($35 \times 35 \times 30\ \mu\text{m}$, 3D) | The Liu Manwen group (IMECAS): a 3D detector in 8-inch CMOS-compatible processing on $30\ \mu\text{m}$ epitaxial silicon, M. Liu et al., `arXiv:2412.13016`; H. Ji, M. Liu et al., `arXiv:2510.10031`; an enclosed deep trench round a central column, the 3D Gmsh mesh is generated automatically (see below the table) | |
 | `3d_column_series` | Si `3D_column_series` device (one $50 \times 50 \times 100\ \mu\text{m}$ column cell, column radius $3\ \mu\text{m}$; the pitches `p_x`, `p_y` equal the cell width, $50\ \mu\text{m}$; two-dimensional cross-section, Gmsh mesh) | No public paper: the cross-section design comes from the maintainer; `3d_column_series.msh` is registered for parametric generation in [`core/field/gmsh_mesh`](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh) | |
 | `AlGaN_GaN_HEMT_TRANSPORT_V1` | GaN `planar` device (2D AlGaN/GaN HEMT DC transfer-characteristic model), a transport-model verification fixture, not a measured radiation detector. The source and drain cover the entire left and right GaN buffer sidewalls, respectively. | Mobilities from H.-T. Kwak et al., *Appl. Sci.* 8, 974 (2018), doi:[10.3390/app8060974](https://doi.org/10.3390/app8060974), Table 2; polarization and band parameters from O. Ambacher et al., *J. Appl. Phys.* 85, 3222 (1999), doi:[10.1063/1.369664](https://doi.org/10.1063/1.369664), and 87, 334 (2000), doi:[10.1063/1.371866](https://doi.org/10.1063/1.371866); `hemt_physics.comment` records this | [`raser hemt`](../apps/hemt.md) (`drift_diffusion_v1` DC transfer sweep) |
 | `ATLAS18LS` | Si `strip` device (physical envelope $97950 \times 97621 \times 320\ \mu\text{m}$, 2 rows × 1280 readout strips = 2560 channels plus 2 outer AC-grounded field-shaping strips per row, pitch $75.5\ \mu\text{m}$, row longitudinal partition $48360.5\ \mu\text{m}$ / nominal strip length $\approx 4.8\ \text{cm}$; shares the $305\ \mu\text{m}$ central periodic section with `ATLAS18SS`, `"Schwandt"` irradiation model) | Y. Unno et al., *2023 JINST 18 T03008*, doi:[10.1088/1748-0221/18/03/T03008](https://doi.org/10.1088/1748-0221/18/03/T03008), Tables 1, 3, 5 and Fig. 4 (die $97950\pm 20 \times 97621\pm 20\ \mu\text{m}^2$, physical thickness $320\pm 15\ \mu\text{m}$, active thickness spec $>270\ \mu\text{m}$ / expected mean $290$–$300\ \mu\text{m}$, bias-ring inner edge to cut edge $550\pm 20\ \mu\text{m}$ lateral / $450\pm 20\ \mu\text{m}$ longitudinal, n⁺ implant width $16\ \mu\text{m}$, AC Al width $22\ \mu\text{m}$, p-stop width $6$–$8\ \mu\text{m}$, max operating bias $-500\ \text{V}$, Table 5 post-irradiation spec temperature $-20\ ^\circ\text{C}=253.15\ \text{K}$ and fluence $1.6\times 10^{15}\ \text{n}_{\text{eq}}/\text{cm}^2$); central field depth $305\ \mu\text{m}$ and bulk doping $3.2\times 10^{12}\ \text{cm}^{-3}$ follow the central model and C. Jessiman et al., `ATL-ITK-PROC-2024-012` Sec. 3.1 CV fit ($304\ \mu\text{m}$, $3.2\times 10^{12}\ \text{cm}^{-3}$). LS uses the central approximation inside each nominal row | `raser field` (shares the central section with `ATLAS18SS`) |
@@ -340,7 +395,7 @@ The `Virtual-` prefix in the filename and `det_name` identifies a simulated vari
 
 The `X1` 2D cross-section contains all 40 strips, with $18\ \mu\text{m}$ n⁺ implants and $2\ \mu\text{m}$ p-stops between adjacent strips. Weighting fields are solved for the central 32 readout channels (`C05`–`C36`). The field model holds the four free strips on each side (`T01`–`T08`) at the reference potential (which adds extra shielding on the outermost readout strips `C05`/`C36`). Each readout channel uses a $50.05\ \text{pF}$ AC coupling capacitor and a $1.82\ \text{M}\Omega$ bias resistor. The p-type bulk concentration is estimated as $6.7\times10^{12}\ \text{cm}^{-3}$ from an assumed $2\ \text{k}\Omega\,\text{cm}$ resistivity; the n⁺ and backside p⁺ ($10^{19}\ \text{cm}^{-3}$) and p-stop ($4\times10^{16}\ \text{cm}^{-3}$) regions use idealized $1\ \mu\text{m}$ uniform box profiles without surface oxide or interface charge (p-stops act as floating conductors in the weighting field, so inter-strip capacitance is a geometric lower bound). The cross-section is extruded along the strips, with insulating boundaries at the sides and in the surface gaps. The full-width 40-strip mesh has 20,735 nodes and 39,984 triangles, and completes the $0$ to $-200\ \text{V}$ sweep with `raser field X1 -bias -200 -iv`.
 
-`3d_column_series` is the two-dimensional cross-section of one $50 \times 50\ \mu\text{m}$ column cell in an n-type bulk (donors $10^{13}\ \text{cm}^{-3}$): the $p^+$ read-out column `readout` is at the centre and the $n^+$ ground columns `ground` are at the four corners, the columns have a radius of $3\ \mu\text{m}$ (the circles cut out of the mesh, which are the electrodes), everything within $3.5\ \mu\text{m}$ of a column centre is doped to $10^{19}\ \text{cm}^{-3}$ (acceptors at the read-out column, donors at the ground columns), and the bias of $-50\ \text{V}$ is on the read-out column. The field lies in the cross-section and is zero along the depth, so the drift time limit is given by `max_drift_time_ns` ($20\ \text{ns}$) in the device file. For this device, `components/device/` contains only the static definition `3d_column_series.json`. The package omits the corresponding script and all registered `.msh` files. Before field solving or drawing, [`stages/field`](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh) invokes [`core/field/gmsh_mesh`](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh) to generate and cache `3d_column_series.msh` under `field/mesh/<M[:12]>/` of the [device field project](../stages/field.md#standalone-solving-import-plotting-and-per-experiment-completion) from the six keys `column_cell_x_um`, `column_cell_y_um`, `column_radius_um`, `readout_column_x_um`, `readout_column_y_um`, and `ground_columns_um` in the device file. The cross-section assumes that the columns run through the whole thickness; the ends of the columns and the effects of the front and back faces are left out.
+`3d_column_series` is the two-dimensional cross-section of one $50 \times 50\ \mu\text{m}$ column cell in an n-type bulk (donors $10^{13}\ \text{cm}^{-3}$): the $p^+$ read-out column `readout` is at the centre and the $n^+$ ground columns `ground` are at the four corners, the columns have a radius of $3\ \mu\text{m}$ (the circles cut out of the mesh, which are the electrodes), everything within `column_diffusion_um = 0.5` µm outside each column (within $3.5\ \mu\text{m}$ of a column centre) is doped to $10^{19}\ \text{cm}^{-3}$ (acceptors at the read-out column, donors at the ground columns), and the bias of $-50\ \text{V}$ is on the read-out column. The field lies in the cross-section and is zero along the depth, so the drift time limit is given by `max_drift_time_ns` ($20\ \text{ns}$) in the device file. The library does not ship the mesh `3d_column_series.msh`; before field solving or drawing, `3d_column_series.py` beside the device file generates it from the geometry keys `column_cell_x_um`, `column_cell_y_um`, `column_radius_um`, `column_diffusion_um`, `readout_column_x_um`, `readout_column_y_um`, and `ground_columns_um` (four `[x, y]` pairs, all in `µm`) as a structured 2D O-grid `transfinite` mesh conforming to both the circular electrodes and the diffusion shells (with 8-fold mirror symmetry of both nodes and triangles). The generator raises `ValueError` unless the cell is square with the read-out column at its centre and the four ground columns on its corners, `column_diffusion_um` is `0` or at least $10^{-3}\ \mu\text{m}$, its sum with the column radius is below half of $(W/2)/\sqrt{2}$ ($W$ is the side of the cell), and no triangle angle exceeds $95^\circ$. See [`core/field`](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh) and [`stages/field`](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh) for how the generator is found and the mesh is cached. The cross-section assumes that the columns run through the whole thickness; the ends of the columns and the effects of the front and back faces are left out.
 
 The loader accepts six optional [geometry parameters](../core/device.md) for `SCIPP-DJ-LGAD-3x3-pixel`. That device is not registered in `core/field/gmsh_mesh` and still uses an external `SCIPP-DJ-LGAD-3x3-pixel.msh` mesh only.
 
@@ -374,33 +429,137 @@ Rail widths, both rail-to-tip distances, resistor lengths, ring widths and spaci
 
 The 70 µm gap and 410 µm pad offset in Unno 2021 Fig. 4 apply to ATLAS17LS. Unno 2023 Fig. 4 shows two ATLAS18LS rows. Sec. 2.1 leaves the end and inter-row pad dimensions unspecified. LS selects `nominal_partition` and divides the span between the inner bias-ring edges equally. The two rows reuse the central section at 450 < y < 48810.5 and 48810.5 < y < 97171 µm, respectively, with 655 ≤ x ≤ 97295 µm and 0 ≤ z ≤ 305 µm. Row selection determines the readout channels. Within a row the field varies only across the strips and in depth. The approximation applies to strips away from the ends and sides. The row boundary is nominal. Values near the ends or on the outermost readout strip represent only the periodic model. Local fields near pads, row boundaries, shaping strips and guard rings require their own cross sections and wiring.
 
+### Estimating SRH lifetimes from measured silicon I–V curves
+
+#### Unirradiated `ITk-md8`
+
+[Mikeštíková et al., Fig. 2a and Sections 2 and 3.1](https://arxiv.org/abs/2504.20755) measured bulk and surface currents separately at $(20\pm0.1)\,°\mathrm{C}$ and below 1% relative humidity. Use only the green diamonds labelled `I_Bulk MD8`. Exclude MD8p, total current and surface current. The diode is 320 µm thick and has an active area of 0.545 cm². To avoid the steep rise at lower bias, the fit uses 11 points at 20 V intervals from 300 to 500 V reverse bias.
+
+For this 1D model under these conditions, **the two effective lifetimes sum to about 140 ms**. The example splits the sum equally and retains extra digits for reproducibility. The settings apply only to field solves in this project. Silicon still defaults to 1 ms per carrier. Ordinary simulations do not read measurements. The drift attenuation settings remain unchanged.
+
+In a new directory with `RASER_PROJECT_PATH` unset, create `ITk-md8/field/config.json` as follows. From that new directory run `raser field ITk-md8 -bias -500 -iv`. For the default lifetime curve under the same conditions, omit the `srh_lifetime` member and keep the temperature, area and zero fluence. Each point under `ITk-md8/field/points/` has its own `iv.csv`.
+
+```json
+{
+  "workflow": "field", "device": "ITk-md8",
+  "field": {
+    "voltage": -500, "irradiation_flux": 0, "mode": "full",
+    "device": {
+      "temperature": 293.15, "area_factor": 0.545,
+      "srh_lifetime": {"tau_n": 0.069826, "tau_p": 0.069826}
+    }
+  }
+}
+```
+
+**Plot reading uncertainty.** In the original 1910 × 1310 pixel figure, measured from the top left, x = 204 to 1812 corresponds to 0 to −600 V and y = 1131 to 115 corresponds to 0 to 1.4 nA. Use the centre column and three columns on each side at each bias. Take the median of the midpoints between the upper and lower edges of the green diamond in these columns. A vertical shift of two pixels gives ±0.00276 nA. Shifting every point together up and down and fitting again gives sums of 136.8–142.7 ms. This sensitivity to reading the plot excludes temperature, instrument and model uncertainty.
+
+**Fit and independent solve.** Let $S=\tau_n+\tau_p$. First solve with equal lifetimes of 60 ms each and then 70 ms each. At each voltage these two solutions determine the coefficients of $|I(V)|\simeq b_V+a_V/S$. The corresponding values of $S$ are 120 and 140 ms. With $M_V$ denoting the measured current magnitude, unweighted least squares over the 11 points gives $S=\sum_V a_V^2/\sum_V[a_V(M_V-b_V)]=139.652$ ms.
+
+Each lifetime pair below has a separate DEVSIM 2.10.0 solve. Currents are magnitudes in nA. The residual is the 69.826 ms solution minus the digitized measurement, calculated before rounding. Six decimals are retained for reproducibility and do not indicate measurement precision.
+
+| Bias (V) | Digitized | Default 1 ms each | 60 ms each | 70 ms each | 69.826 ms each | Residual |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| −300 | 0.385138 | 9.279302 | 0.430640 | 0.409214 | 0.409535 | +0.024397 |
+| −320 | 0.396850 | 9.393416 | 0.435138 | 0.413448 | 0.413772 | +0.016922 |
+| −340 | 0.405118 | 9.432175 | 0.438668 | 0.416892 | 0.417218 | +0.012099 |
+| −360 | 0.413386 | 9.451894 | 0.441886 | 0.420070 | 0.420396 | +0.007011 |
+| −380 | 0.421654 | 9.463350 | 0.444763 | 0.422927 | 0.423253 | +0.001600 |
+| −400 | 0.427165 | 9.473507 | 0.447371 | 0.425516 | 0.425842 | −0.001323 |
+| −420 | 0.434055 | 9.477789 | 0.449714 | 0.427854 | 0.428181 | −0.005874 |
+| −440 | 0.439567 | 9.482024 | 0.451985 | 0.430121 | 0.430448 | −0.009119 |
+| −460 | 0.445079 | 9.488647 | 0.454297 | 0.432422 | 0.432749 | −0.012329 |
+| −480 | 0.450591 | 9.495643 | 0.456673 | 0.434787 | 0.435114 | −0.015477 |
+| −500 | 0.454724 | 9.500233 | 0.459115 | 0.437223 | 0.437551 | −0.017174 |
+
+The root mean square error over the 11 fitted points falls from 9.0242 nA with the default lifetimes to 0.0131 nA. Between 300 and 500 V reverse bias the measured current rises by 0.0696 nA and the simulation by only 0.0280 nA. Changing lifetime alone leaves this slope discrepancy. Two further solutions with electron and hole lifetimes of 20 and 119.652 ms and then the reverse differ by at most 0.000444 nA over these 11 points, less than the plot reading uncertainty. The data cannot determine the two lifetimes separately.
+
+**Range of use.** The fit excludes 100 V reverse bias. There the measured curve reads 0.12953 nA and the same fitted parameters give 0.32906 nA, an excess of 0.19953 nA. Temperature also matters inside the fit interval. With both lifetimes fixed at 69.826 ms, separate solves at 293.05 K and 293.25 K give 0.43126 and 0.44393 nA at 500 V reverse bias. The largest change relative to 293.15 K is 0.00638 nA, greater than the plot reading uncertainty.
+
+#### Measurements that do not yet determine a lifetime
+
+**Strip sensors.** [Unno et al., Table 5, Figs. 10a–b and 11, footnote 16](https://doi.org/10.1088/1748-0221/18/03/T03008) report total leakage for unirradiated full sensors. Normalized to 20 °C at 500 V reverse bias, the most populated current density bins are (1.7, 1.8] for `ATLAS18SS` and (1.6, 1.7] nA/cm² for `ATLAS18LS`. Each label gives the upper bin edge. Using the midpoint leaves a half-bin width of 0.05 nA/cm². The bins cannot establish instrument uncertainty or the bulk current of an individual sensor.
+
+For each strip sensor and the 3D pixel, create `<device>/field/config.json` as above. Change the top-level `device` to the corresponding name, remove `field.device.area_factor`, and keep zero fluence and `full` mode. Set the bias, temperature and lifetimes as described below. The command-line `-bias` overrides the file voltage.
+
+The two models share a 305 µm deep periodic central section. Set `field.device.temperature` to 293.15 K, then run `raser field ATLAS18SS -bias -500 -iv` or `raser field ATLAS18LS -bias -500 -iv`. Divide the current magnitude by pitch times unit strip length (75.5 µm × 1 cm = 0.00755 cm²).
+
+At 500 V reverse bias, the SS run with 10 ms per carrier gives 5.163007 nA/cm² and the LS run with 20 ms per carrier gives 4.347420 nA/cm². Using these two solutions to determine the coefficients in $J=b+a/S$ for the central section predicts 3.93963 nA/cm² at 40 ms per carrier. Solving again for SS with both lifetimes set to `0.04` seconds gives 3.93951 nA/cm². The different lifetime inputs preclude attributing the differences to the layouts. The central section excludes the sensor edges, so this comparison cannot assign a lifetime to either device.
+
+**3D pixels.** [Liu et al., Section IV-A and Fig. 7a](https://arxiv.org/abs/2412.13016) report a reverse I–V curve for A21-21 at 25 °C. The solid black line gives about 9.56, 11.10 and 12.20 pA at 10, 15 and 20 V. Half the line width gives a reading uncertainty of about ±2.2% on the log scale (four decades in 321.84 pt, half-width 0.75 pt). The paper describes a 5 × 5 array without specifying how many pixels were connected in parallel for the I–V measurement. The `3D-LGAD` model represents one pixel. Neither using the array current directly nor dividing it by 25 is justified. [Ji et al., Table II and Fig. 9c](https://arxiv.org/abs/2510.10031) report 10.4 pA at 20 V for DL6, a single pixel of the same size. The table gives no measurement temperature and the figure has no DL6 curve. Neither paper separates bulk and surface currents.
+
+In `3D-LGAD/field/config.json`, set `field.device.temperature` to 298.15 K, omit `srh_lifetime` for the default 1 ms per carrier, and run `raser field 3D-LGAD -bias 20 -iv`. The simulated single pixel gives 0.0109 pA at 10 V and 0.0168 pA at 20 V. Both measurements above exceed the simulated current by a large margin. The available data cannot isolate the contribution of the bulk generation lifetime to that difference.
+
+**Other silicon devices.** [Doblas et al., Fig. 9d and 9f](https://arxiv.org/abs/2202.01552) report about 10 nA for an `IMB-CNM-iLGAD` pad. There is already gain at full depletion at 70 V and the active area of that pad is unspecified. [Allaire et al., Fig. 2](https://arxiv.org/abs/1804.00622v3) measure the bias and guard ring currents of `CNM-Run9088-S1M-2` separately. Reproducing them requires missing implant profiles and edge dimensions. [Figure 12](https://arxiv.org/abs/2101.00511) for the `SCIPP-DJ-LGAD` family shows simulations. The exact samples for `HPK-Si-PiN` and `HPK-Si-LGAD` are unspecified. The remaining simplified models also lack measured curves matching their configurations.
+
 ### Body-fitted mesh of `3D-LGAD`
 
-Run `3D-LGAD.py` beside the device file to generate `3D-LGAD.msh`, then run `raser field 3D-LGAD -bias 57 -iv`. The library does not ship the mesh. The script writes it beside the JSON unless given `--output <path>`. It supports square pixels and reads the top-level keys `l_x`, `l_y`, `l_z`, `column_width_um` (diameter), `column_depth_um`, `column_diffusion_um` (shell thickness), `trench_width_um` and `trench_depth_um`. Dimensions that do not fit raise `ValueError`. When changing dimensions, update the coordinates, radii and depths in `doping` as well. The script does not check the expressions.
+`raser field 3D-LGAD -bias 57 -iv` generates, validates, and caches the mesh; nothing has to be prepared. The generator is `3D-LGAD.py` beside the device file ([how it is found](../core/field.md#parametric-gmsh-mesh-generation-and-validation-gmsh_mesh)), and the library does not ship the mesh. To look at the mesh without a solve, run this file: it writes another `3D-LGAD.msh`, into its own folder unless given `--output <path>`. `raser field` does not read that copy in the library folder, but it uses a mesh of this name in the project's `components/device/` as it is ([order of the sources](../stages/field.md#gmsh-mesh-preparation-fingerprinting-and-publishing-ensure_gmsh_mesh)).
 
-A single `occ.fragment` of the Gmsh OCC kernel embeds four solids in the $35 \times 35 \times 35\ \mu\text{m}$ pixel block: the epitaxy block, $30\ \mu\text{m}$ deep and set back by half the trench width on each side; the central column, radius $0.25\ \mu\text{m}$ and length $25\ \mu\text{m}$; the shell cylinder, radius $0.75\ \mu\text{m}$ and length $24.75\ \mu\text{m}$; and the sphere of radius $0.75\ \mu\text{m}$ centred on the axis at depth $24.75\ \mu\text{m}$. The column, its end, the shell cylinder and the sphere all become interfaces inside the mesh, so the spherical cap at the bottom of the shell is body-fitted. The epitaxy, substrate and electrodes share silicon nodes in `bulk`. The column takes precedence, then `Si_ColShell_Tip` inside the sphere, then `Si_ColShell_Side` outside it. Boundary nodes belong to the inside, with 0.0001 µm added to each donor radius for rounding.
+The generator supports only square pixels and reads the top-level keys `l_x`, `l_y`, `l_z`, `column_width_um` (diameter), `column_depth_um`, `column_diffusion_um` (shell thickness), `trench_width_um`, and `trench_depth_um`. Dimensions that do not fit, tetrahedra across the surface of the column, the tip sphere, or the shell, and neighbouring tetrahedra that do not share a whole face raise `ValueError`. The default segments pass these checks for columns 0.1–0.6 µm in diameter with shells 0.15–0.5 µm thick, the other dimensions being those of this device; the accuracy has been compared with a refined mesh only for the dimensions of this device; changing only the shell to 0.1 µm, or only the diameter to 0.7 µm, already fails the surface check. The [expressions](#doping-expressions) of `doping` refer to these dimensions, so the doping changes with the mesh.
 
-Four constants at the top of the script set the cell sizes. Cells within `FINE` (0.1 µm) of these interfaces are `FINE` in size, growing linearly to `COARSE` (4 µm) at `GRADING` (5 µm), through `Distance` and `Threshold` fields. The front rim of the column is divided evenly into chords no longer than `RIM` (0.05 µm). The 3D mesh is Delaunay (`Mesh.Algorithm3D = 1`), followed by one pass of `Mesh.Optimize`. The Gmsh 2.2 coordinates are depth, pixel x and pixel y in cm.
+A wider column needs smaller radial ratios, given in Python; put the mesh it writes in the project's `components/device/` together with the changed device file. For a diameter of 1.0 µm:
 
-`center` holds only front triangles with all three vertices on or inside the $0.25\ \mu\text{m}$ column rim. The rim has 32 segments and the contact covers 99.36% of the disk; with the 16 segments that `FINE` alone gives, it would cover 97.45%. `trench` covers the square trench ring on the front and the whole back face at $35\ \mu\text{m}$. The trench is grounded and `center` ramps from 0 to +57 V with the [field solver](../core/field.md) defaults. To import an earlier Sentaurus field ordered x, y, depth, use a separate device file retaining `mesh.mesher = "sde"`.
+```python
+from importlib import import_module
+from pathlib import Path
 
-Each tetrahedron occupies one sixth of the absolute vertex determinant. DEVSIM can overestimate the volume summed over `NodeVolume` on oblique meshes, affecting integrated charge. Uniform resampling of the 3D field can also suppress the peak around the column. Peak fields and single-electron multiplication depend on mesh spacing. Compare refinements on the original mesh. The local `vanOverstraeten` model gives no finite steady multiplication on a path whose breakdown integral reaches 1.
+from raser.core.device.build_device import device_json
 
-The 57 V values below all come from the earlier mesh with 16 rim segments (commit `00db4677c`); the mesh with 32 segments has not been solved yet. Halving `FINE` from 0.1 to 0.05 µm raises the node count from 48,875 to 199,143 and the nodal peak from 681 to 745 kV/cm (+9.4%). It has yet to converge. The peak sits near the bottom of the spherical cap at depth about 25.5 µm, 0.3–0.4 µm off the axis. On the axis at depths 25–30 µm the breakdown integral is 2.12 and 2.09, both above unity. An integral above unity only says that the path has no finite steady multiplication; the closeness of the two values does not show that the peak has converged, and no gain follows from it.
+lgad_3d = import_module("raser.components.device.3D-LGAD")
+device = device_json("3D-LGAD")
+device["column_width_um"] = 1.0
+lgad_3d.build_3d_lgad_mesh(
+    device, device["mesh"]["gmsh_mesh"], Path("3D-LGAD.msh"), prog_trans=1.2
+)
+```
 
-The tests in `tests/components/test_3d_lgad_mesh.py` check that `center` covers more than 98% of the disk along with `trench` coverage, shell/tip doping geometry, tetrahedral volume, and non-negative edge couplings (the full 3D 57 V field solve and mesh-convergence tests are deferred to the 3D mesh and tetrahedral-quadrature follow-up in issue #188). On the earlier 16-segment 57 V solutions, measuring the spread across eight 45° sectors along the column (depths 5–20 µm, 0.8–1.2 µm off-axis in 0.05 µm rings) and at the tip (depths 24–27 µm within 1 µm of the axis) gave 2.29% and 3.41% along the column and 8.05% and 6.59% at the tip for `FINE` of 0.1 and 0.05 µm, which does not show azimuthal symmetry to within a few percent.
+The example writes only the mesh; `column_width_um` in the device file has to be changed to the new dimension as well. With a shell of 0.5 µm, `prog_trans=1.2` for diameters of 0.8 and 1.0 µm, and `prog_shell=1.0` as well for 2.0 µm, give meshes that pass the checks but have not been compared with refined ones; a thinner shell may need other values.
+
+The mesh divides the pixel into two parts. A square prism of side $4\ \mu\text{m}$ round the axis holds, from the inside out, the column, the diffusion shell, and epitaxy that passes from round to square; near the tip the shell closes in a concentric hemisphere. Outside the prism, bricks split into tetrahedra fill the epitaxy, the half of the trench inside the pixel, and the substrate. There are three reasons for this layout:
+
+- **Every step of the doping lies on mesh faces.** A cell counts with the concentration at its centroid, so cells across a step would turn the interface into a staircase. Mesh faces follow the column wall, the column end, the cylinder and hemisphere of the shell, the inner trench walls, and the top of the substrate. Inside the shell the tip sphere meets the shell along the column on a part of the sphere; the last few layers along the shaft lie at the depths where this part passes through the radial nodes of the shell, and no cell lies across it. Flat cell faces approximate the circles and the sphere, and the volumes of the shell inside and outside the sphere differ from the exact ones by about 1%.
+- **The field peaks on the outer face of the shell,** so the radial steps shrink towards it from both sides, to first layers a few tens of nanometres thick.
+- **Carrier densities must not solve to negative values,** which requires a nonnegative [signed Voronoi face](../core/field.md) for every edge. The cells are therefore Delaunay cells, with radial mesh lines along the shaft; only one eighth of the pixel is triangulated and then mirrored into the other seven, so the mesh has the symmetry of the pixel.
+
+The mesh has about 26,000 nodes. Near the tip a few tetrahedra are almost flat; the constant field inside them is meaningless, and the peak field is taken from the recovered nodal field. The Gmsh 2.2 coordinates are depth, pixel x, and pixel y in cm. The epitaxy, substrate, and electrodes share silicon nodes in `bulk`. Where they overlap the column takes precedence, then the tip sphere, then the shell.
+
+`center` holds only the front triangles inside the column, and `trench` covers the square trench ring on the front and the whole back face at $35\ \mu\text{m}$. The trench is grounded and `center` ramps from 0 to +57 V with the [field solver](../core/field.md) defaults.
+
+To import a Sentaurus field ordered x, y, depth, use a separate device file retaining `mesh.mesher = "sde"`.
+
+This device enables [tetrahedral quadrature](../core/field.md) (`mesh.gmsh_mesh.tetrahedral_quadrature`): the fixed charge counts each cell's geometric volume with the doping at its centroid.
+
+**The device breaks down at about 60 V and should not be used above it;** the default bias of the device file is 57 V. This is the value of the model with its present tip doping and no bias limit for the fabricated sensor (see below the table). Breakdown means that the impact ionization integral along a field line reaches 1, beyond which the local model has no finite steady multiplication. From 50 V the field peaks at the lower end of the cylinder of the shell, right beside the tip sphere. With 1.3, 1.5, and 1.75 times the mesh segments the peak field rises by only 1–2% and the breakdown voltage by only about 0.5 V: for these two quantities the default mesh is good enough, and its breakdown voltage is slightly on the safe side. The ramp of the default mesh from 0 to 60 V, without the capacitance, took about 3 hours on one thread of a cluster and about 5.7 GB of memory; the next step, from 60 to 63.2 V, did not converge.
+
+No command gives the peak field and the ionization integral; they come from `Potential_<V>V.pkl` of the field node, by taking the constant field of each tetrahedron and averaging it onto the nodes by volume. The ionization integral uses the `vanOverstraeten` coefficients at 300 K along the lines of this field and is accumulated from the end where the electrons leave (the column). Interpolation onto a uniform grid lowers the peak around the column and does not replace the nodal values.
+
+The [breakdown check](../core/current.md) of `raser current` and later stages integrates along the depth only and gives less; it raises `ValueError` only about 1 V above the breakdown voltage given here.
+
+Comparison with the paper: `arXiv:2412.13016`, Sec. IV, gives for this layout (A21-21) full depletion at about 10 V, and the capacitance of this device also levels off after about 10 V. In the paper the collected charge rises by impact ionization at 40–50 V and waveforms were measured up to 55 V; the breakdown voltage computed for this device lies above that. With the light of the paper (1064 nm over the whole $5 \times 5$ array, scaled to 1 at 10 V) the collected charge agrees with the paper at 5–20 V and is too low from 30 V on: this device rises only to 1.45 at 50 V, well below Fig. 11 of the paper. The cause of the difference has not been found, and the gain above 30 V is not a prediction. At 50 V the paper has a largest field of about $3.5 \times 10^5\ \text{V/cm}$ at the bottom of the column, and this device a peak field of about $4.3 \times 10^5\ \text{V/cm}$, more than a fifth higher; the paper does not give the doping profile and diffusion depth of its simulation, and the cause of the difference has not been found.
+
+`tests/components/test_3d_lgad_mesh.py` checks the mesh, contacts, doping, fixed charge, and edge couplings and solves no bias; the results above were computed separately on a cluster.
 
 | Quantity | Value | Source |
 | --- | --- | --- |
 | Pixel, epitaxy thickness, epitaxy doping | $35 \times 35\ \mu\text{m}$ (layout A21-21), $30\ \mu\text{m}$, p-type $2 \times 10^{13}\ \text{cm}^{-3}$ | `arXiv:2412.13016`, Table I and Sec. III |
 | Trench width, column diameter, column depth, trench depth | $0.5\ \mu\text{m}$, $0.5\ \mu\text{m}$, $25\ \mu\text{m}$, $35\ \mu\text{m}$ | `arXiv:2412.13016`, Table I and Sec. III |
 | Doping of the p-type substrate | $2 \times 10^{19}\ \text{cm}^{-3}$ | `arXiv:2412.13016`, Sec. III |
-| Donors of the column | a round column, $2 \times 10^{20}\ \text{cm}^{-3}$ | the TCAD simulation by Zhong Dai (see below the table) |
-| Diffused shell round the column | $0.5\ \mu\text{m}$ thick; $3 \times 10^{17}\ \text{cm}^{-3}$ of donors inside a sphere of radius $0.75\ \mu\text{m}$ (the radius of the column and the thickness of the shell) centred half a column diameter above the end of the column, $5 \times 10^{17}\ \text{cm}^{-3}$ outside it. The sphere closes the shell $0.5\ \mu\text{m}$ below the end of the column and reaches up the column to $0.96\ \mu\text{m}$ above its end | same |
-| Acceptors of the trench | $2 \times 10^{19}\ \text{cm}^{-3}$ | same |
+| Donors of the column | a round column, $2 \times 10^{20}\ \text{cm}^{-3}$ | the TCAD simulation by Zhong Dai, `57V.tdr` (see below the table) |
+| Diffused shell along the column | $0.5\ \mu\text{m}$ thick, $5 \times 10^{17}\ \text{cm}^{-3}$ of donors | same |
+| Softened column tip | only $1 \times 10^{17}\ \text{cm}^{-3}$ of donors inside a sphere of radius $0.75\ \mu\text{m}$ (the column radius plus the shell thickness) centred half a column diameter above the end of the column. The sphere closes the shell $0.5\ \mu\text{m}$ below the end of the column and reaches up the column to $0.96\ \mu\text{m}$ above its end | a special contribution of Zhong Dai, from the TCAD simulation `tipsoft_V61_coupled_noav_des.tdr`; neither paper mentions it (see below the table) |
+| Acceptors of the trench | $2 \times 10^{19}\ \text{cm}^{-3}$ | the TCAD simulation by Zhong Dai, `57V.tdr` |
 | Bandgap narrowing of the heavy doping | `"bandgap_narrowing": "Slotboom"` | Slotboom and de Graaff, *Solid-State Electron.* 19 (1976) 857 |
 | Thickness of the substrate ($695\ \mu\text{m}$ in the paper) | meshed for the $5\ \mu\text{m}$ down to the bottom of the trench, the back contact at the potential of the trench | simplification |
 | Trench, polysilicon | the pixel holds half the width of the trench; polysilicon is taken as silicon | simplification |
 | Front face | no oxide or interface charge | simplification |
 
-The doping of the electrodes is that of the TCAD simulation of this sensor by Zhong Dai, `output/field/3d_lgad_pixel/57V.tdr` (2026-04-23, not under version control, sha256 `b479f88c…ad6be7`), read with HDF5 from the datasets `DonorConcentration` and `AcceptorConcentration` of its regions. In the TDR the nodes of $3 \times 10^{17}$ reach up to $0.957\ \mu\text{m}$ above the end of the column on its surface ($0.25 + \sqrt{0.75^2 - 0.25^2}$), to $0.25\ \mu\text{m}$ above it on the outer surface of the shell, and down to $0.5\ \mu\text{m}$ below it on the axis: all consistent with this sphere. The papers give about $4 \times 10^{20}$ of phosphorus and $2.8 \times 10^{21}\ \text{cm}^{-3}$ of boron for the polysilicon (`arXiv:2510.10031`, Sec. II) and no depth of diffusion.
+The doping of the electrodes is that of the TCAD simulations of this sensor by Zhong Dai, read with HDF5 from the datasets `DonorConcentration` and `AcceptorConcentration` of the regions. The column, the shell along it and the trench come from `output/field/3d_lgad_pixel/57V.tdr` (2026-04-23, sha256 `b479f88c…ad6be7`), the tip from `output/tipsoft_V61_coupled_noav_des.tdr` (2026-04-19, sha256 `7c779ca4…b23494`). Both files have the same geometry; neither is under version control.
+
+**The softened column tip is a special contribution of Zhong Dai.** The pn junction below the column is a sphere, and the donors inside it are a fifth of those in the shell along the column, which relieves the field at the end of the column. Neither `arXiv:2412.13016` nor `arXiv:2510.10031` mentions this treatment or gives a shape of the tip. v1 of the former gave a related hint: it reports a measured breakdown at about $60\ \text{V}$ against about $46\ \text{V}$ in its simulation and attributes the difference to the sharpness of the simulated and the fabricated junction at the bottom of the cathode; v2 dropped the sentence. $1 \times 10^{17}\ \text{cm}^{-3}$ is the value of Zhong Dai's simulation, not a measurement; the later `57V.tdr` has $3 \times 10^{17}\ \text{cm}^{-3}$ inside the same sphere, and no record gives the reason for either value. The value matters a great deal: with $3 \times 10^{17}\ \text{cm}^{-3}$ the breakdown voltage drops to about 50 V, below the 55 V of the waveforms measured in the paper, so $1 \times 10^{17}\ \text{cm}^{-3}$ is used here. For the same reason a computed breakdown voltage close to the one measured in v1 does not validate the model. In both TDR files the column of $2 \times 10^{20}\ \text{cm}^{-3}$ also ends in a hemisphere; here it ends flat.
+
+**This doping is an effective model, not the profile of the fabricated sensor, and the computed breakdown voltage is no prediction for it.** In these TDR files the donors of the column, the shell, and the tip sphere are one constant each, whereas phosphorus that diffuses out of the polysilicon column should fall continuously from its surface. With such a graded profile the device breaks down earlier, not later: with donors that fall as a Gaussian or a complementary error function from $2 \times 10^{20}$ at the surface of the column to $2 \times 10^{13}\ \text{cm}^{-3}$ at the outer face of the shell, and no sphere at the tip, the breakdown voltage is below 50 V for a shell 0.5 µm thick, and about 10 V lower still for the Gaussian profile in a shell half as thick. The reason is that the lightly doped sphere of this device is depleted below the column and takes part of the voltage, while a graded profile is heavy near the column and concentrates the field.
+
+A published process simulation supports a graded profile, but the measured breakdown voltage does not, so the present doping stays for now. The Jožef Stefan Institute and the Institute of Microelectronics of the Chinese Academy of Sciences have simulated such a device together: in the process simulation the diffused layer after annealing runs continuously round the shaft and the end of the column, without a separate lightly doped sphere, while the device simulation still uses an abrupt column and states that the doping profile of the columns is not yet implemented (talk by G. Kramberger, [4th DRD3 week, November 2025](https://indico.cern.ch/event/1581713/contributions/6759412), slide 15). Test structures of the same collaboration ($35 \times 35\ \mu\text{m}$, column 0.5 µm wide and 20 µm deep) break down at about 62 V (talk by M. Puklavec, [21st Trento Workshop, February 2026](https://indico.cern.ch/event/1586892/contributions/6846212), slides 2 and 4). With only the column depth changed to 20 µm this device breaks down about 3 V above the measurement and the Gaussian profile (shell 0.5 µm thick) about 11 V below it: the graded profile is closer to the process, yet further from the measurement. The cause has not been found, and no published anneal condition or diffusion depth is known. A profile from the process should replace this doping once there is one.
+
+The column has the etched depth of the paper, $25\ \mu\text{m}$; the model of Zhong Dai has $23.25\ \mu\text{m}$. According to `arXiv:2412.13016` the etching of the column stops $5$–$10\ \mu\text{m}$ from the substrate (Sec. II) and the actual column is believed to be shallower than $25\ \mu\text{m}$ (Sec. IV); a shallower column breaks down later (at about 65 V for a depth of 20 µm). The papers give about $4 \times 10^{20}$ of phosphorus and $2.8 \times 10^{21}\ \text{cm}^{-3}$ of boron for the polysilicon (`arXiv:2510.10031`, Sec. II) and no depth of diffusion; the values of Zhong Dai are used here.

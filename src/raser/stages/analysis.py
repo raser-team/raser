@@ -3,8 +3,11 @@ experiment, from what its jobs left in their nodes."""
 
 from __future__ import annotations
 
+import csv
 import json
 import math
+import os
+import tempfile
 from functools import partial
 from pathlib import Path
 from typing import IO
@@ -55,11 +58,14 @@ from raser.core.trigger.job import read_trigger_stages
 from raser.core.trigger.job import read_triggered
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
+from raser.supports.paths import refuse_in_templates
 from raser.lifecycle.nodes import node_dir
 from raser.lifecycle.workflow import batches
 from raser.lifecycle.workflow import complete_points
 from raser.lifecycle.workflow import jobs_of_points
 from raser.lifecycle.workflow import set_apart
+from raser.supports.components import component_directory
+from raser.supports.paths import project_root_context
 
 
 def components_of(jobs, name: str) -> dict[str, Any]:
@@ -101,11 +107,22 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 #     (including jobs without a reconstruction table), require recorded trigger files, and
 #     write `drift_losses` even when no event triggered.
 # 14: each position of an edge trigger draws `trigger_amplitude` over all jobs of the point.
-# POSITIONS_FORM (= RESULT_FORM + 1 = 15): multi-position points written by `write_point`
+# 15: `equivalent_noise_charge` of a point with noise; every other key keeps its value of 14.
+# 16 was the multi-position form paired with 15.
+# 17: strip capacitances from the readout circuit, also for points without noise.
+# POSITIONS_FORM (= RESULT_FORM + 1 = 18): multi-position points written by `write_point`
 #     additionally sum each position's own deposited energy and index `trigger_stages.trigger.level_V`
 #     by job (invalidating both historical form 12 and form 13 multi-position nodes).
-RESULT_FORM = 14
+#     Lazily pre-screened timeres runs keep the same form because their upstream current/readout/digitizer
+#     node IDs already differ from unscreened runs; their result.json additionally records top-level
+#     `pre_screened`, per-slot `pre_screened_by` / `pre_screened_skipped` on `positions.<slot>`,
+#     `trigger_stages.single_trigger.<slot>`, `timing.false_hits.<other>`, and
+#     `timing.event_rates.positions.<slot>`, with `null` for unmeasured single-channel fields
+#     (`false_hits.<other>.candidates` / `expected` plus upper bounds, and
+#     `event_rates.positions.<slot>.S_hz` / `noise_share`).
+RESULT_FORM = 17
 POSITIONS_FORM = RESULT_FORM + 1
+COINCIDENCE_FIT = 2  # Starting with 2, the point also writes pair_events.csv.
 
 
 def positions(jobs):
@@ -119,9 +136,18 @@ def positions(jobs):
     """
     names = {name for _, job_nodes in jobs for name in job_nodes}
     if not any(name.split(".")[0] == "current" for name in names):
-        root = jobs[0][0]
-        flow = workflow.WORKFLOWS[json.loads((Path(root) / "config.json").read_text())["workflow"]]
-        names = {piece.name for piece in workflow.of_run(flow, workflow.read_config(flow, root).get("set", {})).slices}
+        root = Path(jobs[0][0])
+        flow = workflow.WORKFLOWS[json.loads((root / "config.json").read_text())["workflow"]]
+        with (
+            project_root_context(workflow.active_project_root(flow, root)),
+            component_directory(root),
+        ):
+            names = {
+                piece.name
+                for piece in workflow.of_run(
+                    flow, workflow.read_config(flow, root).get("set", {})
+                ).slices
+            }
     return sorted(name.split(".", 1)[1] for name in names if name.startswith("current."))
 
 
@@ -264,6 +290,56 @@ def _device_files(components):
     return devices
 
 
+def _slice_pre_screening(experiment, job_nodes, position: str) -> tuple[str | None, int]:
+    """Read (pre_screened_by, pre_screened_skipped) recorded on current.<position>."""
+    name = slice_name("current", position)
+    cur_path = slice_file(experiment, job_nodes, name)
+    if cur_path.is_file():
+        with h5py.File(str(cur_path), "r") as file:
+            if "pre_screened_by" in file.attrs:
+                return (
+                    str(file.attrs["pre_screened_by"]),
+                    int(file.attrs.get("pre_screened_skipped", 0)),
+                )
+    record = cur_path.parent / "node.json"
+    if record.is_file():
+        notes = json.loads(record.read_text(encoding="utf-8")).get("notes") or {}
+        if "pre_screened_by" in notes:
+            return (
+                str(notes["pre_screened_by"]),
+                int(notes.get("pre_screened_skipped", 0)),
+            )
+    return None, 0
+
+
+def _pre_screened_of(jobs, found: list[str]) -> dict[str, tuple[str, int]]:
+    """Pre-screening metadata across the jobs of a point: position -> (by, total_skipped)."""
+    screened: dict[str, tuple[str, int]] = {}
+    for position in found:
+        name = slice_name("current", position)
+        modes: set[str | None] = set()
+        total_skipped = 0
+        for experiment, job_nodes in jobs:
+            if name not in job_nodes:
+                continue
+            cur_path = slice_file(experiment, job_nodes, name)
+            if not cur_path.is_file() and not (cur_path.parent / "node.json").is_file():
+                continue
+            by, skipped = _slice_pre_screening(experiment, job_nodes, position)
+            modes.add(by)
+            total_skipped += skipped
+        if len(modes) > 1:
+            raise ValueError(
+                f"{_where(position)}: its jobs mix pre-screened and unscreened currents: "
+                f"{sorted(modes, key=str)}"
+            )
+        if modes:
+            only = next(iter(modes))
+            if only is not None:
+                screened[position] = (only, total_skipped)
+    return screened
+
+
 def field_slot(experiment, job_nodes, position):
     """The device-table slot the field of `position` reads, from the upstream
     of its current node; None for a chain of one device, whose field is
@@ -275,6 +351,12 @@ def field_slot(experiment, job_nodes, position):
         )
     upstream = json.loads(record.read_text(encoding="utf-8"))["inputs"]["upstream"]
     fields = [name for name in upstream if name == "field" or name.startswith("field.")]
+    if len(fields) > 1 and position is not None:
+        screener, _ = _slice_pre_screening(experiment, job_nodes, position)
+        if screener is not None and screener != position:
+            screener_slot = field_slot(experiment, job_nodes, screener)
+            if screener_slot is not None:
+                fields = [name for name in fields if name != f"field.{screener_slot}"]
     if len(fields) != 1:
         raise ValueError(f"{record}: {_where(position)} reads {sorted(fields)} for its field, not one")
     field = fields[0]
@@ -437,6 +519,60 @@ def write_pixel_position(result, tables, pictures, position=None):
             return
     device = _resolve_device(tables, position)
     _core_write_pixel_position(result, _strip_entries(tables), device, pictures, position=position)
+
+
+def _strip_capacitance(file):
+    """Capacitances [pF] used in the readout circuit of a row of strips."""
+    if "device_circuit" not in file.attrs:
+        return None
+    circuit = json.loads(file.attrs["device_circuit"])
+    between = circuit.get("between_electrodes")
+    if between is None:
+        return None
+    total = circuit["junction_capacitance"]["farad"]
+    # Each entry already refers to one neighbour at that distance.
+    neighbours = between["farad"]
+    coupling = circuit["coupling_capacitance"]
+    return {
+        "total": {name: farad * 1e12 for name, farad in total.items()},
+        "nearest_neighbour": neighbours[0] * 1e12 if neighbours else None,
+        "ac_coupling": coupling["farad"] * 1e12 if coupling is not None else None,
+    }
+
+
+def write_enc(result, jobs, position=None):
+    """Add `equivalent_noise_charge` [electrons] to `result`: by electrode,
+    that of a charge put on it within one time bin. The jobs of a point
+    differ only in the length of their record, and one too short for the
+    pulse to peak gives too large a value: the smallest is taken, None where
+    the charge moves the output in no job. Without noise or behind a
+    resistive layer the files have no ENC. A strip row also contributes its
+    capacitances [pF], which must agree across jobs at this position."""
+    name = slice_name("readout", position)
+    smallest: dict[str, float] = {}
+    capacitance = None
+    for experiment, job_nodes in jobs:
+        path = job_file(experiment, job_nodes, name) if name in job_nodes else None
+        if path is None:
+            continue
+        with h5py.File(path, "r") as file:
+            values = _strip_capacitance(file)
+            if values is not None:
+                if capacitance is not None and values != capacitance:
+                    raise ValueError(
+                        f"{path}: strip capacitances differ between jobs of the point"
+                    )
+                capacitance = values
+            if "enc_injection" not in file:
+                continue
+            for electrode, value in zip(file.attrs["electrodes"].tolist(), file["enc_injection"][()]):
+                smallest[electrode] = float(np.fmin(smallest.get(electrode, math.nan), value))
+    if capacitance is not None:
+        result["strip_capacitance_pF"] = capacitance
+    if smallest:
+        result["equivalent_noise_charge"] = {
+            electrode: None if math.isnan(value) else value for electrode, value in smallest.items()
+        }
 
 
 # bins of depth of the loss figure, over the thickness of the device
@@ -706,7 +842,9 @@ def rate_of_events(jobs):
     return event_rate(source["inputs"]["components"]["source"], generated, fraction), recorded
 
 
-def pair_timing(jobs, times, amplitudes, folder, summaries):
+def pair_timing(
+    jobs, times, amplitudes, folder, summaries, *, pre_screened=None, point=None
+):
     """What `core.analysis.pairs.pair_timing` gives for the events selected
     at every position of a point, read from the digitizer files of its jobs,
     and the picture pair_time_difference_<a>_<b> of each pair in `folder`.
@@ -715,6 +853,9 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
     times  : position -> what `event_times` gives for its selected events
     amplitudes : position -> the amplitude threshold [V] of its selection
     summaries  : what `deposit_summaries` gives of `jobs` at every position
+    point      : position results and trigger counts for the per-event table
+    pre_screened : optional position -> (by_position, skipped_count) mapping for
+               lazily pre-screened positions
     """
     found = sorted(times)
     trigger_logic = coincidence_of(jobs, found)
@@ -777,6 +918,19 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
         for position in found
     }
     per_event, recorded = rate_of_events(jobs)
+    deposit_hits = (
+        {
+            pos: {
+                (place, int(event))
+                for place, summary in enumerate(summaries)
+                for event, t in summary.earliest[pos].items()
+                if not np.isnan(t)
+            }
+            for pos in pre_screened
+        }
+        if pre_screened
+        else None
+    )
     result, differences = _core_pair_timing(
         times,
         selected,
@@ -786,15 +940,143 @@ def pair_timing(jobs, times, amplitudes, folder, summaries):
         per_event,
         recorded,
         trigger_logic,
+        pre_screened=pre_screened,
+        deposit_hits=deposit_hits,
     )
     for pair, (values, signal) in differences.items():
-        plots.draw_pair_differences(
-            pair, values, signal, result["differences"][pair], folder
-        )
+        widths = result["differences"][pair]
+        if pair == "dut-ref" and len(times) == 2:
+            audit: dict | None = None
+            if point is not None:
+                audit = {}
+                _check_recorded(folder.parent, point, selected, times, audit)
+            _draw_pair(values, signal, widths, folder, audit=audit)
+        else:
+            plots.draw_pair_differences(pair, values, signal, widths, folder)
     return result
 
 
-def _point_result(jobs, tables, position, events_path, pictures, summaries):
+def _draw_pair(values, signal, widths, folder, *, audit=None):
+    """Use exactly the same inclusive window in seconds for the histogram and the counts."""
+    windows = {}
+    masks = {}
+    for name, fit in widths["S+B"].items():
+        if "error" in fit:
+            continue
+        low, high = fit["window"]
+        difference = values[name]
+        inside = (difference >= low) & (difference <= high)
+        masks[name] = inside
+        s, b = difference[inside & signal], difference[inside & ~signal]
+        if s.size + b.size != fit["window_events"]:
+            raise ValueError(f"inconsistent S+B fit window count for {name}")
+        windows[name] = s, b
+    plots.draw_pair_differences("dut-ref", values, signal, widths, folder, fit_windows=windows)
+    with (folder / "fit_counts.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["difference", "sample", "method", "input_S", "input_B", "final_S", "final_B", "final_total",
+                         "sigma_ps", "sigma_error_ps", "rounds", "error"])
+        for name, fit in widths["S+B"].items():
+            counts = tuple(part.size for part in windows[name]) if name in windows else (None, None)
+            writer.writerow(["dut-ref", "S+B", name, widths["S"][name]["events"], widths["B"][name]["events"],
+                             *counts, fit.get("window_events"),
+                             _ps(fit.get("sigma")), _ps(fit.get("sigma_error")), fit.get("rounds"), fit.get("error")])
+    if any("iterations" in fit for fit in widths["S+B"].values()):
+        with (folder / "fit_rounds.csv").open("w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(["method", "round", "low_ps", "high_ps", "S", "B", "mean_ps", "trial_sigma_ps",
+                             "relative_change", "status"])
+            for name, fit in widths["S+B"].items():
+                history = fit["iterations"]
+                previous = None
+                if not history:
+                    writer.writerow([name, 0, None, None, None, None, None, None, None, fit["error"]])
+                for step in history:
+                    low, high = step["window"]
+                    keep = (values[name] >= low) & (values[name] <= high)
+                    s, b = np.count_nonzero(keep & signal), np.count_nonzero(keep & ~signal)
+                    if s + b != step["window_events"]:
+                        raise ValueError(f"inconsistent S+B iteration count for {name}")
+                    sigma = step.get("sigma")
+                    change = None if previous is None or sigma is None else abs(sigma / previous - 1)
+                    status = fit.get("error", "converged") if step is history[-1] else "continue"
+                    writer.writerow([name, step["rounds"], _ps(low), _ps(high), s, b, _ps(step.get("mean")),
+                                     _ps(sigma), change, status])
+                    previous = sigma
+    if audit is not None:
+        _write_pair_events(folder, audit, values, masks)
+    return masks
+
+
+def _ps(seconds):
+    return None if seconds is None else seconds / 1e-12
+
+
+def _write_tables(results, folder):
+    """Export the stored summaries for a single point or an ordered threshold scan."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (
+        (folder / "selection.csv").open("w", newline="", encoding="utf-8") as selections,
+        (folder / "event_rates.csv").open("w", newline="", encoding="utf-8") as rates,
+        (folder / "timing_resolution.csv").open("w", newline="", encoding="utf-8") as resolutions,
+    ):
+        selection, rate, resolution = csv.writer(selections), csv.writer(rates), csv.writer(resolutions)
+        prefix = ["dut_mV", "ref_mV"]
+        selection.writerow([*prefix, "trigger_mode", "require", "channel", "stage", "S", "B", "total",
+                            "pre_screened_by", "amplitude_cut_mV"])
+        rate.writerow([*prefix, "channel", "S_Hz", "B_Hz", "noise_and_noise_Hz", "noise_share",
+                       "pre_screened_by", "error"])
+        resolution.writerow([*prefix, "difference", "sample", "method", "events", "window_events",
+                             "low_ps", "high_ps", "mean_ps", "sigma_ps", "sigma_error_ps", "rounds", "error"])
+        for result in results:
+            stages = result["trigger_stages"]
+            trigger = stages["trigger"]
+            levels = trigger["level_V"]
+            volts = [";".join(dict.fromkeys("" if v is None else f"{v * 1e3:.15g}" for v in levels[slot]))
+                     for slot in ("dut", "ref")]
+            timing = result["timing"]
+            event_rates = timing["event_rates"]
+            widths = []
+            for slot in ("dut", "ref"):
+                position = result["positions"][slot]
+                channel = position["timing"]
+                pre = position.get("pre_screened_by")
+                cut = position["reconstruction"]["amplitude_threshold"]
+                s, b = (channel["windows"][kind] for kind in ("S", "B"))
+                joint = timing[slot]
+                crossings = stages["single_trigger"][slot]
+                for step, ns, nb, total in (
+                    ("digitized", s["windows"], b["windows"], s["windows"] + b["windows"]),
+                    (
+                        "single_trigger",
+                        crossings.get("S"),
+                        crossings.get("B"),
+                        crossings["events"],
+                    ),
+                    ("recorded", s["triggered"], b["triggered"], channel["events"]),
+                    ("selected", s["selected"], b["selected"], channel["selected"]),
+                    ("both_selected", joint["signal"], joint["noise_only"], joint["signal"] + joint["noise_only"]),
+                ):
+                    selection.writerow([*volts, trigger["mode"], trigger["require"], slot, step, ns, nb, total, pre, cut])
+                single = channel.get("times") or {"": {"error": channel.get("error")}}
+                widths.append((f"{slot}-truth", "S", single))
+            for slot in ("dut", "ref", "coincidence"):
+                if "error" in event_rates:
+                    row = event_rates
+                else:
+                    row = event_rates[slot] if slot == "coincidence" else event_rates["positions"][slot]
+                rate.writerow([*volts, slot, row.get("S_hz"), row.get("B_hz"), row.get("noise_and_noise_hz"),
+                               row.get("noise_share"), row.get("pre_screened_by"), row.get("error")])
+            widths.extend(("dut-ref", kind, times) for kind, times in timing["differences"]["dut-ref"].items())
+            for difference, kind, times in widths:
+                for name, fit in times.items():
+                    low, high = fit.get("window", (None, None))
+                    resolution.writerow([*volts, difference, kind, name, fit.get("events"), fit.get("window_events"),
+                                         _ps(low), _ps(high), _ps(fit.get("mean")), _ps(fit.get("sigma")),
+                                         _ps(fit.get("sigma_error")), fit.get("rounds"), fit.get("error")])
+
+
+def _point_result(jobs, tables, position, events_path, pictures, summaries, *, pre_screened=None):
     """The result of one position of a point and what it has no result of for
     too few events.
 
@@ -829,7 +1111,9 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
         places.append(place)
     missed = None if position is None else [summaries[place].missed[position] for place in places]
     efficiencies, charges = event_collection(currents, no_drift=no_drift, missed=missed)
-    result = {}
+    result: dict[str, Any] = {}
+    if pre_screened is not None:
+        result["pre_screened_by"], result["pre_screened_skipped"] = pre_screened
     if tables:
         threshold, amplitude_threshold, fractions, edge = table_setting(tables[0][3])
         result["reconstruction"] = {
@@ -851,6 +1135,7 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
     result["energy_resolution"] = {"charge": energy_resolution(charges)}
     energies = np.array([energy for summary in summaries for energy in summary.energies[position]], dtype="float64")
     result["deposited_energy"] = energy_spread(energies)
+    write_enc(result, jobs, position)
     write_drift_losses(result, tables, pictures, position)
     if position is not None:
         draw_trigger_amplitudes(tables, position, pictures)
@@ -893,6 +1178,282 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries):
     write_strip_position(result, tables, pictures, position)
     write_pixel_position(result, tables, pictures, position)
     return result, missing, times
+
+
+def _check_recorded(folder, result, indices, tables, audit):
+    """Match the raw trigger IDs to selected rows before attributing any background."""
+    stages = result["trigger_stages"]
+    trigger = stages["trigger"]
+    with h5py.File(folder / "trigger_stages.h5", "r") as file:
+        def keys(name, summary):
+            ids = file[name][()]
+            if ids.shape != (summary["events"], 2) or ids.dtype.kind not in "iu":
+                raise ValueError(f"{folder}: invalid trigger IDs for {name}")
+            unique = set(map(tuple, ids))
+            if len(unique) != len(ids):
+                raise ValueError(f"{folder}: duplicate trigger IDs for {name}")
+            return unique
+
+        before = keys("before_trigger", stages["before_trigger"])
+        recorded = keys("triggered", stages["triggered"])
+        coincident = keys("coincidence_trigger", stages["coincidence_trigger"])
+        singles = {p: keys(f"single_trigger/{p}", stages["single_trigger"][p]) for p in indices}
+        mode = trigger["mode"]
+        if file.attrs["mode"] != ("none" if mode is None else mode) or file.attrs.get("require") != trigger["require"]:
+            raise ValueError(f"{folder}: inconsistent trigger settings")
+        window = file.attrs["coincidence_window_s"]
+        if (None if np.isnan(window) else window) != trigger["coincidence_window_s"]:
+            raise ValueError(f"{folder}: inconsistent coincidence time window")
+        common = singles["dut"] & singles["ref"]
+        if not coincident <= common or (trigger["coincidence_window_s"] is None and common != coincident):
+            raise ValueError(f"{folder}: inconsistent two-channel trigger IDs")
+        if not (recorded | singles["dut"] | singles["ref"]) <= before:
+            raise ValueError(f"{folder}: trigger ID absent from digitized events")
+        counts = {p: result["positions"][p]["timing"]["events"] for p in indices}
+        if mode is None:
+            if before or recorded or coincident or any(singles.values()):
+                raise ValueError(f"{folder}: trigger IDs present without a trigger")
+            recorded = indices["dut"].keys() | indices["ref"].keys()
+        elif mode == "coincidence":
+            # With two slots every allowed monotone trigger accepts both hits
+            # in time, plus any slot that can trigger the readout on its own.
+            logic = parse_require(trigger["require"], indices)
+            expected = coincident.copy()
+            for slot, ids in singles.items():
+                if logic.value({slot}):
+                    expected.update(ids)
+            if recorded != expected or any(n != len(recorded) for n in counts.values()):
+                raise ValueError(f"{folder}: inconsistent recorded coincidence IDs")
+            if any(not rows.keys() <= recorded for rows in indices.values()):
+                raise ValueError(f"{folder}: selected event absent from trigger")
+        elif mode == "oscilloscope":
+            if recorded != common or any(len(singles[p]) != counts[p] or not rows.keys() <= singles[p]
+                                         for p, rows in indices.items()):
+                raise ValueError(f"{folder}: inconsistent independently recorded trigger IDs")
+            recorded = singles["dut"] | singles["ref"]
+        else:
+            raise ValueError(f"{folder}: unknown trigger mode {mode}")
+    for key in sorted(recorded):
+        cells: list[int | None] = []
+        for slot, rows in indices.items():
+            if key not in rows:
+                cells.extend((None, None))
+            else:
+                i = rows[key]
+                cells.extend((int(np.isfinite(tables[slot]["truth"][i])), int(tables[slot]["noise_only"][i])))
+        audit[key] = cells, None if mode is None else int(key in coincident)
+
+
+def _write_pair_events(folder, audit, values, masks):
+    with (folder / "pair_events.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["job", "event", "dut_deposit", "dut_noise_only", "ref_deposit", "ref_noise_only",
+                         "coincidence", "both_selected", "class", *(f"{name}_ps" for name in values),
+                         *(f"{name}_in_fit" for name in values)])
+        paired = 0
+        for key, (cells, coincidence) in audit.items():
+            selected = None not in cells
+            kind, differences = "", [None] * len(values)
+            included: list[int | None] = [None] * len(values)
+            if selected:
+                kind = "S" if cells[0] and cells[2] else "B"
+                differences = [_ps(x[paired]) if np.isfinite(x[paired]) else None for x in values.values()]
+                included = [int(masks[name][paired]) if name in masks and np.isfinite(x[paired]) else None
+                            for name, x in values.items()]
+                paired += 1
+            writer.writerow([*key, *cells, coincidence, int(selected), kind, *differences, *included])
+        if any(len(x) != paired for x in values.values()):
+            raise ValueError("the number of paired times differs from the event audit")
+
+
+def _saved_pair(folder, result, *, audit=None):
+    """Rejoin selected rows by (job, event). Truth, not waveform noise, defines S."""
+    widths = result["timing"]["differences"]["dut-ref"]
+    tables, indices = {}, {}
+    for slot in ("dut", "ref"):
+        path = folder / f"events.{slot}.h5"
+        with h5py.File(path, "r") as file:
+            table = {name: file[name][()] for name in ("job", "event", "truth", *widths["S+B"])}
+            if audit is not None:
+                table["noise_only"] = file["noise_only"][()]
+        counts = result["positions"][slot]["timing"]["windows"]
+        size = sum(counts[k]["selected"] for k in ("S", "B"))
+        for name in ("job", "event"):
+            if not np.issubdtype(table[name].dtype, np.integer):
+                raise ValueError(f"{path}: expected integer {name}")
+        if any(col.shape != (size,) for col in table.values()) or np.isinf(table["truth"]).any():
+            raise ValueError(f"{path}: invalid selected event columns")
+        if np.isnan(table["truth"]).sum() != counts["B"]["selected"]:
+            raise ValueError(f"{path}: background count disagrees with result.json")
+        rows = {key: i for i, key in enumerate(zip(table["job"], table["event"]))}
+        if len(rows) != size:
+            raise ValueError(f"{path}: duplicate (job, event)")
+        tables[slot], indices[slot] = table, rows
+    paired = sorted(indices["dut"].keys() & indices["ref"].keys())
+    if audit is not None:
+        _check_recorded(folder, result, indices, tables, audit)
+    for slot, table in tables.items():
+        selected = [indices[slot][key] for key in paired]
+        tables[slot] = {name: column[selected] for name, column in table.items()}
+        paired_counts = result["timing"][slot]
+        n_signal = np.isfinite(tables[slot]["truth"]).sum()
+        if n_signal != paired_counts["signal"] or len(selected) - n_signal != paired_counts["noise_only"]:
+            raise ValueError(f"{folder}: inconsistent {slot} joint selection")
+    dut, ref = tables["dut"], tables["ref"]
+    signal = np.isfinite(dut["truth"]) & np.isfinite(ref["truth"])
+    values = {name: dut[name] - ref[name] for name in widths["S+B"]}
+    for name, difference in values.items():
+        finite = np.isfinite(difference)
+        for kind, keep in (("S+B", finite), ("S", finite & signal), ("B", finite & ~signal)):
+            if np.count_nonzero(keep) != widths[kind][name]["events"]:
+                raise ValueError(f"{folder}: inconsistent {kind} pair count for {name}")
+    return values, signal, widths
+
+
+class _NotThresholdScan(ValueError):
+    """Valid analysis points that do not form one comparable threshold scan."""
+
+
+def _threshold_scan(points):
+    """Compare like windows and selections, in order of actual DUT voltage."""
+    baseline = None
+    scan = {}
+    for folder, record, result in points:
+        if set(result.get("positions", {})) != {"dut", "ref"} or "timing" not in result:
+            raise _NotThresholdScan(f"{folder}: expected DUT and reference timing results")
+        jobs = [dict(job) for job in record["inputs"]["jobs"]]
+        trigger = result["trigger_stages"]["trigger"]
+        levels = trigger["level_V"]
+        dut = set(levels["dut"])
+        if trigger["mode"] != "coincidence" or trigger["require"] != "all":
+            raise _NotThresholdScan(f"{folder}: expected a two-channel coincidence trigger requiring all")
+        if len(dut) != 1 or None in dut or len(levels["dut"]) != len(jobs):
+            raise _NotThresholdScan(f"{folder}: expected one DUT trigger level across all jobs")
+        if len(levels["ref"]) != len(jobs) or not all(v is not None and math.isfinite(v) for v in levels["ref"]):
+            raise _NotThresholdScan(f"{folder}: missing reference trigger level")
+        level = dut.pop()
+        if not math.isfinite(level) or level in scan:
+            raise _NotThresholdScan(f"{folder}: expected a distinct, fixed DUT trigger level")
+        # jobs_of_points orders timeres jobs by deposit. node.json sorts the
+        # entire chain instead, so its row numbers cannot index level_V.
+        try:
+            inputs = sorted((job["deposit"], job["digitizer.dut"], job["digitizer.ref"]) for job in jobs)
+        except KeyError as missing:
+            raise _NotThresholdScan(f"{folder}: missing input node {missing}") from missing
+        settings = (
+            list(zip(inputs, levels["ref"], strict=True)),
+            result.get("pre_screened"), trigger["coincidence_window_s"],
+            [result["positions"]["dut"]["timing"]["windows"][k]["windows"] for k in ("S", "B")],
+            [result["positions"][slot]["reconstruction"] for slot in ("dut", "ref")],
+        )
+        if baseline is not None and settings != baseline:
+            raise _NotThresholdScan(
+                f"{folder}: different sample, digitizer, pre-screening, reference level, "
+                "coincidence window or reconstruction"
+            )
+        baseline = settings
+        scan[level] = result
+    return sorted(scan.items())
+
+
+def _saved_point(folder):
+    record = nodes.read(folder)
+    if record["stage"] != "analysis" or record["state"] != "done":
+        raise ValueError(f"{folder}: expected a completed analysis node")
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    if set(result.get("positions", {})) != {"dut", "ref"} or "timing" not in result:
+        raise ValueError(f"{folder}: expected DUT and reference timing results")
+    for slot, position in result["positions"].items():
+        timing = position["timing"]
+        s, b = (timing["windows"][kind] for kind in ("S", "B"))
+        crossings = result["trigger_stages"]["single_trigger"][slot]
+        if (
+            record.get("inputs", {}).get("single_trigger_counts")
+            or "S" in crossings
+            or "B" in crossings
+        ):
+            for kind in ("S", "B"):
+                count = crossings.get(kind)
+                if (
+                    type(count) is not int
+                    or not 0 <= count <= timing["windows"][kind]["windows"]
+                ):
+                    raise ValueError(
+                        f"{folder}: invalid {kind} single-trigger count for {slot}"
+                    )
+            if crossings["S"] + crossings["B"] != crossings["events"]:
+                raise ValueError(
+                    f"{folder}: inconsistent single-trigger counts for {slot}"
+                )
+        for cell in (s, b):
+            if not 0 <= cell["selected"] <= cell["triggered"] <= cell["windows"]:
+                raise ValueError(f"{folder}: inconsistent window counts")
+        if (s["selected"] + b["selected"] != timing["selected"]
+                or s["triggered"] + b["triggered"] != timing["events"]):
+            raise ValueError(f"{folder}: counts disagree with recorded or selected events")
+    return folder, record, result
+
+
+def _saved_scan(folder, destination):
+    """Use the exact published point list, or an explicit folder of individual nodes."""
+    if (folder / "node.json").is_file():
+        record = nodes.read(folder)
+        if record["stage"] != "across" or record["state"] != "done":
+            raise ValueError(f"{folder}: expected a completed analysis or across node")
+        points = []
+        for _, _, node in record["inputs"]["points"]:
+            if not node or node in (".", "..") or Path(node).name != node:
+                raise ValueError(f"{folder}: invalid analysis node name")
+            point = _saved_point(node_dir(folder.parents[2], "analysis", node))
+            if point[1]["node"] != node:
+                raise ValueError(f"{folder}: analysis node does not match the scan")
+            points.append(point)
+    else:
+        points = []
+        for child in sorted(folder.iterdir()):
+            if not (child.is_dir() or child.is_symlink()):
+                continue
+            if child.name == "plots" or child.resolve() == destination:
+                if not (child / "node.json").exists():
+                    continue
+            points.append(_saved_point(child))
+    if len(points) < 2:
+        raise ValueError(f"{folder}: expected at least two analysis points")
+    return _threshold_scan(points)
+
+
+def redraw(target, plot_dir=None):
+    """Render saved two-channel summaries without executing a workflow."""
+    folder = Path(target).resolve(strict=True)
+    if not (folder / "node.json").exists() and (folder / "analysis").is_dir():
+        folder = (folder / "analysis").resolve()
+    destination = Path(plot_dir).resolve() if plot_dir is not None else folder / "plots"
+    if (destination / "node.json").exists():
+        raise ValueError(f"{destination}: choose an output directory outside the node root with --plot-dir")
+    single = (folder / "node.json").is_file() and nodes.read(folder)["stage"] == "analysis"
+    if single:
+        _, record, result = _saved_point(folder)
+        version = record.get("inputs", {}).get("coincidence_fit", 0)
+        audit: dict | None = {} if version >= 2 else None
+        values, signal, widths = _saved_pair(folder, result, audit=audit)
+    else:
+        scan = _saved_scan(folder, destination)
+    refuse_in_templates(destination)
+    parent = next(p for p in (destination, *destination.parents) if p.is_dir())
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        output = Path(tmp)
+        if single:
+            _draw_pair(values, signal, widths, output, audit=audit)
+            _write_tables([result], output)
+        else:
+            _write_tables([point for _, point in scan], output)
+        files = sorted(output.iterdir())
+        for file in files:
+            refuse_in_templates(destination / file.name)
+        destination.mkdir(parents=True, exist_ok=True)
+        for file in files:
+            os.replace(file, destination / file.name)
+    return destination
 
 
 def _write_events(path, times):
@@ -945,7 +1506,9 @@ def _stage_summary(count: int, generated: int, per_event: float | None) -> dict[
     return entry
 
 
-def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any]:
+def _write_trigger_stages(
+    jobs, found: list[str], folder: Path, summaries, *, pre_screened=None
+) -> dict[str, Any]:
     """Save pre-trigger, per-slot single-trigger, coincidence-trigger and
     actually-triggered (job, event) pairs into trigger_stages.h5 and return
     their counts, fractions and rates [Hz] for result.json."""
@@ -1029,9 +1592,25 @@ def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any
         out.create_dataset("before_trigger", data=_event_pairs_array(before))
         single_group = out.create_group("single_trigger")
         for pos in found:
-            single_group.create_dataset(pos, data=_event_pairs_array(single[pos]))
+            ds = single_group.create_dataset(pos, data=_event_pairs_array(single[pos]))
+            if pre_screened and pos in pre_screened:
+                ds.attrs["pre_screened_by"], ds.attrs["pre_screened_skipped"] = pre_screened[pos]
         out.create_dataset("coincidence_trigger", data=_event_pairs_array(coincidence))
         out.create_dataset("triggered", data=_event_pairs_array(triggered))
+
+    single_summary: dict[str, dict[str, Any]] = {}
+    for pos in found:
+        entry = _stage_summary(len(single[pos]), generated, per_event)
+        # A trace can contain only noise despite a positive deposit at this position.
+        background = sum(
+            math.isnan(summaries[job].earliest[pos][event])
+            for job, event in single[pos]
+        )
+        entry["S"] = len(single[pos]) - background
+        entry["B"] = background
+        if pre_screened and pos in pre_screened:
+            entry["pre_screened_by"], entry["pre_screened_skipped"] = pre_screened[pos]
+        single_summary[pos] = entry
 
     summary: dict[str, Any] = {
         "generated_events": generated,
@@ -1042,9 +1621,7 @@ def _write_trigger_stages(jobs, found: list[str], folder: Path) -> dict[str, Any
             "level_V": levels,
         },
         "before_trigger": _stage_summary(len(before), generated, per_event),
-        "single_trigger": {
-            pos: _stage_summary(len(single[pos]), generated, per_event) for pos in found
-        },
+        "single_trigger": single_summary,
         "coincidence_trigger": _stage_summary(len(coincidence), generated, per_event),
         "triggered": _stage_summary(len(triggered), generated, per_event),
     }
@@ -1094,6 +1671,10 @@ def write_point(jobs, folder):
                     recorded events deposited in the sensitive layers, or
                     `events` and `error` in place of the last two for fewer
                     than 2 events
+        strip_capacitance_pF  total by electrode, one nearest neighbour and
+                    AC coupling [pF] when the readout circuit is a strip row
+        equivalent_noise_charge  of a point with noise, what `write_enc`
+                    writes: by electrode, in electrons
         timing      events, selected, polarity, times (as `point_resolution`
                     gives them [s]), and `binned_times` (binned Gaussian fits);
                     or `error` in place of `times` when the selected events give
@@ -1134,24 +1715,48 @@ def write_point(jobs, folder):
         result, missing, _ = _point_result(jobs, tables[None], None, folder / "events.h5", folder / "plots", summaries)
         (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         return "; ".join(missing) or None
+    screened = _pre_screened_of(jobs, found)
     results, missing, times = {}, [], {}
     for position in found:
         result, absent, times[position] = _point_result(
-            jobs, tables[position], position, folder / f"events.{position}.h5", folder / "plots" / position, summaries
+            jobs,
+            tables[position],
+            position,
+            folder / f"events.{position}.h5",
+            folder / "plots" / position,
+            summaries,
+            pre_screened=screened.get(position),
         )
         results[position] = result
         missing += [f"{position}: {reason}" for reason in absent]
     coincidence_of(jobs, found)
     written: dict[str, Any] = {
         "positions": results,
-        "trigger_stages": _write_trigger_stages(jobs, found, folder),
+        "trigger_stages": _write_trigger_stages(
+            jobs, found, folder, summaries, pre_screened=screened
+        ),
     }
+    if screened:
+        written["pre_screened"] = {
+            pos: {"by": by, "skipped": skipped}
+            for pos, (by, skipped) in screened.items()
+        }
     if all(value is not None for value in times.values()):
         amplitudes = {
             position: results[position]["reconstruction"]["amplitude_threshold"] * 1e-3
             for position in found
         }
-        written["timing"] = pair_timing(jobs, times, amplitudes, folder / "plots", summaries)
+        written["timing"] = pair_timing(
+            jobs,
+            times,
+            amplitudes,
+            folder / "plots",
+            summaries,
+            pre_screened=screened,
+            point=written,
+        )
+        if set(found) == {"dut", "ref"}:
+            _write_tables([written], folder / "plots")
     (folder / "result.json").write_text(json.dumps(written, indent=2) + "\n")
     return "; ".join(missing) or None
 
@@ -1249,9 +1854,14 @@ def collect(
         for line in set_apart(others):
             print(f"{root}: {name}: {line}")
         point_form = form
+        slots = positions(jobs) if write is write_point else []
         if point_form is None:
-            point_form = POSITIONS_FORM if write is write_point and positions(jobs) else RESULT_FORM
+            point_form = POSITIONS_FORM if slots else RESULT_FORM
         inputs = {"slice": "analysis", "form": point_form, "jobs": sorted(sorted(chain.items()) for _, chain in jobs)}
+        if slots:
+            inputs["single_trigger_counts"] = 1
+        if slots == ["dut", "ref"]:
+            inputs["coincidence_fit"] = COINCIDENCE_FIT
         if settings is not None:
             inputs["settings"] = settings
         place = nodes.node_dir(root, "analysis", nodes.node_of(inputs))
@@ -1336,6 +1946,18 @@ def collect(
                     part / "plots" / position,
                     position=position,
                 )
+
+            if write is write_point and found == ["dut", "ref"]:
+                points = [
+                    (place, nodes.read(place), result)
+                    for (_, place), result in zip(point_nodes, results, strict=True)
+                ]
+                try:
+                    scan = _threshold_scan(points)
+                except _NotThresholdScan as reason:
+                    print(f"{root}: no DUT threshold comparison: {reason}")
+                else:
+                    _write_tables([point for _, point in scan], part / "plots")
 
         if not link_across(root, generation, done, analysed, side_by_side, check_across):
             return

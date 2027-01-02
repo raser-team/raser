@@ -82,6 +82,18 @@ class Keys(dict):
         return [(key, self[key]) for key in self]
 
 
+def _field_keys(device):
+    """Silicon already records a taun/taup override in the resolved SRH pair."""
+    parameter = device.get("parameter")
+    if (
+        device.get("material") == "Si"
+        and isinstance(parameter, dict)
+        and parameter.get("name") in ("taun", "taup")
+    ):
+        return {key: value for key, value in device.items() if key != "parameter"}
+    return device
+
+
 class Reading:
     """A detector that notes what is read from it, in `read`:
     {"attributes": {name: value}, "keys": {key: value or {inner key: value}},
@@ -103,7 +115,7 @@ class Reading:
             self.read["attributes"][name] = ABSENT
             raise
         if name == "device_dict":
-            return Keys(value, self.read["keys"])
+            return Keys(_field_keys(value), self.read["keys"])
         if isinstance(value, types.MethodType):
             return types.MethodType(value.__func__, self)  # its reads are noted too
         if not isinstance(value, Path):  # where a file is, not what the device is
@@ -120,6 +132,19 @@ def generation_term(detector, material):
     return term
 
 
+def models_recorded(read, my_d):
+    """Whether a solved node says which mobility and bandgap narrowing models
+    it was solved with, in silicon the lifetimes, and, with gain in two or
+    three dimensions, that its avalanche generation was summed over the
+    cells: a node solved before the solve noted them does not."""
+    needed = {"mobility_model", "bandgap_narrowing"}
+    if my_d.device_dict.get("material") == "Si":
+        needed.add("srh_lifetime")
+    if my_d.has_avalanche and my_d.dimension != 1:
+        needed.add("impact_generation")
+    return needed <= read.get("attributes", {}).keys()
+
+
 def changed(read, my_d):
     """The attributes, json keys and files noted in `read` that are now other in `my_d`."""
 
@@ -131,15 +156,16 @@ def changed(read, my_d):
         for name, value in read["attributes"].items()
         if (noted(getattr(my_d, name)) if hasattr(my_d, name) else ABSENT) != value
     ]
+    device = _field_keys(my_d.device_dict)
     for key, value in read["keys"].items():
         if not isinstance(value, dict):
-            if now(my_d.device_dict, key) != value:
+            if now(device, key) != value:
                 differing.append(key)
             continue
         if key == "G_const":
             inside = {m: constant_generation(my_d.device_dict, m)[0] for m in value}
         else:
-            inside = my_d.device_dict.get(key)
+            inside = device.get(key)
         differing += [
             f"{key}.{inner}" for inner, entry in value.items() if now(inside, inner) != entry
         ]

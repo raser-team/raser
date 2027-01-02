@@ -32,6 +32,7 @@ from raser.supports.paths import project_root
 # What is measured is set up to the readout; from the digitizer on the events are analysed.
 SCANNED = ("field", "deposit", "current", "readout")
 SMALL_SIGNAL = "readout.small_signal"
+AMPLIFIER_TEMPERATURE = "readout.amplifier_temperature_K"
 KEYS = (
     "field.voltage",
     "field.irradiation_flux",
@@ -50,6 +51,7 @@ KEYS = (
     "current.plots",
     "readout.amplifier",
     SMALL_SIGNAL,
+    AMPLIFIER_TEMPERATURE,
     "readout.sheet_resistance",
     "readout.pre_window_ns",
     "readout.max_post_window_ns",
@@ -144,7 +146,7 @@ def _setup_snapshot(g4setup: dict) -> dict:
 
 
 DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source_of)}
-OPEN_BLOCKS = ("g4setup.source", "trigger.level_V")  # open blocks inside component files
+OPEN_BLOCKS = ("g4setup.source", "trigger.level_V", "device.srh_lifetime")
 # The slope and level of each slot of a trigger device, given as an object
 # whole, its nulls (set from the waveforms of the slot) kept.
 WHOLE_KEYS = ("trigger.device.slope", "trigger.device.level_V")
@@ -242,25 +244,59 @@ def field_only(keys, own):
     return Slice("field", partial(_field, shared=shared), keys=keys, shared=shared, needs=())
 
 
-def _currents(kwargs, device=None, position=None, name=None, detector=None):
+def _currents(
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    detector=None,
+    *,
+    screen_by=None,
+    coincidence_positions=None,
+):
     from . import current
 
-    return current.currents(_of(kwargs, device, name), position, detector=detector)
+    return current.currents(
+        _of(kwargs, device, name),
+        position,
+        detector=detector,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
+    )
 
 
-def _waveforms(kwargs, device=None, position=None, name=None):
+def _waveforms(
+    kwargs, device=None, position=None, name=None, *, pre_screened_window=False
+):
     from . import readout
 
-    return readout.waveforms(_of(kwargs, device, name), position)
+    return readout.waveforms(
+        _of(kwargs, device, name), position, pre_screened_window=pre_screened_window
+    )
 
 
 def _digitized(
-    kwargs, device=None, position=None, name=None, *, slot=None, together=None
+    kwargs,
+    device=None,
+    position=None,
+    name=None,
+    *,
+    slot=None,
+    together=None,
+    donor_windows_of=None,
+    screen_by=None,
+    coincidence_positions=None,
 ):
     from . import digitizer
 
     return digitizer.digitized(
-        _of(kwargs, device, name), position, slot=slot, together=together
+        _of(kwargs, device, name),
+        position,
+        slot=slot,
+        together=together,
+        donor_windows_of=donor_windows_of,
+        screen_by=screen_by,
+        coincidence_positions=coincidence_positions,
     )
 
 
@@ -332,6 +368,11 @@ def _shared_field(device, name=None, *, application=False, base=None):
         with field_project(of):
             base.start(kwargs, of, of["_files"])
 
+    def refused(options, files):
+        of = seen(options, files)
+        with field_project(of):
+            return base.refused(of, of["_files"])
+
     def stamp(options, files):
         of = seen(options, files)
         with field_project(of):
@@ -358,6 +399,7 @@ def _shared_field(device, name=None, *, application=False, base=None):
     return Shared(
         ready=ready,
         start=start,
+        refused=refused,
         stamp=stamp,
         view=view,
         snapshot_of=snapshot,
@@ -678,6 +720,7 @@ def expand(
                         keys=(
                             "readout.amplifier",
                             SMALL_SIGNAL,
+                            AMPLIFIER_TEMPERATURE,
                             "readout.sheet_resistance",
                             "readout.pre_window_ns",
                             "readout.max_post_window_ns",
@@ -692,7 +735,10 @@ def expand(
                         # (ngspice adaptive transient steps change).
                         # 5: one standard record length across events.
                         # 6: SciPy MNA for linear signals and thermal noise.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        # 8: the equivalent noise charge in the file.
+                        # 9: supported front ends default to the sensor temperature.
+                        version=9,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
@@ -721,7 +767,8 @@ def expand(
                         # 4: noise_baseline_rms_V.
                         # 5: automatic range from all sampled waveforms (including pure-noise windows).
                         # 6: standard full scale and offset steps.
-                        version=6,
+                        # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
+                        version=7,
                     )
                 )
                 if coincidence and at is not None:
@@ -1042,6 +1089,7 @@ class Chain(Experiment):
             optional=(
                 RECORD_STEPS,
                 SMALL_SIGNAL,
+                AMPLIFIER_TEMPERATURE,
                 *_slot_bounds(devices),
                 *digitizer_slot_keys(devices, direct_edep),
                 *_slot_reconstruction_thresholds(devices, direct_edep),

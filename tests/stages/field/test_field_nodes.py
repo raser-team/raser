@@ -12,6 +12,7 @@ import pytest
 from raser.cli.raser import build_parser
 from raser.core.device.build_device import Detector
 from raser.core.device.build_device import device_json
+from raser.core.field import solver_section
 from raser.core.field.reading import Reading
 from raser.lifecycle import nodes
 from raser.lifecycle import workflow
@@ -45,6 +46,7 @@ def _read(device: dict[str, Any]) -> dict[str, Any]:
     reading.dimension
     reading.mobility_model
     reading.bandgap_narrowing
+    reading.srh_lifetime
     reading.device_dict["doping"]["Acceptors"]
     reading.device_dict.get("field", {}).get("solver")
     return reading.read
@@ -211,6 +213,61 @@ def test_reusing_a_field_node_prints_a_notice_when_the_code_differs(
     assert f"{tdr_folder}: already solved" in tdr_out
 
 
+def test_a_field_that_stopped_at_the_current_limit_is_not_solved_again_and_says_why(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The whole command ends with the reason; asking for the weighting field
+    or the capacitance at a bias that was not reached is an error, and a
+    point of the chain that needs the field there is told why it has none."""
+    device = _device()
+    folder = _node(project, device, "-bias", "200", solved={"potential": [0.0, 100.0]})
+    record = nodes.read(folder)
+    stop = {"voltage_V": 120.5, "current_A": 2e-4, "limit_A": 1e-4}
+    (folder / "node.json").write_text(json.dumps({**record, "stopped": stop}))
+    solved: list[str] = []
+    monkeypatch.setattr(field, "_ramp_or_weighting", lambda kwargs, cv, wf: solved.append("wf" if wf else "iv"))
+    monkeypatch.setattr(field, "_capacitance", lambda kwargs: solved.append("cv"))
+    why = "stopped at 120.5 V, where the current 0.0002 A reaches field.solver.current_limit = 0.0001 A"
+
+    field.solve(_parsed(device, "-bias", "200"))
+    assert why in capsys.readouterr().out
+    for word in ("-wf", "-cv", "-cv=150"):
+        with pytest.raises(RuntimeError, match=why):
+            field.solve(_parsed(device, "-bias", "200", word))
+    assert solved == []
+
+    field.solve(_parsed(device, "-bias", "200", "-cv=100"))  # saved on the way
+    assert solved == ["cv"]
+
+    point = {"mode": "full", "bias": 200.0}
+    assert field.ready(point, {"device": device}) is None
+    assert why in (field.SHARED.refused(point, {"device": device}) or "")
+
+
+def test_a_ramp_that_stops_before_a_capacitance_asked_with_it_leaves_a_whole_node(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device = _device()
+    done: list[str] = []
+
+    def ramp(kwargs, cv, wf):
+        done.append("iv")
+        record = Path(kwargs["_run_path"]) / "node.json"
+        stop = {"voltage_V": 1.0, "current_A": 2e-4, "limit_A": 1e-4}
+        record.write_text(json.dumps({**json.loads(record.read_text()), "solved": {"potential": [0.0]}, "stopped": stop}))
+
+    monkeypatch.setattr(field, "_read_of", lambda kwargs: {"read": _read(device)})
+    monkeypatch.setattr(field, "_ramp_or_weighting", ramp)
+    monkeypatch.setattr(field, "_capacitance", lambda kwargs: done.append("cv"))
+
+    for _ in range(2):  # the second command finds the node of the first
+        with pytest.raises(RuntimeError, match="stopped at 1.0 V.*there is no field at 100.0 V"):
+            field.solve(_parsed(device, "-bias", "200", "-iv", "-cv=100"))
+
+    assert done == ["iv"]
+    assert field.find(_settings(device, "-bias", "200"), device) is not None
+
+
 # Deliberate change: view() reusing a ready shared field without calling
 # nodes.code_differs (or printing once per point without deduplicating).
 def test_make_shared_reusing_a_field_node_prints_the_code_differs_notice_once(
@@ -332,6 +389,79 @@ def test_a_devsim_node_is_the_field_of_the_mobility_model_it_was_solved_with(pro
     reading.mobility_model, reading.bandgap_narrowing
     hemt_node = _node(project, hemt, read=reading.read)
     assert field.find(_settings(hemt), hemt) == hemt_node
+
+
+# Deliberate change: find or outdated without the impact_generation rule, or
+# the rule applied to a device without gain or in one dimension.
+@pytest.mark.parametrize(
+    ("name", "gain", "refused"),
+    [("SCIPP-DJ-LGAD-3-strip", True, True), ("SCIPP-DJ-LGAD-3-strip", False, False), ("HPK-Si-LGAD", True, False)],
+)
+def test_a_field_whose_avalanche_was_summed_over_edges_is_solved_again(
+    project: Path, name: str, gain: bool, refused: bool
+) -> None:
+    device = {**device_json(name), "enable_gain": gain}
+    before = _read(device)
+    options: dict[str, Any] = {"options": {"mode": "full", "irradiation_flux": None}, "files": {"device": device}}
+    old = _node(project, device, read=before)
+    assert field.find(_settings(device), device) == (None if refused else old)
+    assert (field.outdated({**options, "read": before}, options) is not None) == refused
+
+    reading = Reading(Detector(name, device))
+    solver_section._resolve_impact_model(reading)
+    assert ("impact_generation" in reading.read["attributes"]) == refused
+    if refused:
+        before["attributes"] |= reading.read["attributes"]
+        assert field.find(_settings(device), device) is None  # the old node on disk is as it was
+        new = _node(project, device, read=before)
+        assert new != old
+        assert field.find(_settings(device), device) == new
+        assert field.outdated({**options, "read": before}, options) is None
+
+
+# Deliberate change: find or outdated without the srh_lifetime rule, the rule
+# applied to silicon carbide too, or a solve that does not note the lifetimes.
+@pytest.mark.parametrize(
+    ("name", "refused"), [("HPK-Si-PiN", True), ("NJU-PiN", False)]
+)
+def test_a_silicon_field_that_does_not_say_its_lifetimes_is_solved_again(
+    project: Path, name: str, refused: bool
+) -> None:
+    device = device_json(name)
+    before = _read(device)
+    noted = before["attributes"].pop("srh_lifetime")
+    options: dict[str, Any] = {
+        "options": {"mode": "full", "irradiation_flux": None},
+        "files": {"device": device},
+    }
+    old = _node(project, device, read=before)
+    assert field.find(_settings(device), device) == (None if refused else old)
+    assert (field.outdated({**options, "read": before}, options) is not None) == refused
+
+    before["attributes"]["srh_lifetime"] = noted
+    new = _node(project, device, read=before)
+    assert new != old
+    assert field.outdated({**options, "read": before}, options) is None
+    if refused:
+        assert field.find(_settings(device), device) == new
+
+
+def test_lifetime_pairs_select_distinct_fields_even_with_the_same_sum(
+    project: Path, solved: dict[str, list[Any]]
+) -> None:
+    pairs = [(0.001, 0.007), (0.007, 0.001)]
+    for n, p in pairs * 2:
+        device = {**_device(), "srh_lifetime": {"tau_n": n, "tau_p": p}}
+        field.solve(_parsed(device, "-bias", "200"))
+    assert solved["reads"] == [200.0, 200.0]
+    root = project / "field"
+    table = json.loads((root / "points.json").read_text())
+    assert len({row["node"] for row in table.values()}) == 2
+    for n, p in pairs:
+        name = f"tau_n_{n}_tau_p_{p}_voltage_200"
+        assert table[name]["values"]["srh_lifetime"] == {"tau_n": n, "tau_p": p}
+        assert (root / "points" / name).samefile(root / "nodes" / table[name]["node"])
+    assert field.find(_settings(_device()), _device()) is None
 
 
 # Deliberate change: find without the `"bandgap_narrowing" not in read["attributes"]`
@@ -689,7 +819,12 @@ def test_the_point_is_a_relative_link_to_its_node_and_follows_the_node_of_a_chan
     table = json.loads((project / "field" / "points.json").read_text())
     assert table == {
         "voltage_200": {
-            "values": {"voltage": 200, "irradiation_flux": 0, "mode": "full"},
+            "values": {
+                "voltage": 200,
+                "irradiation_flux": 0,
+                "mode": "full",
+                "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
+            },
             "node": first.name,
         }
     }
@@ -801,11 +936,13 @@ def test_the_field_settings_an_experiment_has_of_its_own_make_nodes_and_points_o
         "irradiation_flux": 0,
         "mode": "full",
         "drain_bias": 5,
+        "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
     }
     assert table["voltage_200"]["values"] == {
         "voltage": 200,
         "irradiation_flux": 0,
         "mode": "full",
+        "srh_lifetime": {"tau_n": 0.001, "tau_p": 0.001},
     }
 
 

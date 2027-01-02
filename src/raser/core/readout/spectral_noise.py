@@ -1,10 +1,21 @@
 """Noise of a given spectrum on the time bins of a waveform."""
 
+from dataclasses import dataclass
+from functools import lru_cache
+import math
+
 import numpy as np
+from scipy.fft import irfft, next_fast_len, rfft
+from scipy.special import jv
 
 # the record the noise is made on is this many times longer than the waveform,
 # so that frequencies far below one over its length are in it
 RECORD = 256
+
+_DIRECT_MAX_BINS = 32
+_CIRCULANT_MIN_EIG_TOL = -1e-14
+_CIRCULANT_COV_TOL = 1e-13
+_CHEB_TRUNC_TOL = 1e-15
 
 
 def fft_bin_edges(bins, dt):
@@ -54,6 +65,12 @@ def band_power(frequencies_hz, power_density, edges_hz, cutoff_hz=np.inf):
     return np.bincount(indices, weights=areas, minlength=count)
 
 
+def total_noise(frequencies_hz, density):
+    """The rms of all the noise of a spectrum, in V for a density in V/sqrt(Hz)."""
+    frequencies, power_density = power_spectrum(frequencies_hz, density)
+    return math.sqrt(band_power(frequencies, power_density, frequencies[[0, -1]])[0])
+
+
 def noise_from_spectrum(frequencies_hz, density, bins, dt, generator):
     """One realisation of the noise on `bins` time bins of width dt [s], in
     the unit of the density.
@@ -71,15 +88,372 @@ def noise_from_spectrum(frequencies_hz, density, bins, dt, generator):
     return noise_from_bin_power(in_band, bins, generator)
 
 
-def noise_from_bin_power(in_band, bins, generator):
-    """Draw a waveform from the one-sided FFT bin powers of an extended record."""
+def _add_endpoints(
+    out: np.ndarray, std_dc: float, std_nyq: float, generator
+) -> np.ndarray:
+    if std_dc > 0.0:
+        out += generator.normal(0.0, std_dc)
+    if std_nyq > 0.0:
+        nyq = generator.normal(0.0, std_nyq)
+        out[0::2] += nyq
+        out[1::2] -= nyq
+    return out
+
+
+def _chebyshev_poly(x: np.ndarray, count: int) -> np.ndarray:
+    poly = np.empty((count, x.shape[0]), dtype=np.float64)
+    poly[0] = 1.0
+    if count > 1:
+        poly[1] = x
+        two_x = 2.0 * x
+        for order in range(2, count):
+            poly[order] = two_x * poly[order - 1] - poly[order - 2]
+    return poly
+
+
+@dataclass(frozen=True)
+class _EndpointPlan:
+    """Immutable exact sampler for zero or pure DC/Nyquist spectra."""
+
+    bins: int
+    std_dc: float
+    std_nyq: float
+
+    def draw(self, generator) -> np.ndarray:
+        if self.std_dc == 0.0 and self.std_nyq == 0.0:
+            return np.zeros(self.bins, dtype=np.float64)
+        if self.std_nyq == 0.0:
+            return np.full(
+                self.bins, generator.normal(0.0, self.std_dc), dtype=np.float64
+            )
+        return _add_endpoints(
+            np.zeros(self.bins, dtype=np.float64), self.std_dc, self.std_nyq, generator
+        )
+
+
+@dataclass(frozen=True)
+class _CirculantPlan:
+    """Immutable exact circulant-embedding (or tiny direct-record) FFT sampler."""
+
+    bins: int
+    fft_len: int
+    sigma: np.ndarray
+    sqrt_scale: float
+    std_dc: float
+    std_nyq: float
+
+    def draw(self, generator) -> np.ndarray:
+        spectrum = generator.normal(0.0, self.sigma) + 1j * generator.normal(
+            0.0, self.sigma
+        )
+        spectrum[0] = generator.normal(0.0, float(self.sigma[0]))
+        spectrum[-1] = generator.normal(0.0, float(self.sigma[-1]))
+        out = np.asarray(
+            irfft(spectrum, n=self.fft_len)[: self.bins], dtype=np.float64
+        ).copy()
+        out *= self.sqrt_scale
+        return _add_endpoints(out, self.std_dc, self.std_nyq, generator)
+
+
+@dataclass(frozen=True)
+class _ChebyshevPlan:
+    """Immutable exact spectral-grouped Chebyshev sampler for arbitrary PSDs."""
+
+    bins: int
+    fft_len: int
+    active: np.ndarray
+    factor: np.ndarray  # (n_act, degree, degree), unique symmetric PSD square root
+    phase: np.ndarray  # (degree, n_act)
+    basis: np.ndarray  # (degree, bins)
+    sqrt_scale: float
+    std_dc: float
+    std_nyq: float
+
+    def draw(self, generator) -> np.ndarray:
+        degree = self.basis.shape[0]
+        n_coarse = self.fft_len // 2 + 1
+        if self.active.size:
+            spectrum = np.zeros((degree, n_coarse), dtype=np.complex128)
+            draws = generator.normal(0.0, 1.0, size=(self.active.size, degree, 2))
+            coeffs = self.factor @ draws
+            complex_coeffs = (coeffs[:, :, 0] + 1j * coeffs[:, :, 1]).T * self.phase
+            spectrum[:, self.active] = complex_coeffs
+            if self.active[0] == 0:
+                spectrum[:, 0] = 2.0 * spectrum[:, 0].real
+            if self.active[-1] == n_coarse - 1:
+                spectrum[:, -1] = 2.0 * spectrum[:, -1].real
+            modes = np.asarray(
+                irfft(spectrum, n=self.fft_len, axis=-1), dtype=np.float64
+            )
+            if self.fft_len >= self.bins:
+                out = np.einsum("pm,pm->m", self.basis, modes[:, : self.bins])
+            else:
+                out = np.empty(self.bins, dtype=np.float64)
+                for start in range(0, self.bins, self.fft_len):
+                    end = min(start + self.fft_len, self.bins)
+                    out[start:end] = np.einsum(
+                        "pm,pm->m", self.basis[:, start:end], modes[:, : end - start]
+                    )
+            out *= self.sqrt_scale
+        else:
+            out = np.zeros(self.bins, dtype=np.float64)
+        return _add_endpoints(out, self.std_dc, self.std_nyq, generator)
+
+
+NoisePlan = _EndpointPlan | _CirculantPlan | _ChebyshevPlan
+_PLAN_TYPES = (_EndpointPlan, _CirculantPlan, _ChebyshevPlan)
+
+
+def _even_fast_len(minimum: int) -> int:
+    length = int(next_fast_len(max(4, minimum), real=True))
+    if length % 2:
+        length = int(next_fast_len(length + 1, real=True))
+        if length % 2:
+            length += 1
+    return length
+
+
+def _try_circulant_plan(
+    interior: np.ndarray,
+    bins: int,
+    record: int,
+    sqrt_scale: float,
+    std_dc: float,
+    std_nyq: float,
+) -> _CirculantPlan | None:
+    # A wide exact zero stopband (e.g., brickwall filter) causes negative
+    # circulant sidelobes; skip the full-record autocovariance FFT for it.
+    if np.count_nonzero(interior) < 0.95 * interior.size:
+        return None
+    spectrum = np.empty(record // 2 + 1, dtype=np.float64)
+    spectrum[0] = 0.0
+    spectrum[-1] = 0.0
+    spectrum[1:-1] = interior * (0.5 * record)
+    autocov = np.asarray(irfft(spectrum, n=record), dtype=np.float64)
+    r0 = float(autocov[0])
+    if not (math.isfinite(r0) and r0 > 0.0):
+        return None
+    tried: set[int] = set()
+    for mult in (2, 4, 8):
+        fft_len = _even_fast_len(mult * bins)
+        if fft_len >= record // 2 or fft_len in tried:
+            continue
+        tried.add(fft_len)
+        half = fft_len // 2
+        row = np.empty(fft_len, dtype=np.float64)
+        row[: half + 1] = autocov[: half + 1]
+        row[half + 1 :] = autocov[half - 1 : 0 : -1]
+        eig = np.asarray(rfft(row).real, dtype=np.float64)
+        eig_min, eig_max = float(np.min(eig)), float(np.max(eig))
+        if eig_min < _CIRCULANT_MIN_EIG_TOL * eig_max:
+            continue
+        if eig_min < 0.0:
+            eig = np.maximum(eig, 0.0)
+            check = np.asarray(irfft(eig, n=fft_len)[:bins], dtype=np.float64)
+            if float(np.max(np.abs(check - autocov[:bins]))) > _CIRCULANT_COV_TOL * r0:
+                continue
+        sigma = np.sqrt((0.5 * fft_len) * eig)
+        sigma[0] = math.sqrt(fft_len * float(eig[0]))
+        sigma[-1] = math.sqrt(fft_len * float(eig[-1]))
+        sigma.flags.writeable = False
+        return _CirculantPlan(bins, fft_len, sigma, sqrt_scale, std_dc, std_nyq)
+    return None
+
+
+def _choose_chebyshev_fft_len(bins: int, record: int) -> tuple[int, bool]:
+    target = max(16, bins // 4)
+    for candidate in (bins // 4, bins // 2, bins, 2 * bins):
+        if (
+            candidate >= 4
+            and candidate % 2 == 0
+            and record % candidate == 0
+            and (record // candidate) % 2 == 0
+            and candidate == int(next_fast_len(candidate, real=True))
+        ):
+            return candidate, True
+    return _even_fast_len(target), False
+
+
+@lru_cache(maxsize=32)
+def _chebyshev_transform_matrix(theta_max: float, degree: int) -> np.ndarray:
+    """Real matrix G with a_p(theta_max * xi) = sum_j G[p, j] T_j(xi) on [-1, 1]."""
+    nodes_n = degree + 4
+    angles = (np.arange(nodes_n, dtype=np.float64) + 0.5) * (math.pi / nodes_n)
+    theta = theta_max * np.cos(angles)
+    values = np.empty((degree, nodes_n), dtype=np.float64)
+    values[0] = jv(0, theta)
+    for p in range(1, degree):
+        values[p] = 2.0 * jv(p, theta)
+    cos_mat = np.cos(np.arange(degree, dtype=np.float64)[:, None] * angles[None, :])
+    transform = (2.0 / nodes_n) * np.einsum("pk,jk->pj", values, cos_mat)
+    transform[:, 0] *= 0.5
+    transform.flags.writeable = False
+    return transform
+
+
+def _chebyshev_moments(
+    interior: np.ndarray, record: int, fft_len: int, n_moments: int, divisible: bool
+) -> tuple[np.ndarray, np.ndarray]:
+    if divisible:
+        block = record // fft_len
+        half_block = block // 2
+        n_coarse = fft_len // 2 + 1
+        padded = np.zeros(n_coarse * block, dtype=np.float64)
+        padded[half_block + 1 : half_block + record // 2] = interior
+        blocks = padded.reshape(n_coarse, block)
+        active = np.flatnonzero(np.any(blocks > 0.0, axis=1))
+        if active.size == 0:
+            return active, np.empty((n_moments, 0), dtype=np.float64)
+        xi = (2.0 * np.arange(-half_block, half_block, dtype=np.float64)) / float(block)
+        poly = _chebyshev_poly(xi, n_moments)
+        return active, np.einsum("qr,sr->sq", blocks[active], poly)
+
+    nonzero = np.flatnonzero(interior > 0.0)
+    if nonzero.size == 0:
+        return np.empty(0, dtype=np.int64), np.empty((n_moments, 0), dtype=np.float64)
+    bins_k = nonzero + 1
+    weights = interior[nonzero]
+    coarse = (2 * bins_k * fft_len + record) // (2 * record)
+    xi = (2 * (bins_k * fft_len - coarse * record)).astype(np.float64) / float(record)
+    change = np.empty(coarse.size, dtype=bool)
+    change[0] = True
+    change[1:] = coarse[1:] != coarse[:-1]
+    starts = np.flatnonzero(change)
+    active = coarse[starts]
+    moments = np.empty((n_moments, active.size), dtype=np.float64)
+    prev2 = np.ones_like(xi)
+    moments[0] = np.add.reduceat(weights, starts)
+    if n_moments > 1:
+        prev1 = xi
+        moments[1] = np.add.reduceat(weights * prev1, starts)
+        two_xi = 2.0 * xi
+        for s in range(2, n_moments):
+            curr = two_xi * prev1 - prev2
+            moments[s] = np.add.reduceat(weights * curr, starts)
+            prev2, prev1 = prev1, curr
+    return active, moments
+
+
+def _build_chebyshev_plan(
+    interior: np.ndarray,
+    bins: int,
+    record: int,
+    sqrt_scale: float,
+    std_dc: float,
+    std_nyq: float,
+) -> _ChebyshevPlan:
+    fft_len, divisible = _choose_chebyshev_fft_len(bins, record)
+    theta_max = math.pi * (bins - 1) / (2.0 * fft_len)
+    degree = next(
+        d for d in range(2, 128) if 2.0 * abs(float(jv(d, theta_max))) < _CHEB_TRUNC_TOL
+    )
+    active, moments = _chebyshev_moments(
+        interior, record, fft_len, 2 * degree - 1, divisible
+    )
+    if active.size:
+        bin_scale = moments[0]
+        norm_moments = (moments / bin_scale[None, :]).T
+        idx = np.arange(degree)
+        hankel = 0.5 * (
+            norm_moments[:, idx[:, None] + idx[None, :]]
+            + norm_moments[:, np.abs(idx[:, None] - idx[None, :])]
+        )
+        transform = _chebyshev_transform_matrix(theta_max, degree)
+        cov = np.einsum(
+            "qpk,rk->qpr", np.einsum("pj,qjk->qpk", transform, hankel), transform
+        )
+        cov = 0.5 * (cov + np.swapaxes(cov, -1, -2))
+        evals, evecs = np.linalg.eigh(cov)
+        root_evals = np.sqrt(np.maximum(evals, 0.0))
+        # Unique symmetric PSD square root V diag(sqrt(lam)) V^T: invariant to
+        # eigenvector signs and degenerate-subspace rotations across LAPACKs.
+        sym_root = np.einsum("qik,qk,qjk->qij", evecs, root_evals, evecs)
+        factor = np.ascontiguousarray(sym_root * np.sqrt(bin_scale)[:, None, None])
+        shift = (0.5 * fft_len) * np.exp(
+            -1j * (math.pi * (bins - 1) / fft_len) * active.astype(np.float64)
+        )
+        phase = ((1j) ** np.arange(degree))[:, None] * shift[None, :]
+    else:
+        factor = np.empty((0, degree, degree), dtype=np.float64)
+        phase = np.empty((degree, 0), dtype=np.complex128)
+
+    basis = _chebyshev_poly(np.linspace(-1.0, 1.0, bins), degree)
+    for arr in (active, factor, phase, basis):
+        arr.flags.writeable = False
+    return _ChebyshevPlan(
+        bins, fft_len, active, factor, phase, basis, sqrt_scale, std_dc, std_nyq
+    )
+
+
+def _validate_bins(bins) -> int:
+    if isinstance(bins, (bool, np.bool_)) or not isinstance(bins, (int, np.integer)):
+        raise ValueError(f"bins must be a positive integer, got {bins!r}")
+    count = int(bins)
+    if count <= 0:
+        raise ValueError(f"bins must be a positive integer, got {bins!r}")
+    return count
+
+
+def _validate_inputs(in_band, bins) -> tuple[np.ndarray, int]:
+    count = _validate_bins(bins)
+    if np.iscomplexobj(in_band):
+        raise ValueError("in_band must be real-valued")
+    raw = np.asarray(in_band)
+    if raw.dtype == np.bool_ or raw.dtype.kind in ("m", "M"):
+        raise ValueError("in_band must be real numbers")
+    values = np.asarray(raw, dtype=np.float64)
+    expected = RECORD * count // 2 + 1
+    if values.ndim != 1 or values.shape[0] != expected:
+        raise ValueError(
+            f"in_band has shape {values.shape}, expected ({expected},) for {count} bins"
+        )
+    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+        raise ValueError("in_band must be finite and non-negative")
+    return values, count
+
+
+def _build_plan(values: np.ndarray, bins: int) -> NoisePlan:
     record = RECORD * bins
-    # numpy's inverse transform of a one-sided spectrum X gives the variance
-    # 4 <Re X^2> / record^2 at an inner frequency and <X^2> / record^2 at the
-    # constant and at the highest frequency
-    sigma = record * np.sqrt(in_band) / 2
-    spectrum = generator.normal(0.0, sigma) + 1j * generator.normal(0.0, sigma)
-    spectrum[0] = generator.normal(0.0, record * np.sqrt(in_band[0]))
-    if record % 2 == 0:
-        spectrum[-1] = generator.normal(0.0, record * np.sqrt(in_band[-1]))
-    return np.fft.irfft(spectrum, n=record)[:bins].copy()
+    scale_all = float(np.max(values))
+    if scale_all == 0.0:
+        return _EndpointPlan(bins=bins, std_dc=0.0, std_nyq=0.0)
+    interior_raw = values[1:-1]
+    scale_int = float(np.max(interior_raw))
+    if scale_int == 0.0 and float(values[-1]) == 0.0:
+        return _EndpointPlan(bins=bins, std_dc=math.sqrt(float(values[0])), std_nyq=0.0)
+    if bins <= _DIRECT_MAX_BINS:
+        normalized = values / scale_all
+        sigma = (0.5 * record) * np.sqrt(normalized)
+        sigma[0] = record * math.sqrt(float(normalized[0]))
+        sigma[-1] = record * math.sqrt(float(normalized[-1]))
+        sigma.flags.writeable = False
+        return _CirculantPlan(bins, record, sigma, math.sqrt(scale_all), 0.0, 0.0)
+
+    std_dc, std_nyq = math.sqrt(float(values[0])), math.sqrt(float(values[-1]))
+    if scale_int == 0.0:
+        return _EndpointPlan(bins=bins, std_dc=std_dc, std_nyq=std_nyq)
+
+    interior = interior_raw / scale_int
+    sqrt_scale = math.sqrt(scale_int)
+    circulant = _try_circulant_plan(interior, bins, record, sqrt_scale, std_dc, std_nyq)
+    if circulant is not None:
+        return circulant
+    return _build_chebyshev_plan(interior, bins, record, sqrt_scale, std_dc, std_nyq)
+
+
+def prepare_noise_plan(in_band, bins) -> NoisePlan:
+    """Validate extended FFT bin powers and build an immutable reusable sampler."""
+    values, count = _validate_inputs(in_band, bins)
+    return _build_plan(values, count)
+
+
+def noise_from_bin_power(in_band, bins, generator):
+    """Draw a waveform from one-sided extended FFT bin powers or a prepared plan."""
+    if isinstance(in_band, _PLAN_TYPES):
+        count = _validate_bins(bins)
+        if in_band.bins != count:
+            raise ValueError(
+                f"noise plan was prepared for {in_band.bins} bins, got {count}"
+            )
+        return in_band.draw(generator)
+    return prepare_noise_plan(in_band, bins).draw(generator)

@@ -225,15 +225,17 @@ def doping_section(my_d, depths=800, across=600, start_um=0.0, end_um=None):
     """The (vertical [um], horizontal [um], net doping [cm^-3]) of one pitch,
     net = donors - acceptors.
 
-    Standard 2D/3D devices cut depth (start_um..l_z) against lateral x (0..p_x),
+    Standard 2D/3D devices cut depth (to trench bottom if defined, else l_z) against lateral x (0..p_x),
     at z = p_y / 2 in 3D and z = 0 in 2D. Lateral 2D devices (mesh.plugin) cut
     y (start_um..p_y) against x (0..p_x) at z = 0.
     """
     donors_expression, acceptors_expression = doping_expressions(my_d)
     lateral = _is_lateral_2d(my_d)
-    vertical_um = np.linspace(
-        start_um, (my_d.p_y if lateral else my_d.l_z) if end_um is None else end_um, depths
-    )
+    if end_um is None:
+        end_um = my_d.p_y if lateral else my_d.l_z
+        if my_d.dimension == 3:
+            end_um = my_d.device_dict.get("trench_depth_um", end_um)
+    vertical_um = np.linspace(start_um, end_um, depths)
     horizontal_um = np.linspace(0.0, my_d.p_x, across)
     z_cm = my_d.p_y / 2 * 1e-4 if my_d.dimension == 3 else 0.0
     x_cm = horizontal_um[None, :] * 1e-4 if lateral else vertical_um[:, None] * 1e-4
@@ -607,7 +609,7 @@ def doping(my_d, folder):
         axis.set_xlabel(figures.label("x", "um"))
         axis.set_ylabel(figures.label("y", "um"))
     else:
-        axis.set_ylim(my_d.l_z, 0.0)
+        axis.set_ylim(vertical_um[-1], 0.0)
         axis.set_xlabel(figures.label("x", "um"))
         axis.set_ylabel(figures.label("Depth", "um"))
     axis.set_title(my_d.det_name)
@@ -652,7 +654,7 @@ def draw_inputs(my_d) -> dict[str, Any]:
         "rows": (my_d.device_dict.get("layout") or {}).get("rows"),
         **{
             key: my_d.device_dict[key]
-            for key in (*_COLUMN_KEYS, "metal_layers", "e_width_x", "e_width_y", "window_um")
+            for key in (*_COLUMN_KEYS, "trench_depth_um", "metal_layers", "e_width_x", "e_width_y", "window_um")
             if key in my_d.device_dict
         },
         "det_name": my_d.det_name,

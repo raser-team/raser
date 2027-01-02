@@ -1082,17 +1082,17 @@ def test_plots_zero_memory_does_not_grow_with_event_count_and_plots_positive_dra
         )
 
     live_bytes: list[int] = []
-    real_append = digitizer_job.append_digitized
+    real_append = digitizer_job.DigitizedWriter.append
 
-    def observe_live_memory(path, names, attributes, record, pulse_edge):
+    def observe_live_memory(writer, record):
         if len(live_bytes) in (0, n_events - 1):
             gc.collect()
             live_bytes.append(tracemalloc.get_traced_memory()[0])
         else:
             live_bytes.append(-1)
-        return real_append(path, names, attributes, record, pulse_edge)
+        return real_append(writer, record)
 
-    monkeypatch.setattr(digitizer_job, "append_digitized", observe_live_memory)
+    monkeypatch.setattr(digitizer_job.DigitizedWriter, "append", observe_live_memory)
     was_tracing = tracemalloc.is_tracing()
     if not was_tracing:
         tracemalloc.start()
@@ -1291,7 +1291,7 @@ def test_together_spool_samples_once_includes_pure_noise_and_cleans_temp_files(
     def boom(*args, **kwargs_in):
         raise RuntimeError("injected write failure")
 
-    monkeypatch.setattr(digitizer_job, "append_digitized", boom)
+    monkeypatch.setattr(digitizer_job.DigitizedWriter, "append", boom)
     with pytest.raises(RuntimeError, match="injected write failure") as exc_info:
         digitized({**err_kwargs, "seed": 101}, "A", together=("A", "B"))
     # Streams must be closed immediately even while the exception traceback is still alive.

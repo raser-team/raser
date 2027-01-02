@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import Protocol
 
 import numpy as np
+from scipy.special import ndtr
+from scipy.special import ndtri
+from scipy.stats import qmc
 
 from raser.core.deposit.deposits import Deposits
 from raser.core.deposit.deposits import EventDeposits
@@ -116,6 +119,17 @@ def gaussian_time_pulse(t, fwhm):
     return np.exp(-4 * np.log(2) * t ** 2 / fwhm ** 2) / (
         (2 * np.pi) ** (1 / 2) * fwhm / (2 * (2 * np.log(2)) ** (1 / 2))
     )
+
+
+def _gaussian_between(centre, sigma, limit, share):
+    """Of a Gaussian around centre, the fraction between the faces 0 and limit,
+    and the place there below which `share` of that fraction lies."""
+    if centre < 0:  # seen from the other face: ndtr is exact in its lower tail only
+        inside, place = _gaussian_between(limit - centre, sigma, limit, 1 - share)
+        return inside, limit - place
+    below = ndtr(-centre / sigma)
+    inside = ndtr((limit - centre) / sigma) - below
+    return inside, np.clip(centre + sigma * ndtri(below + share * inside), 0, limit)
 
 
 def laser_deposits(
@@ -317,17 +331,25 @@ class LaserInjection:
         k = radial_exponent: 2 for one photon, 4 for two. The pairs of every
         group are made over time_FWHM [s] around central_time.
 
-        The path is cut where the pairs made so far reach equal shares, the
-        cross section into rings and sectors of equal shares, and a group sits
-        at the middle share of its cell. Groups outside the detector are left
-        out: that light does not pass through it.
+        Only the pairs made inside the detector count: of the Gaussian along
+        each transverse coordinate, the part between the faces. The path is cut
+        where these reach equal shares, the cross section into rings and sectors
+        of equal shares, and a group sits at the middle share of its cell. Where
+        that puts a group beside the detector, the groups sit instead at the
+        points of a Halton sequence of the shares along the path and, between
+        the faces, along the two transverse coordinates.
         """
         self._absorptions.append((pairs_per_metre, radial_exponent))
         length, focus, centre, limits, place = self._beam_frame()
         w_squared = self._w_squared
 
+        def between_faces(axis, s, share):
+            sigma = np.sqrt(w_squared(s) / (2 * radial_exponent))
+            return _gaussian_between(centre[axis], sigma, limits[axis], share)
+
         path = self._path_samples()
         per_metre = pairs_per_metre(path, w_squared(path))
+        per_metre = per_metre * between_faces(0, path, 0.5)[0] * between_faces(1, path, 0.5)[0]
         made = np.concatenate(([0.0], np.cumsum(
             (per_metre[1:] + per_metre[:-1]) / 2 * np.diff(path) * 1e-6
         )))
@@ -344,11 +366,15 @@ class LaserInjection:
         r = RHO * np.sqrt(w_squared(S))
         u = centre[0] + r * np.cos(PHI)
         v = centre[1] + r * np.sin(PHI)
-        inside = (u >= 0) & (u <= limits[0]) & (v >= 0) & (v <= limits[1])
-        x, y, z = place(S[inside], u[inside], v[inside])
+        if not np.all((u >= 0) & (u <= limits[0]) & (v >= 0) & (v <= limits[1])):
+            # the first point of the sequence is the corner (0, 0, 0)
+            along, *across = qmc.Halton(3, scramble=False).fast_forward(1).random(len(S)).T
+            S = np.interp(along * total, made, path)
+            u, v = (between_faces(axis, S, across[axis])[1] for axis in (0, 1))
+        x, y, z = place(S, u, v)
         for position in np.transpose([x, y, z, np.full(len(x), self.central_time)]):
             self.track_position.append(position)
-            self.ionized_pairs.append(total / (slabs * rings * sectors))
+            self.ionized_pairs.append(total / len(x))
             self.time_FWHM.append(time_FWHM)
 
     def deposits(self) -> Deposits:
@@ -389,18 +415,20 @@ class LaserInjection:
     def _drawn_box(self):
         """The box (low, high) of x, y, z [um] the pictures show: along the
         path up to _drawn_path, across it twice the largest radius of the beam
-        on either side of the axis, cut at the faces of the detector."""
+        on either side of the axis, cut at the faces of the detector. For an
+        axis beside the detector, on the inner side of the nearest face."""
         reach = self._drawn_path()
         along = np.linspace(0, reach, 400)
         half_width = 2 * np.sqrt(self._w_squared(along).max())
+        size = np.array([self.l_x, self.l_y, self.l_z])
+        axis = np.clip([self.fx_abs, self.fy_abs, self.fz_abs], 0.0, size)
+        low, high = np.maximum(axis - half_width, 0.0), np.minimum(axis + half_width, size)
         if self.direction == "edge":
-            low = np.array([0.0, max(self.fy_abs - half_width, 0.0), max(self.fz_abs - half_width, 0.0)])
-            high = np.array([reach, min(self.fy_abs + half_width, self.l_y), min(self.fz_abs + half_width, self.l_z)])
+            low[0], high[0] = 0.0, reach
+        elif self.direction == "top":
+            low[2], high[2] = 0.0, reach
         else:
-            low = np.array([max(self.fx_abs - half_width, 0.0), max(self.fy_abs - half_width, 0.0), 0.0])
-            high = np.array([min(self.fx_abs + half_width, self.l_x), min(self.fy_abs + half_width, self.l_y), reach])
-            if self.direction == "bottom":
-                low[2], high[2] = self.l_z - reach, self.l_z
+            low[2], high[2] = self.l_z - reach, self.l_z
         return low, high
 
     def draw_nocarrier3D(self, path):
@@ -447,8 +475,9 @@ class LaserInjection:
 
     def draw_nocarrier2D(self, path):
         """Draw the pair density [um^-3] on the x-z plane through the axis at
-        y = fy_abs, on 200 x 200 cells of the drawn box, as `pair_density`;
-        a cell without pairs stays blank."""
+        y = fy_abs, or on the nearest face when that lies beside the detector,
+        on 200 x 200 cells of the drawn box, as `pair_density`; a cell without
+        pairs stays blank."""
         low, high = self._drawn_box()
         x_edges = np.linspace(low[0], high[0], 201)
         z_edges = np.linspace(low[2], high[2], 201)
@@ -456,12 +485,13 @@ class LaserInjection:
         # follow from x and z
         x = ((x_edges[1:] + x_edges[:-1]) / 2)[:, None]
         z = ((z_edges[1:] + z_edges[:-1]) / 2)[None, :]
+        beside = np.clip(self.fy_abs, 0.0, self.l_y) - self.fy_abs
         if self.direction == "edge":
-            grid = self.pair_density(x, np.abs(z - self.fz_abs))
+            grid = self.pair_density(x, np.hypot(beside, z - self.fz_abs))
         elif self.direction == "top":
-            grid = self.pair_density(z, np.abs(x - self.fx_abs))
+            grid = self.pair_density(z, np.hypot(beside, x - self.fx_abs))
         else:
-            grid = self.pair_density(self.l_z - z, np.abs(x - self.fx_abs))
+            grid = self.pair_density(self.l_z - z, np.hypot(beside, x - self.fx_abs))
         figure, axis = figures.new()
         shown = axis.pcolormesh(
             x_edges, z_edges, np.ma.masked_less_equal(grid, 0).T, cmap="viridis"

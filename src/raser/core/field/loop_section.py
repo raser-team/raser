@@ -125,6 +125,33 @@ def check_balance(device, v, floating=()):
     return report
 
 
+def solve_uncut(device, **tolerances):
+    """One more Newton step from a converged solve, in which the densities may become negative.
+
+    A density that a step makes negative is cut by DEVSIM to a thousandth of its last value. Past breakdown
+    every step does so, and DEVSIM, which judges by the change alone, reports convergence once the densities
+    are close to zero. A solution stays where it is without the cut; anything else is a convergence failure."""
+    carriers = [
+        devsim.get_equation_command(device=device, region=region, name=name)
+        for region in devsim.get_region_list(device=device)
+        for name in devsim.get_equation_list(device=device, region=region)
+        if name in (physics_drift_diffusion.ece_name, physics_drift_diffusion.hce_name)
+    ]
+    try:
+        for equation in carriers:
+            devsim.equation(**{**equation, "variable_update": "default"})
+        devsim.solve(type="dc", **{**tolerances, "maximum_iterations": 1})
+    finally:
+        for equation in carriers:
+            devsim.equation(**equation)
+    for equation in carriers:
+        # DEVSIM does not start from a density below zero; a list from Python would round all of them to doubles
+        where, density = {"device": device, "region": equation["region"]}, equation["variable_name"]
+        devsim.node_model(**where, name="AboveZero", equation=f"max({density}, {np.finfo(float).tiny})")
+        devsim.set_node_values(**where, name=density, init_from="AboveZero")
+        devsim.delete_node_model(**where, name="AboveZero")
+
+
 def number(key, value):
     """`value` of the setting `key` as a float. A value that is not a real
     number (a bool, a string or bytes included, even one float would parse)
@@ -406,9 +433,14 @@ class loop_section:
             except devsim.error as transient_error:
                 raise error from transient_error
             devsim.solve(type="dc", **tolerances)
+        if self.solve_model != "wf":
+            solve_uncut(self.device, **tolerances)
 
     @memory_decorator
-    def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True):
+    def loop_solver(self, circuit_contact, v_trial, area_factor, on_curve=True, current_limit=math.inf):
+        """Solve one bias. A point is kept for the IV and CV curves when it is
+        `on_curve`, or when its current, as iv.csv has it, reaches
+        `current_limit`. Returns whether it does."""
         if self.solve_model != "wf":
             self.start_from_solved(v_trial)
         bias_name = physics_drift_diffusion.GetContactBiasName(circuit_contact)
@@ -424,17 +456,20 @@ class loop_section:
         except (devsim.error, Unbalanced):
             devsim.write_devices(file=os.path.join(self.path, "last_solvable.dd"), type="tecplot")
             raise
-        if on_curve:
+        amperes = None if balance is None else balance["contacts"][circuit_contact]["total"] * area_factor
+        reached = amperes is not None and abs(amperes) >= current_limit
+        kept = on_curve or reached
+        if kept:
             self.voltage.append(v_trial)
 
         if balance is not None:
             self.keep_solved(v_trial)
             if self.hurkx:
                 project_hurkx_field(self.device, self.region)
-            if not on_curve:  # a step between two points of the IV and CV curves
-                return
+            if not kept:  # a step between two points of the IV and CV curves
+                return reached
             physics_drift_diffusion.PrintCurrents(device=self.device, contact=circuit_contact)
-            self.current.append(balance["contacts"][circuit_contact]["total"] * area_factor)
+            self.current.append(amperes)
             scale = float(area_factor) if self.paras.get("has_current_scale", True) else None
             for entry in balance["contacts"].values():
                 entry["scaled_total_A"] = None if scale is None else entry["total"] * scale
@@ -447,13 +482,17 @@ class loop_section:
             self.contact_currents.append({**balance, "area_factor": scale})
             if self.solve_model == "cv":
                 devsim.circuit_alter(name="V1", value=v_trial)
-                devsim.solve(type="ac", frequency=self.frequency_hz)
+                try:
+                    devsim.solve(type="ac", frequency=self.frequency_hz)
+                except devsim.error as error:  # one linear solve at a solved bias: no other step would help
+                    raise RuntimeError(f"{self.device}: the AC solve at {v_trial} V failed: {error}") from error
                 current = complex(
                     devsim.get_circuit_node_value(node="V1.I", solution="ssac_real"),
                     devsim.get_circuit_node_value(node="V1.I", solution="ssac_imag"),
                 )
                 cap = 1e12 * small_signal.capacitance(current, self.excitation_v, self.frequency_hz) # pF/cm^dim
                 self.capacitance.append(cap*area_factor)
+        return reached
 
     def get_voltage_values(self):
         return self.voltage

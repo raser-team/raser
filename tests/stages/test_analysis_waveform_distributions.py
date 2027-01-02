@@ -16,6 +16,7 @@ from raser.core.deposit.deposits import EventDeposits
 from raser.core.deposit.deposits import write_deposits
 from raser.core.readout.waveforms import EventWaveforms
 from raser.core.readout.waveforms import append_waveforms
+from raser.core.readout.waveforms import create_waveforms
 from raser.core.reconstruction.event_table import EventTable
 from raser.core.reconstruction.event_table import cluster
 from raser.core.reconstruction.event_table import write_event_table
@@ -385,6 +386,7 @@ def test_write_point_runs_waveform_statistics_for_strip_and_skips_cluster_size_f
         },
     )
     write_event_table(_slice(seed, nodes, "reconstruction"), strip_table)
+    create_waveforms(_slice(seed, nodes, "readout"), strip_table.electrodes, 1.0e-11, 0.0)
 
     out_strip = tmp_path / "out_strip"
     error = write_point([(seed, nodes)], out_strip)
@@ -456,6 +458,7 @@ def test_write_point_runs_waveform_statistics_for_strip_and_skips_cluster_size_f
         },
     )
     write_event_table(_slice(pad_seed, pad_nodes, "reconstruction"), pad_table)
+    create_waveforms(_slice(pad_seed, pad_nodes, "readout"), pad_table.electrodes, 1.0e-11, 0.0)
 
     out_pad = tmp_path / "out_pad"
     write_point([(pad_seed, pad_nodes)], out_pad)

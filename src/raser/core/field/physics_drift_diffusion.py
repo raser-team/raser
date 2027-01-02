@@ -59,6 +59,12 @@ def GetContactBiasName(contact):
 def GetContactNodeModelName(contact):
     return "{0}nodemodel".format(contact)
 
+def _fixed_charge_doping(device, region):
+    if InNodeModelList(device, region, "IntegratedDoping"):
+        return "IntegratedDoping"
+    return "NetDoping"
+
+
 def CreateSiliconPotentialOnly(device, region, *, front_sheet=False):
     """
     Creates the physical models for a Silicon region
@@ -68,7 +74,7 @@ def CreateSiliconPotentialOnly(device, region, *, front_sheet=False):
         CreateSolution(device, region, "Potential")
     elec_i = "n_i*exp(Potential/Volt_thermal)"
     hole_i = "n_i^2/IntrinsicElectrons"
-    charge_i = "kahan3(IntrinsicHoles, -IntrinsicElectrons, NetDoping)"
+    charge_i = f"kahan3(IntrinsicHoles, -IntrinsicElectrons, {_fixed_charge_doping(device, region)})"
     pcharge_i = "-ElectronCharge * IntrinsicCharge"
     if front_sheet:
         pcharge_i += " - ElectronCharge * FrontSheetDensity"
@@ -273,11 +279,11 @@ def CreateECE(device, region, mu_n, impact_ionization):
     CreateNodeModel(device, region, "NCharge", NCharge)
     CreateNodeModelDerivative(device, region, "NCharge", NCharge, "Electrons")
     if impact_ionization is not None:
-        CreateImpactGeneration(device, region, impact_ionization)
+        volume_models = CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="ElectronContinuityEquation", variable_name="Electrons",
                 time_node_model = "NCharge",
                 edge_model="ElectronCurrent", variable_update="positive", node_model="ElectronGeneration",
-                edge_volume_model="ImpactGen_n",)
+                **dict.fromkeys(volume_models, "ImpactGen_n"),)
     else:
         equation(device=device, region=region, name="ElectronContinuityEquation", variable_name="Electrons",
                 time_node_model = "NCharge",
@@ -290,11 +296,11 @@ def CreateHCE(device, region, mu_p, impact_ionization):
     CreateNodeModel(device, region, "PCharge", PCharge)
     CreateNodeModelDerivative(device, region, "PCharge", PCharge, "Holes")
     if impact_ionization is not None:
-        CreateImpactGeneration(device, region, impact_ionization)
+        volume_models = CreateImpactGeneration(device, region, impact_ionization)
         equation(device=device, region=region, name="HoleContinuityEquation", variable_name="Holes",
                 time_node_model = "PCharge",
                 edge_model="HoleCurrent", variable_update="positive", node_model="HoleGeneration",
-                edge_volume_model="ImpactGen_p",)
+                **dict.fromkeys(volume_models, "ImpactGen_p"),)
     else:
         equation(device=device, region=region, name="HoleContinuityEquation", variable_name="Holes",
                 time_node_model = "PCharge",
@@ -302,9 +308,10 @@ def CreateHCE(device, region, mu_p, impact_ionization):
     
 
 def CreatePE(device, region, irradiation_model, *, front_sheet=False):
-    pne = "-ElectronCharge*kahan3(Holes, -Electrons, NetDoping)"
+    doping = _fixed_charge_doping(device, region)
+    pne = f"-ElectronCharge*kahan3(Holes, -Electrons, {doping})"
     if irradiation_model is not None:
-        pne = "-ElectronCharge*kahan3(Holes, -Electrons, kahan3(NetDoping, TrappedHoles, -TrappedElectrons))"
+        pne = f"-ElectronCharge*kahan3(Holes, -Electrons, kahan3({doping}, TrappedHoles, -TrappedElectrons))"
 
     if front_sheet:
         pne += " - ElectronCharge * FrontSheetDensity"

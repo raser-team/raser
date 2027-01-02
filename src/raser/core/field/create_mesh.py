@@ -4,14 +4,16 @@
 @version    : 2.0
 """
 
+import itertools
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import devsim
 import numpy as np
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, csr_matrix
 
 from ..device.build_device import Detector
 from ..device.build_device import HEMT_DOPING_REGIONS as _HEMT_DOPING_REGIONS
@@ -546,6 +548,112 @@ def validate_hemt_doping(doping):
                 _require_zero_ir(local[name], f"doping.by_region[{region}].{name}")
 
 
+def _voronoi_couple(mesh, points, cells, vertices, volume):
+    """Give every edge the area of its Voronoi face, in cm².
+
+    DEVSIM's EdgeCouple adds the absolute area of each tetrahedron's part, which
+    is too large where a circumcentre lies outside its tetrahedron or face.
+    """
+    local = vertices - vertices[:, :1]
+    inner = np.linalg.inv(local[:, 1:]).transpose(0, 2, 1)
+    gradients = np.concatenate([-inner.sum(axis=1, keepdims=True), inner], axis=1)
+    # Height of the circumcentre above the face opposite each vertex, negative beyond
+    # it, over the length of that vertex's gradient.
+    centre = np.einsum("ei,eia->ea", (local**2).sum(axis=2) / 2, gradients)
+    height = np.einsum("eia,ea->ei", gradients, centre) + [1, 0, 0, 0]
+    height /= (gradients**2).sum(axis=2)
+    # In face ijk: length / 2 * cot(angle at k) * height / 2, here over the length.
+    part = np.zeros((len(cells), 4, 4))
+    for i, j, k, m in itertools.permutations(range(4)):
+        sides = local[:, i] - local[:, k], local[:, j] - local[:, k]
+        part[:, i, j] += (sides[0] * sides[1]).sum(axis=1) * height[:, m]
+    part /= 24 * volume[:, None, None]
+    rows, columns = np.repeat(cells, 4, axis=1), np.tile(cells, (1, 4))
+    matrix = csr_matrix((part.ravel(), (rows.ravel(), columns.ravel())), (len(points),) * 2)
+    devsim.edge_from_node_model(**mesh, node_model="node_index")
+    start, end = (
+        np.asarray(
+            devsim.get_edge_model_values(**mesh, name=f"node_index@n{i}"), dtype=np.intp
+        )
+        for i in range(2)
+    )
+    length = np.linalg.norm(points[start] - points[end], axis=1)
+    couple = np.asarray(matrix[start, end]).ravel() * length
+    # Compare with the length of the same edge, as the cells of a mesh differ in size.
+    # Rounding grows with the cube of a cell's aspect ratio: 2e-9 of the squared
+    # length at 200, 1e-7 at 2000.
+    negative = np.sum(couple < -1e-7 * length**2)
+    if negative:
+        raise ValueError(
+            f"{negative} edges have a negative Voronoi face, which makes carrier "
+            "densities negative: the mesh must be Delaunay, with the circumcentres "
+            "of its outer cells and faces inside the region"
+        )
+    couple = np.maximum(couple, 0)
+    matrix = csr_matrix((np.repeat(volume / 12, 16), (rows.ravel(), columns.ravel())), matrix.shape)
+    devsim.edge_solution(**mesh, name="TetrahedronEdgeVolume")
+    devsim.set_edge_values(
+        **mesh, name="TetrahedronEdgeVolume", values=np.asarray(matrix[start, end]).ravel().tolist()
+    )
+    for i in range(2):
+        devsim.set_parameter(
+            **mesh, name=f"edge_node{i}_volume_model", value="TetrahedronEdgeVolume"
+        )
+    devsim.edge_solution(**mesh, name="VoronoiCouple")
+    devsim.set_edge_values(**mesh, name="VoronoiCouple", values=couple.tolist())
+    devsim.set_parameter(**mesh, name="edge_couple_model", value="VoronoiCouple")
+
+
+def _tetrahedral_quadrature(device, region, doping):
+    """Lump each linear tetrahedron's volume onto its four nodes, in cm³."""
+    mesh = dict(device=device, region=region)
+    points = np.column_stack([
+        devsim.get_node_model_values(**mesh, name=axis) for axis in "xyz"
+    ])
+    cells = np.asarray(devsim.get_element_node_list(**mesh), dtype=np.intp)
+    vertices = points[cells]
+    share = np.abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1])) / 24
+    volume = np.bincount(cells.ravel(), np.repeat(share, 4), minlength=len(points))
+    if not np.all(np.isfinite(volume)) or np.any(volume <= 0) or np.any(share <= 0):
+        raise ValueError("tetrahedra and nodes must have finite positive volumes")
+    devsim.node_solution(**mesh, name="TetrahedronVolume")
+    devsim.set_node_values(**mesh, name="TetrahedronVolume", values=volume.tolist())
+    devsim.set_parameter(**mesh, name="node_volume_model", value="TetrahedronVolume")
+    # The mean of a cell model at a node takes the same shares. DEVSIM lists each
+    # tetrahedron at its six edges, and three of them meet in each corner.
+    devsim.element_solution(**mesh, name="TetrahedronShare")
+    devsim.set_element_values(
+        **mesh, name="TetrahedronShare", values=np.repeat(share / 3, 6).tolist()
+    )
+    for end in "01":
+        devsim.set_parameter(
+            **mesh, name=f"element_node{end}_volume_model", value="TetrahedronShare"
+        )
+    _voronoi_couple(mesh, points, cells, vertices, 4 * share)
+    if doping is None:
+        return
+    if set(doping) != {"Donors", "Acceptors"}:
+        raise ValueError("tetrahedral quadrature requires only Donors and Acceptors")
+
+    for axis in "xyz":
+        devsim.element_from_node_model(**mesh, node_model=axis)
+        terms = "+".join(f"{axis}@en{i}" for i in range(4))
+        devsim.element_model(**mesh, name=f"Centre_{axis}", equation=f"0.25*({terms})")
+    for name in ("Donors", "Acceptors"):
+        expr = re.sub(r"\b([xyz])\b", r"Centre_\1", str(doping[name]))
+        devsim.element_model(**mesh, name=f"Cell_{name}", equation=expr)
+        # DEVSIM lists each tetrahedron at its six edges. The centroid is common.
+        density = np.asarray(devsim.get_element_model_values(
+            **mesh, name=f"Cell_{name}"
+        )).reshape(len(cells), 6)[:, 0]
+        if np.any(density < 0) or not np.all(np.isfinite(density)):
+            raise ValueError(f"invalid cell concentration for {name}")
+        amount = np.bincount(cells.ravel(), np.repeat(share * density, 4))
+        devsim.node_solution(**mesh, name=f"Integrated{name}")
+        devsim.set_node_values(**mesh, name=f"Integrated{name}", values=(amount / volume).tolist())
+    model_create.CreateNodeModel(device, region, "IntegratedDoping", "IntegratedDonors-IntegratedAcceptors")
+
+
 class DevsimMesh:
     def __init__(self, my_d: Detector, devsim_solve_paras, output_directory=None, cells_either_side=0):
         # The mesh of the device is one cell of a row of equal electrodes:
@@ -583,6 +691,9 @@ class DevsimMesh:
             raise ValueError(self.dimension)
 
         self.setDoping()
+        if self.dimension == 3 and self.device_dict["mesh"]["gmsh_mesh"].get("tetrahedral_quadrature"):
+            doping = None if self.solve_paras["weightfield"] else self.device_dict["doping"]
+            _tetrahedral_quadrature(self.device, self.region, doping)
         if self._is_outer_edge() and not self.solve_paras["weightfield"]:
             self._outer_surfaces()
         if not write:
@@ -662,7 +773,9 @@ class DevsimMesh:
         """A ValueError, before devsim is called, when the device json has not
         the block its mesh is built from or the block lacks a key: mesh.1D_mesh
         in one dimension, mesh.gmsh_mesh in three, and in two mesh.gmsh_mesh
-        when it is given, else mesh.2D_mesh."""
+        when it is given, else mesh.2D_mesh. Likewise when a Gmsh mesh asks for
+        tetrahedral_quadrature with a value that is not a boolean, in two
+        dimensions, or with several regions."""
         mesh = self.device_dict.get("mesh")
         # Only the keys the build reads: what a solve reads names its field.
         if self.dimension == 1:
@@ -688,6 +801,13 @@ class DevsimMesh:
             )
         if missing := [f"mesh.{name}.{key}" for key in _MESH_KEYS[name] if key not in block]:
             raise ValueError(f"{self.det_name}: the device json has no {', '.join(missing)}")
+        if name == "gmsh_mesh":
+            option = f"{self.det_name}: mesh.gmsh_mesh.tetrahedral_quadrature"
+            quadrature = block.get("tetrahedral_quadrature", False)
+            if not isinstance(quadrature, bool):
+                raise ValueError(f"{option} must be true or false")
+            if quadrature and (self.dimension != 3 or len(block["region"]) != 1):
+                raise ValueError(f"{option} needs a 3D mesh of a single region")
 
     def _regions(self, mesh, keep_air=True):
         """The regions of a mesh block as devsim is given them. For a weighting

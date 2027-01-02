@@ -94,7 +94,7 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 | 常数名或固定项 | 取值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- |
 | `PADS` | `24` 个位置（`I_-3_0` 至 `II_2_1`） | 个 | `src/raser_app/cflm/__init__.py`、`analysis.py`，两侧（`I`、`II`）$\times$ `6` 行（`i = -3..2`）$\times$ `2` 列（`j = 0..1`）焊盘位置元组 |
-| `RESULT_FORM` | `4` | 无 | `src/raser_app/cflm/analysis.py` 中 CFLM 分析节点的格式号，参与节点指纹计算。格式 3 将阈值改为十进制一次舍入。格式 4 重新检查缺失的重建表，避免复用格式 3 中可能错误的零计数。旧节点和旧代目录保留在原处 |
+| `RESULT_FORM` | `4` | 无 | `src/raser_app/cflm/analysis.py` 中 CFLM 分析节点的格式号，参与节点指纹计算。格式 3 将阈值改为十进制一次舍入。格式 4 重新检查缺失的重建表，避免复用格式 3 中可能错误的零计数。旧节点保留在原处 |
 | 沉积步固定时刻 `t` | `0.0` | $\text{s}$ | `src/raser_app/cflm/deposits.py`，`geant4` 沉积步未携带时间戳时写入 `deposit.h5` 的固定时刻 |
 
 ## 用到的环节和组件
@@ -121,10 +121,10 @@ $$\text{TSC}=\sum_{j=1}^2\sum_{s\in\mathcal{S}}\sum_{p\in\mathcal{P}} i_j(s,p) \
 
 ```bash
 raser cflm -s 8 --seed 1
-raser analysis ./cflm -s 8 --seed 1
+raser analysis ./cflm
 ```
 
-`-s` 是每个扫描点的作业数，`--seed` 是主种子。重跑 `raser analysis` 时给出与原运行相同的 `-s` 与 `--seed`，前 7 环节的节点全部复用，只计算 `analysis`；不给 `--seed` 时主种子随机选定，会新跑一组作业，`analysis` 把它与已有作业一并统计。只改 `analysis` 段的阈值再跑时，前 7 环节的节点照样复用，`analysis` 按新设置建新节点。`analysis` 段的值在第 8 环节开始时由 `settings_of` 检查，非法值抛出 `ValueError`，信息写明 `config.json` 路径与键名。
+`-s` 是每个扫描点的作业数，`--seed` 是主种子。前 7 环节已完成时，直接运行 `raser analysis ./cflm`（无需 `-s` 或 `--seed`）即可只执行第 8 环节，汇总全部已完成作业而不新抽随机种子；只改 `analysis` 段的阈值再运行 `raser analysis ./cflm` 时，前 7 环节的节点全部复用，`analysis` 按新设置建新节点并原子切换视图；随后将阈值改回原值再跑同一命令时，只要原节点仍完整并通过复用核对，程序直接复用原节点并切回视图。需要追加新种子作业时再显式传入 `-s` 与 `--seed`（如 `raser analysis ./cflm -s 8 --seed 2`）。`analysis` 段的值在第 8 环节开始时由 `settings_of` 检查，非法值抛出 `ValueError`，信息写明 `config.json` 路径与键名。
 
 通用的扫描段是 `field`、`deposit`、`current`、`readout`（`chain.SCANNED`），扫描轴是这些段中写成列表的键。`cflm` 的 `deposit` 段没有使用者可设的键，须省略或写成空对象 `{}`，写入任何键都会报 `cflm has no settings for deposit`；因此本应用只有 `field`、`current`、`readout` 三段有可扫描的键。顶层 `device` 写一个器件名，全部焊盘使用该器件。
 
@@ -167,6 +167,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `current.plots` | `0` | 束团 | 每个焊盘位置画载流子漂移路径图与电流图的前若干个有沉积束团数 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 以 `+` 连接的前端放大器与终端负载组件链 |
 | `readout.small_signal` | 省略（默认 `false`） | 无 | 设为 `true` 时使用[小信号卷积](../stages/readout.md)，大脉冲经过非线性电路时可能出现偏差 |
+| `readout.amplifier_temperature_K` | 省略 | $\text{K}$ | 放大级与末级负载的[电阻热噪声温度](../stages/readout.md)。支持调温时默认采用本槽位的器件温度。含 `SantaCruz` 的电路沿用原电路温度，请省略此项 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆盖含 `resistive_layer` 焊盘器件的阻性层方阻 |
 | `digitizer.device`, `sampling_rate_GSps`, `full_scale_V`, `offset_V` | `"MXR608A"`, `16`, `null`, `null` | 无, GSa/s, V, V | 数字化器型号（10 位）、采样率、满量程与偏置（均为 `null` 时按全作业 24 焊盘采样极值自动共定量程） |
 | `trigger.mode`, `source`, `slope`, `level_V` | `"edge"`, `"CH1"`, `null`, `null` | 无, 无, 无, V | 每个焊盘在 `CH1` 上使用边沿触发。`slope` 和 `level_V` 均为 `null` 时，触发方向由 `pulse_edge` 决定。程序汇总 24 个焊盘的脉冲前样点，计算共用的 5σ 电平，再向远离基线的方向取整到 3 位有效数字。取整规则与量程无关 |
@@ -181,7 +182,7 @@ raser analysis ./cflm -s 8 --seed 1
 | `BeamOn`, `NumofGun`（`cflm_p1.json`） | `1`, `3` | 束团, 粒子 | 每作业模拟的束团数与每束团同时发射的丢失电子数 |
 | `par_type`, `par_energy`, `par_in`, `par_direct`, `energy_unit`, `position_unit`, `maxStep`（`cflm_p1.json`） | `"e-"`, `[21.906, 25.9726, 24.7832]`, 3 组起点与方向, `"GeV"`, `"mm"`, `2` | 无, $\text{GeV}$, $\text{mm}$, 无量纲, 无, 无, $\mu\text{m}$ | 丢失电子粒子类型、各粒子能量、起点坐标、动量方向、能量/位置单位元数据与焊盘内最大步长 |
 
-其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围与前端温度 `27 °C`）由代码设定。
+其余参数（电离对数 Fano 抽样开关 `fano = True`、漂移时间窗与时间步长档位、`ngspice` 噪声分析频率范围）由代码设定。
 
 所有焊盘属于 `Device` 槽位。若改用固定量程，须在 `digitizer` 段同时填写 `"Device.full_scale_V"` 与 `"Device.offset_V"`（例如 `"Device.full_scale_V": 0.08`、`"Device.offset_V": 0.02`），全部焊盘共用该量程。见[数字化环节](../stages/digitizer.md#按槽位设置满量程和量程中心)。 同一作业的 24 个焊盘共用一套量程。满量程和量程中心都为 `null` 时，程序按事例号合并各焊盘的采样极值。边沿触发的电平为 `null` 时，程序汇总各焊盘的脉冲前样点，计算共用电平。
 

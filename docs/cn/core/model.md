@@ -157,7 +157,7 @@ $$\alpha_n(E) = \frac{qE}{\epsilon_{in}}\exp\!\Bigl[-\frac{\epsilon_{in}E_R}{(qE
 
 `VAN_OVERSTRAETEN`、`OKUTO` 两个字典、参数集注册表 `THORNBER_PARAMETERS`、工厂函数 `thornber(parameter_set="Konstantinov")`（返回 `{"electron": Formula, "hole": Formula}`，未知参数集名抛出 `ValueError`）与由 `thornber("Konstantinov")` 构造的 `THORNBER`，以及 `hatakeyama(carrier, angle_deg=OFF_AXIS_DEG)` 函数定义在 `impact_ionization.py` 中（返回自变量为 `["E", "T"]` 的 `Formula`，`THORNBER` 与温度无关），统一的 Python 求值入口为 `material.py` 中的 `Material.cal_coefficient(electric_field, charges, temperature)`。`Material` 的缺省 `avalanche_model` 在 `"Si"` 下为 `"vanOverstraeten"`，在 `"SiC"` 下为 `"Hatakeyama"`，在 `"Diamond"` 下为 `None`（代码注释指明非掺杂 MIM 金刚石器件无增益）。器件文件用 `avalanche_model` 选用，不写时取缺省。每种材料能选的模型列在 `material.py` 的 `AVALANCHE_MODELS` 中，每个名字对应电子、空穴两个 `Formula`：`"Si"` 为 `"vanOverstraeten"`、`"Okuto"`，`"SiC"` 为 `"Hatakeyama"`、`"Thornber"`，`"Diamond"` 没有。在调用关系上：
 
-- [field.md](field.md) 的 `CreateImpactGeneration`（`src/raser/core/field/physics_avalanche.py`）对器件 `Material` 的 `impact_ionization["electron"]`、`["hole"]` 调用 `.devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")`，在 DEVSIM 连续性方程中生成碰撞电离边模型 `Ion_coeff_n`、`Ion_coeff_p`；`"Hatakeyama"` 取缺省 `OFF_AXIS_DEG = 4.0` 度，`"Thornber"` 为式 (17)；
+- [field.md](field.md) 的 `CreateImpactGeneration`（`src/raser/core/field/physics_avalanche.py`）对器件 `Material` 的 `impact_ionization["electron"]`、`["hole"]` 调用 `.devsim(EDGE_FIELD_IN_THRESHOLDS, E=EDGE_FIELD, T="T")`，在 DEVSIM 连续性方程中生成碰撞电离边模型 `Ion_coeff_n`、`Ion_coeff_p`（二维和三维网格以单元场 `CellField` 代替 `abs(ElectricField)`，生成同名单元模型）；`"Hatakeyama"` 取缺省 `OFF_AXIS_DEG = 4.0` 度，`"Thornber"` 为式 (17)；
 - [field.md](field.md) 的 `DevsimField._integrate_planar_gain`（`src/raser/core/field/devsim_field.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(abs(E), ±1, my_d.temperature)`，沿一维中心深度剖面积分求取平板稳态倍增因子（供 [current.md](current.md) 的 `CalCurrentGain._build_planar_gain_carriers` 使用）；
 - [current.md](current.md) 的 `CalCurrentGain._build_local_gain_carriers`（`src/raser/core/current/cal_current.py`）调用 `Material(my_d.material, avalanche_model=my_d.avalanche_model).cal_coefficient(field, charge_sign, my_d.temperature)`，在多维场中沿原生载流子漂移路径分段积分碰撞电离系数。
 
@@ -295,7 +295,7 @@ $$U_{\text{SRH}} = \frac{n p - n_i^2}{\tau_p (n + n_1) + \tau_n (p + p_1)} \tag{
 - $n, p$：电子与空穴浓度，$\text{cm}^{-3}$；
 - $n_i$：本征载流子浓度，$\text{cm}^{-3}$；
 - $n_1, p_1$：费米能级与陷阱能级重合时的电子与空穴浓度，$\text{cm}^{-3}$；代码将陷阱取在本征能级处，设 $n_1 = p_1 = n_i$（注释说明若陷阱取在禁带中央 midgap，则 $n_1/p_1 = N_c/N_v$）；
-- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅取固定值 7 ms、7 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。
+- $\tau_n, \tau_p$ 分别是电子与空穴的 SRH 寿命，单位为秒。硅的默认值为 1 ms、1 ms，金刚石取固定值 560 ns、240 ns。4H-SiC 使用下式。硅的 1 ms 代表探测器级硅的寿命量级。文献 [29] 根据二极管漏电给电子和空穴各取 1.35 ms，文献 [30] 给出的产生寿命为 1–10 ms。使用默认值只能估算漏电量级，无法精确预测特定晶圆或工艺的漏电流。
 
 $$
 \tau_i(N_{\rm dop},T) =
@@ -310,16 +310,38 @@ RASER 在每个节点取 $N_{\rm dop}=N_D+N_A$（施主与受主浓度之和，�
 
 `SRH`（自变量为 `["n", "p", "n_i", "n1", "p1", "tau_n", "tau_p"]` 的 `Formula`）与 `SRH_LIFETIME` 均定义在 `recombination.py` 中。在调用关系上：
 
-- [field.md](field.md) 中的材料初始化函数设置 `taun`、`taup`。硅和金刚石使用区域常数，4H-SiC 使用 `SIC_SRH_LIFETIME` 节点公式。器件文件显式指定其中一个寿命时，该载流子在全区使用指定的秒数。
+- [field.md](field.md) 中的材料初始化函数设置 `taun`、`taup`。硅和金刚石使用区域常数，4H-SiC 使用 `SIC_SRH_LIFETIME` 节点公式。器件文件显式指定其中一个寿命时，该载流子在全区使用指定的秒数。硅器件还可以通过 `srh_lifetime` 分别指定两种寿命。
 - [field.md](field.md) 的 `CreateSRH`（`src/raser/core/field/physics_drift_diffusion.py`）调用 `SRH.devsim(n="Electrons", p="Holes", n_i="n_i", n1="n1", p1="p1", tau_n="taun", tau_p="taup")` 生成节点模型 `USRH`，与附加复合项 `U_const`（以及开启辐照时由 `src/raser/core/field/physics_irradiation.py` 生成的辐照缺陷复合率 `U_r`，见 [field.md](field.md)）相加构成连续性方程源项 `ElectronGeneration` 与 `HoleGeneration`。
 
 SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的电子寿命系数 $2.5\ \mu\text{s}$ 与空穴寿命系数 $0.5\ \mu\text{s}$ 见文献 [28]；空穴寿命为电子寿命的 0.2 倍。文献 [20] 表 III 在未辐照的 NJU-PiN 外延层上测得少子寿命 484 ns。
+
+#### 为什么要分别设置电子和空穴寿命
+
+同一种缺陷对电子和空穴的俘获截面可以不同，因此 $\tau_n$ 和 $\tau_p$ 也可以不同。它们对复合率的影响取决于局部载流子浓度。
+
+反偏下，耗尽区内若 $n,p\ll n_i$，将本模型的 $n_1=p_1=n_i$ 代入式 (25)，得到热产生率 $-U_{\mathrm{SRH}}\simeq n_i/(\tau_n+\tau_p)$。交换两种寿命后，它们的和保持不变。若漏电主要来自耗尽区的体产生，仅凭反向 I–V 很难分别确定两种寿命。
+
+在准中性区，设热平衡浓度为 $n_0,p_0$，满足 $n_0p_0=n_i^2$。对等量的小扰动 $\delta n=\delta p$，将式 (25) 在平衡点线性化，得到局部小信号 SRH 复合寿命 $\tau_{\mathrm{loc}}$ 的倒数
+
+$$
+\frac{1}{\tau_{\mathrm{loc}}}
+= \left.\left(\frac{\partial U_{\mathrm{SRH}}}{\partial n} +
+\frac{\partial U_{\mathrm{SRH}}}{\partial p}\right)\right|_{n_0,p_0}
+= \frac{n_0+p_0}{\tau_p(n_0+n_i)+\tau_n(p_0+n_i)}.
+$$
+
+在准中性区的低注入条件下，若上式分母中含多数载流子浓度的那一项占主导，局部寿命就接近少数载流子的 SRH 寿命。
+
+- p 型区的少数载流子是电子。当 $p_0\gg n_i$ 且 $\tau_n(p_0+n_i)\gg\tau_p(n_0+n_i)$ 时，$\tau_{\mathrm{loc}}\simeq\tau_n$。
+- n 型区的少数载流子是空穴。当 $n_0\gg n_i$ 且 $\tau_p(n_0+n_i)\gg\tau_n(p_0+n_i)$ 时，$\tau_{\mathrm{loc}}\simeq\tau_p$。
+
+[硅寿命扫描示例](../stages/field.md#分别扫描硅的电子和空穴寿命)比较了交换两种寿命前后的漏电流和局部复合寿命。输运阶段的漂移衰减寿命仍由输运参数单独设置。
 
 ## 算法
 
 ### 内置常数
 
-下表列出 `src/raser/core/model/` 各模块中的全部内置物理常数与写死的数值参数。器件 JSON 的 `"parameter": {"name": ..., "value": ...}` 在 [field.md](field.md) 的 `create_parameter` 写完区域常数之后写入，可覆盖任意一个 DEVSIM 区域参数，因此 `RELATIVE_PERMITTIVITY`、`BAND_STRUCTURE` 写入 DEVSIM 的区域常数（`eps`、`Permittivity`、`N_c`、`N_v`、`E_g`、`n_i`、`n1`、`p1`）以及显式给定的 `taun` 或 `taup` 都可以在场求解中被覆盖；`Material`、`free_holes` 等 Python 端的计算使用表中的值。其余常数写死在代码中：
+下表列出 `src/raser/core/model/` 中的内置物理常数和数值参数。器件 JSON 的 `"parameter": {"name": ..., "value": ...}` 可以覆盖一个 DEVSIM 区域参数。对于硅，程序在初始化区域前解析 `taun` 或 `taup`，同一载流子不能再用 `srh_lifetime` 指定。其他区域参数由 [field.md](field.md) 中的 `create_parameter` 在初始化后设置，包括 `RELATIVE_PERMITTIVITY` 和 `BAND_STRUCTURE` 写入的 `eps`、`Permittivity`、`N_c`、`N_v`、`E_g`、`n_i`、`n1`、`p1`。`Material`、`free_holes` 等 Python 计算使用表中的值。
 
 | 常数或内置参数名 | `"Si"` | `"SiC"` | `"Diamond"` | 公共 / 固定值 | 单位 | 定义位置与含义 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -333,7 +355,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 | `_HATAKEYAMA` 阈值与常数 | — | $E_{\text{th}} = 10^4$，`OFF_AXIS_DEG = 4.0`，$\hbar\omega = 0.19$，$T_0 = 300.0$ | — | — | $\text{V/cm}$, 度, $\text{eV}$, $\text{K}$ | `impact_ionization.py`，Hatakeyama 碰撞电离阈值、偏轴角、光学声子能量与参考温度 |
 | `THORNBER_PARAMETERS["Konstantinov"]` 常数 | — | $E_R = 0.36$，$\epsilon_{in} = 10$，$\epsilon_{ip} = 7$，$\lambda_n = 2.99\times 10^{-7}$，$\lambda_p = 3.25\times 10^{-7}$ | — | — | $\text{eV}$, $\text{eV}$, $\text{eV}$, $\text{cm}$, $\text{cm}$ | `impact_ionization.py`，4H-SiC Thornber 碰撞电离模型参数；出处 [23] p. 91–92，空穴 $E_R$ 见第 4 条 |
 | `_K_J_PER_K` | — | — | — | `1.380649e-23` | $\text{J/K}$ | `constants.py` 定义（`BOLTZMANN_J_PER_K`）、`band_structure.py` 以 `_K_J_PER_K` 引用，计算 $n_i(T)$ 的 CODATA 2018 玻尔兹曼常数；$E_g$ 的 eV→J 换算直接使用上表的 `ELEMENTARY_CHARGE_C` |
-| `SRH_LIFETIME`（`tau_n`, `tau_p`） | `7e-3`, `7e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子、空穴 SRH 寿命（4H-SiC 列为 300 K、零掺杂极限） |
+| `SRH_LIFETIME`（`tau_n`, `tau_p`） | `1e-3`, `1e-3` | `2.5e-6`, `5e-7` | `5.6e-7`, `2.4e-7` | — | $\text{s}$ | `recombination.py`，电子、空穴 SRH 寿命（4H-SiC 列为 300 K、零掺杂极限） |
 
 ### 单一公式双端编译与求值（`formula.py`）
 
@@ -402,7 +424,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 
 ## 接口
 
-使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <材料>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
+使用者在器件文件中能设并与本包模型相关的只有下表列出的键，其余全部模型参数（相对介电常数、各材料缺省选用的迁移率模型及各模型系数、碰撞电离参数与 $4.0^\circ$ 偏轴角、能带参数、掺杂能级与简并度、SRH 寿命默认值）均写死在代码中；其中写入 DEVSIM 区域参数的副本可在场求解中被 `parameter` 键覆盖，一个器件文件只设一个（见上文内置常数）。命令行用 `raser model --draw <材料>` 绘制模型曲线（见 [命令行接口](../cli.md)）；场求解与载流子输运的命令行用法分别见 [../stages/field.md](../stages/field.md) 与 [../stages/current.md](../stages/current.md)。
 
 ### 器件文件读取的键
 
@@ -416,6 +438,7 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 | `avalanche_model`, `enable_gain` | 材料缺省模型, `False` | 无 | `has_avalanche` 为真时启用倍增。模型取器件 `Material` 的 `impact_ionization`（`"Si"`：`"vanOverstraeten"`、`"Okuto"`；`"SiC"`：`"Hatakeyama"`、`"Thornber"`；`"Diamond"`：没有，启用增益时抛 `ValueError`）；同一模型进入 DEVSIM 场求解（[field.md](field.md) 的 `physics_avalanche.py` 的 `CreateImpactGeneration`）、[field.md](field.md) 的 `_integrate_planar_gain` 与 [current.md](current.md) 的 `_build_local_gain_carriers` |
 | `bandgap_narrowing` | `null`（使用 `"Schwandt"` 辐照模型且未显式写出时自动取 `"Slotboom"`） | 无 | 硅禁带变窄模型名称，可选 `null` 或 `"Slotboom"`（仅 `"Si"` 支持，需 $T \ge 250\ \text{K}$）；校验按顺序检查：① 取值只能为 `null` 或 `"Slotboom"`，② 选用 `"Schwandt"` 时显式写成非 `"Slotboom"`（含显式写 `null`）抛出 `ValueError`，③ 非 `"Si"` 写 `"Slotboom"` 抛出 `ValueError`，④ 有效模型为 `"Slotboom"` 且 $T < 250\ \text{K}$ 抛出 `ValueError` |
 | `doping.Donors`, `doping.Acceptors` | 无（场求解与纯扩散必选） | $\text{cm}^{-3}$ | 施主与受主浓度表达式；[field.md](field.md) 求得网格净掺杂 `NetDoping` 后由 [current.md](current.md) 传入 `Material.cal_mobility`，纯扩散收集 `collect_by_diffusion` 直接取两者数值差传入 `Material.cal_mobility` |
+| `srh_lifetime` | 各 `0.001` | s | 硅器件的 `tau_n`（电子）和 `tau_p`（空穴）分别取有限正数，扫描中省略的项沿用器件设置。器件也未指定时才使用材料默认值。不改变漂移衰减寿命。 |
 | `parameter` | 无（可选） | 依参数而定 | `{"name": <str>, "value": <float>}`，由 [field.md](field.md) 的 `create_parameter` 写入 DEVSIM 区域参数。可指定已有的区域参数，或用 `taun` 或 `taup` 将 4H-SiC 中对应载流子的节点寿命替换为固定秒数。其他名称会引发 `ValueError: the device file sets parameter <name>, which region <region> does not have`；`F_sat` 的报错说明它已随陷阱辅助隧穿项删除 |
 | `resistive_layer.implanted`, `resistive_layer.thickness`, `resistive_layer.anneal` | 无（阻性层未给 `sheet_resistance` 时必选） | $\text{cm}^{-2}$, $\mu\text{m}$, $^\circ\text{C}$ | 铝注入 4H-SiC 阻性层的注入剂量、厚度与退火温度，由 [field.md](field.md) 的 `implanted_aluminium.sheet_resistance` 换算为激活受主与补偿施主浓度后传入 `free_holes("SiC", "Al", ...)` 与 `Material("SiC").cal_mobility` |
 
@@ -461,3 +484,5 @@ SRH 复合率公式见文献 [1] 第 1.5.4 节与原始文献 [14]。4H-SiC 的�
 - [26] J. W. Slotboom, H. C. de Graaff, “Measurements of Bandgap Narrowing in Si Bipolar Transistors”, Solid-State Electronics 19 (1976) 857, doi:10.1016/0038-1101(76)90043-5
 - [27] J. W. Slotboom, “The $pn$-product in silicon”, Solid-State Electronics 20 (1977) 279, doi:10.1016/0038-1101(77)90108-3
 - [28] J. H. Zhao, X. Li, K. Tone, P. Alexandrov, M. Pan, M. Weiner, “Design of a novel planar normally-off power VJFET in 4H-SiC”, Solid-State Electronics 47 (2003) 377, doi:10.1016/S0038-1101(02)00223-X
+- [29] J. Zhang, D. Tartarotti Maimone, D. Pennicard, M. Sarajlic, H. Graafsma, “Optimization of radiation hardness and charge collection of edgeless silicon pixel sensors for photon science”, arXiv:1410.0799 (2014)
+- [30] G.-F. Dalla Betta, M. Boscardin, R. Mendicino, S. Ronchin, D. M. S. Sultan, N. Zorzi, “Development of New 3D Pixel Sensors for Phase 2 Upgrades at LHC”, arXiv:1612.00608 (2016)

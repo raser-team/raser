@@ -27,11 +27,11 @@ flowchart LR
 | `field` | `raser field`（`fld`） | 无 | 算器件里的电场、权重场、IV/CV |
 | `deposit` | `raser deposit`（`dep`） | 无 | 用 Geant4 算粒子沉积的能量 |
 | `current` | `raser current`（`cur`） | `field`、`deposit` | 让载流子在场中漂移，算电极上的感应电流 |
-| `readout` | `raser readout`（`rdo`） | `field`、`current` | 把电流送进器件等效电路和前端放大器，得到波形 |
+| `readout` | `raser readout`（`rdo`） | `field`、`current` | 根据感应电流和电路计算波形。支持调温的前端默认采用所在槽位的传感器温度，也可以单独指定温度 |
 | `digitizer` | `raser digitizer`（`digi`） | `readout` | 按示波器或数字化板的采样和量化把波形变成数字波形 |
 | `trigger` | `raser trigger`（`trig`） | `digitizer` | 按真实触发设备的条件决定记录哪些事例 |
 | `reconstruction` | `raser reconstruction`（`reco`） | `trigger` | 从波形里取击中时间和幅度，束流测试里做径迹拟合 |
-| `analysis` | `raser analysis`（`ana`） | `deposit`、`current`、`reconstruction` | 统计效率、时间分辨，在 `<实验>/analysis/` 下出趋势图 |
+| `analysis` | `raser analysis`（`ana`） | `deposit`、`current`、`readout`、`reconstruction` | 统计效率和时间分辨，将读出电路的条电容和等效噪声电荷写入单点结果和跨点统计表，在 `<实验>/analysis/` 下绘制趋势图 |
 
 `readout` 从 `field` 取器件的等效电路。`analysis` 对整个实验的结果负责：每个扫描点有自己的结果，跨点的统计和趋势图直接放在 `<实验>/analysis/` 下。其余每个环节的图放在这个环节自己的节点里。
 
@@ -73,7 +73,7 @@ raser readout HPK-Si-PiN/signal
 
 运行只包含目标环节和它直接、间接读到的上游环节。上游节点指纹相同就复用，不管它是在哪个点、哪次运行里算出来的；缺的按链的顺序先算，所需的场在作业开始前补算。多位置实验上，环节命令跑完这一环节的全部位置：例如在 `cflm` 上运行 `raser current`，会跑完 `deposit`、`field` 和全部 `24` 个位置的 `current`。实验类里没有这个环节时，命令报错退出，并列出这个实验有哪些环节。
 
-`field` 没有上游，`raser field [路径]` 就是只算这个实验各器件、各扫描点要用的场。`raser <环节> --draw <对象>` 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画器件的网格和网格节点上的掺杂。
+`field` 没有上游，`raser field [路径]` 就是只算这个实验各器件、各扫描点要用的场。`analysis` 本身按扫描点跨全部种子汇总、没有随机种子：不传 `-s`、`--seed`、`-b`、`-mem` 时，若当前 `config.json` 各点已有完整上游（不论此前是否指定种子，也不论是否只跑到 `reconstruction`），`raser analysis [路径]` 直接只执行第 8 环节；若已有历史运行但上游尚未完成或不匹配当前配置，则报错而不静默新抽种子；空目录或显式传入 `-s`/`--seed`/`-b`/`-mem` 时照常补算上游。`raser <环节> --draw <对象>` 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画器件的网格和网格节点上的掺杂。
 
 ### 节点、视图与复用
 
@@ -115,7 +115,7 @@ raser readout HPK-Si-PiN/signal
 跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
 
 - **`analysis`**：实验的最后一环，写成 `analysis = staticmethod(<函数>)`。所有扫描点的作业跑完后调用一次，传入实验文件夹（`Path`）；不写时用 [`analysis`](analysis.md) 环节的跨点汇总。
-- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进任何节点，改它们不重跑已有的节点。
+- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进前七个环节的节点指纹，改它们只重算 `analysis` 节点而不重跑已有的上游节点。
 
 只跑 `field` 一个环节的应用以 `chain.field_only(keys, own)` 作唯一的片：`keys` 是它的设置，`own` 是其中只有它有的 `field.` 段设置。这些设置以去掉 `field.` 的键名进场节点的设置值和 `field/points/<点名>`，取值不同就是不同的场节点（见[场环节](field.md#节点指纹复用过期提示与下游联动)）。场只求到偏压并带 IV（`raser field <器件> -iv`），就绪只看这个偏压的电势，不要权重场。器件的求解不读这些设置时，场求解报错。
 
@@ -135,7 +135,7 @@ raser readout HPK-Si-PiN/signal
 
 ### 设置
 
-`config.json` 按八个环节分段，链上的设置按下表归段。普通命令只读 `config.json`、不写回它：在可扫描段（`field`、`deposit`、`current`、`readout`）里键写单值是固定取值，写列表是扫描取值；其余四段是分析参数，其中的列表是参数自身值，不展开扫描。公共运行参数（`-s`、`--seed`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。代码不留默认值：表里“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
+`config.json` 按八个环节分段，链上的设置按下表归段。普通命令只读 `config.json`、不写回它：在可扫描段（`field`、`deposit`、`current`、`readout`）里键写单值是固定取值，写列表是扫描取值；其余四段是分析参数，其中的列表是参数自身值，不展开扫描。公共运行参数（`-s`、`--seed`、`--dry-run`）见[命令行接口（`raser`）](../cli.md)。`digitizer`、`trigger` 段的设置见各自的页面。除标有可选的设置外，表里“示例里的值”是 内置模板 `HPK-Si-PiN` 的 `signal/config.json` 写的值，括号里是别的示例写的不同值；`config.json` 缺了要用的键时报错，指出缺的“段.键”，例如 `ValueError: config.json has no deposit.generated_limit`；用不到的键（例如 `deposit.generated_per_job` 为 `null` 时）缺了不报错。
 
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
@@ -154,6 +154,7 @@ raser readout HPK-Si-PiN/signal
 | `current.record_steps` | 不写（可选，只能写 `true` 或 `null`） | 无 | 每个作业 `current` 另写逐步漂移记录 `drift_steps.h5`；不写这个键时不记录、节点指纹不变 |
 | `readout.amplifier` | `"SantaCruz+Gali52+Termination50"` | 无 | 用 `+` 串起的前端放大器级与末级负载 SPICE 组件名 |
 | `readout.small_signal` | 可选，默认 `false` | 无 | 仅接受布尔值。`true` 启用[小信号卷积](readout.md)，省略或填写 `false` 时逐事例求解瞬态 |
+| `readout.amplifier_temperature_K` | 可选，默认取本槽位器件的 `temperature` | $\text{K}$ | 放大级与末级负载的[电阻热噪声温度](readout.md)，取有限正数。含 `SantaCruz` 的电路沿用原电路温度，请省略此项 |
 | `readout.sheet_resistance` | `null`（取器件文件里阻性层的方块电阻） | $\Omega$ | 覆写阻性层（AC-LGAD）方块电阻；器件没有阻性层时给非 `null` 值抛 `ValueError` |
 | `reconstruction.threshold` | `10.0` | $\text{mV}$ | 取过阈时间（`ToA`、`ToT`、`CoG`）、主瓣面积（`area`）和团簇邻近通道的阈值 |
 | `reconstruction.amplitude_threshold` | `10.0` | $\text{mV}$ | 团簇种子通道的幅度阈值；被 `trigger` 记录的事例里找到种子的记为选中（`selected`），`analysis` 的时间统计用选中事例 |

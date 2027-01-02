@@ -166,6 +166,7 @@ raser signal HPK-Si-PiN
 | 段.键 | 示例里的值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `field.mesh` | 省略 | 步长用 cm | 可选的一维步长表名称或路径。省略或写 `null` 时使用器件内置网格。 |
+| `field.device.srh_lifetime.tau_n`、`field.device.srh_lifetime.tau_p` | 省略时沿用器件设置 | s | 硅器件可分别固定或扫描电子和空穴的 SRH 寿命。两个列表给出全部组合，详见[场求解](../stages/field.md)。 |
 | `field.voltage` | `200.0`（写 `null` 时取器件文件里的偏压） | $\text{V}$ | 被测器件反向偏置电压 |
 | `field.irradiation_flux` | `null`（取器件文件里的辐照注量，器件文件没有 `defect` 块时为 `0`） | $\text{cm}^{-2}$ | 被测器件辐照注量（$1\ \text{MeV}$ 中子等效注量） |
 | `deposit.g4setup` | `"device_alone"` | 无 | Geant4 装置组件名称或路径；装置的 `source` 块写明它用的源 |
@@ -185,7 +186,7 @@ raser signal HPK-Si-PiN
 | `reconstruction.fractions` | `[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]` | 无量纲 | 恒比定时（`CFD`）的幅度比例列表，每项须位于 `(0, 1)` 开区间内 |
 | `reconstruction.edge` | `null`（沿用 `readout` 写出的 `pulse_edge`） | 无 | 阈值作用的脉冲边沿方向，可选 `"rising"` 或 `"falling"` |
 
-其余参数（Geant4 世界默认半边长 `WORLD_HALF_SIDE = 25000 um`、材料平均电离能 `PAIR_ENERGY_EV` 与 Fano 因子 `FANO_FACTOR`、漂移时间窗与时间步长档位 `t_bin`/`delta_t`、热扩散开关 `diffusion = True`、`ngspice` 频域噪声起始频率 `1e3 Hz` 与前端温度 `27 °C`、保存波形通道最小摆幅比 `PART_EDGE = 1e-3`、截断高斯拟合初窗 `median ± 8 * MAD`、最少样本数 `MINIMUM_EVENTS = 20` 与最大迭代轮数 `ROUNDS = 6`）全部写死在代码里。
+其余参数（Geant4 世界默认半边长 `WORLD_HALF_SIDE = 25000 um`、材料平均电离能 `PAIR_ENERGY_EV` 与 Fano 因子 `FANO_FACTOR`、漂移时间窗与时间步长档位 `t_bin`/`delta_t`、热扩散开关 `diffusion = True`、`ngspice` 频域噪声起始频率 `1e3 Hz`、保存波形通道最小摆幅比 `PART_EDGE = 1e-3`、截断高斯拟合初窗 `median ± 8 * MAD`、最少样本数 `MINIMUM_EVENTS = 20` 与最大迭代轮数 `ROUNDS = 6`）均由代码设定。
 
 ## 输出
 

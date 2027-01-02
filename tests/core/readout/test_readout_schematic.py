@@ -256,6 +256,7 @@ def test_instance_that_the_file_does_not_say_what_it_is_is_named():
         "Gali52",
         "BroadBandCividec",
         "ChargeSensitiveCremat",
+        "ABCStar",
         "Termination50",
     ],
 )

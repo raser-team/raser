@@ -35,6 +35,7 @@ from raser.core.device.build_device import Detector
 from raser.core.device.build_device import SOLVER
 from raser.core.device.build_device import device_file
 from raser.core.device.build_device import device_json
+from raser.core.device.build_device import silicon_lifetimes
 from raser.core.device.build_device import validate_device_keys
 from raser.core.device.geometry import mesh_axes
 from raser.core.device.geometry import section_solve_device
@@ -44,8 +45,9 @@ from raser.core.field.assets import field_pickle_path
 from raser.core.field.assets import weighting_contacts
 from raser.core.field import gmsh_mesh
 from raser.core.field.gmsh_mesh.validator import validate_msh
-from raser.core.field.reading import changed
+from raser.core.field.reading import changed, models_recorded
 from raser.core.field.solved import HAS_DEVSIM
+from raser.core.field.solved import record_of
 from raser.core.field.solved import validate_tcad_trapping_mode
 from raser.lifecycle import nodes
 from raser.lifecycle.slices import Shared
@@ -59,6 +61,7 @@ from raser.lifecycle.workflow import make_shared
 from raser.lifecycle.workflow import of_run
 from raser.lifecycle.workflow import read_config
 from raser.supports import paths
+from raser.supports.components import component_directory
 from raser.supports.components import load_component
 from raser.supports.paths import project_path
 from raser.supports.paths import project_root_context
@@ -128,6 +131,19 @@ def _solved(kwargs, asset, at):
     record = Path(kwargs["_run_path"]) / "node.json"
     listed = json.loads(record.read_text()).get("solved", {}) if record.is_file() else {}
     return float(at) in listed.get(asset, [])
+
+
+def _stopped(folder, bias):
+    """Why the node `folder` has no field at `bias` and none is to be solved:
+    its ramp ended at the current limit before it. None when it did not."""
+    stop = record_of(folder).get("stopped")
+    if stop is None or abs(bias) <= abs(stop["voltage_V"]):
+        return None
+    return (
+        f"the ramp stopped at {stop['voltage_V']} V, where the current {stop['current_A']:.3g} A "
+        f"reaches field.solver.current_limit = {stop['limit_A']:g} A: there is no field at {float(bias)} V, "
+        f"the curve is in {Path(folder) / 'iv.csv'}"
+    )
 
 
 def _weighting_written(folder, device, bias):
@@ -604,7 +620,7 @@ def find(settings, device, files=None, device_name=None):
         # "field" in its file, does not say which it was solved with.
         if settings["imported"] is None and "field" not in read["keys"]:
             continue
-        if settings["imported"] is None and not _models_recorded(read):
+        if settings["imported"] is None and not models_recorded(read, my_d):
             continue
         if (
             settings["imported"] is None
@@ -615,14 +631,6 @@ def find(settings, device, files=None, device_name=None):
         if not changed(read, my_d):
             return folder
     return None
-
-
-def _models_recorded(read):
-    """Whether a solved node says which mobility and bandgap narrowing models
-    it was solved with: a node solved before the solve took them from the
-    device does not."""
-    attributes = read.get("attributes", {})
-    return "mobility_model" in attributes and "bandgap_narrowing" in attributes
 
 
 def _raw_bgn_name(device):
@@ -641,7 +649,11 @@ def point_name(settings, device, options=None):
     it is not the device's, the mode when it is not full, in the order of
     their keys."""
     eff_d = signal_device(_effective_device(options or {}, device))
-    named = []
+    named: list[tuple[str, object]] = []
+    if device.get("material") == "Si" and settings.get("imported") is None and (
+        eff_d.device_dict.get("srh_lifetime") or eff_d.device_dict.get("parameter", {}).get("name") in ("taun", "taup")
+    ):
+        named.extend(silicon_lifetimes(eff_d.device_dict).items())
     if options is not None and "bandgap_narrowing" in options:
         if eff_d.bandgap_narrowing != _raw_bgn_name(device):
             named.append(
@@ -683,6 +695,8 @@ def _view(settings, device, folder, options=None, *, wait: bool = False):
     name = point_name(settings, device, options)
     values = {key: settings[key] for key in ("voltage", "irradiation_flux", "mode")}
     values.update(settings.get("own", {}))
+    if device.get("material") == "Si" and settings.get("imported") is None:
+        values["srh_lifetime"] = silicon_lifetimes(device)
     if options and "field.mesh_id" in options:
         values["mesh_id"] = options["field.mesh_id"]
     if options is not None and "bandgap_narrowing" in options:
@@ -885,6 +899,13 @@ def solve(kwargs):
     with meshed as files:
         folder = _solve_into(kwargs, device, asked, files)
     _view(asked, raw_device, folder, kwargs, wait=True)
+    if (why := _stopped(folder, asked["voltage"])) is not None:
+        # The node is whole by now, whatever was asked for beyond its stop.
+        if kwargs["wf"] or kwargs["cv"] is True:
+            raise RuntimeError(why)
+        if kwargs["cv"] is not None and (beyond := _stopped(folder, kwargs["cv"])) is not None:
+            raise RuntimeError(beyond)
+        print(why)
     return None
 
 
@@ -968,13 +989,16 @@ def _parts(kwargs):
     ]
     cv_at = _bias(kwargs) if kwargs["cv"] is None or kwargs["cv"] is True else kwargs["cv"]
     have = {
-        "iv": _solved(kwargs, "potential", _bias(kwargs)),
+        "iv": _solved(kwargs, "potential", _bias(kwargs)) or _stopped(kwargs["_run_path"], _bias(kwargs)) is not None,
         "cv": _solved(kwargs, "capacitance", cv_at),
         "wf": _solved(kwargs, "weighting", _bias(kwargs))
         and _weighting_written(kwargs["_run_path"], kwargs["_files"]["device"], _bias(kwargs)),
     }
     left = [part for part in named or ["iv", "cv", "wf"] if not have[part]]
     for done, part in enumerate(left):
+        at = cv_at if part == "cv" else _bias(kwargs)
+        if part != "iv" and _stopped(kwargs["_run_path"], at) is not None:
+            continue  # there is no field to find it in: solve says so
         # Another bias in this process can leave the same section mesh behind.
         if done or kwargs.get("_shared_section"):
             _empty_devsim()
@@ -1056,8 +1080,8 @@ def outdated(old, record):
     my_d = signal_device(solve_device, path or device["det_name"], files=files)
     if "read" not in old:
         return None  # nothing was solved yet
-    if not is_imported and not _models_recorded(old["read"]):
-        return "the field was solved before mobility_model or bandgap_narrowing was recorded"
+    if not is_imported and not models_recorded(old["read"], my_d):
+        return "the field was solved before mobility_model, bandgap_narrowing, srh_lifetime or impact_generation was recorded"
     if not is_imported and "defect" in my_d.device_dict and "defect" not in old["read"]["keys"]:
         return "the field was solved without recording the defect block"
     differing = changed(old["read"], my_d)
@@ -1145,6 +1169,7 @@ WORKFLOW = Workflow(
     sections=("field",),
     scanned=("field",),
     slots={"field.device": "device"},
+    open_blocks=("device.srh_lifetime",),
     in_file={"field.voltage": "device.bias.voltage"},
     validate=_one_bias_and_a_mode,
     seeds=False,
@@ -1414,6 +1439,14 @@ def run(kwargs):
 
                 config = read_config(WORKFLOW, project_path("field"))
                 written = config.get("set", {})
+                if any(
+                    key == "field.device.srh_lifetime"
+                    or key.startswith("field.device.srh_lifetime.")
+                    for key in (*written, *config.get("scan", {}))
+                ):
+                    raise ValueError(
+                        "field.device.srh_lifetime cannot change a TCAD import"
+                    )
                 if written.get("field.mesh") is not None or any(
                     value is not None for value in config.get("scan", {}).get("field.mesh", ())
                 ):
@@ -1434,10 +1467,13 @@ def run(kwargs):
     _refuse_experiment_import(kwargs, folder, WORKFLOWS.get(config["workflow"]))
     experiment = WORKFLOWS[config["workflow"]]
     # The stages this command runs: those the experiment's config.json chooses.
-    settings = read_config(experiment, folder)
-    experiment = of_run(experiment, settings.get("set", {}))
     folder = folder.resolve()
-    with project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]):
+    with (
+        project_root_context(active_project_root(experiment, folder, kwargs), kwargs["_components_of"][words[0]]),
+        component_directory(folder),
+    ):
+        settings = read_config(experiment, folder)
+        experiment = of_run(experiment, settings.get("set", {}))
         make_shared(
             experiment,
             {
@@ -1565,6 +1601,16 @@ def _device_word(device, path):
     return device["det_name"] if named == path else str(path)
 
 
+def refused(options, files):
+    """Why a point has no field and solving it again gives none: its ramp
+    stopped at the current limit before the bias of the point. None when it
+    did not, or when the field is not solved."""
+    device = _selected_device(options, files)
+    asked = _settings(options, device)
+    folder = find(asked, device, device_name=device_file_of_run())
+    return None if folder is None else _stopped(folder, asked["voltage"])
+
+
 def start(kwargs, options, files, iv_only=False):
     """`raser field <device> -bias <bias of the point>` for a field that is
     not ready, of the device file of the point, at the flux of the point;
@@ -1632,6 +1678,7 @@ def shared(own=(), iv_only=False):
     return Shared(
         ready=lambda options, files: ready(mine(options), files, iv_only),
         start=lambda kwargs, options, files: start(kwargs, mine(options), files, iv_only),
+        refused=lambda options, files: refused(mine(options), files),
         stamp=lambda options, files: stamp(mine(options), files, iv_only),
         view=lambda options, files: view(mine(options), files, iv_only),
         snapshot_of=lambda options, files: snapshot(mine(options), files, iv_only),

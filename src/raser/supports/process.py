@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 import re
 import stat
+import sys
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Callable
 
 LOCAL_WORKERS_ENV = "RASER_LOCAL_WORKERS"
+_WORKER_NICE_ENV = "RASER_WORKER_NICE"
 _POSITIVE_INT = re.compile(r"[0-9]+")
 _BATCH_CPU_ENV_VARS = (
     "PYTHON_CPU_COUNT",
@@ -116,6 +120,138 @@ def available_cpus(*, fallback: int = 1) -> int:
     if cpus < 1:
         cpus = os.cpu_count() or fallback
     return _batch_cpu_limit(max(1, cpus))
+
+
+def _read(path: Path) -> str:
+    try:
+        if path == Path("/proc/self/cgroup"):
+            return path.read_text(encoding="utf-8", errors="ignore").strip()
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _cgroup_memory() -> list[int]:
+    """Include finite ancestor limits as well as a container's mounted root."""
+    root = Path("/sys/fs/cgroup")
+    groups = {
+        (root, "memory.max", "memory.current"),
+        (root / "memory", "memory.limit_in_bytes", "memory.usage_in_bytes"),
+    }
+    for line in _read(Path("/proc/self/cgroup")).splitlines():
+        fields = line.split(":", 2)
+        if len(fields) != 3 or ".." in Path(fields[2]).parts:
+            continue
+        _, controllers, path = fields
+        if controllers == "":
+            group, limit, usage = root, "memory.max", "memory.current"
+        elif "memory" in controllers.split(","):
+            group = root / "memory"
+            limit, usage = "memory.limit_in_bytes", "memory.usage_in_bytes"
+        else:
+            continue
+        for part in Path(path.lstrip("/")).parts:
+            group /= part
+            groups.add((group, limit, usage))
+    bounds = []
+    for group, limit, usage in groups:
+        total, used = _read(group / limit), _read(group / usage)
+        if total.isdecimal() and used.isdecimal() and int(total) < 2**60:
+            bounds.append(max(0, int(total) - int(used)))
+    return bounds
+
+
+def available_memory_bytes() -> int | None:
+    """Smallest known remaining host, cgroup or batch memory bound in bytes."""
+    bounds = []
+    node = positive_env_int(os.environ.get("SLURM_MEM_PER_NODE"), cap=sys.maxsize)
+    cpu = positive_env_int(os.environ.get("SLURM_MEM_PER_CPU"), cap=sys.maxsize)
+    if node:
+        bounds.append(node * 2**20)
+    if cpu:
+        allocated = positive_env_int(
+            os.environ.get("SLURM_CPUS_PER_TASK"), cap=sys.maxsize
+        )
+        bounds.append(cpu * (allocated or available_cpus()) * 2**20)
+    if sys.platform == "linux":
+        bounds.extend(_cgroup_memory())
+        info = _read(Path("/proc/meminfo"))
+        match = re.search(r"^MemAvailable:\s*(\d+)\s+kB$", info, re.MULTILINE)
+        if match:
+            bounds.append(int(match[1]) * 1024)
+    elif sys.platform == "darwin":
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            size = os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and size > 0:
+                bounds.append(pages * size * 3 // 4)
+        except (OSError, ValueError):
+            pass
+    return min(bounds, default=None)
+
+
+def _inherited(env: Mapping[str, str]) -> int:
+    return positive_env_int(env.get(LOCAL_WORKERS_ENV), cap=sys.maxsize) or 1
+
+
+def worker_budget(
+    tasks: int,
+    *,
+    mem_per_worker_bytes: int | None = None,
+    cap: int | None = None,
+    fallback_cpus: int = 1,
+) -> int:
+    """Share CPU and memory across outer jobs, keeping 20% memory in reserve."""
+    if tasks <= 1:
+        return max(0, tasks)
+    inherited = _inherited(os.environ)
+    budget = min(tasks, available_cpus(fallback=fallback_cpus) // inherited)
+    if cap is not None:
+        budget = min(budget, cap)
+    if budget > 1 and mem_per_worker_bytes and mem_per_worker_bytes > 0:
+        available = available_memory_bytes()
+        if available is not None:
+            budget = min(
+                budget, available * 4 // (5 * inherited * mem_per_worker_bytes)
+            )
+    return max(1, budget)
+
+
+def worker_env(
+    workers: int, base_env: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Build the child environment before it imports any numerical libraries."""
+    if workers < 1:
+        raise ValueError("workers must be at least 1")
+    env = dict(os.environ if base_env is None else base_env)
+    env[LOCAL_WORKERS_ENV] = str(_inherited(env) * workers)
+    if env.get(_WORKER_NICE_ENV) != "applied":
+        env[_WORKER_NICE_ENV] = "10"
+    if workers > 1:
+        for key in (
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
+        ):
+            env[key] = "1"
+    return env
+
+
+def lower_worker_priority(increment: int = 10) -> None:
+    try:
+        os.nice(increment)
+    except (AttributeError, OSError):
+        pass
+
+
+# Descendants inherit both the nice value and the record of the first attempt.
+if os.environ.get(_WORKER_NICE_ENV) == "10":
+    lower_worker_priority()
+    os.environ[_WORKER_NICE_ENV] = "applied"
+elif os.environ.get(_WORKER_NICE_ENV) != "applied":
+    os.environ.pop(_WORKER_NICE_ENV, None)
 
 
 def at_process_end(callback: Callable[[], None]) -> None:

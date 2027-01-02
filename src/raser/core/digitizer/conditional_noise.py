@@ -8,7 +8,7 @@ from numbers import Integral, Real
 import numpy as np
 from scipy.stats import norm
 
-from raser.core.readout.spectral_noise import RECORD, noise_from_bin_power
+from raser.core.readout.spectral_noise import RECORD, prepare_noise_plan
 
 from .bandwidth import response_values
 from .settings import DigitizerSettings
@@ -371,6 +371,7 @@ def sample_conditional_noise_volts(
     )
     waveforms = np.empty((draws, count))
     counts = np.empty(draws, dtype=np.int64)
+    free_plan = None if stride == 1 else prepare_noise_plan(values, count)
     for row in range(draws):
         place = int(generator.integers(0, count))
         value = max(level, sigma * sample_truncated_standard_normal_ge(z0, generator))
@@ -380,7 +381,8 @@ def sample_conditional_noise_volts(
             else:
                 conditioned = np.full(count, value)
         else:
-            free = sign_value * noise_from_bin_power(values, count, generator)
+            assert free_plan is not None
+            free = sign_value * free_plan.draw(generator)
             lags = np.abs(positions - place)
             rho = rho_fft[lags]
             conditioned = (free - rho * free[place]) + rho * value

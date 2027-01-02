@@ -13,6 +13,8 @@ from pathlib import Path
 from contextlib import contextmanager
 
 import raser
+from raser.lifecycle.scheduler import SUBMISSION_STATUS_UNKNOWN_EXIT
+from raser.lifecycle.scheduler import SubmissionStatusUnknownError
 from raser.supports import process
 from raser.supports.dependency import ROOT_MISSING
 from raser.supports.dependency import ROOT_MODULES
@@ -250,13 +252,15 @@ def main(argv=None):
     if (kwargs["global_batch"] != 0 or kwargs["test"]) and not {"batch", "dry_run", "mem"}.issubset(kwargs):
         flags = [f for f, on in (("-b/--batch", kwargs["global_batch"] != 0), ("-t/--test", kwargs["test"])) if on]
         raise SystemExit(f"raser {command}: does not support {', '.join(flags)}")
-    if command == "deposit" and kwargs.get("draw"):
-        # Let the preview report explicit options before batch implies -mem or --dry-run.
+    if command in ("deposit", "analysis") and kwargs.get("draw"):
+        # Report explicit drawing options before batch implies -mem or --dry-run.
         kwargs["batch"] = kwargs["batch"] or bool(kwargs["global_batch"])
     elif kwargs["global_batch"] != 0:
         # Every command splits into jobs and submits each job itself: -b, -bb,
         # ... before it is its own -b, with the memory level the b's count, and
         # -t is its --dry-run.
+        if kwargs["mem"] is not None and kwargs["mem"] <= 0:
+            raise ValueError("Indexed job memory level must be positive")
         kwargs["dry_run"] = kwargs["dry_run"] or kwargs["test"]
         kwargs["batch"] = True
         kwargs["mem"] = max(kwargs["mem"] or 1, kwargs["global_batch"])
@@ -276,6 +280,9 @@ def main(argv=None):
     except MissingDependency as missing:
         print(f"raser: {missing}", file=sys.stderr)
         return 1
+    except SubmissionStatusUnknownError as error:
+        print(f"raser: {error}", file=sys.stderr)
+        return SUBMISSION_STATUS_UNKNOWN_EXIT
     except ModuleNotFoundError as error:
         if error.name not in ROOT_MODULES:
             raise

@@ -5,16 +5,19 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
+
 from raser.core.deposit.emission import (
+    NEUTRINO_PDGS,
     ExitParticle,
     build_emission_block,
+    min_exit_distance,
     parse_collimator,
-    should_stop_electron,
     write_emission,
 )
 from raser.core.deposit.simulate_deposits import WORLD_HALF_SIDE
 from raser.supports import process
-from raser.supports.seeding import event_seed, subprocess_seed
+from raser.supports.seeding import _event_seeds, _subprocess_seeds
 
 from .detector_construction import GeneralDetectorConstruction
 from .g4ppyy_runtime import (
@@ -24,15 +27,35 @@ from .g4ppyy_runtime import (
     reseed_clhep,
     volumes_to_geant4_on_error,
 )
-from .nuclide_source import PRIMARY, DecayStackingAction, NuclideGeneratorAction
+from .nuclide_source import (
+    PRIMARY,
+    RADIOACTIVE_DECAY,
+    DecayStackingAction,
+    NuclideGeneratorAction,
+)
 
+# Pre-include concrete particle and process headers so cppyy resolves RTTI
+# on GetDefinition()/GetCreatorProcess() without repeated Cling lookups.
 for header in (
     "G4EnvironmentUtils",
     "G4UserSteppingAction",
     "G4EmCalculator",
     "G4EmParameters",
     "G4Electron",
+    "G4Positron",
+    "G4Gamma",
+    "G4AntiNeutrinoE",
+    "G4NeutrinoE",
+    "G4Alpha",
+    "G4Ions",
     "G4RadioactiveDecayPhysics",
+    "G4RadioactiveDecay",
+    "G4eBremsstrahlung",
+    "G4PhotoElectricEffect",
+    "G4ComptonScattering",
+    "G4eIonisation",
+    "G4GammaConversion",
+    "G4eplusAnnihilation",
     "G4HadronicParameters",
     "G4Version",
 ):
@@ -84,7 +107,13 @@ class Sample:
     def __init__(self, c, geometry):
         self.c = c
         self.material = geometry.material
+        self.exit_pv = geometry.physical["exit"]
+        self.collimator_pv = geometry.physical["collimator"]
         self.calculator = g4b.G4EmCalculator()
+        self.electron_def = g4b.G4Electron.ElectronDefinition()
+        self._csda_range = self.calculator.GetCSDARange
+        self._um = g4b.um
+        self._MeV = g4b.MeV
         self.info = dict(
             geant4=str(g4b.cppyy.gbl.G4Version),
             data=Path(g4b.cppyy.gbl.G4FindDataDir("G4RADIOACTIVEDATA")).name,
@@ -97,17 +126,13 @@ class Sample:
         )
         self.rows = {}
         self.errors = []
+        self.stopped_ids = set()
 
     def range_um(self, energy):
-        result = (
-            self.calculator.GetCSDARange(
-                energy, g4b.G4Electron.ElectronDefinition(), self.material
-            )
-            / g4b.um
-        )
+        result = self._csda_range(energy, self.electron_def, self.material) / self._um
         if not 0 < result < math.inf:
             raise ValueError(
-                f"invalid electron CSDA range {result} um at {energy / g4b.MeV} MeV"
+                f"invalid electron CSDA range {result} um at {energy / self._MeV} MeV"
             )
         return result
 
@@ -119,31 +144,86 @@ class Sample:
 class DecayPrimary(NuclideGeneratorAction):
     """Use the same isotropic nuclide source as direct emission, at the entrance."""
 
-    def __init__(self, sample, source, seed):
+    def __init__(self, sample, source, seed, size):
         super().__init__(
             source["nuclides"],
             (0, 0, -sample.c.length),
             (0, 0, 0),
             source.get("par_radius", 0),
         )
-        self.block_seed = seed
+        seeds = _event_seeds(seed, np.arange(size))
+        self.primary_seeds = _subprocess_seeds(seeds, "geant4_primary")
+        self.transport_seeds = _subprocess_seeds(seeds, "geant4_transport")
         self.sample = sample
+
+    def _primary_seed(self, event):
+        return int(self.primary_seeds[self.sample.event])
 
     def GeneratePrimaries(self, event):
         try:
-            self.sample.event = event.GetEventID()
-            self.sample.stopped_ids = set()
-            self.event_seed = event_seed(self.block_seed, self.sample.event)
+            eid = event.GetEventID()
+            if eid < 0:
+                raise ValueError(f"negative decay event ID {eid}")
+            self.sample.event = eid
+            self.sample.stopped_ids.clear()
             super().GeneratePrimaries(event)
-            reseed_clhep(subprocess_seed(self.event_seed, "geant4_transport"))
+            reseed_clhep(int(self.transport_seeds[eid]))
         except Exception as error:
             self.sample.fail(error)
+
+
+class CollimatorStackingAction(DecayStackingAction):
+    """Kill neutrinos and, in vacuum, backward non-nucleus decay tracks at z <= -L.
+
+    The vacuum backward kill relies on three invariants of SourceWorld:
+    1) world material is strictly "G4_Galactic",
+    2) no magnetic field is configured, and
+    3) no solid exists upstream of the entrance plane z < -L.
+    """
+
+    def __init__(self, collimator, world):
+        super().__init__()
+        self._kill_backward = world == "G4_Galactic"
+        self._entrance_z = -collimator.length * g4b.um
+        self._kill = g4b.fKill
+
+    def ClassifyNewTrack(self, track):
+        particle = track.GetDefinition()
+        if particle.GetPDGEncoding() in NEUTRINO_PDGS:
+            return self._kill
+        fate = super().ClassifyNewTrack(track)
+        if (
+            fate != self._kill
+            and self._kill_backward
+            and track.GetMomentumDirection().z() < 0.0
+            and track.GetPosition().z() <= self._entrance_z
+        ):
+            process = track.GetCreatorProcess()
+            if (
+                process
+                and process.GetProcessSubType() == RADIOACTIVE_DECAY
+                and not (
+                    particle.GetParticleType() == "nucleus"
+                    and particle.GetParticleSubType() == "generic"
+                )
+            ):
+                return self._kill
+        return fate
 
 
 class Score(g4b.G4UserSteppingAction):
     def __init__(self, sample):
         super().__init__()
         self.sample = sample
+        self._exit_pv = sample.exit_pv
+        self._collimator_pv = sample.collimator_pv
+        self._electron_def = sample.electron_def
+        self._c = sample.c
+        self._um = g4b.um
+        self._MeV = g4b.MeV
+        self._s = g4b.s
+        self._stop_and_kill = g4b.fStopAndKill
+        self._geom_boundary = g4b.fGeomBoundary
 
     def UserSteppingAction(self, step):
         try:
@@ -162,56 +242,61 @@ class Score(g4b.G4UserSteppingAction):
         volume = post.GetPhysicalVolume()
         if not volume:
             return
-        name = str(volume.GetName())
-        pdg = int(track.GetDefinition().GetPDGEncoding())
-        pos = post.GetPosition()
-        energy = post.GetKineticEnergy()
-        if name == "exit":
+        if volume == self._collimator_pv:
+            if (
+                track.GetDefinition() == self._electron_def
+                and post.GetStepStatus() != self._geom_boundary
+            ):
+                energy = post.GetKineticEnergy()
+                if energy > 0.0:
+                    pos = post.GetPosition()
+                    um = self._um
+                    point = (pos.x() / um, pos.y() / um, pos.z() / um)
+                    d_min = min_exit_distance(point, self._c)
+                    if d_min > 0.0:
+                        reach = s.range_um(energy)
+                        if reach < d_min:
+                            before = step.GetTotalEnergyDeposit()
+                            step.AddTotalEnergyDeposit(energy)
+                            track.SetKineticEnergy(0.0)
+                            track.SetTrackStatus(self._stop_and_kill)
+                            added = (step.GetTotalEnergyDeposit() - before) / self._MeV
+                            if not s.info["stopped"]:
+                                s.info["first_stop"] = dict(
+                                    point_um=point,
+                                    range_um=reach,
+                                    kinetic_MeV=energy / self._MeV,
+                                    added_MeV=added,
+                                )
+                            s.stopped_ids.add(track.GetTrackID())
+                            s.info["stopped"] += 1
+                            s.info["local_MeV"] += added
+        elif volume == self._exit_pv:
             d = post.GetMomentumDirection()
-            if abs(pdg) not in (12, 14, 16) and d.z() > 0:
-                particle = ExitParticle(
-                    pdg,
-                    pos.x() / g4b.um,
-                    pos.y() / g4b.um,
-                    d.x(),
-                    d.y(),
-                    d.z(),
-                    energy / g4b.MeV,
-                    post.GetGlobalTime() / g4b.s,
-                )
-                s.rows.setdefault(s.event, []).append(particle)
-                if (
-                    pdg == 22
-                    and str(track.GetCreatorProcess().GetProcessName()) == "eBrem"
-                ):
-                    s.info["brem_exits"] += 1
-                    if track.GetParentID() in s.stopped_ids:
-                        s.info["brem_from_stopped"] += 1
-            track.SetTrackStatus(g4b.fStopAndKill)
-        elif (
-            name == "collimator"
-            and pdg == 11
-            and energy > 0
-            and post.GetStepStatus() != g4b.fGeomBoundary
-        ):
-            point = (pos.x() / g4b.um, pos.y() / g4b.um, pos.z() / g4b.um)
-            reach = s.range_um(energy)
-            if should_stop_electron(point, reach, s.c):
-                before = step.GetTotalEnergyDeposit()
-                step.AddTotalEnergyDeposit(energy)
-                track.SetKineticEnergy(0.0)
-                track.SetTrackStatus(g4b.fStopAndKill)
-                added = (step.GetTotalEnergyDeposit() - before) / g4b.MeV
-                if not s.info["stopped"]:
-                    s.info["first_stop"] = dict(
-                        point_um=point,
-                        range_um=reach,
-                        kinetic_MeV=energy / g4b.MeV,
-                        added_MeV=added,
+            if d.z() > 0.0:
+                pdg = int(track.GetDefinition().GetPDGEncoding())
+                if pdg not in NEUTRINO_PDGS:
+                    pos = post.GetPosition()
+                    um = self._um
+                    particle = ExitParticle(
+                        pdg,
+                        pos.x() / um,
+                        pos.y() / um,
+                        d.x(),
+                        d.y(),
+                        d.z(),
+                        post.GetKineticEnergy() / self._MeV,
+                        post.GetGlobalTime() / self._s,
                     )
-                s.stopped_ids.add(track.GetTrackID())
-                s.info["stopped"] += 1
-                s.info["local_MeV"] += added
+                    s.rows.setdefault(s.event, []).append(particle)
+                    if (
+                        pdg == 22
+                        and str(track.GetCreatorProcess().GetProcessName()) == "eBrem"
+                    ):
+                        s.info["brem_exits"] += 1
+                        if track.GetParentID() in s.stopped_ids:
+                            s.info["brem_from_stopped"] += 1
+            track.SetTrackStatus(self._stop_and_kill)
 
 
 def generate(source, world, block, seed, size):
@@ -238,7 +323,11 @@ def generate(source, world, block, seed, size):
     hand_to_geant4(vars(geometry))
     hand_to_geant4(geometry)
     sample = Sample(c, geometry)
-    actions = [DecayPrimary(sample, source, seed), DecayStackingAction(), Score(sample)]
+    actions = [
+        DecayPrimary(sample, source, seed, size),
+        CollimatorStackingAction(c, world),
+        Score(sample),
+    ]
     for action in actions:
         manager.SetUserAction(action)
         hand_to_geant4(action)

@@ -434,6 +434,7 @@ TRACK_SETTINGS = {
     "current.plots": 0,
     "readout.amplifier": "Termination50",
     "readout.small_signal": False,
+    "readout.amplifier_temperature_K": 300.15,
     "readout.pre_window_ns": 15.0,
     "readout.max_post_window_ns": 1000.0,
     "digitizer.device": "MXR608A",
@@ -1039,6 +1040,7 @@ def test_make_shared_selects_points_only_from_config_json(
         ),
     )
     monkeypatch.setattr(chain.field, "stamp", lambda options, files: None)
+    monkeypatch.setattr(chain.field, "refused", lambda options, files: None)
 
     toy = Workflow(
         name="toy",
@@ -1401,12 +1403,16 @@ def test_bench_tested_slot_shared_field_ready_and_start_use_the_same_project_roo
         seen.append(("start", here))
         made.add(here)
 
+    def refused(options: Any, files: Any) -> None:
+        seen.append(("refused", project_root().resolve()))
+
     monkeypatch.setattr(field, "ready", ready)
     monkeypatch.setattr(field, "start", start)
+    monkeypatch.setattr(field, "refused", refused)
     monkeypatch.setattr(field, "stamp", lambda options, files: "stub")
 
     assert cli_raser.main(["field", str(folder)]) == 0
-    assert seen == [("ready", home), ("start", home), ("ready", home)]
+    assert seen == [("ready", home), ("refused", home), ("start", home), ("refused", home), ("ready", home)]
 
 
 def test_slotted_tested_device_of_an_application_looks_for_its_field_in_its_device_project(
@@ -1468,7 +1474,12 @@ def test_mixed_application_slots_use_the_same_project_to_solve_stamp_and_show_th
     def read_of(options):
         device = options["_files"]["device"]
         reading = Reading(Detector(device["det_name"], device))
-        _ = reading.mobility_model, reading.bandgap_narrowing, reading.device_dict.get("field")
+        _ = (
+            reading.mobility_model,
+            reading.bandgap_narrowing,
+            reading.srh_lifetime,
+            reading.device_dict.get("field"),
+        )
         return {"read": reading.read}
 
     def write_solved_field(options):
@@ -1544,8 +1555,8 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert "trigger" in names and "trigger.ref" not in names and "trigger.dut" not in names
     versions = {piece.name: piece.version for piece in flow.slices}
     assert versions["current.ref"] == versions["current.dut"] == 3
-    assert versions["readout.ref"] == versions["readout.dut"] == 6
-    assert versions["digitizer.ref"] == versions["digitizer.dut"] == 6
+    assert versions["readout.ref"] == versions["readout.dut"] == 9
+    assert versions["digitizer.ref"] == versions["digitizer.dut"] == 7
     assert versions["trigger"] == 2
     needs = {piece.name: piece.needs for piece in flow.slices}
     # Either slot may need the other one's readout window for every event.
@@ -1565,8 +1576,23 @@ def test_timeres_runs_coincidence_device_and_per_slot_amplitude_threshold(
     assert slice_ops.reads(flow.slices, "reconstruction.dut.amplitude_threshold", dut_i)
 
 
-def test_digitizer_v6_invalidates_v5_node_and_preserves_upstream_reuse(
+@pytest.mark.parametrize("template", ("timeres", "timeres-coincidence", "timeres-ref"))
+def test_timeres_templates_enable_small_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str
+) -> None:
+    cfg = json.loads((EXAMPLES / "HPK-Si-PiN" / template / "config.json").read_text())
+    exp = tmp_path / template
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps(cfg))
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    opts = workflow.read_config(TIMERES, exp)["set"]
+    assert opts["readout.small_signal"] is True
+
+
+@pytest.mark.parametrize("old_version", [5, 6])
+def test_digitizer_v7_invalidates_old_node_and_preserves_upstream_reuse(
     tmp_path: Path,
+    old_version: int,
 ) -> None:
     from raser.lifecycle import nodes
     from raser_bench.signal import WORKFLOW as SIGNAL
@@ -1584,36 +1610,46 @@ def test_digitizer_v6_invalidates_v5_node_and_preserves_upstream_reuse(
                 "files": {},
                 "shared": {"field": "field_node_a"} if piece.name == "current" else {},
                 "axes": {},
-                "version": 5 if piece.name == "digitizer" else piece.version,
+                "version": old_version if piece.name == "digitizer" else piece.version,
             }
             for piece in SIGNAL.slices
             if not piece.shared
         },
     }
-    jn_v5 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
+    jn_old = workflow.job_nodes(SIGNAL, record, 0, recorded_version=True)
     for stage in ("deposit", "current", "readout", "digitizer"):
-        inputs, node_id = jn_v5[stage]
+        inputs, node_id = jn_old[stage]
         folder = nodes.node_dir(tmp_path, stage, node_id)
-        part = nodes.start(folder, stage, inputs, {"code": "v5-hist", "job": {"index": 0}})
+        part = nodes.start(
+            folder, stage, inputs, {"code": f"v{old_version}-hist", "job": {"index": 0}}
+        )
         nodes.finish(part)
 
-    jn_v6 = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
+    jn_new = workflow.job_nodes(SIGNAL, record, 0, recorded_version=False)
     for stage in ("deposit", "current", "readout"):
-        assert jn_v6[stage][1] == jn_v5[stage][1]
-        assert nodes.found(nodes.node_dir(tmp_path, stage, jn_v6[stage][1]), jn_v6[stage][0]) is not None
+        assert jn_new[stage][1] == jn_old[stage][1]
+        assert (
+            nodes.found(
+                nodes.node_dir(tmp_path, stage, jn_new[stage][1]), jn_new[stage][0]
+            )
+            is not None
+        )
 
-    dig_v5_inputs, dig_v5_id = jn_v5["digitizer"]
-    dig_v6_inputs, dig_v6_id = jn_v6["digitizer"]
-    assert dig_v6_inputs["version"] == 6
-    assert dig_v6_id != dig_v5_id
-    assert nodes.found(nodes.node_dir(tmp_path, "digitizer", dig_v6_id), dig_v6_inputs) is None
-    assert workflow.measured_thing(SIGNAL, dig_v6_inputs) != workflow.measured_thing(
-        SIGNAL, dig_v5_inputs
+    dig_old_inputs, dig_old_id = jn_old["digitizer"]
+    dig_new_inputs, dig_new_id = jn_new["digitizer"]
+    assert dig_new_inputs["version"] == 7
+    assert dig_new_id != dig_old_id
+    assert (
+        nodes.found(nodes.node_dir(tmp_path, "digitizer", dig_new_id), dig_new_inputs)
+        is None
+    )
+    assert workflow.measured_thing(SIGNAL, dig_new_inputs) != workflow.measured_thing(
+        SIGNAL, dig_old_inputs
     )
 
 
-@pytest.mark.parametrize("old_version", [4, 5])
-def test_readout_v6_invalidates_old_node_preserves_upstream_and_cascades_downstream(
+@pytest.mark.parametrize("old_version", [4, 5, 6, 7, 8])
+def test_readout_v9_invalidates_old_node_preserves_upstream_and_cascades_downstream(
     tmp_path: Path,
     old_version: int,
 ) -> None:
@@ -1664,7 +1700,7 @@ def test_readout_v6_invalidates_old_node_preserves_upstream_and_cascades_downstr
 
     rdo_old_in, rdo_old_id = jn_old["readout"]
     rdo_new_in, rdo_new_id = jn_new["readout"]
-    assert rdo_new_in["version"] == 6
+    assert rdo_new_in["version"] == 9
     assert jn_new["trigger"][0]["version"] == 2
     assert rdo_new_id != rdo_old_id
     assert (

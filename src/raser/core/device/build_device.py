@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cross_section
+from .doping import EXPRESSIONS, write_out_doping
 from .geometry import layout_rows
 from .outer_edge import (
     LATERAL_SPACING_KEYS, PORT_KEYS, PORT_NAMES, PROFILE_TERMS, activated_profiles, validate_outer_edge,
@@ -32,6 +33,7 @@ from ..model.band_structure import (
 from ..model.constants import ELEMENTARY_CHARGE_C, VACUUM_PERMITTIVITY_F_PER_M
 from ..model.hemt_material_params import hemt_region_parameters, resolve_hemt_material_values
 from ..model.material import LAYER_MATERIALS, Material, RELATIVE_PERMITTIVITY
+from ..model.recombination import SRH_LIFETIME
 from raser.supports.paths import component_file_path
 from raser.supports.paths import is_path_input
 from raser.supports.paths import optional_component_path
@@ -128,6 +130,7 @@ SOLVER: dict[str, Any] = {
     "flux_step": {"initial": 0.01, "increase_factor": 2.0, "decrease_factor": 0.5},
     "saved_voltage_interval": 100.0,
     "curve_voltage_interval": 10.0,
+    "current_limit": 1e-4,
     "ac": {"real": 1.0, "imaginary": 0.0, "frequency": 1000.0},
     "weighting_tolerance": 5e-2,
     "crosstalk_tolerance": 5e-2,
@@ -148,7 +151,7 @@ TRAPPING_MODEL_TREE: dict[str, Any] = {
 
 # A dictionary describes an object's keys, a list describes its entries.
 # None leaves the value to its consumer (including maps keyed by electrode name).
-_DOPING = dict.fromkeys(("Donors", "Acceptors", "Donors_ir", "Acceptors_ir"))
+_DOPING = dict.fromkeys(EXPRESSIONS)
 # Only the top-level doping of an outer-edge device carries its activated profiles.
 OUTER_EDGE_SECTIONS = ("outer_edge_section", "boundary_conditions")
 _OUTER_EDGE_DOPING = {
@@ -199,6 +202,7 @@ _DEVICE_TREE: dict[str, Any] = {
             "interface": [{**_BOUNDS_2D, **dict.fromkeys(("name", "region0", "region1"))}],
         },
         "gmsh_mesh": {
+            "tetrahedral_quadrature": None,
             "file": None,
             "region": [dict.fromkeys(("gmsh_name", "material", "region"))],
             "contact": [dict.fromkeys(("gmsh_name", "material", "name", "region"))],
@@ -225,6 +229,7 @@ _DEVICE_TREE: dict[str, Any] = {
         "front_passivation": dict.fromkeys(("model", "fixed_interface_charge_cm2")),
         "ports": dict.fromkeys(PORT_NAMES, dict.fromkeys(PORT_KEYS)),
     },
+    "srh_lifetime": dict.fromkeys(("tau_n", "tau_p")),
     "parameter": dict.fromkeys(("name", "value")),
     "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
     "resistive_layer": {
@@ -281,7 +286,18 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     if any(key in device_dict and read(device_dict[key], _DEVICE_TREE[key], key) != {}
            for key in OUTER_EDGE_SECTIONS):
         doping.update(_OUTER_EDGE_DOPING)
+    # Names are for one pair of expressions, not for doping by region or by profile.
+    if doping == _DOPING:
+        doping["define"] = None
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
+    if "srh_lifetime" in device and (
+        device.get("material") != "Si" or not isinstance(device["srh_lifetime"], dict)
+    ):
+        raise ValueError(f"{source}: srh_lifetime must be an object for silicon")
+    if device.get("material") == "Si" and (
+        "srh_lifetime" in device or "parameter" in device
+    ):
+        silicon_lifetimes(device)
     _validate_defect(device, source)
     return cross_section.complete(device)
 
@@ -438,6 +454,28 @@ def _nonnegative(value: Any, path: str) -> float:
     if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
         raise ValueError(f"{path} must be a finite nonnegative number")
     return float(value)
+
+
+def silicon_lifetimes(device: dict) -> dict[str, float]:
+    """Region lifetimes in seconds, including the single-parameter override."""
+    lifetimes = SRH_LIFETIME["Si"].copy()
+    given = device.get("srh_lifetime", {})
+    parameter = device.get("parameter", {})
+    if not isinstance(parameter, dict):
+        raise ValueError("parameter must be an object with name and value")
+    for carrier, name in (("tau_n", "taun"), ("tau_p", "taup")):
+        if parameter.get("name") == name:
+            if carrier in given:
+                raise ValueError(f"srh_lifetime.{carrier} and parameter {name} set the same lifetime")
+            path, value = f"parameter.value ({name})", parameter.get("value")
+        elif carrier in given:
+            path, value = f"srh_lifetime.{carrier}", given[carrier]
+        else:
+            continue
+        if value is None or type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+            raise ValueError(f"{path} must be finite and positive in seconds")
+        lifetimes[carrier] = float(value)
+    return lifetimes
 
 
 def _validate_levels(block: dict, gap_ev: float, path: str) -> None:
@@ -597,6 +635,8 @@ class Detector:
             validate_outer_edge(self.device_dict)
             doping = self.device_dict["doping"]
             doping.update(activated_profiles(doping))
+        # Here and not where the file is read: a run may have set a number since.
+        write_out_doping(self.device_dict, path)
 
         # Every key of the json is an attribute of the same name.
         self.__dict__.update(self.device_dict)
@@ -726,6 +766,10 @@ class Detector:
                 raise ValueError("gain is enabled but {} has no avalanche model".format(self.material))
         else:
             self.avalanche_model = self.device_dict.get('avalanche_model')
+        # What a field solve sums the avalanche generation over, equation (7a) of docs/en/core/field.md.
+        self.impact_generation = "edge" if self.dimension == 1 else "cell"
+        material = self.device_dict.get("material", "")
+        self.srh_lifetime = silicon_lifetimes(self.device_dict) if material == "Si" else SRH_LIFETIME.get(material)
 
         has_bgn_key = "bandgap_narrowing" in self.device_dict
         raw_bgn = self.device_dict.get("bandgap_narrowing")

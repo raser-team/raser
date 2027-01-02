@@ -117,6 +117,7 @@ Beyond figures specific to individual experiments and applications, each stage d
 | analysis | `amplitude` | Amplitude distribution of recorded events, with a dashed line at the amplitude threshold | One per scan point |
 | analysis | `time_difference` | Distribution and truncated-Gaussian fit of timestamp minus true time for each timing method, one panel per method | One per scan point |
 | analysis | `resolution_of_fraction` | Time resolution versus CFD fraction | One per scan point |
+| analysis | `pair_time_difference_dut_ref` | Time differences and the fitted curve in the final S+B window | One per DUT/reference timing point |
 | analysis | `pixel_residual` | Cluster place minus truth of the one-cluster events of a device read out pixel by pixel, one panel for $x$ and one for $y$, with the truncated-Gaussian fit | One per scan point |
 | analysis | `pixel_events`, `pixel_response`, `pixel_sharing` | By the pixel the truth lies in: the recorded events, the mean cluster amplitude and the mean shared fraction of the one-cluster events, one cell per pixel | One per scan point each |
 | analysis | `drift_loss_depth` | A point with a step-by-step drift record: the carriers of each group lost in each depth bin, the vertical axis naming the kind of loss | One per scan point, drawn when there is a record and a loss |

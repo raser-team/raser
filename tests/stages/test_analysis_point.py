@@ -1,4 +1,5 @@
 import collections
+import csv
 import errno
 import hashlib
 import json
@@ -24,7 +25,9 @@ from raser.core.reconstruction.event_table import empty_signal_event_table
 from raser.core.reconstruction.event_table import read_event_table
 from raser.core.reconstruction.event_table import write_event_table
 from raser.core.readout.waveforms import EventWaveforms
+from raser.core.readout.waveforms import _write_enc_to_file
 from raser.core.readout.waveforms import append_waveforms
+from raser.core.readout.waveforms import create_waveforms
 from raser.cli.raser import build_parser
 from raser.supports import figures
 from raser.core.deposit.deposits import Deposits
@@ -151,7 +154,7 @@ def test_point_takes_its_events_from_the_reconstruction_tables(tmp_path) -> None
     _job(seed, 1, 0.4, 300, seed=5)  # 4 mV, below the amplitude threshold
     # the waveforms are not read again: only the tables hold the times
     for index in (0, 1):
-        _slice(seed, index, "readout").unlink()
+        create_waveforms(_slice(seed, index, "readout"), ["top"], DT, BEFORE * DT)
 
     error = write_point([_of(seed, 0), _of(seed, 1)], tmp_path / "out")
 
@@ -226,11 +229,15 @@ def test_point_whose_tables_hold_no_row_writes_no_timing(tmp_path) -> None:
             threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]
         ),
     )
+    with h5py.File(_slice(seed, 0, "readout"), "a") as file:
+        _write_enc_to_file(file, [(np.nan, -1)] * 30, [812.5])
 
     error = write_point([_of(seed, 0)], tmp_path / "out")
 
     assert "no time resolution: the jobs recorded no event" in error
     result = json.loads((tmp_path / "out" / "result.json").read_text())
+    # the noise charge is that of the circuit and needs no recorded event
+    assert result["equivalent_noise_charge"] == {"top": 812.5}
     assert result["timing"] == {"events": 0, "selected": 0, "error": "the jobs recorded no event"}
     assert (result["collection"]["events"], result["collection"]["left_out"]) == (0, 30)
     assert "amplitude" not in result["energy_resolution"]
@@ -402,6 +409,9 @@ def _position(folder, nodes, position, scale, count, seed, noise=(), untriggered
     truths = rng.normal(0.0, 1.0e-9, count)
     starts = truths + rng.normal(0.0, 3.0e-11, count)
     traces = []
+    create_waveforms(
+        _positioned_slice(folder, nodes, f"readout.{position}"), ["top"], DT, BEFORE * DT, pulse_edge=["falling"]
+    )
     for number in range(count):
         samples = np.concatenate([np.zeros(BEFORE), scale * (0.2 if number in small else 1.0) * TRIANGLE])
         traces.append(samples)
@@ -583,9 +593,26 @@ def test_a_position_that_recorded_no_window_keeps_its_windows_and_the_timing_of_
         _positioned_slice(seed, nodes, "reconstruction.b"),
         empty_signal_event_table(threshold=3.0e-3, amplitude_threshold=5.0e-3, fractions=(0.2, 0.5, 0.8), electrodes=["top"], edges=["falling"]),
     )
+    with h5py.File(_positioned_slice(seed, nodes, "readout.b"), "a") as file:
+        file.attrs["device_circuit"] = json.dumps(
+            {
+                "junction_capacitance": {"farad": {"top": 5e-13}},
+                "between_electrodes": {"farad": [1.25e-13]},
+                "coupling_capacitance": {"farad": 5e-12},
+            }
+        )
+        _write_enc_to_file(file, [], [812.5])
     write_point([(seed, nodes)], tmp_path / "out")
 
     result = json.loads((tmp_path / "out" / "result.json").read_text())
+    assert result["positions"]["b"]["equivalent_noise_charge"] == {"top": 812.5}
+    assert "equivalent_noise_charge" not in result["positions"]["a"]
+    assert result["positions"]["b"]["strip_capacitance_pF"] == {
+        "total": {"top": 0.5},
+        "nearest_neighbour": 0.125,
+        "ac_coupling": 5.0,
+    }
+    assert "strip_capacitance_pF" not in result["positions"]["a"]
     assert result["positions"]["b"]["timing"]["windows"] == {
         "S": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
         "B": {"windows": 2, "triggered": 0, "selected": 0, "unselected": 2},
@@ -697,6 +724,21 @@ def _coincidence_point(folder, level_b=-0.002, source=None, window_s=1e-8):
     return seed, nodes
 
 
+def test_single_triggers_use_positive_deposits_per_job(tmp_path):
+    jobs = [_coincidence_point(tmp_path / name) for name in ("first", "second")]
+    # b triggers on 0 and 2 in each job. Only the first job has a positive
+    # deposit at b in event 2, whose digitized trace contains noise alone.
+    for index, (seed, chain) in enumerate(jobs):
+        with h5py.File(_positioned_slice(seed, chain, "deposit"), "r+") as data:
+            data["detector"][:] = [b"a", b"a", b"b" if index == 0 else b"a", b"a"]
+            data.attrs["edep_min.b"] = 0.2  # 0.1 MeV falls below the cut but counts as S.
+    write_point(jobs, tmp_path / "out")
+    result = json.loads((tmp_path / "out" / "result.json").read_text())
+    singles = result["trigger_stages"]["single_trigger"]
+    assert (singles["b"]["S"], singles["b"]["B"], singles["b"]["events"]) == (1, 3, 4)
+    assert (singles["a"]["S"], singles["a"]["B"], singles["a"]["events"]) == (5, 1, 6)
+
+
 def test_missing_recorded_trigger_in_a_shared_node_is_an_error(tmp_path) -> None:
     job = _coincidence_point(tmp_path)
     folder, nodes = job
@@ -786,7 +828,7 @@ def test_jobs_triggered_with_other_windows_are_an_error(tmp_path) -> None:
 
 # Deliberate change: RESULT_FORM stays 7 (reusing stale form-7 analysis without trigger_stages).
 def test_analysis_node_of_form_7_is_invalidated_by_the_form_of_now(tmp_path, monkeypatch) -> None:
-    assert ana.RESULT_FORM == 14
+    assert ana.RESULT_FORM == 17
     root = tmp_path / "work" / "device" / "timeres"
     job = _coincidence_point(root)
     monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
@@ -1313,9 +1355,9 @@ def test_a_second_collect_failing_midway_keeps_published_single_and_across_views
     assert workflow.publish_latest(root, generation, analysed=True)
 
 
-@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypatch, old_form: int) -> None:
-    assert ana.RESULT_FORM == 14
+@pytest.mark.parametrize("old_form", [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+def test_the_form_of_now_reanalyses_nodes_written_with_earlier_forms(tmp_path, monkeypatch, old_form: int) -> None:
+    assert ana.RESULT_FORM == 17
     root = tmp_path / "work" / "device" / "signal"
     _job(root, "seed_1/0", 1.0, 10, seed=4)
     jobs = [_of(root, "seed_1/0")]
@@ -1336,7 +1378,7 @@ def test_form_12_reanalyses_nodes_written_with_forms_3_to_11(tmp_path, monkeypat
 
     view = (_generation(root, view=True) / "analysis").resolve()
     assert view != old_dir.resolve()
-    assert nodes.read(view)["inputs"]["form"] == 14
+    assert nodes.read(view)["inputs"]["form"] == 17
     landau = json.loads((view / "result.json").read_text())["landau"]
     for quantity in ("charge", "area", "amplitude", "ToT"):
         assert "converged" in landau[quantity] and "credible" not in landau[quantity]
@@ -1396,6 +1438,69 @@ def test_each_position_takes_the_deposited_energy_of_its_own_deposits(tmp_path) 
     assert positions["ref"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.2), "std": pytest.approx(spread)}
     assert positions["dut"]["deposited_energy"] == {"events": 2, "mean": pytest.approx(0.6), "std": pytest.approx(spread)}
 
+    folder = tmp_path / "out"
+    with (folder / "plots" / "pair_events.csv").open(
+        newline="", encoding="utf-8"
+    ) as file:
+        rows = list(csv.DictReader(file))
+    assert [(r["event"], r["coincidence"], r["class"]) for r in rows] == [
+        ("0", "", "S"),
+        ("1", "", "S"),
+    ]
+    record = {"stage": "analysis", "state": "done", "inputs": {"coincidence_fit": 2}}
+    (folder / "node.json").write_text(json.dumps(record))
+    redrawn = ana.redraw(folder, tmp_path / "elsewhere")
+    for name in (
+        "selection.csv",
+        "event_rates.csv",
+        "timing_resolution.csv",
+        "fit_counts.csv",
+        "fit_rounds.csv",
+        "pair_events.csv",
+        "pair_time_difference_dut_ref.png",
+    ):
+        assert (redrawn / name).read_bytes() == (folder / "plots" / name).read_bytes()
+
+
+def test_saved_threshold_scan_matches_the_tables_of_normal_analysis(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "timeres"
+    seed, chain = _ref_dut_job(root / "seed_1")
+    points: list[tuple[str, dict[str, float], list, list]] = []
+    for name, level in (("low", -0.002), ("high", -0.004)):
+        job = {**chain, "trigger": name}
+        folder = seed / "nodes" / "trigger" / name
+        folder.mkdir(parents=True)
+        for slot in ("dut", "ref"):
+            with h5py.File(folder / f"trigger.{slot}.h5", "w") as file:
+                file.attrs.update(events_seen=2, mode="coincidence", require="all", slope="falling",
+                                  level_V=level if slot == "dut" else -0.003, coincidence_window_s=1e-8)
+                file["event"], file["trigger_time"] = [0, 1], [0.0, 0.0]
+                for column in ("seen_event", "slot_event", "coincidence_event"):
+                    file[column] = [0, 1]
+        points.append((name, {"trigger.device.level_V.dut": level}, [(seed, job)], []))
+    monkeypatch.setattr(ana, "batches", lambda jobs: "seed 1: 1 job")
+    monkeypatch.setattr(ana, "jobs_of_points", lambda *args: points)
+    monkeypatch.setattr(ana, "complete_points", lambda *args: ["low", "high"])
+    ana.collect(root, _generation(root))
+    view = _generation(root, view=True)
+    for name in ("low", "high"):
+        table = view / "points" / name / "analysis" / "plots" / "pair_events.csv"
+        with table.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        assert [(r["event"], r["coincidence"], r["both_selected"]) for r in rows] == [
+            ("0", "1", "1"),
+            ("1", "1", "1"),
+        ]
+    monkeypatch.setattr(
+        ana, "pair_timing", lambda *a, **k: pytest.fail("refitted a completed point")
+    )
+    ana.collect(root, _generation(root))
+    across = view / "analysis"
+    assert not (across / "plots" / "pair_events.csv").exists()
+    redrawn = ana.redraw(across, tmp_path / "redrawn")
+    for name in ("selection.csv", "event_rates.csv", "timing_resolution.csv"):
+        assert (redrawn / name).read_bytes() == (across / "plots" / name).read_bytes()
+
 
 # Deliberate change: the form of a point of several positions stays RESULT_FORM, so the node of summed
 # energies is reused.
@@ -1453,6 +1558,9 @@ def test_a_point_of_several_positions_is_not_the_node_of_the_summed_energies(tmp
     assert views[names[0]] != old_dir.resolve()
     for view in views.values():
         assert nodes.read(view)["inputs"]["form"] == ana.POSITIONS_FORM
+        assert nodes.read(view)["inputs"]["coincidence_fit"] == 2
+        assert (view / "plots" / "pair_events.csv").is_file()
+        assert nodes.read(view)["inputs"]["single_trigger_counts"] == 1
         assert _deposited_means(json.loads((view / "result.json").read_text())) == {
             "ref": pytest.approx(0.2), "dut": pytest.approx(0.6),
         }
@@ -1550,4 +1658,4 @@ def test_trigger_stages_require_the_generated_count(tmp_path):
     with h5py.File(_positioned_slice(job[0], job[1], "deposit"), "r+") as data:
         del data.attrs["generated_events"]
     with pytest.raises(KeyError, match="generated_events"):
-        ana._write_trigger_stages([job], [], tmp_path)
+        ana._write_trigger_stages([job], [], tmp_path, [])

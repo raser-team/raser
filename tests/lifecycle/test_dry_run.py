@@ -13,6 +13,19 @@ from raser_bench.tct import WORKFLOW as TCT
 EXAMPLES = Path(__file__).resolve().parents[2] / "src" / "raser" / "templates"
 
 
+@pytest.mark.parametrize("config", sorted(EXAMPLES.glob("*/timeres/config.json")))
+def test_timeres_template_previews_both_positions_without_changing_the_config(
+    config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = config.parents[1].name
+    assert main(["timeres", project, "-s", "3", "--seed", "1", "--dry-run"]) == 0
+    lines = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
+    assert any(line.endswith("seed_1: jobs [0, 1, 2]") for line in lines)
+    for position in ("dut", "ref"):
+        assert f"reconstruction.{position} jobs [0, 1, 2]" in lines
+    assert (Path(project) / "timeres/config.json").read_bytes() == config.read_bytes()
+
+
 def test_dry_run_names_the_seed_folder_of_every_point_and_writes_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
