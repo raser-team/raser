@@ -154,13 +154,17 @@ def test_file_local_solve_matches_direct_injection(tmp_path):
         write(other)
 
 
-@pytest.mark.parametrize("defect", ["missing", "duplicate"])
-def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect):
+@pytest.mark.parametrize("small_signal", [False, True])
+@pytest.mark.parametrize("defect", ["missing", "duplicate", "extra"])
+def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect, small_signal):
     d = strip()
     circuit, _ = device_circuit(d, channel_names(d), row=ROW)
     sites = current_channels(d)
     bad = sites[-1]
-    if defect == "duplicate":
+    if defect == "extra":
+        bad = "guard"
+        sites.append(bad)
+    elif defect == "duplicate":
         sites.append(bad)
     else:
         sites.pop()
@@ -177,6 +181,7 @@ def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect):
             None,
             pre_window_s=0,
             post_window_s=0,
+            small_signal=small_signal,
         )
 
 

@@ -67,6 +67,23 @@ def test_active_electrode_without_a_source_is_rejected(tmp_path):
         _read(tmp_path, planar_circuit("top", 10e-12), small_signal=True)
 
 
+def test_unsegmented_transients_use_only_connected_electrodes(tmp_path):
+    top, guard = np.eye(2)[:, :, None] * 1e-6
+    _currents(tmp_path / "current.h5", ["top", "guard"], guard, top, top + guard)
+    empty, connected, both = _read(tmp_path, planar_circuit("top", 10e-12))
+    assert empty.electrodes == []
+    assert connected.electrodes == both.electrodes == ["top"]
+    assert connected.voltage.max() > 0
+    np.testing.assert_array_equal(connected.voltage, both.voltage)
+
+
+def test_unsegmented_convolution_accepts_an_inactive_extra_electrode(tmp_path):
+    _currents(tmp_path / "current.h5", ["top", "guard"], np.array([[1e-6], [0.0]]))
+    (event,) = _read(tmp_path, planar_circuit("top", 10e-12), small_signal=True)
+    assert event.electrodes == ["top"]
+    assert event.voltage.max() > 0
+
+
 def test_only_local_circuits_evict_the_least_recently_used_source(
     tmp_path, monkeypatch
 ):
