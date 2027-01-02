@@ -511,14 +511,15 @@ def milestone_save_wf_2D(device, v, path, contact_name, is_tcad, is_flip=False, 
         x, y = y, x
 
     elements = np.concatenate(elements)
+    electrode_points = _electrode_points(device, contact_name, 2, is_flip)
     if not is_tcad and LAYER_PERMITTIVITY in devsim.get_edge_model_list(device=device, region=regions[0]):
         # solved in the layers on the front as well: carriers drift in the
         # semiconductor alone, and its part is what is read
         inside = x >= 0
+        electrode_points = electrode_points[electrode_points[:, 0] >= 0]
         elements = (np.cumsum(inside) - 1)[elements[inside[elements].all(axis=1)]]
         x, y, Potential = x[inside], y[inside], Potential[inside]
     points = np.column_stack([x, y])
-    electrode_points = _electrode_points(device, contact_name, 2, is_flip)
     metadata = {}
     metadata['voltage'] = v
     metadata['dimension'] = 2

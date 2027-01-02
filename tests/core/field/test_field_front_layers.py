@@ -127,15 +127,14 @@ def _charges(**at_1_v: float) -> dict:
     }
 
 
-def _capacitances(gap: str, over: str | None, folder) -> tuple[dict, dict]:
+def _capacitances(device: dict, folder, tolerance: float = 0.2) -> tuple[dict, dict]:
     """What RASER stores of the fully depleted device, and the charges with
     the implant of the strip alone at 1 V."""
     from raser.core.field import solver_section
 
-    device = _device(gap, over)
     kwargs = {
         "target": "ATLAS18SS", "cv": False, "wf": True, "irradiation_flux": None, "bias": BIAS,
-        "solver": {**SOLVER, "weighting_tolerance": 0.2},
+        "solver": {**SOLVER, "weighting_tolerance": tolerance},
         "_files": {"device": device}, "_field_directory": folder,
     }  # fmt: skip
     folder.mkdir()
@@ -165,7 +164,7 @@ def test_metal_and_implant_share_the_capacitance_and_no_charge_is_lost(
     tmp_path,
 ) -> None:
     results = {
-        name: _capacitances(gap, over, tmp_path / name)
+        name: _capacitances(_device(gap, over), tmp_path / name)
         for name, gap, over in (
             ("air", "air", None),
             ("oxide", "SiO2", None),
@@ -197,6 +196,51 @@ def test_metal_and_implant_share_the_capacitance_and_no_charge_is_lost(
         name: stored["to"]["neighbour1"] for name, (stored, _) in results.items()
     }
     assert nearest["air"] < nearest["oxide"] < nearest["both"]
+
+
+@pytest.mark.parametrize("offset", [-5.0, 5.0, -8.0, 8.0])
+def test_one_metal_keeps_both_faces_across_the_pitch(offset: float) -> None:
+    import devsim
+
+    from raser.core.field.create_mesh import DevsimMesh
+    from raser.core.field.solver_section import _empty_devsim
+
+    raw = _device("SiO2", None)
+    raw["cross_section"]["front_layers"][1]["centre_um"] = offset
+    try:
+        DevsimMesh(
+            Detector("ATLAS18SS", raw), {"weightfield": True}, cells_either_side=1
+        ).mesh_define(write=False)
+        nodes = np.unique(
+            devsim.get_element_node_list(device=NAME, region=NAME, contact="top_metal")
+        )
+        z, x = (_values(axis)[nodes] * 1e4 for axis in "xy")
+        left = 1.5 * PITCH + offset - WIDTH / 2
+        assert (z.min(), z.max()) == pytest.approx((-2, -1))
+        assert (x.min(), x.max()) == pytest.approx((left, left + WIDTH))
+        for side in (left, left + WIDTH):
+            assert sum(np.isclose(x, side)) == 7
+        other = np.unique(
+            devsim.get_element_node_list(
+                device=NAME, region=NAME, contact="neighbour1_metal"
+            )
+        )
+        assert not np.intersect1d(nodes, other).size
+    finally:
+        _empty_devsim()
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_one_cell_stores_only_silicon_contacts_and_external_charge(
+    tmp_path, direct: bool
+) -> None:
+    raw = _device("SiO2", None)
+    if direct:
+        raw["cross_section"]["front_layers"].pop(0)
+    stored, _ = _capacitances(raw, tmp_path / "cell", tolerance=2.0)
+    assert set(stored["to"]) == {"bot"}
+    assert stored["total"] == stored["to"]["bot"] > 0
+    assert ("metal" in stored) is not direct
 
 
 def test_a_device_without_a_cross_section_reads_nothing_new() -> None:

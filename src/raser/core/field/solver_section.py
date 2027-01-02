@@ -151,22 +151,22 @@ def left_at_the_ends(device, region, pitch):
 CAPACITANCE_UNIT = {1: "F/cm^2", 2: "F/cm", 3: "F"}
 
 
-def capacitances(device, electrode):
+def capacitances(device, electrode, metal=None):
     """Capacitance from `electrode` to every other one, in a solved weighting
     field, in CAPACITANCE_UNIT of the mesh: `electrode` is at 1 V, the others
     at 0 V and the charge on each is what it holds. Every region of the
     weighting field is solved with its own permittivity, so the charge is
     that of the device.
     """
-    return {
+    charges = {
         name: abs(devsim.get_contact_charge(device=device, contact=name, equation="PotentialEquation"))
         for name in devsim.get_contact_list(device=device)
         if name != electrode
     }
-
-
-def joined_metals(charges):
-    """`charges` by contact name, those of a metal and its implant added up."""
+    if metal is None:
+        return charges
+    # The excited implant and metal form one electrode even in a single cell.
+    del charges[metal]
     joined: dict[str, float] = {}
     for name, charge in charges.items():
         electrode = name.removesuffix(METAL)
@@ -559,10 +559,7 @@ def main(kwargs):
 
             if cells_either_side:
                 left = left_at_the_ends(device, region, float(MyDetector.p_x) * 1e-4)
-                to_others = capacitances(device, contact)
-                if metal:
-                    del to_others[metal]
-                    to_others = joined_metals(to_others)
+                to_others = capacitances(device, contact, metal)
                 # The neighbours at the ends of the row hold what would have
                 # gone further: one that is still coupled is not the last.
                 coupled = neighbours_coupled(to_others, crosstalk_tolerance)
@@ -591,7 +588,7 @@ def main(kwargs):
                     if name != contact and name not in floating
                 }
             elif not cells_either_side:
-                to_others = capacitances(device, contact)
+                to_others = capacitances(device, contact, metal)
             stored = {
                 "unit": CAPACITANCE_UNIT[default_dimension],
                 "of": contact,

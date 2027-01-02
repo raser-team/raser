@@ -363,29 +363,38 @@ def check_weighting_mesh(device, region, det_name, mesh):
                 )
 
 
-def _front_of_cell(depth, across, layers, heights):
-    """What lies on the front of one cell, whose silicon has its nodes at
-    `depth` and `across` [cm]: the places of the nodes above it, the triangles
-    between them, and the edges of the metal of each electrode by its name,
-    nodes numbered on from those of the silicon. A metal is left out of the
-    mesh: its faces are the electrode, on all sides."""
+def _front_of_row(points, layers, heights, pitch, contacts):
+    """Add the front layers to the stitched silicon surface. A metal can
+    cross the join between pitches. Its faces bound the solved region,
+    never the cut through the metal at that join."""
+    depth, across = points.T
     surface = np.flatnonzero(depth == 0)
     surface = surface[np.argsort(across[surface])]
     columns, rows = across[surface], np.asarray(heights) * 1e-4
     middle = (columns[1:] + columns[:-1]) / 2 * 1e4
-    owner = np.full((len(rows) - 1, len(middle)), "", dtype=object)
+    owner = np.zeros((len(rows) - 1, len(middle)), dtype=int)
     for layer in layers:
-        if layer.electrode is not None:
-            within = (layer.bottom < heights[1:]) & (heights[:-1] < layer.top)
-            owner[np.ix_(within, layer.material_at(middle) == layer.material)] = layer.electrode
+        if layer.electrode is None:
+            continue
+        within = (layer.bottom < heights[1:]) & (heights[:-1] < layer.top)
+        covered = layer.material_at(middle % pitch) == layer.material
+        # The strip number follows the centre of the metal, including the
+        # part that continues at the other end of the repeated interval.
+        names = contacts[layer.electrode]
+        strip = np.floor((middle[covered] - math.remainder(layer.centre, pitch)) / pitch).astype(int)
+        owner[np.ix_(within, covered)] = names[strip % len(names)]
     nodes = np.arange(owner.size + len(rows) + len(middle)).reshape(len(rows), len(columns))
     corners = np.stack([nodes[:-1, :-1], nodes[:-1, 1:], nodes[1:, 1:], nodes[1:, :-1]], axis=-1)
-    triangles = corners[owner == ""][:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
+    triangles = corners[owner == 0][:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
     metals = {}
-    for electrode in set(owner.ravel()) - {""}:
+    for electrode in np.unique(owner[owner != 0]):
         around = corners[owner == electrode][:, [[0, 1], [1, 2], [2, 3], [3, 0]]].reshape(-1, 2)
         faces, count = np.unique(np.sort(around, axis=1), axis=0, return_counts=True)
-        metals[electrode] = faces[count == 1]
+        faces = faces[count == 1]
+        # At a row end the outside of a metal has no adjacent triangle.
+        column = faces % len(columns)
+        outside = (column == 0).all(axis=1) | (column == len(columns) - 1).all(axis=1)
+        metals[electrode] = faces[~outside]
     # the first row is the surface of the silicon itself; the inside of a
     # metal has no node
     kept = np.unique(triangles)
@@ -394,7 +403,11 @@ def _front_of_cell(depth, across, layers, heights):
     number[: len(columns)] = surface
     number[kept] = len(depth) + np.arange(len(kept))
     places = np.column_stack([-rows[kept // len(columns)], columns[kept % len(columns)]])
-    return places, number[triangles], {name: number[faces] for name, faces in metals.items()}
+    for name, faces in metals.items():
+        metals[name] = number[faces]
+        if (metals[name] < 0).any():
+            raise ValueError("a metal contact has a face inside another conductor")
+    return places, number[triangles], metals
 
 
 def _set_layer_permittivity(device, region, layers, pitch):
@@ -1000,18 +1013,7 @@ class DevsimMesh:
         }
         devsim.delete_device(device=cell)
         devsim.delete_mesh(mesh=cell)
-        silicon = len(depth)
         layers = self._front_layers()
-        above = np.empty((0, 3), dtype=int)
-        if layers:
-            added, above, metals = _front_of_cell(depth, across, layers, np.array(front_heights(self.device_dict)))
-            depth, across = np.append(depth, added[:, 0]), np.append(across, added[:, 1])
-            coupled = coupled_electrodes(self.device_dict)
-            for electrode, faces in metals.items():
-                if electrode in coupled:
-                    edges[electrode + METAL] = faces
-                else:
-                    edges[electrode] = np.concatenate([edges[electrode], faces])
 
         # Nodes of two cells at one place are one node of the row.
         copies = 2 * self.cells_either_side + 1
@@ -1032,33 +1034,49 @@ class DevsimMesh:
         # an electrode of the middle cell keeps its name, that of a neighbour
         # is called by its distance; its metal goes with it
         of_neighbour = {name: "neighbour{}" for name in read_out}
-        of_neighbour.update({name + METAL: "neighbour{}" + METAL for name in read_out if name + METAL in edges})
-        names = [self.region] + list(edges) + [
+        coupled = coupled_electrodes(self.device_dict) if layers else set()
+        of_neighbour.update({name + METAL: "neighbour{}" + METAL for name in read_out if name in coupled})
+        names = [self.region] + list(edges) + [name + METAL for name in read_out if name in coupled] + [
             name.format(apart)
             for name in dict.fromkeys(of_neighbour.values())
             for apart in range(1, self.cells_either_side + 1)
         ]
         # Split the joined grid so each weighting pitch uses the same
         # reflected diagonals as the DC cell, including the shared faces.
-        if symmetric:
-            in_silicon = np.unique(node[:, :silicon])
-            cells = in_silicon[strip_triangles(places[first][in_silicon], copies)]
-        else:
-            cells = node[:, triangles].reshape(-1, 3)
-        cells = np.concatenate([cells, node[:, above].reshape(-1, 3)])
+        points = places[first]
+        cells = strip_triangles(points, copies) if symmetric else node[:, triangles].reshape(-1, 3)
+
+        def contact_number(contact, number):
+            apart = abs(number - self.cells_either_side)
+            if apart and contact in of_neighbour:
+                contact = of_neighbour[contact].format(apart)
+            return names.index(contact)
+
+        metals = {}
+        if layers:
+            contacts = {}
+            for layer in layers:
+                name = layer.electrode
+                if name is not None:
+                    contact = name + METAL if name in coupled else name
+                    contacts[name] = np.array([contact_number(contact, k) for k in range(copies)])
+            added, above, metals = _front_of_row(
+                points, layers, np.array(front_heights(self.device_dict)), float(self.pitch), contacts
+            )
+            points = np.concatenate([points, added])
+            cells = np.concatenate([cells, above])
         elements = []
         for triangle in cells:
             elements += [2, 0, *triangle]
         for number in range(copies):
             for contact, of_contact in edges.items():
-                apart = abs(number - self.cells_either_side)
-                beside = of_neighbour.get(contact, contact).format(apart)
-                name = names.index(beside if apart else contact)
+                name = contact_number(contact, number)
                 for edge in node[number][of_contact]:
                     elements += [1, name, *edge]
-        # rounding tells the nodes apart; a node stays where it is, so the faces
-        # of the row stay on those of the device
-        coordinates = np.column_stack([places[first], np.zeros(len(row))]).ravel()
+        for name, faces in metals.items():
+            for edge in faces:
+                elements += [1, name, *edge]
+        coordinates = np.column_stack([points, np.zeros(len(points))]).ravel()
         devsim.create_gmsh_mesh(
             mesh=self.device,
             coordinates=coordinates.tolist(),

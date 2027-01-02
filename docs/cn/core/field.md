@@ -403,7 +403,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
    - 先建一个单元，读出其节点坐标（深度、横向）；单元宽度与 `p_x` 之差超过 $10^{-6}\,p_x$ 时抛出 `ValueError`；
    - 把单元沿横向复制 $2s + 1$ 份，坐标按 $10^{-9}$ 倍单元宽度取整后相同的节点是重合节点，合并为一个，坐标取原值（背面仍在器件背面上）；合并后的节点数不等于 $(2s+1)N - 2s\,N_{\text{face}}$（$N_{\text{face}}$ 为一个侧面上的节点数）时抛出 `ValueError`，即两个侧面的节点必须一一对应；
    - 中间单元的读出电极保留原名；距中间 $k$ 个单元的两份读出电极合为 `neighbour<k>`；不读出的电极在所有单元上合为一个；整行一个区域，材料 `"gas"`，电极材料 `"metal"`；
-   - 器件写有 `cross_section.front_layers` 时，复制之前先在单元正面添加各层和空气的节点。每层至少 6 步，空气的相对介电常数为 1，空气高度取场深与 4 个节距中的较大者，顶部法向电位移为零。金属内部挖空，它的每个面都是接触：金属贴着硅时并入所属电极，都压在介质上时为 `<电极>_metal`，邻条的为 `neighbour<k>_metal`。整行仍是一个区域，每条网格边带介电常数 `LayerPermittivity`：边两侧三角形的介电常数按各自的对偶面长度加权平均，再除以体区半导体的介电常数，边通量乘以它。
+   - 器件写有 `cross_section.front_layers` 时，程序先拼接硅单元，再沿整行添加正面各层与空气的节点。跨过节距边界的金属仍属于同一根条，只有与求解区域相邻的表面属于接触。每层至少 6 步，空气的相对介电常数为 1，空气高度取场深与 4 个节距中的较大者，顶部法向电位移为零。金属内部挖空，它的每个面都是接触：金属贴着硅时并入所属电极，都压在介质上时为 `<电极>_metal`，邻条的为 `neighbour<k>_metal`。整行仍是一个区域，每条网格边带介电常数 `LayerPermittivity`：边两侧三角形的介电常数按各自的对偶面长度加权平均，再除以体区半导体的介电常数，边通量乘以它。
 
 ### 参数化 Gmsh 网格生成与校验（`gmsh_mesh`）
 
@@ -494,7 +494,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 4. **逐个电极**：只解泊松方程（半导体区域材料 `"gas"`，氧化层区域同时解）；`take_conductors_into_electrodes` 读 `Conductive_<V_g>V.pkl`，半导体区域的每个节点按最近邻匹配到文件中的点（拼接行先把横向坐标对单元宽度取模），距离超过 $10^{-9}$ 倍网格跨度的节点视为不在网格上，抛出 `ValueError`；然后沿两端都导电的网格边把导电节点连成片，一片里有两个电极的接触节点时抛出 `ValueError`，写明这两个电极、偏压 $V_g$、该片的节点数与坐标范围：这片导电区把两个电极连成一块导体，式 (17) 的互容会被放大约 `CONDUCTOR_PERMITTIVITY` 倍；最后按式 (15) 改写 `PotentialEdgeFlux` 与 `contactcharge_edge`，读出电极置 $1\ \text{V}$ 求解，它有单独的 `<电极>_metal` 时两者同置 $1\ \text{V}$。
 5. **行端检查**（$s > 0$）：取两端各一个单元内 $|\phi_w|$ 的最大值 $r$，按式 (17) 求互容，`neighbours_coupled` 从 `neighbour1` 起数满足 $C_{\text{neighbour}k} \ge$ `crosstalk_tolerance` $\times\sum_j C_j$ 的连续个数 $c$，遇到第一个没有存的 `neighbour<k>` 即停；互容之和不是有限正数时抛出 `ValueError`。`crosstalk_tolerance` 只在要按 $s > 0$ 扩展的行上读取：此时 `build` 要求它为有限正数（与步长设置同样由 `loop_section.number` 转换，布尔值与 `float` 转不了的值也拒绝，错误写明键路径），否则抛出 `ValueError`；其余器件（如 $s = 0$ 的权重场）不读它，给 `null` 也不影响建模。若 $r >$ `weighting_tolerance` 或 $c = s$：令 $s' = \lceil 1.5\,s\rceil$；$s' > 2s_0$ 时抛出 `ValueError`（行上权重势不衰减，通常是接触读出电极的导电区所致）；否则清空 DEVSIM（保留 `direct_solver`、`solver_callback`）后以 $s'$ 从头重解。
 6. **金属单独的解**：有 `<电极>_metal` 时，权重势存好以后只留金属在 $1\ \text{V}$ 再解一次，按式 (17a) 取电容。这个方程是线性的，更新步不加阻尼。
-7. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，并写 `weightingfield/weightingfield.dat`；按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
+7. **存盘**：权重势存为 `weightingfield/<contact>/Potential_<V_g>V.pkl`，对于带有截面的条形器件，网格和电极坐标只保留硅内及硅表面的节点。即使 $s=0$，`to` 和 `total` 也只统计本条以外的电极，金属与本条注入区之间的耦合电容单独记录。程序同时生成 `weightingfield/weightingfield.dat`。按式 (17) 写 `Capacitance_<V_g>V.json`，先写成 `Capacitance_<V_g>V.json.part`、写完才改名；全部读出电极写完后在 `solved.weighting` 记 $V_g$。节点里已有的文件不改：`Potential_<V_g>V.pkl` 与 `Capacitance_<V_g>V.json` 都在的电极不做第 4、5 步，只缺一个的电极求解后只写所缺的那个，只缺 `Capacitance_<V_g>V.json` 时也不写 `weightingfield.dat`；第 5 步以 $s'$ 重解时各电极的这两个文件都重写。求解权重场的网格写在 `weightingfield/<det_name>.dat`，每次建网格都重写，只补所缺文件时也是。
 
 ### 存盘
 
