@@ -8,10 +8,10 @@ from scipy.sparse.linalg import eigsh
 from scipy.special import jn_zeros
 
 from raser.core.device.build_device import Detector
-from raser.core.device.geometry import channel_names, current_channels
+from raser.core.device.geometry import channel_names, current_channels, outside_opening
 from raser.core.field.circuit_parameters import device_circuit, part_of_row
 from raser.core.field.device_circuit import side_by_side
-from raser.core.field.resistive_layer import electrode_grid, outside_opening, shares
+from raser.core.field.resistive_layer import electrode_grid, shares
 from raser.core.readout.linear_mna import assemble
 
 
@@ -67,6 +67,13 @@ def test_opening_must_fit_and_have_a_contact():
         outside_opening((9, 9), (200, 100), 51)
     with pytest.raises(ValueError, match="resolve"):
         outside_opening((2, 2), (100, 100), 50)
+    for n, radius in ((2, 50), (4, 10)):
+        with pytest.raises(ValueError, match="resolve"):
+            _pad(
+                {"grid": [n, n], "opening_radius_um": radius, "sheet_resistance": 1000},
+                l_x=100,
+                l_y=100,
+            )
 
 
 # Synthetic dimensions and circuit values for electrical checks only.

@@ -256,24 +256,6 @@ def resistive_grid(
     )
 
 
-def outside_opening(counts, size_um, radius_um):
-    """Cells under one metal surrounding a centred, circular opening."""
-    nx, ny = counts
-    width, length = size_um
-    if not 0 < radius_um <= min(width, length) / 2:
-        raise ValueError("The opening radius must be positive and fit within the electrode")
-    cells = frozenset(
-        (i, j)
-        for i in range(nx)
-        for j in range(ny)
-        if ((i + 0.5 - nx / 2) * width / nx) ** 2
-        + ((j + 0.5 - ny / 2) * length / ny) ** 2 >= radius_um**2
-    )
-    if not cells or len(cells) == nx * ny:
-        raise ValueError("The grid must resolve both the opening and its metal contact")
-    return cells
-
-
 def electrode_grid(electrode, counts, size_um, contact, sheet_ohm, depleted_f, back, temperature_k):
     """One isolated, directly read sheet. Its entire capacitance is depleted_f [F]."""
     width, length = size_um

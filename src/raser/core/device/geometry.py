@@ -276,6 +276,24 @@ def channel_names(my_d) -> list[str]:
     return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
 
 
+def outside_opening(counts, size_um, radius_um):
+    """Cells under one metal surrounding a centred, circular opening."""
+    nx, ny = counts
+    width, length = size_um
+    if not 0 < radius_um <= min(width, length) / 2:
+        raise ValueError("electrode_rc: the opening radius must be positive and fit within the electrode")
+    cells = frozenset(
+        (i, j)
+        for i in range(nx)
+        for j in range(ny)
+        if ((i + 0.5 - nx / 2) * width / nx) ** 2
+        + ((j + 0.5 - ny / 2) * length / ny) ** 2 >= radius_um**2
+    )
+    if not cells or len(cells) == nx * ny:
+        raise ValueError("electrode_rc: the grid must resolve both the opening and its metal contact")
+    return cells
+
+
 def validate_electrode_rc(device):
     """Check independent conductor extents and connections in device units."""
     data = device.device_dict
@@ -337,8 +355,7 @@ def validate_electrode_rc(device):
             raise ValueError("electrode_rc.contact needs [x_first, x_last, y_first, y_last] inside grid")
     else:
         positive(rc, "opening_radius_um")
-        if 2 * rc["opening_radius_um"] > min(device.p_x, device.p_y):
-            raise ValueError("electrode_rc.opening_radius_um exceeds the cell")
+        outside_opening(grid, (device.p_x, device.p_y), rc["opening_radius_um"])
 
 
 def sites_per_electrode(device):

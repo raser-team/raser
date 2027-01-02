@@ -250,6 +250,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 | `coupling_capacitance_pF` | 无（下游缺省取 `None`） | $\text{pF}$ | 单个读出电极的交流耦合电容，给出时须同时提供 `bias_resistance_ohm`（原样映射为同名属性）；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `metal_resistance_ohm_per_cm` | 无（下游缺省取 `None`） | $\Omega/\text{cm}$ | 条形器件金属条单位长度的电阻（由 [field.md](field.md) 读取）；不为 `null` 时不能与 `resistive_layer` 同写 |
 | `undepleted_resistance_ohm`, `undepleted_capacitance_pF` | 无（下游缺省取 `None`） | $\Omega$, $\text{pF}$ | 未耗尽体区的等效电阻与电容；通常由 [field.md](field.md) 按运行时偏压从场算出，器件文件给出时优先采用给定值，两个键须同时给出或同时省略 |
+| `electrode_rc` | 可选 | µm、Ω/cm、Ω/□ | 独立电极内的电阻分布与接触位置。字段及单位见下文 |
 | `resistive_layer` | 无（可选） | 无 | 阻性层定义对象，含方阻 `"sheet_resistance"`（$\Omega$）或注入参数、单元跨度（`"strips"` 或 `"pads"`）及可选 `"grounded"`、`"coupling"`（原样映射为同名属性） |
 
 #### 物理模型与求解维度
@@ -268,7 +269,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 - 微条提供 `segments`、`y_um`、`implant_resistance_ohm_per_cm`、`bias_end` 和 `readout_end`。各排沿 y 等分为相同段数。`y_um` 按排依次列出等长导体的实际区间，每项为递增的 `[起点, 终点]`（µm），单排也提供一项。各区间须在本排内，不能共用端点。没有 `layout.rows` 时，单排范围为 `[0, l_y]`。条长取区间长度，排间空隙不计入。偏置连接注入条，前端连接读出金属。两端分别用 `low` 或 `high` 指定，指向 y 较小或较大的一端，各排采用同一连接方式。
 - 注入条和金属的单位长度电阻均为 Ω/cm。金属电阻 `metal_resistance_ohm_per_cm`、偏置电阻 `bias_resistance_ohm`（Ω）沿用顶层字段。各条需要耦合电容，优先使用顶层 `coupling_capacitance_pF`（pF），否则使用场解中的金属耦合值。
-- 直接读出的 pad 或像素提供 `grid`（`[nx, ny]`）、`sheet_resistance`（Ω/□）和一个金属接触。单 pad 覆盖器件平面，像素按各自节距单元重复同一结构。矩形接触 `contact` 指定从零开始的 `[x首格, x末格, y首格, y末格]`，包含两端。圆形开窗使用 `opening_radius_um`（µm）。两种接触必须且只能选择一种。圆心在单元中心，半径不能超过短边的一半，格点中心在圆周上或圆外时属于金属。网格须能区分开窗与金属。每个单元只有一个直接读出端，不支持另外指定条形金属电阻、偏置电阻或耦合电容。
+- 直接读出的 pad 或像素提供 `grid`（`[nx, ny]`）、`sheet_resistance`（Ω/□）和一个金属接触。单 pad 覆盖器件平面，像素按各自节距单元重复同一结构。矩形接触 `contact` 指定从零开始的 `[x首格, x末格, y首格, y末格]`，包含两端。圆形开窗使用 `opening_radius_um`（µm）。两种接触必须且只能选择一种。圆心在单元中心，半径不能超过短边的一半，格点中心在圆周上或圆外时属于金属。构造 `Detector` 时，若开窗内或金属覆盖区没有格点中心，程序抛出 `ValueError`。每个单元只有一个直接读出端，不支持另外指定条形金属电阻、偏置电阻或耦合电容。
 - 缺少必填项、类型错误、两类设置混用、接触或导体超出范围时，程序抛出 `ValueError`。耦合电容在构建器件电路时检查。
 
 平行板估算使用微条节距乘实际导体长度。按单位长度给出的场解电容也使用这段长度换算。器件文件已给出每条总电容时，程序直接使用该值。

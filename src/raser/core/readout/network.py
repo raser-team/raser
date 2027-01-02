@@ -55,6 +55,9 @@ def scan_points(my_d):
         pitch = my_d.p_x / rc["grid"][0]
         x = x0 + (np.arange(my_d.x_ele_num * rc["grid"][0]) + 0.5) * pitch
         y = first_edge(my_d.l_y, my_d.p_y, my_d.y_ele_num) + my_d.p_y / 2
+        x = x[(x >= 0) & (x <= my_d.l_x)]
+        if not len(x) or not 0 <= y <= my_d.l_y:
+            raise ValueError("No grid centres in the first row inside the device")
         return np.column_stack((x, np.full_like(x, y)))
     count = int(my_d.x_ele_num)
     pitch = float(my_d.p_x)

@@ -180,6 +180,19 @@ def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect):
         )
 
 
+def test_scan_only_injects_at_grid_centres_inside_the_die():
+    name = "SCIPP-DJ-LGAD-3x3-pixel"
+    rc = {"grid": [11, 3], "contact": [0, 0, 1, 1], "sheet_resistance": 1000}
+    d = Detector(name, dict(Detector(name).device_dict, electrode_rc=rc))
+    points = scan_points(d)
+    # Three 20 um pitches span 60 um on a 58 um die.
+    np.testing.assert_allclose(points[:, 0], -1 + (np.arange(1, 32) + 0.5) * 20 / 11)
+    for p in points:
+        assert sum(shares(d, p).values()) == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="outside the device"):
+        shares(d, (-0.1, 9.0))
+
+
 def test_two_pixels_integrate_sites_before_thresholding(tmp_path):
     d = sheet(pixels=True)
     sites = current_channels(d)

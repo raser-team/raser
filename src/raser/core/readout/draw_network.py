@@ -13,10 +13,10 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.transforms import Bbox
 
+from raser.core.device.geometry import outside_opening
 from raser.core.field.circuit_draw import draw_electrode_rc
 from raser.core.field.circuit_parameters import VACUUM_PERMITTIVITY_F_M
 from raser.core.field.circuit_parameters import sheet_resistance
-from raser.core.field.resistive_layer import outside_opening
 from raser.supports import figures
 from raser.supports.paths import refuse_in_templates
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.linalg import toeplitz
 
-from ..device.geometry import layout_rows, mesh_axes
+from ..device.geometry import layout_rows, mesh_axes, outside_opening
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_CM
 from ..model.constants import VACUUM_PERMITTIVITY_F_PER_M
 from ..model.material import Material
@@ -17,7 +17,7 @@ from . import implanted_aluminium
 from .assets import field_pickle_path
 from .assets import weighting_contacts
 from .resistive_layer import resistive_grid
-from .resistive_layer import electrode_grid, outside_opening
+from .resistive_layer import electrode_grid
 from .resistive_layer import resistive_row
 from .device_circuit import behind_metal
 from .device_circuit import device_temperature_k
