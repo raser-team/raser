@@ -16,6 +16,54 @@ from raser.core.readout.circuit import named_chain
 from raser.supports.dependency import MissingDependency
 
 
+def test_gadomski_dc_strip_near_and_far():
+    """Gadomski et al., NIM A 326 (1993) 239, Figs. 1–2, Sec. 4.1.
+    DOI 10.1016/0168-9002(93)90358-O. Check the simplified line, not the
+    laser or the amplifier. The same 1 fC triangular test pulse drives both sites.
+    """
+    length, near = 7.8, 0.5  # cm from the readout
+    r, c = 100.0, 1.6e-12  # ohm/cm (estimated), F/cm
+    # Eight T sections per cm with the last one shortened to end at 78 mm.
+    edges = np.append(np.arange(0, length, 1 / 8), length)
+    lines = ["Rload n0 0 50"]
+    for i, dx in enumerate(np.diff(edges)):
+        lines.extend(
+            [
+                f"Ra{i} n{i} m{i} {r * dx / 2}",
+                f"C{i} m{i} 0 {c * dx}",
+                f"Rb{i} m{i} n{i + 1} {r * dx / 2}",
+            ]
+        )
+    model = linear_mna.assemble(lines, ["n0"])
+    dt = 10e-12
+    t = np.arange(12001) * dt
+    drive = np.interp(t, [0, 1e-9, 2e-9], [0, 1e-6, 0])
+
+    def pulse(x):
+        (index,) = np.flatnonzero(edges == x)
+        (voltage,) = model.transient([("0", f"n{index}")], dt, drive[None, :])
+        return voltage / 50
+
+    a, b = pulse(near), pulse(length)
+    assert b.max() < a.max()
+    assert b.argmax() > a.argmax()
+    assert (b >= b.max() / 2).sum() > (a >= a.max() / 2).sum()
+    np.testing.assert_allclose([a.sum() * dt, b.sum() * dt], 1e-15, rtol=1e-6, atol=0)
+    # First moment of a uniform open-ended RC line. The drive and load
+    # contribute equally to both centroids and cancel in the difference.
+    lag = np.average(t, weights=b) - np.average(t, weights=a)
+    assert lag == pytest.approx(r * c * (length - near) ** 2 / 2, rel=1e-6, abs=0)
+    for current in (a, b):
+        print(
+            "peak (nA), peak time and FWHM (ns), charge (fC)",
+            current.max() * 1e9,
+            t[current.argmax()] * 1e9,
+            (current >= current.max() / 2).sum() * dt * 1e9,
+            current.sum() * dt * 1e15,
+        )
+    print("centroid lag (ns)", lag * 1e9)
+
+
 @pytest.mark.parametrize("ground", ["gnd", "GND"])
 @pytest.mark.parametrize("helper", [True, False])
 def test_ground_is_global_for_the_pulse_and_johnson_noise(ground, helper):
