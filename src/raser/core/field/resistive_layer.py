@@ -156,7 +156,8 @@ def resistive_grid(
     capacitance_per_area_f_m2 : capacitance of the depleted layer per area
         [F / m^2].
     pads : for each pad, by its name, the numbers (from 0) of its first and
-        last RC node along x and of its first and last RC node along y.
+        last RC node along x and of its first and last RC node along y. A direct contact can instead
+        cover an explicit frozenset of cells (i, j) on the same metal.
     coupling_per_area_f_m2 : capacitance per area [F / m^2] between the layer
         and a pad that lies on a dielectric; the layer goes on under the pad.
         Not given, the pads are in contact with the layer, and the RC nodes
@@ -184,7 +185,12 @@ def resistive_grid(
     under = {}
     for pad, span in pads.items():
         if coupling_per_area_f_m2 is None:
-            _on(node, [span], f"{pad}_pad", counts)
+            if isinstance(span, frozenset):
+                if not span:
+                    raise ValueError(f"No RC cell touches the contact {pad}")
+                _on(node, ((i, i, j, j) for i, j in span), f"{pad}_pad", counts)
+            else:
+                _on(node, [span], f"{pad}_pad", counts)
         else:
             _inside(span, counts)
             x_first, x_last, y_first, y_last = span
@@ -245,6 +251,45 @@ def resistive_grid(
             pad: f"{pad}_pad" if coupling_per_area_f_m2 is None else f"{pad}_port"
             for pad in pads
         },
+    )
+
+
+def outside_opening(counts, size_um, radius_um):
+    """Cells under one metal surrounding a centred, circular opening."""
+    nx, ny = counts
+    width, length = size_um
+    if not 0 < radius_um <= min(width, length) / 2:
+        raise ValueError("The opening radius must be positive and fit within the electrode")
+    cells = frozenset(
+        (i, j)
+        for i in range(nx)
+        for j in range(ny)
+        if ((i + 0.5 - nx / 2) * width / nx) ** 2
+        + ((j + 0.5 - ny / 2) * length / ny) ** 2 >= radius_um**2
+    )
+    if not cells or len(cells) == nx * ny:
+        raise ValueError("The grid must resolve both the opening and its metal contact")
+    return cells
+
+
+def source_names(electrode, count):
+    """One current input per site, including those on a common contact."""
+    return [f"{electrode}_rc{k}" for k in range(count)]
+
+
+def electrode_grid(electrode, counts, size_um, contact, sheet_ohm, depleted_f, back, temperature_k):
+    """One isolated, directly read sheet. Its entire capacitance is depleted_f [F]."""
+    width, length = size_um
+    nx, ny = counts
+    return resistive_grid(
+        source_names(electrode, nx * ny),
+        counts,
+        (width * 1e-6 / nx, length * 1e-6 / ny),
+        sheet_ohm,
+        depleted_f / (width * length * 1e-12),
+        {electrode: contact},
+        back=back,
+        temperature_k=temperature_k,
     )
 
 

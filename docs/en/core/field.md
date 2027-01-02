@@ -261,6 +261,14 @@ where:
 
 Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
 
+#### Lateral conduction within an electrode
+
+A partially metallized resistive sheet can deliver similar integrated charge with different rise times and peaks. Its grid uses the sheet resistance above and assigns depleted capacitance in proportion to cell area. Current flows from the back of the depleted layer to each cell. All cells under one direct metal contact share one output node. Uncontacted outer edges are open.
+
+For a circular opening, cells with centres at or beyond radius $a$ belong to the same metal. With that metal shorted, the slowest relaxation time should approach $R_\square c a^2/j_{0,1}^2$ on refinement, where $c$ is the depleted capacitance per area and $j_{0,1}$ is the first positive zero of the order-zero Bessel function. External series resistance is separate from the sheet resistance.
+
+Independent pads or pixels each have a separate grid with no lateral resistor between them. A continuous sheet has one grid for all its metal contacts. In both cases cells count current sources and contacts count outputs.
+
 ### Analytic Fields
 
 `simple.py` provides closed-form toy fields combining a 1D drift field with planar, strip/pixel, or 3D-column weighting potentials, using the same query names as `DevsimField`. This module is only for scripts and tests to construct reference fields directly; it does not take part in the `raser` command-line workflow and is not imported by any stage.
