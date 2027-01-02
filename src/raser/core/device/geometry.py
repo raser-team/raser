@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from operator import itemgetter
 from typing import Any
 
+from .cross_section import coupled_electrodes, front_layers
+
 
 def mesh_axes(my_d):
     """The device axis that each coordinate of the device's mesh runs along."""
@@ -316,14 +318,24 @@ def validate_electrode_rc(device):
             raise ValueError("electrode_rc: strips take segments along y, not a sheet grid")
         if type(rc.get("segments")) is not int or rc["segments"] < 1:
             raise ValueError("electrode_rc.segments must be a positive integer")
-        for key in ("bias_end", "readout_end"):
-            if rc.get(key) not in ("low", "high"):
-                raise ValueError(f"electrode_rc.{key} must be low or high")
-        positive(rc, "implant_resistance_ohm_per_cm")
         positive(data, "metal_resistance_ohm_per_cm")
-        positive(data, "bias_resistance_ohm")
+        if rc.get("readout_end") not in ("low", "high"):
+            raise ValueError("electrode_rc.readout_end must be low or high")
+        separate = "implant_resistance_ohm_per_cm" in rc or data.get("coupling_capacitance_pF") is not None
+        if "cross_section" in data:
+            readouts = {e["name"] for e in device.read_out_contact}
+            if coupled_electrodes(data):
+                separate = True
+            elif separate and any(layer.electrode in readouts for layer in front_layers(data)):
+                raise ValueError("electrode_rc: metal touching the implant cannot be a separate readout")
+        if separate:
+            positive(rc, "implant_resistance_ohm_per_cm")
         if data.get("coupling_capacitance_pF") is not None:
             positive(data, "coupling_capacitance_pF")
+        if separate or "bias_end" in rc or data.get("bias_resistance_ohm") is not None:
+            positive(data, "bias_resistance_ohm")
+            if rc.get("bias_end") not in ("low", "high"):
+                raise ValueError("electrode_rc.bias_end must be low or high")
         bounds = [row.y_um for row in layout_rows(device)] or [(0, device.l_y)]
         spans = rc.get("y_um")
         if not isinstance(spans, list) or len(spans) != len(bounds):

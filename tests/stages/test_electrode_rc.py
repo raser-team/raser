@@ -61,23 +61,21 @@ def test_edits_to_the_circuit_reuse_only_compatible_currents():
     assert rotated[2] != original[2]
 
 
-def test_scan_along_a_strip_through_the_network_command(tmp_path, monkeypatch):
+@pytest.mark.parametrize("direct", [False, True])
+def test_scan_along_a_strip_through_the_network_command(tmp_path, monkeypatch, direct):
     # The field values are fixed. The stage must actually solve the circuit.
     device = Detector("ITk-Si-strip").device_dict
     device.update(
         read_ele_num=1,
         l_y=10000,
         metal_resistance_ohm_per_cm=100,
-        bias_resistance_ohm=1e6,
-        coupling_capacitance_pF=10,
-        electrode_rc={
-            "segments": 4,
-            "y_um": [[500, 9500]],
-            "implant_resistance_ohm_per_cm": 4000,
-            "bias_end": "low",
-            "readout_end": "high",
-        },
+        electrode_rc={"segments": 4, "y_um": [[500, 9500]], "readout_end": "high"},
     )
+    if not direct:
+        device.update(bias_resistance_ohm=1e6, coupling_capacitance_pF=10)
+        device["electrode_rc"].update(
+            implant_resistance_ohm_per_cm=4000, bias_end="low"
+        )
     (tmp_path / "device.json").write_text(json.dumps(device))
     monkeypatch.setattr(readout, "folder_of", lambda _: tmp_path / "field")
     monkeypatch.setattr(readout, "field_circuit", lambda *_: (None, 2e-12, None))

@@ -354,7 +354,8 @@ def device_circuit(
     line_ohm = None
     if rc and my_d.is_strip:
         length = _strip_length_cm(my_d)
-        line_ohm = (rc["implant_resistance_ohm_per_cm"] * length,
+        implant = rc.get("implant_resistance_ohm_per_cm")
+        line_ohm = (None if implant is None else implant * length,
                     my_d.device_dict["metal_resistance_ohm_per_cm"] * length)
     ports = None
     undepleted, undepleted_from = undepleted_layer_of(my_d, solved_undepleted)
@@ -419,6 +420,10 @@ def device_circuit(
 
         between_f = to_a_strip(row["to"])
         metal = row.get("metal")
+        if rc and metal is not None and coupling_f is None:
+            coupling = metal.get("coupling")
+            if type(coupling) not in (int, float) or not math.isfinite(coupling) or coupling <= 0:
+                raise ValueError("electrode_rc needs a positive field coupling or coupling_capacitance_pF")
         metals_f = to_a_strip(metal["to"]) if metal else []
         metal_to_pad_f = to_a_strip(metal["to_implants"]) if metal else []
         # what is left between the implants

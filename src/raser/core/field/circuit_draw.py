@@ -366,18 +366,21 @@ def draw_electrode_rc(ax, electrode, circuit, rc):
     x, y = 2.0, 2.0
     if "segments" in rc:
         first = f"{electrode}_rc0"
-        for h, layer, node in [(y, "Implant", "pad"), (y + 1.6, "Metal", "port")]:
+        coupled = f"C{first}_coupling" in branches
+        layers = [(y, "Implant", "pad"), (y + 1.6, "Metal", "port")] if coupled else [(y, "Metal", "pad")]
+        for h, layer, node in layers:
             r = branches[f"R{first}_{node}_line"][2]
             _resistor_h(ax, x, x + 4, h, f"{layer}  {_fmt_res(r)}")
         for i, site in enumerate((x, x + 4)):
             name = f"{electrode}_rc{i}"
-            c = branches[f"C{name}_coupling"][2]
-            _capacitor_v(ax, site, y + 1.6, y, _fmt_cap(c))
             _capacitor_v(ax, site, y, 0, _fmt_cap(branches[f"C{name}_depleted"][2]))
-            _node(ax, site, y)
-            _node(ax, site, y + 1.6, f"y{i}")
+            if coupled:
+                _capacitor_v(ax, site, y + 1.6, y, _fmt_cap(branches[f"C{name}_coupling"][2]))
+                _node(ax, site, y)
+            _node(ax, site, y + 1.6 if coupled else y, f"y{i}")
         _wire(ax, x, 0, x + 4, 0)
-        note = f"First of {rc['segments']} intervals    Bias at {rc['bias_end']} y    Readout at {rc['readout_end']} y"
+        bias = f"    Bias at {rc['bias_end']} y" if "bias_end" in rc else ""
+        note = f"First of {rc['segments']} intervals{bias}    Readout at {rc['readout_end']} y"
     else:
         port = circuit.outputs[electrode]
         link = next((r for name, (a, b, r) in branches.items()

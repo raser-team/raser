@@ -496,6 +496,8 @@ def _electrode_layout(device, folder, point, scan):
                 ("readout_end", "Readout", "s", figures.ELECTRON),
                 ("bias_end", "Bias", "+", figures.HOLE),
             ):
+                if key not in rc:
+                    continue
                 y = low if rc[key] == "low" else high
                 axis.plot(centres, np.full_like(centres, y), marker, color=colour,
                           mfc="none", markersize=8, label=label if row == 0 else None)

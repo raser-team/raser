@@ -263,9 +263,18 @@ Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapola
 
 #### Resistance along a strip
 
-The implant and readout metal share $n$ intervals along their length $L$ in cm. The $n+1$ sites run from the low to the high y end. Each layer has its own series resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance. Site `k` uses `<e>_rc<k>_pad` for the implant and `<e>_rc<k>_port` for the metal.
+Divide the length $L$ in cm into $n$ intervals with $n+1$ sites numbered in order of increasing y. Each conductor has its resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance.
 
-Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coupling, mutual and omitted-neighbour capacitance. Capacitors join corresponding sites in the same row. The induced current enters the implant in parallel with its local depleted capacitance. The bias resistor attaches once at the chosen implant end and the amplifier at the chosen metal end. The opposite ends are open. All sites share the same undepleted bulk circuit.
+- **DC readout.** With continuous contact along the strip, the metal and implant share node `<e>_rc<k>_pad` at site `k`. The metal dominates longitudinal conduction, so each interval uses just the metal resistance. The front end connects directly to the chosen end. This approximation excludes local contacts and contact resistance.
+- **AC readout.** At each site the implant `<e>_rc<k>_pad` and metal `<e>_rc<k>_port` are linked by the coupling capacitor. Each layer has its own longitudinal resistance. The front end connects at the chosen metal end.
+
+Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coupling, mutual and omitted-neighbour capacitance. Mutual capacitors join corresponding sites in the same row. The induced current enters the implant in parallel with its local depleted capacitance. The bias resistor is required for AC readout and optional for DC readout. It connects the chosen implant end to signal ground once. Unconnected ends are open. All sites share the same undepleted bulk circuit.
+
+The simplified line in Fig. 1 of [Gadomski et al. (1993)](https://doi.org/10.1016/0168-9002%2893%2990358-O) gives a DC readout check. The strip is 78 mm long with an estimated 100 Ω/cm metal resistance and 1.6 pF/cm capacitance. For the same current injected 5 mm from the readout and at the far end, the far pulse is lower, broader and peaks later. The difference in load current centroids on a uniform RC line is $r c (L-x)^2/2$, where $r$ and $c$ are resistance and capacitance per unit length and $x$ is the near injection distance from the readout. The first test uses the paper’s eight cells per cm, shortening the last cell at the far end. The second builds 78 equal intervals from a device definition. Both use a triangular 1 fC current pulse and a 50 Ω load to compare the trend in Fig. 2 only.
+
+```bash
+python -m pytest -q -s tests/core/readout/test_linear_mna.py tests/core/readout/test_electrode_positions.py -k gadomski
+```
 
 #### Lateral conduction within an electrode
 

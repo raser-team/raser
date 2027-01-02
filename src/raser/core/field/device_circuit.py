@@ -127,19 +127,26 @@ def _planar_cell(electrode, depleted_capacitance_f, back, bias_resistance_ohm, c
 
 
 def strip_array(shunts, mutual, back, bias_ohm, coupling_f, temperature_k, rc, line_ohm):
-    """Build the same transverse network at every y, before linking the two rails.
+    """Build the transverse network at each y and link sites along each conductor.
 
     shunts maps each strip to its implant/metal depletion capacitances,
     the two shunts to omitted neighbours [F], and whether it ends a row.
-    line_ohm gives the end-to-end implant and metal resistances.
+    line_ohm gives the end-to-end implant and metal resistances. With direct
+    contact the implant and metal share each node and only the metal conducts
+    along the strip in this approximation.
     """
     segments = rc["segments"] if rc else 0
-    if rc and (coupling_f is None or not math.isfinite(coupling_f) or coupling_f <= 0):
-        raise ValueError("electrode_rc requires coupling_capacitance_pF or a positive field coupling")
+    if rc and coupling_f is None and line_ohm[0] is not None:
+        raise ValueError("A separate implant requires coupling_capacitance_pF or a positive field coupling")
+    if rc and coupling_f is not None:
+        if not math.isfinite(coupling_f) or coupling_f <= 0:
+            raise ValueError("electrode_rc needs a finite positive coupling capacitance")
+        if line_ohm[0] is None:
+            raise ValueError("A separate metal requires electrode_rc.implant_resistance_ohm_per_cm")
     if coupling_f is not None and bias_ohm is None:
         raise ValueError("A coupling capacitance needs a bias resistance")
     names = {e: source_names(e, segments + 1) if rc else [e] for e in shunts}
-    bias = segments if rc and rc["bias_end"] == "high" else 0
+    bias = segments if rc and rc.get("bias_end") == "high" else 0
     readout = segments if rc and rc["readout_end"] == "high" else 0
     sections = []
     for k in range(segments + 1):
@@ -177,6 +184,8 @@ def strip_array(shunts, mutual, back, bias_ohm, coupling_f, temperature_k, rc, l
             ports.append(section.outputs[name])
         outputs[electrode] = ports[readout]
         for nodes, ohm in zip((pads, ports), line_ohm, strict=True):
+            if ohm is None:
+                continue
             for a, b in zip(nodes, nodes[1:]):
                 lines.append(resistor(f"R{a}_line", a, b, ohm / segments, temperature_k))
     return DeviceCircuit(tuple(lines), sources, outputs)

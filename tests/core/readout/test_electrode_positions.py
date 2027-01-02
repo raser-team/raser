@@ -18,6 +18,7 @@ from raser.core.field.circuit_parameters import device_circuit, part_of_row
 from raser.core.field.resistive_layer import shares
 from raser.core.readout.job import write_waveforms
 from raser.core.readout.network import impulse_response, scan_points
+from raser.core.readout.spice import solve
 from raser.core.readout.waveforms import read_waveforms
 from raser.core.reconstruction.pixel_clusters import table_from_charges
 
@@ -87,6 +88,49 @@ def test_same_strip_change_only_the_end_and_reverse_the_arrival_order():
     print(
         "strip peak samples (1 ps), low and high",
         [a.argmax(axis=1).tolist() for a in v],
+    )
+
+
+def test_direct_strip_reproduces_the_gadomski_line_centroid():
+    # Same electrical data and test pulse as the separate T circuit in test_linear_mna.
+    # This time the device builds the line, using 1 mm intervals and endpoint capacitors.
+    data = dict(
+        Detector("ITk-Si-strip").device_dict,
+        read_ele_num=1,
+        l_y=78000,
+        metal_resistance_ohm_per_cm=100,
+        capacitance_pF=12.48,
+        electrode_rc={"segments": 78, "y_um": [[0, 78000]], "readout_end": "low"},
+    )
+    d = Detector("ITk-Si-strip", data)
+    circuit, values = device_circuit(d, channel_names(d))
+    assert values["coupling_capacitance"] is values["bias_resistance"] is None
+    assert len(circuit.sources) == 79 and len(circuit.outputs) == 1
+    dt = 10e-12
+    t = np.arange(12001) * dt
+    drive = np.interp(t, [0, 1e-9, 2e-9], [0, 1e-6, 0])
+
+    def pulse(y):
+        currents = np.zeros((len(circuit.sources), len(t)))
+        for i, weight in shares(d, (d.l_x / 2, y)).items():
+            currents[i] = weight * drive
+        return solve(LOAD, current_channels(d), dt, currents, circuit)[0] / 50
+
+    near, far = pulse(5000), pulse(78000)
+    assert far.max() < near.max()
+    assert far.argmax() > near.argmax()
+    assert (far >= far.max() / 2).sum() > (near >= near.max() / 2).sum()
+    np.testing.assert_allclose(
+        [near.sum() * dt, far.sum() * dt], 1e-15, rtol=1e-6, atol=0
+    )
+    lag = np.average(t, weights=far) - np.average(t, weights=near)
+    assert lag == pytest.approx(100 * 1.6e-12 * 7.3**2 / 2, rel=1e-6, abs=0)
+    print(
+        "DC device peaks (nA)",
+        near.max() * 1e9,
+        far.max() * 1e9,
+        "centroid lag (ns)",
+        lag * 1e9,
     )
 
 

@@ -208,7 +208,7 @@ $$\text{edge} = \begin{cases} \text{"rising"}, & s_q \cdot s_{\text{chain}} > 0 
 启用 `electrode_rc` 后，`DeviceCircuit.sources` 和电流文件按[位置输入](current.md)逐一对应。`outputs` 仍按物理电极命名。读出按名称查找电流，文件中的顺序可以不同。两种求解模式都会检查全部位置输入，即使电流文件中没有事例。文件缺少、重复或多出源名称时，程序在求解前抛出 `ValueError`，并指出一个不匹配的名称。局部求解按有信号的源确定物理条，再按原来的邻条范围选择完整的条，保留其所有位置节点。点注入按所属节距选择一个电极，再使用与漂移相同的坐标分配方法。逐条列出读出接触时，微条按[接触窗的实际位置](device.md)确定横向顺序，文件中的通道顺序保持不变。读出阶段没有分段 ENC 的配置项，也不输出分段 ENC。
 
 
-布局图标出微条的偏置端和读出端，或每个二维电极的金属覆盖格点。扫描图横轴为沿条长的 y 或二维阵列的 x（µm）。单点图标出注入位置，扫描图标出实际扫描路径。小电路的原理图与器件参数图展示同一段微条或同一个格点的支路。
+微条布局图标出读出端。有偏置电阻时，图中也标出偏置端。二维电极的布局图标出金属覆盖的格点。扫描图横轴为沿条长的 y 或二维阵列的 x（µm）。单点图标出注入位置，扫描图标出实际扫描路径。小电路的原理图与器件参数图展示同一段微条或同一个格点的支路。
 
 ### 读出的时间窗
 
@@ -523,7 +523,7 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 | 文件名 | 内容 | 单位 |
 | --- | --- | --- |
 | `draw` 传入的 `figure_path`（文档图像为 `afe-schematic-<组件名>.png`） | 子电路原理图：包含标题 `<文件名词干>`、端口圆圈（`in`、`out`）、各元件符号、元件名与格式化数值标签（`value_text`，无噪电阻标注 `no noise`）、接地符号及直角连接导线（隐藏坐标轴，`dpi=160`） | 内部排布坐标为无量纲网格步（输入端口 `in` 位于 `(0.0, 0.0)`），图像尺寸为 `(0.75 * width + 1, 0.75 * height + 1)` $\text{in}$ |
-| `network_layout.png`, `.pdf` | `electrode_rc` 俯视图标出微条的偏置端和读出端或二维网格上的金属接触，并显示注入点或扫描路径。连续阻性层俯视图（无总标题，符合 [出图](../supports/figures.md)）：器件外框与 RC 格点网格线、按格点跨度填充的读出焊盘或条（颜色与 `sharing`、`waveforms` 一致，标注带白底衬框）、斜线填充的接地接触，图右侧图例下方以 10 pt 注记尺寸、网格规格、方阻及来源、耦合介质或直接接触、接地情况（无接地接触时显式标出提示）；单点模式标出冲击点并把附近读出标注移到远离星标处，扫描模式画中线扫描路径（由 `draw_network.layout` 经 `raser.supports.figures.save` 写出；长宽比大于 `2.5` 的细长条阵不强行等比例） | `x [μm]`, `y [μm]`；右侧注记中的 $\Omega$/sq、$\mu\text{m}$、$\text{pF/mm}^2$ |
+| `network_layout.png`, `.pdf` | `electrode_rc` 俯视图标出微条的读出端、可选的偏置端或二维网格上的金属接触，并显示注入点或扫描路径。连续阻性层俯视图（无总标题，符合 [出图](../supports/figures.md)）：器件外框与 RC 格点网格线、按格点跨度填充的读出焊盘或条（颜色与 `sharing`、`waveforms` 一致，标注带白底衬框）、斜线填充的接地接触，图右侧图例下方以 10 pt 注记尺寸、网格规格、方阻及来源、耦合介质或直接接触、接地情况（无接地接触时显式标出提示）；单点模式标出冲击点并把附近读出标注移到远离星标处，扫描模式画中线扫描路径（由 `draw_network.layout` 经 `raser.supports.figures.save` 写出；长宽比大于 `2.5` 的细长条阵不强行等比例） | `x [μm]`, `y [μm]`；右侧注记中的 $\Omega$/sq、$\mu\text{m}$、$\text{pF/mm}^2$ |
 | `network_sharing.png`, `.pdf` | 分段微条沿 $y$ 扫描，其他器件沿 $x$ 扫描。左图显示各电极波形的最大绝对值，右图显示波形对时间的积分（由 `draw_network.sharing` 经 `raser.supports.figures.save` 写出） | `y of the impulse [μm]` 或 `x of the impulse [μm]`, `Amplitude [mV]`, `Integral of the waveform [mV ns]` |
 | `network_waveforms.png`, `.pdf` | 一个冲击点上各读出电极的输出波形，各电极按 Okabe–Ito 色板取色并按 `-`、`--`、`-.`、`:` 每 4 个电极循环线型（有助于辨认线型不同的重合波形；每 4 个电极线型重复、每 8 个电极颜色与线型同时重复），时间轴取到所有电极最后一次超过全局最大绝对值 `1%` 时刻的 `1.5` 倍（不超过总窗口；全零时画满总窗口；由 `draw_network.waveforms` 经 `raser.supports.figures.save` 写出） | `Time [ns]`, `Amplitude [mV]` |
 | `network_schematic.png` | `electrode_rc` 使用 `device_schematic` 展示第一根条的第一段或第一个二维电极靠近金属的一条支路。连续阻性层的电路图以 `circuit.outputs` 全部真实输出名（如 `pad1`、`pad2`、`pad3`）标注每个输出端口，标各元件名与数值（由 `draw_network.schematic` 按元件名前缀加步长 3 的布局提示后调用 `schematic.draw(..., ports=outputs)` 绘制）；超过 RC 格点数或元件数上限时打印一行 INFO 并跳过 | 内部排布坐标为无量纲网格步（元件数值标注 $\Omega$、$\text{F}$ 等单位） |

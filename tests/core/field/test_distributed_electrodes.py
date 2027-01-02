@@ -123,6 +123,57 @@ def _pad(rc, **settings):
     )
 
 
+def test_direct_row_has_one_conductor_per_strip_and_preserves_partial_rows():
+    rc = {
+        "segments": 4,
+        "y_um": [[500, 10500]],
+        "readout_end": "high",
+        "bias_end": "low",
+    }
+    device = _strips(rc)
+    names = channel_names(device)
+    row = {k: v for k, v in ROW.items() if k != "metal"}
+    whole, values = device_circuit(
+        device, names, row=row, solved_undepleted=(100, 1e-12)
+    )
+    assert values["coupling_capacitance"] is None
+    assert values["metal_resistance"] is None
+    assert list(whole.sources) == current_channels(device)
+    assert whole.outputs == {e: f"{e}_rc4_pad" for e in names}
+    assert {a for a, _ in whole.sources.values()} == {"undepleted"}
+    assert all("_port" not in line for line in whole.lines)
+    lines = [line.split() for line in whole.lines]
+    assert [float(v[3]) for v in lines if v[0].endswith("_line")] == [5] * 20
+    assert [v[1] for v in lines if v[0].endswith("_bias")] == [
+        f"{e}_rc0_pad" for e in names
+    ]
+    assert "Ctop2_rc2_top3_rc2 top2_rc2_pad top3_rc2_pad 1.25e-13" in whole.lines
+    local = part_of_row(
+        device, names, ["top3_rc2"], 1, row=row, solved_undepleted=(100, 1e-12)
+    )
+    assert list(local.outputs) == names[1:4]
+    assert "Ctop2_rc2_left_out top2_rc2_pad 0 1.25e-13" in local.lines
+    assert sum(line.startswith("C_undepleted_rest ") for line in local.lines) == 1
+
+
+def test_a_separate_readout_metal_cannot_become_a_direct_contact_by_omission():
+    rc = {"segments": 1, "y_um": [[500, 10500]], "readout_end": "low"}
+    with pytest.raises(ValueError, match="bias_end"):
+        _strips(rc)
+    with pytest.raises(ValueError, match="bias_resistance"):
+        _strips(dict(rc, bias_end="high"), bias_resistance_ohm=None)
+    with pytest.raises(ValueError, match="implant_resistance"):
+        _strips(dict(rc, bias_end="high"), coupling_capacitance_pF=10)
+    device = _strips(dict(rc, bias_end="high"))
+    with pytest.raises(ValueError, match="implant_resistance"):
+        device_circuit(device, channel_names(device), row=ROW)
+    for metal in ({}, {"coupling": 0}, {"coupling": float("nan")}):
+        with pytest.raises(ValueError, match="coupling_capacitance"):
+            device_circuit(_strips(), channel_names(device), row=dict(ROW, metal=metal))
+    with pytest.raises(ValueError, match="unknown key"):
+        _strips(dict(rc, coupling="dc"), bias_resistance_ohm=None)
+
+
 def test_each_segment_keeps_both_layers_and_the_undepleted_back():
     device = _strips()
     names = channel_names(device)
