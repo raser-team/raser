@@ -192,7 +192,7 @@ $r_{\text{m}}$ 为金属条单位长度的电阻，$\Omega/\text{cm}$，$L$ 为�
 
 器件的每个电阻（偏置电阻、阻性层的各段、未耗尽体区）热噪声在器件温度上：生成它的元件行时就在行尾写 `dtemp=<temperature - 300.15>`，`temperature` 是器件文件的键（K，有限正数；布尔值、字符串、`null` 都不算数，不符合时抛出 `ValueError`，没有电阻的器件同样检查），`300.15` 是电路温度 $27\ ^\circ\text{C}$（`CIRCUIT_TEMPERATURE_C`）。`dtemp` 不改变阻值。`planar_circuit`、`resistive_row` 与 `resistive_grid` 用参数 `temperature_k` 接收它，缺省 `None` 时电阻在电路温度上。
 
-结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`：常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
+结电容 $C_{\text{dep}}$ 由 `junction_capacitance` 依次取：器件文件 `capacitance_pF`（用户指定值）、场在该偏压给出的电容、`Detector.capacitance` 的平行板估计（读出面积除以 `depletion_depth`，缺省 `l_z`）；三者都没有时抛出 `ValueError`。场电容是权重场按式 (17) 存下的 `Capacitance_<V>V.json` 的 `total` 乘 `area_factor`。分段微条的横截面给出 F/cm 时，程序改用实际导体长度（cm）换算。常规器件每个读出电极取自己的，有 `resistive_layer` 的器件取 `resistive_layer.contact` 的那一个；DEVSIM 求解的场与 TCAD 导入的场都写这个文件。场节点在该偏压没有权重场时，结电容取平行板估计。
 
 $C_{\text{dep}}$ 是读出网表里一条支路的参数，不是器件端口上量到的电容。它与权重场同源：未耗尽的导电节点并进电极后，式 (17) 给出耗尽部分的几何电容，网表把它与未耗尽体区的 $R_{\text{und}} \parallel C_{\text{und}}$ 串联，平板下这个网络与 Riegler 的含时权重场 [10] 等价。LCR 表量的、`saved_point.capacitance` 与 `loop_section` 的小信号解给出的，是整个器件的端口导纳
 

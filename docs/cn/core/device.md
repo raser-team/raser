@@ -8,13 +8,14 @@
 
 全耗尽或给定耗尽层厚度的平面、条形和像素半导体探测器中，单个读出电极与背电极之间的耗尽区可近似为平行板电容器，结电容与单个读出电极面积成正比、与耗尽层厚度成反比。代码中单个读出电极面积 $A$ 与平行板结电容 $C$ 的计算式为：
 
-$$A = \begin{cases} p_x p_y, & \text{strip 或 pixel} \\ l_x l_y, & \text{pad} \end{cases} \tag{1}$$
+$$A = \begin{cases} p_x L_y, & \text{启用 electrode\_rc 的 strip} \\ p_x p_y, & \text{其余 strip 或 pixel} \\ l_x l_y, & \text{pad} \end{cases} \tag{1}$$
 
 $$C = \frac{\varepsilon_0 \varepsilon_r \left(A \times 10^{-12}\right)}{d \times 10^{-6}} \times 10^{12} \tag{2}$$
 
 其中：
 
 - $A$：单个读出电极面积，$\mu\text{m}^2$；
+- $L_y$ 是 `y_um` 中终点与起点之差，单位为 µm。
 - $p_x, p_y$：$x$、$y$ 方向读出电极间距，$\mu\text{m}$（单排条形布局下 $p_y = l_y$）；
 - $l_x, l_y$：器件在 $x$、$y$ 方向的全尺寸，$\mu\text{m}$（`"pad"` 布局下同时赋给 $p_x, p_y$）；
 - $C$：单个读出电极的结电容，$\text{pF}$（式中等号右侧分式先算出单位为 $\text{F}$ 的电容 `capacitance_f`，再乘以换算因子 $10^{12}\ \text{pF/F}$）；
@@ -108,7 +109,7 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 3. **路径指向文件**：否则直接返回 `candidate`，`./<无后缀文件>` 也按文件读；这个路径不存在时不再去组件库里找同名器件。步骤 2、3 的相对路径按当前目录取；应用在 `config.json` 里写的 `device` 是路径时，`_point` 先经 `config_path` 把它接在实验目录下再交给 `device_json`，因此相对实验目录。
 4. **项目分支**：设了 `RASER_PROJECT_PATH` 时先在这个选定的工程里找：它的 `device.json` 的 `det_name` 就是该名字时返回它，否则有 `<工程>/components/device/<名字>.json` 时返回它，不会先去读别处同名 project 的 `device.json`。都没有时，调用 [../supports/README.md](../supports/README.md) 的 `project_of(device_name)` 取当前文件夹下的 project `./<名字>/`（只找不建，不复制模板）；project 下有自己的 `device.json` 时返回它；没有时，若 project 里某个实验的 `config.json` 写的 `device` 是另一个名字（从内置模板复制、改了名的 project），返回组件库里那个器件的文件。`raser field --draw` 调用 `device_file(device_name, experiments=False)`，跳过实验配置查找。
 5. **组件目录查找分支**：调用 `component_file_path("device", str(device_name))`，依次在项目组件目录 `<项目根>/components/device/`（项目根取环境变量 `RASER_PROJECT_PATH`，未设时为当前目录，见 [工程支撑](../supports/README.md)）、测试类或应用类自己的 `components/device/`（由 `project_root_context` 前置到 `RASER_COMPONENT_PATH`）、用户在 `RASER_COMPONENT_PATH` 中给的目录与内置 `src/raser/components/device/` 下查找 `<device_name>.json`。若所有候选目录均不存在该文件，`component_file_path` 抛出 `FileNotFoundError`（报错信息为 `Cannot find RASER component device/<device_name>.json (looked up as a name; to give a path, begin it with ./):` 及搜索路径列表）。
-6. **加载并校验 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径，调用 `json.load` 解析，再调用 `validate_device_keys(data, path)` 校验顶层及全部固定结构嵌套段：包含 `bias`、`doping`（常规器件仅放行 `Donors`/`Acceptors`/`Donors_ir`/`Acceptors_ir`，仅当 `hemt_physics.transport_model == "drift_diffusion_v1"` 时放行 `by_region`、区域名 `AlGaN_barrier`/`GaN_buffer` 及区域内四键）、`irradiation`、`field` 及 `field.solver`（对照默认 `SOLVER` 树逐层校验）、`mesh` 及 `1D_mesh`/`2D_mesh`/`gmsh_mesh`/`tcad_mesh` 及其网格条目、`parameter`、`read_out_contact` 条目、`resistive_layer` 及 `coupling`、`hemt_physics` 及 `transport_v1`、`metal_layers` 及 `front`/`back` 条目、`trapping_model`（对照 `TRAPPING_MODEL_TREE` 逐层校验）。加载器会移除器件文件任意层级的 `comment`，因此说明不影响计算结果和节点复用。对象成员的值为空对象时，该成员按缺省处理。列表中的空对象保留在原索引处，供后续校验。出现未知键时在加载阶段（`device_json` 与 `Detector` 两入口）即抛出 `ValueError` 并写出文件名、段路径与未知键名（格式 `<path>: unknown key(s) <键>` 或 `<path>: <段>: unknown key(s) <键>`）；`metal_layers` 的必填键与几何检查在构造 `Detector` 时执行，`trapping_model` 的取值与开关检查在电流阶段 `Trapping.from_device` 执行，若绕过加载器直接调用其未知键报错同样带上器件或文件标识。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
+6. **加载并校验 JSON 字典**：`device_json(device_name)` 打开 `device_file(device_name)` 返回的路径，调用 `json.load` 解析，再调用 `validate_device_keys(data, path)` 校验顶层及全部固定结构嵌套段：包含 `bias`、`doping`（常规器件仅放行 `Donors`/`Acceptors`/`Donors_ir`/`Acceptors_ir`，仅当 `hemt_physics.transport_model == "drift_diffusion_v1"` 时放行 `by_region`、区域名 `AlGaN_barrier`/`GaN_buffer` 及区域内四键）、`irradiation`、`field` 及 `field.solver`（对照默认 `SOLVER` 树逐层校验）、`mesh` 及 `1D_mesh`/`2D_mesh`/`gmsh_mesh`/`tcad_mesh` 及其网格条目、`parameter`、`read_out_contact` 条目、`electrode_rc`、`resistive_layer` 及 `coupling`、`hemt_physics` 及 `transport_v1`、`metal_layers` 及 `front`/`back` 条目、`trapping_model`（对照 `TRAPPING_MODEL_TREE` 逐层校验）。加载器会移除器件文件任意层级的 `comment`，因此说明不影响计算结果和节点复用。对象成员的值为空对象时，该成员按缺省处理。列表中的空对象保留在原索引处，供后续校验。出现未知键时在加载阶段（`device_json` 与 `Detector` 两入口）即抛出 `ValueError` 并写出文件名、段路径与未知键名（格式 `<path>: unknown key(s) <键>` 或 `<path>: <段>: unknown key(s) <键>`）；`metal_layers` 的必填键与几何检查在构造 `Detector` 时执行，`trapping_model` 的取值与开关检查在电流阶段 `Trapping.from_device` 执行，若绕过加载器直接调用其未知键报错同样带上器件或文件标识。若步骤 2 或步骤 3 返回的路径在磁盘上不存在，打开文件时抛出 `FileNotFoundError`；若该路径指向目录而非文件，抛出 `IsADirectoryError`。
 
 多排条形器件的 `layout` 包含中央截面（`sections.central`）、各排（`rows`）、排间区域（`inter_row_regions`）和焊盘参数。加载器逐层检查键名，保留外端焊盘资料说明 `layout.outer_pad_provenance` 和二维网格选项 `mesh.2D_mesh.symmetric_triangles`。
 
@@ -267,12 +268,12 @@ $$\mathbf E_{\text{器件}} = B\, \mathbf E_{\text{截面}} \tag{4}$$
 
 器件文件可以提供 `electrode_rc`。省略时，程序沿用原来的电路。整面共用一个权重势的连续阻性层仍使用 `resistive_layer`，两种定义互斥。直接使用沉积能量的 `direct_edep` 器件不接受 `electrode_rc`。电极种类由原有的 `electrodes` 确定。下列数量均为正整数，电阻、电容和尺寸必须为有限正数。程序不按材料名称推算电阻。
 
-- 微条提供 `segments`、`y_um`、`implant_resistance_ohm_per_cm`、`bias_end` 和 `readout_end`。各排沿 y 等分为相同段数。`y_um` 按排依次列出等长导体的实际区间，每项为递增的 `[起点, 终点]`（µm），单排也提供一项。各区间须在本排内，不能共用端点。没有 `layout.rows` 时，单排范围为 `[0, l_y]`。条长取区间长度，排间空隙不计入。偏置连接注入条，前端连接读出金属。两端分别用 `low` 或 `high` 指定，指向 y 较小或较大的一端，各排采用同一连接方式。
-- 注入条和金属的单位长度电阻均为 Ω/cm。金属电阻 `metal_resistance_ohm_per_cm`、偏置电阻 `bias_resistance_ohm`（Ω）沿用顶层字段。各条需要耦合电容，优先使用顶层 `coupling_capacitance_pF`（pF），否则使用场解中的金属耦合值。
+- 微条提供 `segments`、`y_um`、`implant_resistance_ohm_per_cm`、`bias_end` 和 `readout_end`。各排沿 y 等分为相同段数。`y_um` 按排依次列出等长导体的实际区间，每项为递增的 `[起点, 终点]`（µm），单排也提供一项。各区间须在本排内，不能共用端点。没有 `layout.rows` 时，单排范围为 `[0, l_y]`。条长取区间长度，排间空隙不计入。偏置连接注入条，前端连接读出金属。两端分别用 `low` 或 `high` 指定，指向 y 较小或较大的一端。偏置和读出可以选择同端或异端，各排采用同一连接方式。
+- 注入条和金属的单位长度电阻均为 Ω/cm。金属电阻 `metal_resistance_ohm_per_cm`、偏置电阻 `bias_resistance_ohm`（Ω）沿用顶层字段。各条需要耦合电容，优先使用顶层 `coupling_capacitance_pF`（pF），否则使用重复条阵列场解的 `metal.coupling`。单条或逐条列出读出接触时，须显式给出耦合电容。
 - 直接读出的 pad 或像素提供 `grid`（`[nx, ny]`）、`sheet_resistance`（Ω/□）和一个金属接触。单 pad 覆盖器件平面，像素按各自节距单元重复同一结构。矩形接触 `contact` 指定从零开始的 `[x首格, x末格, y首格, y末格]`，包含两端。圆形开窗使用 `opening_radius_um`（µm）。两种接触必须且只能选择一种。圆心在单元中心，半径不能超过短边的一半，格点中心在圆周上或圆外时属于金属。构造 `Detector` 时，若开窗内或金属覆盖区没有格点中心，程序抛出 `ValueError`。每个单元只有一个直接读出端，不支持另外指定条形金属电阻、偏置电阻或耦合电容。
 - 缺少必填项、类型错误、两类设置混用、接触或导体超出范围时，程序抛出 `ValueError`。耦合电容在构建器件电路时检查。
 
-平行板估算使用微条节距乘实际导体长度。按单位长度给出的场解电容也使用这段长度换算。器件文件已给出每条总电容时，程序直接使用该值。
+平行板估算使用微条节距乘实际导体长度。垂直条长的二维截面给出 F/cm 时，单条、逐条列出的电极和重复条阵列均使用这段长度换算。器件文件已给出每条总电容时，程序直接使用该值。
 
 在 `electrode_rc` 配置下，`current` 的器件输入记录保留其中的 `grid` 或 `segments` 与 `y_um`。`deposit` 和共享的 `field` 阶段记录省略整个配置。这三个阶段都省略顶层的金属电阻、偏置电阻和耦合电容。运行记录与读出节点始终保留完整参数。
 

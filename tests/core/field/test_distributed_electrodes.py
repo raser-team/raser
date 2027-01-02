@@ -1,5 +1,6 @@
 """Electrical checks on independent grids and on the metal surrounding a window."""
 
+import json
 import re
 
 import numpy as np
@@ -9,7 +10,12 @@ from scipy.special import jn_zeros
 
 from raser.core.device.build_device import Detector
 from raser.core.device.geometry import channel_names, current_channels, outside_opening
-from raser.core.field.circuit_parameters import device_circuit, part_of_row
+from raser.core.field.assets import field_pickle_path
+from raser.core.field.circuit_parameters import (
+    device_circuit,
+    field_circuit,
+    part_of_row,
+)
 from raser.core.field.device_circuit import side_by_side
 from raser.core.field.resistive_layer import electrode_grid, shares
 from raser.core.readout.linear_mna import assemble
@@ -170,6 +176,45 @@ def test_each_segment_keeps_both_layers_and_the_undepleted_back():
     assert list(local.sources) == current_channels(device)[5:20]
     assert any("_left_out" in item for item in local.lines)
     assert sum(item.startswith("C_undepleted_rest ") for item in local.lines) == 1
+
+
+@pytest.mark.parametrize("names", [["top"], ["left", "right"]])
+def test_transverse_capacitance_uses_the_same_length_as_line_resistance(
+    tmp_path, names
+):
+    settings = dict(
+        read_ele_num=len(names),
+        read_out_contact=[{"name": name} for name in names],
+        area_factor=4.8,
+        coupling_capacitance_pF=10,
+        undepleted_resistance_ohm=100,
+        undepleted_capacitance_pF=1,
+    )
+    rc = dict(STRIP, segments=1, bias_end="high", readout_end="low")
+    d = _strips(rc, **settings)
+    for k, name in enumerate(names):
+        stored = field_pickle_path(
+            tmp_path / "weightingfield" / name, "Capacitance", d.voltage
+        ).with_suffix(".json")
+        stored.parent.mkdir(parents=True)
+        stored.write_text(json.dumps({"unit": "F/cm", "total": (2 + k) * 1e-12}))
+    row, caps, _ = field_circuit(tmp_path, d)
+    assert row is None
+    expected = {name: (2 + k) * 1e-12 for k, name in enumerate(names)}
+    assert caps == pytest.approx(expected, abs=1e-25)
+    circuit, _ = device_circuit(d, names, caps)
+    for name in names:
+        assert circuit.outputs[name] == f"{name}_rc0_port"
+        assert any(line.startswith(f"R{name}_rc1_bias ") for line in circuit.lines)
+        assert sum(
+            float(line.split()[3])
+            for line in circuit.lines
+            if line.startswith(f"C{name}_rc") and "_depleted " in line
+        ) == pytest.approx(expected[name], abs=1e-25)
+    _, original, _ = field_circuit(tmp_path, _strips(None, **settings))
+    assert original == pytest.approx(
+        {k: 4.8 * v for k, v in expected.items()}, abs=1e-25
+    )
 
 
 def test_positions_resolve_within_one_conductor():

@@ -182,6 +182,11 @@ def weighting_capacitance(folder, my_d):
             )
         return None
     unit = WEIGHTING_CAPACITANCE_UNIT[int(my_d.dimension)]
+    factor = (
+        _strip_length_cm(my_d)
+        if "electrode_rc" in my_d.device_dict and my_d.is_strip and mesh_axes(my_d) == ("z", "x")
+        else float(my_d.device_dict.get("area_factor", 1.0))
+    )
     capacitance = {}
     for contact, path in paths.items():
         stored = json.loads(path.read_text(encoding="utf-8"))
@@ -190,9 +195,7 @@ def weighting_capacitance(folder, my_d):
                 f"{path} gives the capacitance in {stored['unit']}; a mesh of "
                 f"{my_d.det_name} of {my_d.dimension} dimensions has it in {unit}"
             )
-        capacitance[contact] = float(stored["total"]) * float(
-            my_d.device_dict.get("area_factor", 1.0)
-        )
+        capacitance[contact] = float(stored["total"]) * factor
     return capacitance
 
 
