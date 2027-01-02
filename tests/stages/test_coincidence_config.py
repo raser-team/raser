@@ -252,3 +252,32 @@ def test_cable_delay_ns_roundtrips_through_config_and_reaches_coincidence(
     assert settings.cable_delay_s == {
         slot: pytest.approx(delay, rel=1e-12) for slot, delay in expected_s.items()
     }
+
+
+# Deliberate change: checking `address in workflow.open_blocks` instead of a
+# dedicated `open_keys` would silently allow missing required `trigger.level_V`.
+def test_missing_required_level_v_in_trigger_component_is_still_refused(
+    tmp_path, monkeypatch
+):
+    from raser.supports.paths import project_root_context
+
+    trig_dir = tmp_path / "components" / "trigger"
+    trig_dir.mkdir(parents=True)
+    (trig_dir / "broken_coinc.json").write_text(
+        json.dumps({"slope": "falling", "require": "all", "coincidence_window_ns": 2.0}),
+        encoding="utf-8",
+    )
+    raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    raw["trigger"] = {
+        **raw["trigger"],
+        "mode": None,
+        "source": None,
+        "slope": None,
+        "level_V": None,
+        "channels": None,
+        "device": {"name": "broken_coinc", "level_V": -0.001},
+    }
+    (tmp_path / "config.json").write_text(json.dumps(raw), encoding="utf-8")
+    with project_root_context(tmp_path):
+        with pytest.raises(ValueError, match=r"trigger\.level_V: no 'level_V'"):
+            _settings(tmp_path)

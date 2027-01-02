@@ -720,6 +720,18 @@ def test_coincidence_settings_cable_delay_ns_defaults_scalar_and_per_slot():
     )
     assert direct.cable_delay_s == {"ref": 0.0, "dut": 0.0}
 
+    for bad_direct in ({}, False, [], 0, None, {"ref": 0.0}):
+        with pytest.raises(ValueError, match="cable_delay_s"):
+            CoincidenceSettings(
+                ("ref", "dut"),
+                {"ref": -0.002, "dut": -0.002},
+                {"ref": "falling", "dut": "falling"},
+                parse_require("all", ["ref", "dut"]),
+                2e-9,
+                "all",
+                bad_direct,  # type: ignore[arg-type]
+            )
+
 
 @pytest.mark.parametrize(
     "bad_delay, match",

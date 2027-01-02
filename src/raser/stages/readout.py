@@ -37,16 +37,17 @@ from raser.core.readout.circuit import chain_paths
 from raser.core.readout.circuit import finite
 from raser.core.readout.circuit import named_chain
 from raser.core.readout.circuit import read_afe
+from raser.core.readout.circuit import read_afe_texts
 from raser.core.readout.circuit import read_chain_texts
 from raser.core.readout.circuit import read_subcircuit_text
 from raser.core.readout.circuit import serializable_chain
 from raser.core.readout.circuit import set_afe_element_value
 from raser.core.readout.job import write_waveforms
-from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.network import NETWORK_CHARGE_C
 from raser.core.readout.network import NETWORK_DT_S
 from raser.core.readout.network import impulse_point
 from raser.core.readout.network import impulse_response
+from raser.core.readout.network import network_bins
 from raser.core.readout.network import scan_points
 from raser.core.readout.network import write_network_file
 from raser.core.readout.pulse_edge import pulse_edges
@@ -150,7 +151,10 @@ def _prepare_readout(kwargs, dt: float, my_d=None, *, cache_post_window: bool = 
     else:
         raw_amp = kwargs["amplifier"]
         chain_name = str(raw_amp["name"] if isinstance(raw_amp, dict) else raw_amp)
-        chain = named_chain(raw_amp, outputs=list(circuit.outputs))
+        if isinstance(raw_amp, dict) or "cable" in chain_name.split("+"):
+            chain = named_chain(raw_amp, outputs=list(circuit.outputs))
+        else:
+            chain = named_chain(raw_amp)
     if "resistive_layer" in my_d.device_dict:
         farad = float(values["rc_node_capacitance"]["farad"])
     else:
@@ -490,7 +494,7 @@ def _afe_node_snapshot(
                 hints_by_part,
             )
     if any(part == "cable" for part, _, _ in items):
-        afe_snap = read_afe(chain_name)
+        afe_snap = read_afe_texts(chain_name, items, digests)
         if amp_overrides:
             amplifier_overrides(afe_snap, chain_name, amp_overrides)
         probe_outputs: list[str] = ["probe"]
@@ -1130,6 +1134,7 @@ def draw_network(kwargs):
     )
     outputs = list(circuit.outputs)
     chain = chain_from_afe(afe_snap, outputs, det_name=my_d.det_name)
+    bins = network_bins(chain, outputs, dt=NETWORK_DT_S)
 
     inputs = {
         "device": {"det_name": my_d.det_name, "definition": device},
@@ -1140,7 +1145,7 @@ def draw_network(kwargs):
         "mode": mode,
         "points_um": points_um.tolist(),
         "dt": NETWORK_DT_S,
-        "bins": NETWORK_BINS,
+        "bins": bins,
         "charge": NETWORK_CHARGE_C,
     }
     node_dir = Path(settings["project"]) / "network" / nodes.node_of(inputs)
@@ -1189,7 +1194,7 @@ def draw_network(kwargs):
             chain,
             points_um,
             dt=NETWORK_DT_S,
-            bins=NETWORK_BINS,
+            bins=bins,
             charge=NETWORK_CHARGE_C,
         )
         write_network_file(

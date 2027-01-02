@@ -263,6 +263,57 @@ def _non_negative_length(value, address):
     return number
 
 
+def read_afe_texts(sequence, items, digests):
+    """Build an ``afe`` snapshot dict from already-read ``(part, text, source)``
+    entries and their SHA-256 ``digests`` without re-reading ``.cir`` files
+    from disk. Inline ``cable`` entries have ``part == "cable"``."""
+    sequence = str(sequence)
+    if not items:
+        raise ValueError("Amplifier chain is empty")
+    if items[-1][0] == "cable":
+        raise ValueError("A cable must precede the load")
+    if not any(part == "cable" for part, _, _ in items):
+        chain = read_chain_texts(items)
+        return {
+            "name": sequence,
+            "sha256": dict(digests),
+            **chain,
+        }
+
+    stages: dict = {}
+    *stage_items, load_item = items
+    total = len(items)
+    for place, (part, text, src_path) in enumerate(stage_items, start=1):
+        if part == "cable":
+            stage_obj: dict = {"cable": True, "component": None, "length_m": None}
+        else:
+            stage_obj = read_subcircuit_text(part, text, source=src_path)
+            if "out" not in stage_obj["ports"]:
+                raise ValueError(
+                    f"{src_path} has no output: it can only be the load, the last of "
+                    f"the chain, not its part {place} of {total}"
+                )
+        stage_name, number = part, 1
+        while stage_name in stages:
+            number += 1
+            stage_name = f"{part}_{number}"
+        stages[stage_name] = stage_obj
+
+    load_part, load_text, load_src = load_item
+    load = read_subcircuit_text(load_part, load_text, source=load_src)
+    if "out" in load["ports"]:
+        raise ValueError(
+            f"{load_src} is the last of the chain and has to be a load, with "
+            "the node in alone"
+        )
+    return {
+        "name": sequence,
+        "sha256": dict(digests),
+        "stages": stages,
+        "load": load,
+    }
+
+
 def read_afe(name):
     """Snapshot of the front-end amplifier chain `name` for run.json and
     node.json: its "name", "sha256" mapping each unique `.cir` component name
@@ -277,70 +328,21 @@ def read_afe(name):
     parts = sequence.split("+")
     if parts[-1] == "cable":
         raise ValueError("A cable must precede the load")
-    if "cable" not in parts:
-        resolved = chain_paths(sequence)
-        digests: dict[str, str] = {}
-        cached: dict[str, tuple[str, Path]] = {}
-        items: list[tuple[str, str, Path]] = []
-        for part, path in resolved:
-            path_obj = Path(path)
-            if part not in cached:
-                raw_bytes = path_obj.read_bytes()
-                digests[part] = hashlib.sha256(raw_bytes).hexdigest()
-                cached[part] = (raw_bytes.decode("utf-8"), path_obj)
-            text, src_path = cached[part]
-            items.append((part, text, src_path))
-        chain = read_chain_texts(items)
-        return {
-            "name": sequence,
-            "sha256": digests,
-            **chain,
-        }
-
-    digests = {}
-    cached = {}
-    stages: dict = {}
-    *stage_parts, load_part = parts
-    for place, part in enumerate(stage_parts, start=1):
+    digests: dict[str, str] = {}
+    cached: dict[str, tuple[str, Path]] = {}
+    items: list[tuple[str, str, Path | None]] = []
+    for part in parts:
         if part == "cable":
-            stage_obj: dict = {"cable": True, "component": None, "length_m": None}
-        else:
-            if part not in cached:
-                path_obj = Path(component_path("afe", f"{part}.cir"))
-                raw_bytes = path_obj.read_bytes()
-                digests[part] = hashlib.sha256(raw_bytes).hexdigest()
-                cached[part] = (raw_bytes.decode("utf-8"), path_obj)
-            text, src_path = cached[part]
-            stage_obj = read_subcircuit_text(part, text, source=src_path)
-            if "out" not in stage_obj["ports"]:
-                raise ValueError(
-                    f"{src_path} has no output: it can only be the load, the last of "
-                    f"the chain, not its part {place} of {len(parts)}"
-                )
-        stage_name, number = part, 1
-        while stage_name in stages:
-            number += 1
-            stage_name = f"{part}_{number}"
-        stages[stage_name] = stage_obj
-
-    if load_part not in cached:
-        load_path = Path(component_path("afe", f"{load_part}.cir"))
-        raw_bytes = load_path.read_bytes()
-        digests[load_part] = hashlib.sha256(raw_bytes).hexdigest()
-        cached[load_part] = (raw_bytes.decode("utf-8"), load_path)
-    load_text, load_src = cached[load_part]
-    load = read_subcircuit_text(load_part, load_text, source=load_src)
-    if "out" in load["ports"]:
-        raise ValueError(
-            f"{load_src} is the last of the chain and has to be a load, with "
-            "the node in alone"
-        )
-    return {
-        "name": sequence,
-        "sha256": digests,
-        "stages": stages,
-        "load": load,
-    }
+            items.append(("cable", "", None))
+            continue
+        if part not in cached:
+            path_obj = Path(component_path("afe", f"{part}.cir"))
+            raw_bytes = path_obj.read_bytes()
+            digests[part] = hashlib.sha256(raw_bytes).hexdigest()
+            cached[part] = (raw_bytes.decode("utf-8"), path_obj)
+        text, src_path = cached[part]
+        items.append((part, text, src_path))
+    return read_afe_texts(sequence, items, digests)
 
 
 def validate_afe_cables(

@@ -150,12 +150,10 @@ def _setup_snapshot(g4setup: dict) -> dict:
 
 
 DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source_of)}
-OPEN_BLOCKS = (
-    "g4setup.source",
-    "trigger.level_V",
-    "device.srh_lifetime",
-    "trigger.cable_delay_ns",
-)  # open blocks inside component files
+OPEN_BLOCKS = ("g4setup.source", "trigger.level_V", "device.srh_lifetime")
+# Optional keys inside component files that may be absent from the component
+# file itself and written by config.json without widening open_blocks prefixes.
+OPEN_KEYS = ("trigger.cable_delay_ns",)
 # The slope, level and trigger cable delay of each slot of a trigger device,
 # given as an object whole, its nulls kept.
 WHOLE_KEYS = (
@@ -564,10 +562,12 @@ def _device_outputs_for_validation(device_dict) -> tuple[list[str] | None, str |
     det_name = device_dict.get("det_name")
     layer = device_dict.get("resistive_layer")
     if isinstance(layer, Mapping):
-        if "strips" in layer:
-            return [str(item["name"]) for item in layer["strips"]], det_name
-        if "pads" in layer:
-            return [str(item["name"]) for item in layer["pads"]], det_name
+        strips = layer.get("strips")
+        if isinstance(strips, Mapping):
+            return [str(name) for name in strips], det_name
+        pads = layer.get("pads")
+        if isinstance(pads, Mapping):
+            return [str(name) for name in pads], det_name
     if "read_out_contact" not in device_dict:
         return None, det_name
     from raser.core.device.geometry import channel_names, electrode_names, layout_rows
@@ -1280,7 +1280,7 @@ class Chain(Experiment):
             ),
             sections=SECTIONS,
             scanned=SCANNED,
-            slots={**SLOTS, **amp_slots},
+            slots={**SLOTS, **amp_slots} if amp_slots else SLOTS,
             # the files the slices of the experiment read: none of the digitizer without one
             components={
                 **{kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
@@ -1296,10 +1296,11 @@ class Chain(Experiment):
                 *digitizer_slot_keys(devices, direct_edep),
                 *_slot_reconstruction_thresholds(devices, direct_edep),
             ),
-            readers={**READERS, **amp_readers},
-            accessors={**ACCESSORS, **amp_accessors},
+            readers={**READERS, **amp_readers} if amp_readers else READERS,
+            accessors={**ACCESSORS, **amp_accessors} if amp_accessors else ACCESSORS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
+            open_keys=OPEN_KEYS,
             whole_keys=WHOLE_KEYS,
             in_file=in_file_of(devices, direct_edep),
             device=bool(cls.tested()),

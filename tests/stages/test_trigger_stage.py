@@ -907,6 +907,7 @@ def test_coincident_cable_delay_ns_recovers_window_without_shifting_reconstructi
             rec_dir / f"reconstruction.{slot}" / f"reconstruction.{slot}.h5"
         )
         assert rec_tbl.columns["event"].tolist() == [1]
-        for col in ("t_50", "t_threshold", "amplitude"):
-            if col in wide_tbl.columns:
-                np.testing.assert_array_equal(rec_tbl.columns[col], wide_tbl.columns[col])
+        for col in ("ToA", "CFD", "amplitude"):
+            assert col in wide_tbl.columns
+            assert np.isfinite(wide_tbl.columns[col]).all()
+            np.testing.assert_array_equal(rec_tbl.columns[col], wide_tbl.columns[col])

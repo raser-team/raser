@@ -25,7 +25,7 @@ One component file describes one trigger device; its filename is the component n
 | `slope` | None | Direction in which the threshold is crossed. When `null`, each slot takes the `pulse_edge` written by `readout` in its `digitizer.<slot>.h5`; when `"falling"` or `"rising"`, shared by all slots; when a dict keyed by slot name (each entry `"falling"`, `"rising"`, or `null`), set per slot to support mixed polarity such as negative-pulse `ref` and positive-pulse `dut`, e.g. `{"ref": "falling", "dut": "rising"}` | `"falling"` |
 | `require` | None | Logic expression of the coincidence condition | `"all"` |
 | `coincidence_window_ns` | $\text{ns}$ | Coincidence window, $\ge 0$; `null` for no time constraint | `null` |
-| `cable_delay_ns` | $\text{ns}$ | Optional key: trigger cable propagation delay, $\ge 0$. Omitted or `null` sets `0` for all slots; a number is shared by all slots; a dict keyed by slot name sets each slot individually (each entry a non-negative finite number or `null` for `0`), e.g. `{"ref": 5.05, "dut": 0}`; the dict must hold exactly the slots, and a missing, extra, or empty dict is an error | omitted (defaults to `0`) |
+| `cable_delay_ns` | $\text{ns}$ | Optional key: trigger cable propagation delay, $\ge 0$. Omitted or `null` sets `0` for all slots; a number is shared by all slots; a dict keyed by slot name sets each slot individually (each entry a non-negative finite number or `null` for `0`), e.g. `{"ref": 5.05, "dut": 0}`; the dict must hold exactly the slots, and missing or extra slot keys or an empty dict is an error | omitted (defaults to `0`) |
 
 ### Coincidence Conditions
 

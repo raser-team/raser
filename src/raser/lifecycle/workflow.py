@@ -198,6 +198,9 @@ class Workflow:
     # new: a key given below one is added to the block, or replaces the key
     # there; a file without the block gets an empty one.
     open_blocks: tuple = ()
+    # Exact addresses inside a component file, "<kind>.<key>", that may be
+    # absent from the file itself and added when supplied by config.json.
+    open_keys: tuple = ()
     # Addresses of keys inside the file of a slot, "<section>.<slot>.<key>",
     # whose value in the object of the slot in config.json is taken whole, as
     # a mapping with a value per slot of a trigger device, its nulls kept,
@@ -2774,8 +2777,9 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
             device_json(target) if handed is None
             else validate_device_keys(handed, kwargs.get("det_name") or "recorded device")
         )
+    idle = _idle(workflow)
     for kind, key in workflow.components.items():
-        if _is_idle(key, _idle(workflow)):
+        if _is_idle(key, idle):
             continue  # no slice of that stage in this run reads the file
         if (key in workflow.nullable or key in left_out) and options.get(key) is None:
             continue
@@ -2791,6 +2795,9 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
     addresses = {key: in_file(workflow, key) for key in options if "." in key and key not in workflow.keys}
     for key, address in {**addresses, **workflow.in_file}.items():
         *steps, last = address.split(".")
+        owner = workflow.components.get(steps[0])
+        if owner is not None and _is_idle(owner, idle):
+            continue  # an idle component slot was not loaded, so its overrides stay idle too
         if key in workflow.in_file and steps[0] not in files and steps[0] not in ("device", *workflow.devices):
             continue  # a file that this run does not read, as a slice that does not read the g4setup
         if steps[0] in workflow.accessors:
@@ -2816,7 +2823,7 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
             if not isinstance(place, dict) or step not in place:
                 raise ValueError(f"{address}: no {step!r} in {walked}")
             place, walked = place[step], step if place is files else f"{walked}.{step}"
-        new = block is not None or address in workflow.open_blocks
+        new = block is not None or address in workflow.open_keys
         if key in addresses and not new and (not isinstance(place, dict) or last not in place):
             raise ValueError(f"{address}: no {last!r} in {walked}")
         if options.get(key) is None and key not in workflow.whole_keys:

@@ -1137,3 +1137,195 @@ def test_cflm_registers_per_pad_amplifier_slots_and_accessors() -> None:
     assert f"afe__{pad}" in CFLM.accessors
     assert "readout.amplifier" in CFLM.optional
     assert "readout.amplifier" in CFLM.nullable
+
+
+# Deliberate change: iterating resistive_layer strips/pads as lists of dicts
+# instead of dict keys raises TypeError on real resistive-layer devices.
+@pytest.mark.parametrize(
+    ("device_name", "expected_outputs"),
+    [
+        ("SiC_DC-RSD_strip", ["top1", "top2", "top3"]),
+        ("LBNL-SiC-AC-LGAD", ["pad1", "pad2", "pad3", "pad4"]),
+    ],
+)
+def test_validate_readout_amplifiers_supports_real_resistive_layer_devices(
+    device_name: str, expected_outputs: list[str]
+) -> None:
+    from raser.core.device.build_device import device_json
+    from raser.core.readout.circuit import read_afe, set_afe_element_value
+    from raser.stages import chain as chain_stage
+
+    dev = device_json(device_name)
+    afe = read_afe("cable+Termination50")
+    set_afe_element_value(afe, ["cable", "name"], "Belden8259", "readout.amplifier.cable.name")
+    for ch in expected_outputs:
+        set_afe_element_value(
+            afe,
+            ["cable", "length_m", ch],
+            1.0,
+            f"readout.amplifier.cable.length_m.{ch}",
+        )
+    options = {"readout.amplifier": "cable+Termination50", "readout.cable": None}
+    files = {"device": dev, "afe": afe}
+    chain_stage.validate_readout_amplifiers({}, (), options, files, set())
+
+    bad_afe = read_afe("cable+Termination50")
+    set_afe_element_value(
+        bad_afe, ["cable", "name"], "Belden8259", "readout.amplifier.cable.name"
+    )
+    for ch in expected_outputs[:-1]:
+        set_afe_element_value(
+            bad_afe,
+            ["cable", "length_m", ch],
+            1.0,
+            f"readout.amplifier.cable.length_m.{ch}",
+        )
+    with pytest.raises(ValueError, match=expected_outputs[-1]):
+        chain_stage.validate_readout_amplifiers(
+            {}, (), options, {"device": dev, "afe": bad_afe}, set()
+        )
+
+
+# Deliberate change: resolving subkeys of an idle per-position amplifier slot
+# after skipping its component load raises "no 'afe__<pos>' in the files".
+def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from raser_bench.telescope import WORKFLOW as TELESCOPE
+
+    cfg = {
+        "workflow": "telescope",
+        "field": {
+            "mode": "1d",
+            "dut1.voltage": None,
+            "dut1.irradiation_flux": None,
+            "dut2.voltage": None,
+            "dut2.irradiation_flux": None,
+        },
+        "deposit": {
+            "g4setup": "telescope",
+            "events_per_job": 1,
+            "generated_per_job": None,
+            "generated_limit": 10,
+            "edep_min": None,
+            "edep_max": None,
+            "require": "any",
+            "coincidence_window_ns": None,
+            "fano": False,
+            "plots": 0,
+        },
+        "current": {"plots": 0},
+        "readout": {
+            "amplifier": None,
+            "dut1.amplifier": "Termination50",
+            "ref1.amplifier": {
+                "name": "cable+Termination50",
+                "cable": {"name": "Belden8259", "length_m": 1.0},
+            },
+            "sheet_resistance": None,
+            "pre_window_ns": 15,
+            "max_post_window_ns": 100,
+            "cable": None,
+        },
+        "digitizer": {
+            "device": "toy",
+            "sampling_rate_GSps": 20,
+            "full_scale_V": 1.0,
+            "offset_V": 0.0,
+            "plots": 0,
+        },
+        "trigger": {
+            "device": None,
+            "mode": "edge",
+            "source": "CH1",
+            "slope": "falling",
+            "level_V": -0.002,
+            "channels": None,
+        },
+        "reconstruction": {
+            "hits": "deposit",
+            "dut1.hits": "signal",
+            "charge_threshold_fC": 0.0,
+            "seed_charge_threshold_fC": 0.0,
+            "threshold": 5.0,
+            "amplitude_threshold": 5.0,
+            "fractions": [0.5],
+            "edge": None,
+        },
+        "analysis": {"plots": 0},
+    }
+    exp = tmp_path / "telescope"
+    exp.mkdir()
+    (exp / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    wf = replace(
+        TELESCOPE,
+        components={
+            k: v for k, v in TELESCOPE.components.items() if k != "g4setup"
+        },
+        derived={},
+    )
+    monkeypatch.setattr(
+        workflow,
+        "device_json",
+        lambda name: {
+            "det_name": name,
+            "bias": {"electrode": "top", "voltage": 100.0},
+            "read_out_contact": [{"name": "top"}],
+            "read_ele_num": 1,
+        },
+    )
+    parsed = workflow.read_config(wf, exp)
+    active = workflow.of_run(wf, parsed["set"])
+    options, files = workflow._point(active, {"det_name": "TAICHU3"}, parsed["set"])
+    assert "afe__dut1" in files
+    assert "afe__ref1" not in files
+    for validator in active.stage_validate:
+        validator(options, files, set())
+
+
+# Deliberate change: calling read_afe() inside _afe_node_snapshot() reads .cir
+# files a second time so sha256 and parsed element values can diverge.
+def test_afe_node_snapshot_reads_inline_cable_cir_files_only_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from raser.stages import readout as readout_stage
+    from raser.supports.paths import project_root_context
+
+    afe_dir = tmp_path / "components" / "afe"
+    afe_dir.mkdir(parents=True)
+    load_path = afe_dir / "LoadMut.cir"
+    v1 = b".subckt LoadMut in\nR1 in 0 50\n.ends\n"
+    v2 = b".subckt LoadMut in\nR1 in 0 75\n.ends\n"
+    load_path.write_bytes(v1)
+    expected_sha = hashlib.sha256(v1).hexdigest()
+
+    real_read_bytes = Path.read_bytes
+    reads = 0
+
+    def mutate_after_first_read(self: Path) -> bytes:
+        nonlocal reads
+        data = real_read_bytes(self)
+        if self.resolve() == load_path.resolve():
+            reads += 1
+            if reads == 1:
+                load_path.write_bytes(v2)
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", mutate_after_first_read)
+    with project_root_context(tmp_path):
+        snap, chain, _, _ = readout_stage._afe_node_snapshot(
+            "cable+LoadMut",
+            {
+                "readout.amplifier.cable.name": "Belden8259",
+                "readout.amplifier.cable.length_m": 1.0,
+            },
+            "schematic",
+        )
+    assert reads == 1
+    assert snap["sha256"]["LoadMut"] == expected_sha
+    assert snap["load"]["elements"]["R1"]["ohm"] == pytest.approx(50.0)
+    assert chain is not None and chain["load"]["elements"]["R1"]["ohm"] == pytest.approx(50.0)

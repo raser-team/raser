@@ -1,8 +1,9 @@
 """Logic expressions over slots and the coincidence time of equation (3)."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
 import re
+from typing import Any, cast
 
 from raser.core.digitizer.settings import number
 
@@ -239,6 +240,9 @@ _OPTIONAL_KEYS = {"cable_delay_ns"}
 _SLOPES = ("falling", "rising")
 
 
+_UNSET_CABLE_DELAY: Any = object()
+
+
 @dataclass(frozen=True)
 class CoincidenceSettings:
     """Settings of a coincidence trigger device over the slots ``slots``.
@@ -256,14 +260,16 @@ class CoincidenceSettings:
     require: Slot | And | Or | AtLeast
     coincidence_window_s: float | None
     require_text: str = ""
-    cable_delay_s: dict[str, float] = field(default_factory=dict)
+    cable_delay_s: dict[str, float] = cast(dict[str, float], _UNSET_CABLE_DELAY)
 
     def __post_init__(self) -> None:
-        if not self.cable_delay_s:
+        if self.cable_delay_s is _UNSET_CABLE_DELAY:
             object.__setattr__(
                 self, "cable_delay_s", {name: 0.0 for name in self.slots}
             )
             return
+        if not isinstance(self.cable_delay_s, dict):
+            raise ValueError("cable_delay_s must be a mapping of the slots")
         if set(self.cable_delay_s) != set(self.slots):
             raise ValueError(
                 f"cable_delay_s must have exactly the slots {list(self.slots)} as keys"
