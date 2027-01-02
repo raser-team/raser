@@ -58,11 +58,11 @@ $$b = \frac{1}{n}\sum_j \hat V_j,\qquad s = \sqrt{\frac{1}{n-1}\sum_j (\hat V_j 
 
 ### 槽位之间的符合
 
-独立触发设备对每个槽位求命中时刻 $t_s$：该槽位各电极按该槽位解析后的方向第一次越过该槽位电平的时刻（边沿触发的判断）里最早的一个；没有电极越过时该槽位不命中。符合触发 `coincidence` 的 `slope` 可以是 `null`（各槽位取自身 `digitizer.<槽位>.h5` 中由 `readout` 写出的 `pulse_edge`）、`"falling"` / `"rising"`（各槽位共用），或按槽位名的字典（支持负脉冲 `ref` 与正脉冲 `dut` 等混合极性，每项可为 `"falling"`、`"rising"` 或 `null`）；`level_V` 可以是 `null`（各槽位按自身解析后的 `slope` 和自身脉冲前样点经式 (4) 定 5σ 电平）、单值，或按槽位名的字典（每项可为数值或 `null`）；`level_V` 留空而本作业在该槽位没有波形数据的槽位电平未定、不命中。符合时间窗为 $W$ 时，触发时刻是
+独立触发设备对每个槽位求本地命中时刻 $t_s$：该槽位各电极按该槽位解析后的方向第一次越过该槽位电平的时刻（边沿触发的判断）里最早的一个；没有电极越过时该槽位不命中。符合触发 `coincidence` 的 `slope` 可以是 `null`（各槽位取自身 `digitizer.<槽位>.h5` 中由 `readout` 写出的 `pulse_edge`）、`"falling"` / `"rising"`（各槽位共用），或按槽位名的字典（支持负脉冲 `ref` 与正脉冲 `dut` 等混合极性，每项可为 `"falling"`、`"rising"` 或 `null`）；`level_V` 可以是 `null`（各槽位按自身解析后的 `slope` 和自身脉冲前样点经式 (4) 定 5σ 电平）、单值，或按槽位名的字典（每项可为数值或 `null`）；`level_V` 留空而本作业在该槽位没有波形数据的槽位电平未定、不命中。可选键 `cable_delay_ns` 给出各路触发电缆的传播延时 $\tau_{\text{trig},s} \ge 0$（$\text{ns}$）：省略或 `null` 时各槽位为 $0$，单值时各槽位共用，写成按槽位名的字典时各槽位分别设（每项为非负有限数或表示 $0$ 的 `null`，字典须恰好含全部槽位）。每个命中的槽位在外部符合器处的到达时刻为 $t_s' = t_s + \tau_{\text{trig},s}$。符合时间窗为 $W$ 时，触发时刻是
 
-$$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s\} \;:\; E\bigl(\{\, s : t - W \le t_s \le t \,\}\bigr)\ \text{为真} \Bigr\} \tag{3}$$
+$$t_{\text{trig}} = \min\Bigl\{\, t \in \{t_s'\} \;:\; E\bigl(\{\, s : t - W \le t_s' \le t \,\}\bigr)\ \text{为真} \Bigr\} \tag{3}$$
 
-其中 $E(\cdot)$ 是把给定的槽位当作命中、其余当作不命中时逻辑式的值；不卡时间窗时 $W = \infty$。时刻与时间窗按双精度比较，$t - t_s$ 超出 $W$ 不超过 $10^{-9}\,W$ 的命中算在窗内，正好落后一个时间窗的命中因此留在窗内。式 (3) 没有解的事例不记录。逻辑式的写法见[触发组件](../components/trigger.md#符合条件)。
+其中 $E(\cdot)$ 是把给定的槽位当作命中、其余当作不命中时逻辑式的值；不卡时间窗时 $W = \infty$。时刻与时间窗按双精度比较，$t - t_s'$ 超出 $W$ 不超过 $10^{-9}\,W$ 的命中算在窗内，正好落后一个时间窗的命中因此留在窗内。式 (3) 没有解的事例不记录。数字化前的模拟电缆延时已经包含在数字波形中，此处只加数字化后的触发电缆延时；`cable_delay_ns` 只改变符合判定（可改变记录哪些事例及 `trigger_time`），不改变单槽位过阈集合（`slot_event`）、数字波形采样值或下游重建时刻。逻辑式的写法见[触发组件](../components/trigger.md#符合条件)。
 
 ### 噪声窗的条件触发（离散 $1/K$）
 
@@ -87,7 +87,7 @@ $s_y$ 为 $y_m$ 的样本标准差（$M = 1$ 时为 NaN）。入口按 $S$ 乘�
 ## 算法
 
 1. **读入**：数字波形文件和触发条件。触发条件里的通道超出 `electrodes` 时报错。边沿触发留空的触发沿取信源电极的 `pulse_edge`，留空的电平按式 (4) 定；符合触发留空或按槽位字典留空的 `slope`、`level_V` 按各槽位自身的 `pulse_edge` 与脉冲前样点分别解析。量程来自配置（`range_from = "config"`）或该极性方向有样点削顶在轨上（见[数字化器](digitizer.md#量程由波形定)）时，电平（写明的或按式 (4) 定出的）超出该槽位文件能表示的电压区间（`rails_V`，见[数字化器](digitizer.md)）报错，写明槽位、给定值和区间；量程来自波形（`range_from = "waveforms"`）且该极性方向没有样点削顶在轨上时，波形本身未达到设定电平只使该分片记 0 触发，不报错。
-2. **逐事例判断**：示波器的触发条件：用到的通道在该事例没有数字波形时，这个事例不记录；否则取这些通道的电压（真实数字化器把码换回电压，理想数字化器直接用存下的电压），按边沿或码型求触发时刻，求不出来就不记录。全通模式记录每个存了非纯噪声电极的事例，触发时刻写 `NaN`。独立触发设备：对各槽位的数字波形求命中时刻，按式 (3) 求触发时刻；在该事例没有数字波形的槽位不命中，整个数字波形文件都没有的槽位（上游在这个位置没留下波形）在所有事例里都不命中。
+2. **逐事例判断**：示波器的触发条件：用到的通道在该事例没有数字波形时，这个事例不记录；否则取这些通道的电压（真实数字化器把码换回电压，理想数字化器直接用存下的电压），按边沿或码型求触发时刻，求不出来就不记录。全通模式记录每个存了非纯噪声电极的事例，触发时刻写 `NaN`。独立触发设备：对各槽位的数字波形求本地命中时刻 $t_s$，加上各自的触发电缆延时 $\tau_{\text{trig},s}$ 得到到达时刻 $t_s' = t_s + \tau_{\text{trig},s}$，按式 (3) 求触发时刻；在该事例没有数字波形的槽位不命中，整个数字波形文件都没有的槽位（上游在这个位置没留下波形）在所有事例里都不命中。
 3. **写出**：被记录事例的事例号和触发时刻交给触发环节写进 `trigger.h5`。
 
 ## 软件实现
@@ -97,10 +97,10 @@ $s_y$ 为 $y_m$ 的样本标准差（$M = 1$ 时为 NaN）。入口按 $S$ 乘�
 - `__init__.py`：包文档字符串。
 - `conditions.py`：`TriggerConditions`，由 `trigger` 段的 `mode`、`source`、`slope`、`level_V`、`channels` 建成，边沿触发的 `slope`、`level_V` 可以留空；缺键、多键或取值不合法时报错。
 - `level.py`：式 (4)；脉冲前样点数由 `core/digitizer` 的 `bandwidth.py` 中的 `samples_before_pulse` 给出。
-- `coincidence.py`：逻辑式的解析和求值、式 (3)，以及支持 `null` 和按槽位字典的 `slope`、`level_V` 解析。
+- `coincidence.py`：逻辑式的解析和求值、式 (3)，以及支持 `null` 和按槽位字典的 `slope`、`level_V` 与可选 `cable_delay_ns` 解析。
 - `crossing.py`：式 (1) 与按电平分段。
 - `conditional.py`：式 (5)、(6)：`code_level`、抽样分界 `_quantized_analog_threshold`、`weighted_mean_and_se`、`weighted_conditional_mean` 与显式开关入口 `sample_conditional_triggered_noise`（返回冻结的 `ConditionalTriggerBatch`：`level_V`、`slope`、`analog_threshold_V`（$u_q$）、`expected_exceedances`（$S$）、`codes`、`exceedance_counts`、`envelope_weights`、`triggered`、`trigger_times_s`（未触发为 NaN）、`trigger_weights`、`trigger_probability`、`trigger_probability_se`）；默认不被触发环节调用。
-- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）、`write_coincidence`（独立触发设备：按槽位解析留空或字典形式的 `slope` 与 `level_V`，再按式 (3) 一次判读所有槽位的文件）与 `slot_hit_events(digitizer_path, settings, slot)`（与 `write_coincidence` 共享同一套单槽位解析与过阈判定，直接从单个槽位的 `digitizer.<slot>.h5` 返回过阈事例号集合，供独立符合触发设备下的惰性预筛使用），一个作业从数字波形文件到 `trigger.h5`。
+- `job.py`：`write_triggered`（示波器的触发：先定好留空的触发沿和电平，再判边沿或式 (2)，返回用的触发沿、电平、它们的来源和信源电极的 `pulse_edge`）、`write_coincidence`（独立触发设备：按槽位解析留空或字典形式的 `slope`、`level_V` 与 `cable_delay_ns`，把各槽位触发电缆延时加到本地命中时刻后按式 (3) 一次判读所有槽位的文件）与 `slot_hit_events(digitizer_path, settings, slot)`（与 `write_coincidence` 共享同一套单槽位解析与过阈判定，直接从单个槽位的 `digitizer.<slot>.h5` 返回过阈事例号集合，供独立符合触发设备下的惰性预筛使用），一个作业从数字波形文件到 `trigger.h5`。
 - `draw.py`：本环节的图。
 
 ## 接口
@@ -128,6 +128,7 @@ $s_y$ 为 $y_m$ 的样本标准差（$M = 1$ 时为 NaN）。入口按 $S$ 乘�
 | 属性 | `level_from` | 字符串 | 无 | `"config"`、`"waveforms"`，或没有波形时的 `"none"`；只有边沿触发写 |
 | 属性 | `require` | 字符串 | 无 | 独立触发设备的符合逻辑式；只有独立触发设备写 |
 | 属性 | `coincidence_window_s` | 浮点数 | $\text{s}$ | 独立触发设备的符合时间窗，不卡时间时为 NaN；只有独立触发设备写 |
+| 属性 | `cable_delay_s` | 浮点数 | $\text{s}$ | 独立触发设备本槽位的触发电缆传播延时（省略或 `null` 时为 `0.0`）；只有独立触发设备写 |
 | 属性 | `slots` | 字符串数组 | 无 | 独立触发设备覆盖的全部槽位名；只有独立触发设备写 |
 | 数据集 | `event` | `(recorded,)`, `int64` | 无 | 被记录事例的事例号 |
 | 数据集 | `trigger_time` | `(recorded,)`, `float64` | $\text{s}$ | 被记录事例的触发时刻 |

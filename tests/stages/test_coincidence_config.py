@@ -183,8 +183,29 @@ def test_the_slope_and_level_of_each_slot_reach_the_coincidence_from_config(
             "key 'slope' must have exactly the slots",
         ),
         ({"slope": {"ref": None, "dut": []}}, r"key 'slope\.dut' must be null"),
+        ({"cable_delay_ns": {}}, "key 'cable_delay_ns' must have exactly the slots"),
+        (
+            {"cable_delay_ns": {"ref": 5.0}},
+            "key 'cable_delay_ns' must have exactly the slots",
+        ),
+        (
+            {"cable_delay_ns": {"ref": -1.0, "dut": 0.0}},
+            r"key 'cable_delay_ns\.ref' must not be negative",
+        ),
+        ({"cable_delay_s": 5.0}, r"trigger\.cable_delay_s: no 'cable_delay_s'"),
     ],
-    ids=["missing", "extra", "empty-level", "empty-slope", "extra-null", "list"],
+    ids=[
+        "missing",
+        "extra",
+        "empty-level",
+        "empty-slope",
+        "extra-null",
+        "list",
+        "empty-delay",
+        "missing-delay",
+        "negative-delay",
+        "typo-delay-key",
+    ],
 )
 def test_a_slot_set_other_than_that_of_the_device_is_refused_from_config(
     tmp_path, device, match
@@ -192,3 +213,42 @@ def test_a_slot_set_other_than_that_of_the_device_is_refused_from_config(
     _config(tmp_path, **device)
     with pytest.raises(ValueError, match=match):
         _settings(tmp_path)
+
+
+def test_omitting_cable_delay_ns_preserves_legacy_trigger_component_keys(tmp_path):
+    _config(tmp_path)
+    config = read_config(WORKFLOW, tmp_path)
+    options = dict(config["set"])
+    _, files = _point(of_run(WORKFLOW, options), {"det_name": "HPK-Si-PiN"}, options)
+    assert "cable_delay_ns" not in files["trigger"]
+    assert set(files["trigger"]) == {
+        "level_V",
+        "slope",
+        "require",
+        "coincidence_window_ns",
+    }
+
+
+@pytest.mark.parametrize(
+    ("cable_delay_ns", "expected_s"),
+    [
+        (None, {"ref": 0.0, "dut": 0.0}),
+        (2.5, {"ref": 2.5e-9, "dut": 2.5e-9}),
+        ({"ref": 5.05, "dut": 0}, {"ref": 5.05e-9, "dut": 0.0}),
+        ({"ref": 5.05, "dut": None}, {"ref": 5.05e-9, "dut": 0.0}),
+    ],
+    ids=["null", "scalar", "per-slot", "per-slot-null"],
+)
+def test_cable_delay_ns_roundtrips_through_config_and_reaches_coincidence(
+    tmp_path, cable_delay_ns, expected_s
+):
+    written = _config(
+        tmp_path,
+        coincidence_window_ns=2.0,
+        cable_delay_ns=cable_delay_ns,
+    )
+    config, settings = _settings(tmp_path)
+    assert written_config(WORKFLOW, config)["trigger"]["device"] == written
+    assert settings.cable_delay_s == {
+        slot: pytest.approx(delay, rel=1e-12) for slot, delay in expected_s.items()
+    }

@@ -1,6 +1,6 @@
 """Logic expressions over slots and the coincidence time of equation (3)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import re
 
@@ -234,6 +234,7 @@ def coincidence_time(expression, hit_times, window_s):
 
 
 _SETTING_KEYS = {"level_V", "slope", "require", "coincidence_window_ns"}
+_OPTIONAL_KEYS = {"cable_delay_ns"}
 # a tuple, so that a value that cannot be hashed, as a list, is compared and refused
 _SLOPES = ("falling", "rising")
 
@@ -245,7 +246,9 @@ class CoincidenceSettings:
     ``level_V`` and ``slope`` map every slot to its level [V] and its slope;
     None is set from the waveforms of the slot: the slope from the
     pulse_edge of its electrodes, the level 5 noise widths from the baseline
-    of its samples before the pulse (core/trigger/job)."""
+    of its samples before the pulse (core/trigger/job). ``cable_delay_s`` maps
+    every slot to its non-negative trigger cable propagation delay [s], added
+    to the slot's local crossing time before coincidence evaluation."""
 
     slots: tuple[str, ...]
     level_V: dict[str, float | None]
@@ -253,6 +256,25 @@ class CoincidenceSettings:
     require: Slot | And | Or | AtLeast
     coincidence_window_s: float | None
     require_text: str = ""
+    cable_delay_s: dict[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.cable_delay_s:
+            object.__setattr__(
+                self, "cable_delay_s", {name: 0.0 for name in self.slots}
+            )
+            return
+        if set(self.cable_delay_s) != set(self.slots):
+            raise ValueError(
+                f"cable_delay_s must have exactly the slots {list(self.slots)} as keys"
+            )
+        validated: dict[str, float] = {}
+        for name in self.slots:
+            delay_s = number(self.cable_delay_s[name], f"cable_delay_s.{name}")
+            if delay_s < 0:
+                raise ValueError(f"key 'cable_delay_s.{name}' must not be negative")
+            validated[name] = delay_s
+        object.__setattr__(self, "cable_delay_s", validated)
 
     @classmethod
     def from_component(cls, values: dict, slots):
@@ -261,7 +283,7 @@ class CoincidenceSettings:
         missing = sorted(_SETTING_KEYS - values.keys())
         if missing:
             raise ValueError(f"coincidence component is missing key {missing[0]!r}")
-        extra = sorted(values.keys() - _SETTING_KEYS)
+        extra = sorted(values.keys() - (_SETTING_KEYS | _OPTIONAL_KEYS))
         if extra:
             raise ValueError(f"coincidence component has unknown key {extra[0]!r}")
         slots = tuple(slots)
@@ -315,4 +337,31 @@ class CoincidenceSettings:
             window_s = number(window, "coincidence_window_ns") * 1e-9
             if window_s < 0:
                 raise ValueError("key 'coincidence_window_ns' must not be negative")
-        return cls(slots, levels, slopes, require, window_s, values["require"])
+
+        raw_delay = values.get("cable_delay_ns")
+        delays: dict[str, float]
+        if raw_delay is None:
+            delays = {name: 0.0 for name in slots}
+        elif isinstance(raw_delay, dict):
+            if set(raw_delay) != set(slots):
+                raise ValueError(
+                    f"key 'cable_delay_ns' must have exactly the slots {list(slots)} as keys"
+                )
+            delays = {}
+            for name in slots:
+                entry = raw_delay[name]
+                if entry is None:
+                    delays[name] = 0.0
+                else:
+                    delay_s = number(entry, f"cable_delay_ns.{name}") * 1e-9
+                    if delay_s < 0:
+                        raise ValueError(
+                            f"key 'cable_delay_ns.{name}' must not be negative"
+                        )
+                    delays[name] = delay_s
+        else:
+            shared_s = number(raw_delay, "cable_delay_ns") * 1e-9
+            if shared_s < 0:
+                raise ValueError("key 'cable_delay_ns' must not be negative")
+            delays = {name: shared_s for name in slots}
+        return cls(slots, levels, slopes, require, window_s, values["require"], delays)

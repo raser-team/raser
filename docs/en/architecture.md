@@ -202,7 +202,7 @@ The eight stages are `field`, `deposit`, `current`, `readout`, `digitizer`, `tri
 
 Data files read and written by each stage and slice dependency rules are in [stages/README.md](stages/README.md) and [lifecycle/slices.md](lifecycle/slices.md).
 
-### Cables and coincidence timing (proposed, not yet implemented)
+### Cables and Coincidence Timing
 
 - **Before digitization**, each readout position lists the components between the detector output and the load in connection order. Each cable is a two-port element and may precede the preamplifier, link two stages or follow the last stage. A path can include several cables. A single output needs only the cable type and length. Multiple outputs use channel names local to that position. Existing cable settings still describe one cable immediately before the load. `readout` uses the same circuit for the signal and the contribution of each noise source to the output, then passes waveforms and noise spectra to `digitizer`.
 - **When coincidence depends on pulse arrival times after digitization**, `trigger` adds each trigger cable's propagation delay to the local trigger time, then compares the pulse arrival times at the external coincidence unit. The waveform already includes the analog cable delay. A trigger cable may change which events are recorded. For the same event, sample values and reconstructed times stay unchanged.

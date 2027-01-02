@@ -2269,7 +2269,7 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
             if not isinstance(place, dict) or step not in place:
                 raise ValueError(f"{address}: no {step!r} in {walked}")
             place, walked = place[step], step if place is files else f"{walked}.{step}"
-        new = block is not None
+        new = block is not None or address in workflow.open_blocks
         if key in addresses and not new and (not isinstance(place, dict) or last not in place):
             raise ValueError(f"{address}: no {last!r} in {walked}")
         if options.get(key) is None and key not in workflow.whole_keys:

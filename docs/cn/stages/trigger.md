@@ -55,7 +55,7 @@ raser trig [路径]
 
 当前的 `timeres` 使用 `ref`、`dut` 两个槽位。以下提到的三块器件使用相同的符合设备，属于尚未实现的设计。见[三块器件](../bench/timeres.md#三块器件设计当前未实现)。
 
-`timeres` 用独立触发设备 `coincidence`：显式设置 `"level_V": null, "slope": null`，各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平，也可写成按槽位名的字典以支持负脉冲 `ref` 与正脉冲 `dut` 混合极性，按逻辑式和符合时间窗判断整个事例记不记录，各位置记录同一批事例。`slope` 或 `level_V` 留空的槽位各打印一行，写法与上面边沿触发的那一行相同，通道处写槽位名。写法见[触发组件](../components/trigger.md#符合条件)。
+`timeres` 用独立触发设备 `coincidence`：显式设置 `"level_V": null, "slope": null`，各槽位按自身 `pulse_edge` 和脉冲前样点定 5σ 电平，也可写成按槽位名的字典以支持负脉冲 `ref` 与正脉冲 `dut` 混合极性，按逻辑式和符合时间窗判断整个事例记不记录，各位置记录同一批事例。若各路经不同长度的触发电缆接入外部符合器，可在 `trigger.device` 中写出可选键 `cable_delay_ns`（非负值，单位 $\text{ns}$，可为共享单值、按槽位名的字典或 `null`），把各槽位的触发电缆传播延时加到本地过阈时刻后再判符合；数字化前的模拟电缆延时已包含在波形中，触发电缆延时只改变符合判定与 `trigger_time`，不改变同一被记录事例的数字波形采样值或下游重建时刻。`slope` 或 `level_V` 留空的槽位各打印一行，写法与上面边沿触发的那一行相同，通道处写槽位名。写法见[触发组件](../components/trigger.md#符合条件)。
 
 ## 规则
 
@@ -110,6 +110,6 @@ raser trig [路径]
 ### 读写的文件
 
 - **读：`digitizer` 节点的 `digitizer.h5`**（多位置实验为 `digitizer.<位置>.h5`）：数字波形（真实数字化器为量化码 `code` 与 `sampling_period`、`lsb_V`、`offset_V`、`bits` 等，理想数字化器为电压 `voltage` 与 `sampling_period`，属性 `ideal` 区分两者），由[数字化环节（`stages/digitizer`）](digitizer.md)写出，本环节只读。
-- **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验独立触发设备为同一 `trigger` 节点下的 `trigger.<位置>.h5`，示波器各自触发为各位置节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；示波器触发写属性 `mode`（`"edge"`、`"pattern"` 或 `"all"`）与 `source`（边沿触发的信源通道，其余模式为空字符串）；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；独立触发设备另有数据集 `seen_event`、`slot_event`、`coincidence_event`（`int64`）与属性 `mode = "coincidence"`、`require`、`slope`、`level_V`、`coincidence_window_s`、`slots`；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
+- **写：`nodes/trigger/<节点号>/trigger.h5`**（多位置实验独立触发设备为同一 `trigger` 节点下的 `trigger.<位置>.h5`，示波器各自触发为各位置节点下的 `trigger.<位置>.h5`）：被记录事例清单，含形状为 `(recorded,)`、类型 `int64`、无单位的数据集 `event`，存通过触发条件的事例编号；形状相同、类型 `float64` 的数据集 `trigger_time`（$\text{s}$），存触发时刻；属性 `events_seen` 为 `digitizer.h5` 里的事例总数；示波器触发写属性 `mode`（`"edge"`、`"pattern"` 或 `"all"`）与 `source`（边沿触发的信源通道，其余模式为空字符串）；边沿触发另有属性 `slope`、`level_V`（$\text{V}$），是实际用的触发沿和电平，`slope_from`（`"config"` 或 `"pulse_edge"`）和 `level_from`（`"config"`、`"waveforms"` 或 `"none"`）记它们从哪里来，`"none"` 时 `level_V` 为 NaN；独立触发设备另有数据集 `seen_event`、`slot_event`、`coincidence_event`（`int64`）与属性 `mode = "coincidence"`、`require`、`slope`、`level_V`、`coincidence_window_s`、`cable_delay_s`、`slots`；下游[事件重建环节（`stages/reconstruction`）](reconstruction.md)据此从 `digitizer.h5` 读取这些事例的数字波形。
 - **写：本环节的图与 `nodes/trigger/<节点号>/node.json`**：节点里另含本环节的图与 `node.json`，记下本环节的输入、代码版本和运行状态。`trigger` 采用节点版本 `2`，边沿和符合触发的自动电平取 3 位有效数字。版本 `1` 使用原来的自动电平，版本 `0` 的文件没有 `mode`、`source`，重算。写到一半的节点带 `.part` 后缀，写完才改成正式的名字。
 - 完整运行发布后，从 `trigger/` 查看该环节的结果，扫描时使用 `points/<点名>/trigger/`。只有多个作业才在环节下按作业号分目录。只运行到本环节时，程序保留原有的公开视图。

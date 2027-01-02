@@ -41,6 +41,7 @@ class TriggerStages:
     require: str | None
     coincidence_window_s: float | None
     level_V: float | None
+    cable_delay_s: float | None = None
 
 
 def _pattern_time(event, digitized, conditions):
@@ -316,7 +317,7 @@ def write_coincidence(
         for slot, hits in slot_hits.items():
             time = hits.get(number)
             if time is not None:
-                hit_times[slot] = time
+                hit_times[slot] = time + settings.cable_delay_s[slot]
                 slot_events[slot].append(number)
         used_hits = {slot: time for slot, time in hit_times.items() if slot in used_slots}
         trigger_time = coincidence_time(
@@ -348,6 +349,7 @@ def write_coincidence(
                 "slope": slope if slope is not None else "",
                 "level_V": float(level) if level is not None else float("nan"),
                 "coincidence_window_s": window_s,
+                "cable_delay_s": float(settings.cable_delay_s[slot]),
                 "slots": list(slots),
             },
             extra_datasets={
@@ -628,6 +630,21 @@ def read_trigger_stages(path) -> TriggerStages:
             float(file.attrs["level_V"]) if "level_V" in file.attrs else float("nan")
         )
         level_V = None if np.isnan(raw_level) else raw_level
+        raw_delay = (
+            float(file.attrs["cable_delay_s"])
+            if "cable_delay_s" in file.attrs
+            else float("nan")
+        )
+        cable_delay_s = None if np.isnan(raw_delay) else raw_delay
     return TriggerStages(
-        events_seen, event, seen, slot, coinc, mode, require, window_s, level_V
+        events_seen,
+        event,
+        seen,
+        slot,
+        coinc,
+        mode,
+        require,
+        window_s,
+        level_V,
+        cable_delay_s,
     )
