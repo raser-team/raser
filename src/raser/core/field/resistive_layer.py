@@ -3,7 +3,7 @@ or the pads of a grid, read out through the layer."""
 
 import numpy as np
 
-from ..device.geometry import electrode_under, first_edge, source_names
+from ..device.geometry import electrode_under, first_edge, source_names, strip_channels_by_x
 
 from .device_circuit import DeviceCircuit, resistor
 
@@ -310,7 +310,7 @@ def electrode_shares(device, point_um, electrode=None):
             row = next((r for r, (a, b) in enumerate(rc["y_um"]) if a <= y <= b), None)
             if row is None or not 0 <= i < device.x_ele_num:
                 raise ValueError(f"No strip at {point_um} um")
-            electrode = row * device.x_ele_num + i
+            electrode = row * device.x_ele_num + strip_channels_by_x(device)[i]
         low, high = rc["y_um"][electrode // device.x_ele_num]
         if not low <= y <= high:
             raise ValueError(f"y = {y} um outside strip interval [{low}, {high}] um")

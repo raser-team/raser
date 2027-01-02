@@ -180,6 +180,39 @@ def test_invalid_site_list_fails_even_for_an_empty_file(tmp_path, defect):
         )
 
 
+def test_strip_impulse_and_charge_plot_follow_named_contact_windows(monkeypatch):
+    data = Detector("X1").device_dict
+    contacts = data["read_out_contact"]
+    contacts[0], contacts[1] = contacts[1], contacts[0]
+    data["metal_resistance_ohm_per_cm"] = 100
+    data["electrode_rc"] = {
+        "segments": 1,
+        "y_um": [[0, 2825]],
+        "implant_resistance_ohm_per_cm": 4000,
+        "bias_end": "high",
+        "readout_end": "low",
+    }
+    d = Detector("X1", data)
+    assert channel_names(d)[:2] == ["C06", "C05"]
+    # C05 is still the first readout cell, after four uninstrumented pitches.
+    assert shares(d, (4.5 * d.p_x, 0)) == {2: 1.0}
+    assert shares(d, (5.5 * d.p_x, d.l_y)) == {1: 1.0}
+    current = object.__new__(CalCurrent)
+    current._device = d
+    current.x_ele_num, current.y_ele_num = d.x_ele_num, d.y_ele_num
+    current.l_x, current.p_x = d.l_x, d.p_x
+    current.charge = np.zeros(len(current_channels(d)))
+    current.charge[:4] = [1, 2, -2, -3]
+    plots = []
+    monkeypatch.setattr(
+        "raser.core.current.draw.charge_collection_strip",
+        lambda *args: plots.append(args[2]),
+    )
+    current.charge_collection_strip(None, 0)
+    np.testing.assert_array_equal(plots[0][:2], [-5, 3])
+    np.testing.assert_array_equal(current.charge[:4], [1, 2, -2, -3])
+
+
 def test_scan_only_injects_at_grid_centres_inside_the_die():
     name = "SCIPP-DJ-LGAD-3x3-pixel"
     rc = {"grid": [11, 3], "contact": [0, 0, 1, 1], "sheet_resistance": 1000}

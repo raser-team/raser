@@ -378,6 +378,15 @@ def current_channels(device):
     return [source for name in names for source in source_names(name, count)]
 
 
+def strip_channels_by_x(device):
+    """Channel indices in increasing x within a row of independent strips."""
+    columns = range(device.x_ele_num)
+    if len(device.read_out_contact) == 1:
+        return columns
+    electrodes = physical_electrodes(device)
+    return sorted(columns, key=lambda i: electrodes[i].cell_x)
+
+
 def channel_index(x_index: int, y_index: int, my_d) -> int:
     """Index into the currents array for electrode cell `(x_index, y_index)`."""
     if layout_rows(my_d):

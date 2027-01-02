@@ -34,7 +34,10 @@ from raser.supports.seeding import (
 
 from ..deposit.deposits import EventDeposits, check_event, read_deposits, real_value
 from ..deposit.laser import LaserInjection
-from ..device.geometry import OutsideSection, central_section_depth_um, channel_index, current_channels, electrode_names, electrode_under, first_edge, layout_rows, sites_per_electrode
+from ..device.geometry import (
+    OutsideSection, central_section_depth_um, channel_index, current_channels, electrode_names,
+    electrode_under, first_edge, layout_rows, sites_per_electrode, strip_channels_by_x,
+)
 from ..field.resistive_layer import electrode_shares, shares
 from ..model.material import Material
 from .currents import CurrentsWriter, SparseEventCurrents, append_sparse_currents
@@ -797,6 +800,7 @@ class CalCurrent:
         charge = self.charge
         if getattr(self._device, "electrode_rc", None) is not None:
             charge = charge.reshape(self.y_ele_num, self.x_ele_num, -1).sum(axis=(0, 2))
+            charge = charge[strip_channels_by_x(self._device)]
         draw.charge_collection_strip(path, event, charge, self.l_x, self.x_ele_num, self.p_x)
 
     def charge_collection_pixel(self, path, event):
