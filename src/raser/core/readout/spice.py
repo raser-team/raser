@@ -284,6 +284,7 @@ def _transient_netlist(lines, outputs, sources, dt, bins, raw):
 @dataclass(frozen=True)
 class _LossyCut:
     index: int
+    stage_name: str
     a_node: str
     b_node: str
     z0: float
@@ -394,6 +395,7 @@ def _partition_lossy_inline(chain, circuit):
                     cuts.append(
                         _LossyCut(
                             index=cut_idx,
+                            stage_name=name,
                             a_node=nodes[j],
                             b_node=nodes[j + 1],
                             z0=z,
@@ -601,18 +603,24 @@ def _anderson_mix(
     dr = np.column_stack([r_hist[k + 1] - r_hist[k] for k in range(m)])
     dx = np.column_stack([x_hist[k + 1] - x_hist[k] for k in range(m)])
     if scale_vec is not None:
-        dr_solve = dr / scale_vec[:, None]
-        rhs = r_hist[-1] / scale_vec
+        safe_scale = np.where(scale_vec > 0.0, scale_vec, 1.0)
+        dr_solve = dr / safe_scale[:, None]
+        rhs = r_hist[-1] / safe_scale
     else:
         dr_solve = dr
         rhs = r_hist[-1]
+    if not (np.isfinite(dr_solve).all() and np.isfinite(rhs).all()):
+        return None
     try:
         gamma, *_ = np.linalg.lstsq(dr_solve, rhs, rcond=1e-10)
     except np.linalg.LinAlgError:
         return None
-    if not np.isfinite(gamma).all():
+    if not np.isfinite(gamma).all() or float(np.max(np.abs(gamma))) > 1e6:
         return None
-    x_next = (x_hist[-1] + r_hist[-1]) - (dx + dr) @ gamma
+    step = dx + dr
+    if not np.isfinite(step).all():
+        return None
+    x_next = (x_hist[-1] + r_hist[-1]) - step @ gamma
     return x_next if np.isfinite(x_next).all() else None
 
 
@@ -685,6 +693,20 @@ def _solve_lossy_inline(
                 v_inc_a[c] if side == "a" else v_inc_b[c]
                 for c, side, _, _ in solver.spec.ports
             )
+            if not solver.spec.device_sources and all(
+                np.all(w == w_dc)
+                for w, w_dc in zip(port_waves, solver.v_inc_dc, strict=True)
+            ):
+                # No transient excitation enters this sub-block: keep exact DC
+                # so unexcited nonlinear branches do not inject SPICE jitter.
+                for c, side, _, _ in solver.spec.ports:
+                    if side == "a":
+                        v_inc_b[c] = np.full(bins, v_out_a_dc[c], dtype=np.float64)
+                    else:
+                        v_out_b_next[c] = np.full(bins, v_out_b_dc[c], dtype=np.float64)
+                for out_idx, _ in solver.spec.output_targets:
+                    out[out_idx] = np.full(bins, v_out_dc[out_idx], dtype=np.float64)
+                continue
             prev_in = cached_inputs[b_id]
             prev_res = cached_results[b_id]
             if (
@@ -736,25 +758,46 @@ def _solve_lossy_inline(
             ]
         )
         residual = x_new - x
-        # Normalize each cable cut against its own wave amplitude so high-gain
-        # downstream amplifiers cannot mask an unconverged upstream cut.
-        cut_scales = np.empty(n_cuts, dtype=np.float64)
-        wave_rel = 0.0
-        max_wave_diff = 0.0
+        # Group cuts by cable stage so quiet channels at the same stage share
+        # the active channel's amplitude scale, while keeping each stage
+        # independent of downstream amplifier gain. Cuts touching an ngspice
+        # sub-block also allow a sub-nanovolt absolute floor (1e-9 V, 1000x
+        # below ngspice's default VNTOL) so unexcited nonlinear branches do not
+        # stall convergence on solver jitter.
+        ngspice_abs_tol = 1e-9
+        cut_diffs = np.empty(n_cuts, dtype=np.float64)
+        stage_scales: dict[str, float] = {}
         for m in range(n_cuts):
             sl = slice(m * bins, (m + 1) * bins)
-            cut_diff = float(np.max(np.abs(residual[sl])))
-            max_wave_diff = max(max_wave_diff, cut_diff)
+            cut_diffs[m] = float(np.max(np.abs(residual[sl])))
             cut_swing = float(np.max(np.abs(x_new[sl] - v_out_b_dc[m])))
-            cut_scale = max(cut_swing, emitted_a[m], emitted_b[m], 1e-15)
-            cut_scales[m] = cut_scale
-            wave_rel = max(wave_rel, cut_diff / cut_scale)
+            own_scale = max(cut_swing, emitted_a[m], emitted_b[m])
+            sname = cuts[m].stage_name
+            stage_scales[sname] = max(stage_scales.get(sname, 0.0), own_scale)
+
+        cut_scales = np.empty(n_cuts, dtype=np.float64)
+        wave_rel = 0.0
+        max_wave_diff = float(np.max(cut_diffs))
+        for m in range(n_cuts):
+            cut = cuts[m]
+            cut_ngspice = (
+                solvers[cut.left_block].linear is None
+                or solvers[cut.right_block].linear is None
+            )
+            abs_tol = ngspice_abs_tol if cut_ngspice else 0.0
+            eff_scale = max(stage_scales[cut.stage_name], 1e-15) + abs_tol / tol
+            cut_scales[m] = eff_scale
+            wave_rel = max(wave_rel, float(cut_diffs[m]) / eff_scale)
+
+        has_ngspice = any(s.linear is None for s in solvers)
         out_swing = float(np.max(np.abs(out - v_out_dc[:, None])))
-        out_scale = max(out_swing, 1e-15)
+        out_eff_scale = max(out_swing, 1e-15) + (
+            ngspice_abs_tol / tol if has_ngspice else 0.0
+        )
         if prev_out is None:
             out_rel = 0.0 if max_wave_diff == 0.0 else math.inf
         else:
-            out_rel = float(np.max(np.abs(out - prev_out))) / out_scale
+            out_rel = float(np.max(np.abs(out - prev_out))) / out_eff_scale
         rel = max(wave_rel, out_rel)
         if rel <= tol:
             if not np.isfinite(out).all():

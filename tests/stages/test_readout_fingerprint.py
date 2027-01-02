@@ -1280,9 +1280,33 @@ def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
     )
     parsed = workflow.read_config(wf, exp)
     active = workflow.of_run(wf, parsed["set"])
+    idle = workflow._idle(active)
+    assert workflow._is_idle("readout.ref1.amplifier.cable.name", idle)
+    assert (
+        workflow.slices.owners(
+            active.slices,
+            "readout.ref1.amplifier.cable.name",
+            idle,
+            options=parsed["set"],
+        )
+        == set()
+    )
+    assert (
+        workflow.slices.owners(
+            active.slices,
+            "readout.ref1.amplifier.cable.length_m",
+            idle,
+            options=parsed["set"],
+        )
+        == set()
+    )
     options, files = workflow._point(active, {"det_name": "TAICHU3"}, parsed["set"])
     assert "afe__dut1" in files
     assert "afe__ref1" not in files
+    for k in range(len(active.slices)):
+        slice_view = workflow._read_by(active, {"det_name": "TAICHU3"}, parsed["set"], k)
+        assert "afe__ref1" not in slice_view["files"]
+        assert "readout.ref1.amplifier.cable.name" not in slice_view["options"]
     for validator in active.stage_validate:
         validator(options, files, set())
 

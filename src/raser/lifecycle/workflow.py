@@ -2850,8 +2850,9 @@ def _point(workflow, kwargs, options, left_out=()) -> tuple[dict, dict]:
 
 
 def _is_idle(key, idle) -> bool:
-    """Whether no slice of the run reads `key`: it, or its section, is idle."""
-    return key in idle or key.split(".", 1)[0] in idle
+    """Whether no slice of the run reads `key`: it, or a prefix of it
+    (its section or an idle component slot), is idle."""
+    return any(key == item or key.startswith(item + ".") for item in idle)
 
 
 def _check_direct_edep(workflow, slot, device) -> None:

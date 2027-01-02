@@ -8,7 +8,7 @@
 
 ### 器件等效电路与前端波形
 
-程序根据器件与前端组成的完整电路自动选择求解器。`Termination50` 单独使用或与 `BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道、条形行和阻性层 RC 网络均可使用 SciPy 修正节点分析（MNA）。瞬态采用时域 Radau IIA 积分，无线缆时通过 FFT 卷积或直接平移冲激响应计算波形，有线缆时按子步计算延迟和反射。热噪声谱与端口导纳采用频域求解。含 `SantaCruz` 等非线性模型或超出[线性求解范围](../core/readout.md)的电路使用 `ngspice`，缺少程序时会提示安装方法。
+程序根据器件与前端组成的完整电路自动选择求解器。`Termination50` 单独使用或与 `BroadBandCividec`、`Gali52`、`ChargeSensitiveCremat` 组合时，单通道、条形行和阻性层 RC 网络均可使用 SciPy 修正节点分析（MNA）。瞬态采用时域 Radau IIA 积分，无线缆时通过 FFT 卷积或直接平移冲激响应计算波形，含无损线缆时按子步计算延迟和反射，含有损内联电缆时按电缆切分电路并用 Bergeron 行波松弛迭代（非线性子块调用 `ngspice`，线性子块调用 SciPy MNA）。热噪声谱与端口导纳采用频域求解。含 `SantaCruz` 等非线性模型或超出[线性求解范围](../core/readout.md)的电路使用 `ngspice`，缺少程序时会提示安装方法。
 
 `readout.small_signal` 是选填布尔值。省略或设为 `false` 时，程序逐事例求解瞬态。设为 `true` 时，程序在静态工作点计算冲激响应，再对事例分批卷积。两种模式都根据电路选择求解器。对于线性时不变电路，卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，程序使用 `ngspice` 求解瞬态或探针响应。它的卷积仅适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
 
@@ -316,7 +316,7 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
 
 - 每个信号位置优先使用自己的 `readout.<位置>.amplifier`，未指定或设为 `null` 的位置沿用公共 `readout.amplifier`。所有信号位置都已指定非空配置时可以省略公共 `readout.amplifier`。任一活动信号位置缺少电路时，程序在启动作业前报错并指出缺失的位置名。
 - 把 `cable` 放在前放之前、两级之间或负载之前。最后一项必须是负载。每段都在连接顺序中写作 `cable`，参数按出现顺序分别写在 `cable`、`cable_2` 等对象下。每段都要指定型号 `name`（对应 `afe/<型号>.json`）和长度 `length_m`。单输出直接填写米数（或按该输出名给对象），多输出按本位置的输出名逐一填写。长度必须有限且非负，零长度表示直接相连；`cable.length_m` 与 `cable.name` 同样支持列表扫描。
-- 旧配置的 `readout.cable` 仍对所有位置生效，沿用原有的负载前电缆算法。若它非空且任一活动位置的有效电路又列出内联 `cable`，在作业启动前报告冲突。每个位置只在自身的 `readout.<位置>` 节点中记录实际使用的元件顺序、参数与组件文件 SHA-256 摘要：未启用惰性预筛时（如 `timeres` 的 `require="ref"` 或一般多位置实验），修改 `dut.amplifier` 不改变 `readout.ref` 节点指纹，修改未使用的公共 `amplifier` 也不改变已单独配置的节点指纹；在启用[惰性预筛](../bench/timeres.md#惰性预筛)的 `timeres`（`require` 依赖 `dut` 触发）下，两道存在单向预筛依赖：`digitizer.dut` 的节点指纹直接包含参考道生效放大器链（`readout.ref.amplifier` 或回退到的公共 `readout.amplifier`）以计算含内联电缆延时的供窗元数据，因此修改 `ref.amplifier` 会复用 `readout.dut` 但使 `digitizer.dut`（及 `readout.ref`）重算；反过来，修改 `dut.amplifier` 虽不改变 `readout.ref` 自身的放大器配置，但因 `readout.dut` 与 `digitizer.dut` 变化，`current.ref`、`readout.ref` 与 `digitizer.ref` 仍会随预筛上游重算。模拟传播已包含在波形里，触发只计数字化之后的额外传播延时。
+- 旧配置的 `readout.cable` 仍对所有位置生效，沿用原有的负载前电缆算法。若它非空且任一活动位置的有效电路又列出内联 `cable`，在作业启动前报告冲突。每个位置只在自身的 `readout.<位置>` 节点中记录实际使用的元件顺序、参数与组件文件 SHA-256 摘要：未启用惰性预筛时（如 `timeres` 的 `require="ref"` 或一般多位置实验），修改 `dut.amplifier` 不改变 `readout.ref` 节点指纹，修改未使用的公共 `amplifier` 也不改变已单独配置的节点指纹；在启用[惰性预筛](../bench/timeres.md#惰性预筛)的 `timeres`（`require` 依赖 `dut` 触发）下，两道存在单向预筛依赖：`digitizer.dut` 的节点指纹直接包含参考道生效放大器链（`readout.ref.amplifier` 或回退到的公共 `readout.amplifier`）以计算含内联电缆延时的供窗元数据，因此修改 `ref.amplifier` 会复用 `readout.dut` 但使 `digitizer.dut`（及 `readout.ref`）重算；反过来，修改 `dut.amplifier` 虽不改变 `readout.ref` 自身的放大器配置，但因 `readout.dut` 与 `digitizer.dut` 变化，`current.ref`、`readout.ref` 与 `digitizer.ref` 仍会随预筛上游重算。
 
 ### 读写的文件
 

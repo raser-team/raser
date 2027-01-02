@@ -190,7 +190,7 @@ def owners(slices, key, idle=(), named_only=False, options=None) -> set[int]:
         }
     if named_only:
         return set()
-    if key in idle or ("." in key and key.split(".", 1)[0] in idle):
+    if any(_key_matches_target(key, item) for item in idle):
         return set()
     return {k for k in range(len(slices)) if not upstream(slices, k)}
 
