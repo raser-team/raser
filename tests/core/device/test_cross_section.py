@@ -116,6 +116,61 @@ def test_metal_on_a_dielectric_is_that_of_a_row() -> None:
         validate_device_keys(raw, "a")
 
 
+def test_cross_section_defaults_to_the_file_name() -> None:
+    raw = device()
+    del raw["det_name"]
+    detector = Detector("ATLAS18SS", raw)
+    region = detector.device_dict["mesh"]["2D_mesh"]["region"][0]["region"]
+    assert region == detector.det_name == "ATLAS18SS"
+
+
+def test_an_edge_at_zero_uses_one_span_even_after_roundoff() -> None:
+    raw = device()
+    for entry in (
+        raw["cross_section"]["implants"][0],
+        raw["cross_section"]["front_layers"][1],
+    ):
+        entry.update(width_um=10.1, centre_um=-32.7)
+    layers = cross_section.front_layers(raw)
+    assert layers[1].spans == ((0.0, 10.1),)
+    contact = validate_device_keys(raw, "strip")["mesh"]["2D_mesh"]["contact"][0]
+    assert (contact["yl"], contact["yh"]) == pytest.approx((0, 10.1e-4))
+
+
+@pytest.mark.parametrize("section", [None, {"implants": []}])
+def test_a_cross_section_needs_implants(section: dict | None) -> None:
+    raw = device()
+    if section is not None:
+        section["bulk"] = raw["cross_section"]["bulk"]
+    raw["cross_section"] = section
+    with pytest.raises(ValueError, match="cross_section"):
+        validate_device_keys(raw, "strip")
+
+
+def test_a_front_metal_needs_a_named_front_implant() -> None:
+    raw = device()
+    layers = raw["cross_section"]["front_layers"]
+    layers.pop(0)
+    layers[0]["electrode"] = "bot"
+    with pytest.raises(ValueError, match="bot"):
+        validate_device_keys(raw, "strip")
+    layers.clear()
+    raw["cross_section"]["implants"][0]["electrode"] = " "
+    with pytest.raises(ValueError, match="electrode"):
+        validate_device_keys(raw, "strip")
+
+
+def test_coupled_metals_need_one_repeated_contact_without_a_resistive_layer() -> None:
+    raw = device()
+    raw["read_out_contact"] *= 2
+    with pytest.raises(ValueError, match="one electrode"):
+        validate_device_keys(raw, "strip")
+    raw = device()
+    raw["resistive_layer"] = {"contact": "top"}
+    with pytest.raises(ValueError, match="resistive_layer"):
+        validate_device_keys(raw, "strip")
+
+
 def test_a_recorded_device_is_read_again_as_it_is() -> None:
     once = validate_device_keys(device(), "a")
     assert validate_device_keys(copy.deepcopy(once), "a") == once

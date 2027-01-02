@@ -82,6 +82,9 @@ def _spans(entry, pitch, where):
         raise ValueError(f"{where}: width_um = {width:g} must be below the pitch of {pitch:g} um; leave it out to cover the face")
     centre = _number(entry, "centre_um", where, positive=False) if "centre_um" in entry else 0.0
     low = (pitch / 2 + centre - width / 2) % pitch
+    # A left edge at zero may round just below it before the modulo.
+    if pitch - low <= 1e-9:
+        low = 0.0
     high = low + width
     if high <= pitch + 1e-9:
         return ((low, min(high, pitch)),)
@@ -95,6 +98,9 @@ def _entries(section, key, keys, where):
     names = [entry.get("name") for entry in entries]
     if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
         raise ValueError(f"{where}.{key}: every entry needs a name of its own")
+    for entry in entries:
+        if "electrode" in entry and (not isinstance(entry["electrode"], str) or not entry["electrode"].strip()):
+            raise ValueError(f"{where}.{key} {entry['name']!r}: electrode needs a nonempty name")
     return [(f"{where}.{key} {entry['name']!r}", entry) for entry in entries]
 
 
@@ -260,7 +266,7 @@ def _mesh(device):
     if len({contact["name"] for contact in contacts}) != len(contacts):
         raise ValueError(f"{name}: cross_section: two implants name one electrode")
     named = {layer.electrode for layer in front_layers(device) if layer.electrode is not None}
-    if stray := named - {contact["name"] for contact in contacts}:
+    if stray := named - {contact["name"] for contact in contacts if contact["xl"] == 0}:
         raise ValueError(f"{name}: cross_section: no implant is of the electrode {', '.join(sorted(stray))} of a front layer")
     return {
         **({"symmetric_triangles": True} if symmetric else {}),
@@ -280,13 +286,20 @@ def complete(device: dict) -> dict:
     if "cross_section" not in device:
         return device
     where = f"{device.get('det_name')}: cross_section"
+    if not isinstance(device["cross_section"], dict) or not device["cross_section"].get("implants"):
+        raise ValueError(f"{where} must be an object with a nonempty implants list")
     if device.get("electrodes") != "strip" or device.get("material") != "Si":
         raise ValueError(f"{where} describes a silicon strip device")
     if (device.get("metal_layers") or {}).get("front"):
         raise ValueError(f"{where}.front_layers and metal_layers.front both describe the front")
     doping, mesh = _doping(device), _mesh(device)
-    if (coupled := coupled_electrodes(device)) and (
-        coupled != {contact["name"] for contact in device["read_out_contact"]} or device["read_ele_num"] < 2
+    contacts = device.get("read_out_contact", [])
+    coupled = coupled_electrodes(device)
+    if coupled and "resistive_layer" in device:
+        raise ValueError(f"{where}: a coupled strip row cannot have a resistive_layer")
+    if coupled and (
+        len(contacts) != 1 or coupled != {contacts[0]["name"]}
+        or device.get("read_ele_num", 0) < 2
     ):
         raise ValueError(
             f"{where}: metal on a dielectric reads out the one electrode a row of strips repeats, not {', '.join(sorted(coupled))}"

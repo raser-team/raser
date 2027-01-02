@@ -299,6 +299,8 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     ):
         silicon_lifetimes(device)
     _validate_defect(device, source)
+    if "cross_section" in device and "det_name" not in device:
+        device["det_name"] = Path(source).stem
     return cross_section.complete(device)
 
 

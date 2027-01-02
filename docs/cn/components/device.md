@@ -102,11 +102,11 @@ flowchart LR
 | `front_layers[]` | `[]` | 无 | 从硅面向外依次列出各层。每层需提供 `name`、`material`（`"SiO2"`、`"air"` 或 `"Al"`）和 `thickness_um`。 |
 | `width_um` | 铺满整个面 | `um` | 横向宽度，小于 `p_x` |
 | `centre_um` | `0` | `um` | 区间中点相对条中心的偏移量。指定 `centre_um` 时须提供 `width_um`。若区间跨过节距边界，超出的部分从另一侧延续。 |
-| `electrode` | 无 | 无 | 金属层必须提供 `width_um` 和 `electrode`。后者应与对应注入区的 `electrode` 相同。介质层不填写 `electrode`。 |
+| `electrode` | 无 | 无 | 金属层必须提供 `width_um` 和 `electrode`。后者必须与正面注入区的 `electrode` 同名，名称不能为空。介质层不填写 `electrode`。 |
 
 一层只覆盖部分宽度时，旁边填的是外侧下一个铺满的层的材料，外侧没有铺满的层时是空气。上例的铝条两侧因此是钝化层的 `SiO2`。
 
-同一电极只要有一层金属直接接触硅面，程序就将该电极的金属与注入条视为同一个导体，采用直流读出。如果该电极的所有金属层都与硅面隔着介质（如上例），注入条负责收集电荷，金属负责读出信号。这种结构要求单个读出电极重复排列成一行，并提供 `bias_resistance_ohm`。程序优先使用器件文件中的 `coupling_capacitance_pF`，省略时使用场求解得到的耦合电容。电路见 [`core/field`](../core/field.md#器件电路参数)。
+同一电极只要有一层金属直接接触硅面，程序就将该电极的金属与注入条视为同一个导体，采用直流读出。如果该电极的所有金属层都与硅面隔着介质（如上例），注入条负责收集电荷，金属负责读出信号。这种结构要求 `read_out_contact` 只列一个重复排列的电极，`read_ele_num` 大于 1，且器件没有 `resistive_layer`。器件还需提供 `bias_resistance_ohm`。程序优先使用器件文件中的 `coupling_capacitance_pF`，省略时使用场求解得到的耦合电容。电路见 [`core/field`](../core/field.md#器件电路参数)。
 
 读入器件文件时由它生成 `doping` 与 `mesh.2D_mesh`；文件里另写了这两项且与生成的不同时，抛出 `ValueError`。`cross_section` 用于 `electrodes` 为 `"strip"` 的硅器件；它与 `metal_layers.front` 只能写其一，与 `metal_layers.back` 可以同时写。权重场在各层与外面的空气里也求解（见 [`core/field`](../core/field.md#分区域求解)），Geant4 按同一份剖面建各层和每一根金属条（见 [`core/deposit`](../core/deposit.md)）。
 
