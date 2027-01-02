@@ -4,6 +4,8 @@ import math
 import numbers
 from dataclasses import dataclass, replace
 
+from ..device.geometry import source_names
+
 # the temperature of the circuit in ngspice [C], which the dtemp of a resistor
 # counts from (ngspice User's Manual, "Resistors")
 CIRCUIT_TEMPERATURE_C = 27.0
@@ -96,6 +98,13 @@ def planar_circuit(
             "A coupling capacitance needs a bias resistance: without it the "
             "electrode has no DC potential"
         )
+    return _planar_cell(
+        electrode, depleted_capacitance_f, back, bias_resistance_ohm, coupling_capacitance_f, temperature_k
+    )
+
+
+def _planar_cell(electrode, depleted_capacitance_f, back, bias_resistance_ohm, coupling_capacitance_f, temperature_k):
+    """One position. Other positions on the same implant can supply its DC path."""
     pad = f"{electrode}_pad"
     lines = [f"C{electrode}_depleted {pad} {back} {depleted_capacitance_f:.9g}"]
     if bias_resistance_ohm is not None:
@@ -115,6 +124,62 @@ def planar_circuit(
         sources={electrode: (back, pad)},
         outputs={electrode: output},
     )
+
+
+def strip_array(shunts, mutual, back, bias_ohm, coupling_f, temperature_k, rc, line_ohm):
+    """Build the same transverse network at every y, before linking the two rails.
+
+    shunts maps each strip to its implant/metal depletion capacitances,
+    the two shunts to omitted neighbours [F], and whether it ends a row.
+    line_ohm gives the end-to-end implant and metal resistances.
+    """
+    segments = rc["segments"] if rc else 0
+    if rc and (coupling_f is None or not math.isfinite(coupling_f) or coupling_f <= 0):
+        raise ValueError("electrode_rc requires coupling_capacitance_pF or a positive field coupling")
+    if coupling_f is not None and bias_ohm is None:
+        raise ValueError("A coupling capacitance needs a bias resistance")
+    names = {e: source_names(e, segments + 1) if rc else [e] for e in shunts}
+    bias = segments if rc and rc["bias_end"] == "high" else 0
+    readout = segments if rc and rc["readout_end"] == "high" else 0
+    sections = []
+    for k in range(segments + 1):
+        share = (0.5 if k in (0, segments) else 1.0) / segments if rc else 1.0
+        parts, cells, metals, omitted = [], [], [], []
+        for electrode, (implant_f, metal_f, left_i, left_m, last) in shunts.items():
+            name = names[electrode][k]
+            cell = _planar_cell(
+                name, implant_f * share, back, bias_ohm if k == bias else None,
+                None if coupling_f is None else coupling_f * share, temperature_k,
+            )
+            cells.append(cell)
+            pad, port = cell.sources[name][1], cell.outputs[name]
+            if metal_f is not None:
+                metals.append(f"C{name}_port_depleted {port} {back} {metal_f * share:.9g}")
+            for suffix, node, farad in (("", pad, left_i), ("_port", port, left_m)):
+                if farad > 0:
+                    omitted.append(f"C{name}{suffix}_left_out {node} 0 {farad * share:.9g}")
+            if last:
+                parts.append(row_of_electrodes(cells, *([v * share for v in group] for group in mutual)))
+                cells = []
+        section = side_by_side(parts)
+        sections.append(replace(section, lines=section.lines + tuple(metals + omitted)))
+    if not rc:
+        return sections[0]
+
+    lines = [line for section in sections for line in section.lines]
+    sources = {}
+    outputs = {}
+    for electrode, sites in names.items():
+        pads, ports = [], []
+        for name, section in zip(sites, sections, strict=True):
+            sources[name] = section.sources[name]
+            pads.append(sources[name][1])
+            ports.append(section.outputs[name])
+        outputs[electrode] = ports[readout]
+        for nodes, ohm in zip((pads, ports), line_ohm, strict=True):
+            for a, b in zip(nodes, nodes[1:]):
+                lines.append(resistor(f"R{a}_line", a, b, ohm / segments, temperature_k))
+    return DeviceCircuit(tuple(lines), sources, outputs)
 
 
 def behind_metal(circuit, resistance_ohm, temperature_k=None):
@@ -137,7 +202,7 @@ def side_by_side(circuits):
     sources: dict = {}
     outputs: dict = {}
     for circuit in circuits:
-        twice = sorted(set(sources) & set(circuit.sources))
+        twice = sorted(sources.keys() & circuit.sources.keys())
         if twice:
             raise ValueError(f"The electrodes {twice} stand in two circuits")
         lines.extend(circuit.lines)

@@ -261,6 +261,12 @@ where:
 
 Approximation: outside $1675$–$1825\ ^\circ\text{C}$, Eq. (22) is an extrapolation (a code comment cites $1500\ ^\circ\text{C}$ for sicar3).
 
+#### Resistance along a strip
+
+The implant and readout metal share $n$ intervals along their length $L$ in cm. The $n+1$ sites run from the low to the high y end. Each layer has its own series resistance per cm times $L/n$ between adjacent sites. This replaces the lumped one-third metal resistance.
+
+Each end receives $1/(2n)$ and each interior site $1/n$ of every depletion, coupling, mutual and omitted-neighbour capacitance. Capacitors join corresponding sites in the same row. The induced current enters the implant in parallel with its local depleted capacitance. The bias resistor attaches once at the chosen implant end and the amplifier at the chosen metal end. The opposite ends are open. All sites share the same undepleted bulk circuit.
+
 #### Lateral conduction within an electrode
 
 A partially metallized resistive sheet can deliver similar integrated charge with different rise times and peaks. Its grid uses the sheet resistance above and assigns depleted capacitance in proportion to cell area. Current flows from the back of the depleted layer to each cell. All cells under one direct metal contact share one output node. Uncontacted outer edges are open.

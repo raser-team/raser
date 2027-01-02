@@ -262,6 +262,17 @@ In the current implementation, the mesh is still written in a single `mesh` sect
 | `field_dimension` | `default_dimension` | None | Field solving dimension overriding `default_dimension`, assigned to `Detector.dimension` on construction |
 | `area_factor` | None (downstream `field` defaults to `1.0`) | 1D $\text{cm}^2$, 2D $\text{cm}$, 3D dimensionless | Area or length factor converting 1D or 2D IV, CV, and specific impedance to whole-device totals (mapped verbatim as an attribute when given) |
 
+### Resolving positions within separate electrodes
+
+An optional `electrode_rc` block in the device definition leaves existing devices unchanged when omitted. A continuous sheet with one weighting potential still uses `resistive_layer`. The two are mutually exclusive. The existing `electrodes` selects the geometry. Counts are positive integers. Resistances, capacitances and dimensions are finite positive numbers.
+
+- Strips require `segments`, `y_um`, `implant_resistance_ohm_per_cm`, `bias_end` and `readout_end`. List the actual increasing `[start, end]` in µm for each row in order, even for one row. The intervals have equal lengths and equal subdivision counts, lie inside their rows and cannot touch. Their lengths exclude gaps. The implant bias and metal readout each use `low` or `high` for the lower or higher y end, common to all rows.
+- Both line resistances are in Ω/cm. Give `metal_resistance_ohm_per_cm` and `bias_resistance_ohm` at the top level. Use `coupling_capacitance_pF` per strip when supplied, otherwise the metal coupling from the field is required at circuit construction.
+- A directly read pad or pixel requires `grid` as `[nx, ny]`, `sheet_resistance` in Ω/square and one metal contact. The grid occupies the device plane for a pad or repeats over each pitch cell for pixels. Give either `contact` as inclusive zero-based `[first_x, last_x, first_y, last_y]` or `opening_radius_um` for a centred circular window. Its radius cannot exceed half the shorter side. Cells centred on or outside the circle touch the metal. Resolve both regions. Do not supply strip metal resistance, bias resistance or coupling capacitance for these directly read grids.
+- Missing fields, invalid types, incompatible settings and out-of-bounds contacts or conductors raise `ValueError`. Recompute position currents after changing the grid, intervals or number of segments. Changing only resistance, metal contact or readout end allows the same currents when field boundary conditions stay fixed.
+
+For strips the parallel-plate area is the pitch times the conductor length. Capacitance per unit length from a row uses this same length. An explicit total per strip takes precedence.
+
 ### Library Components
 
 See [device components](../components/device.md) for the inventory, dimensions and sources.

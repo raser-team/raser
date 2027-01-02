@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cross_section
-from .geometry import layout_rows
+from .geometry import layout_rows, validate_electrode_rc
 from .outer_edge import (
     LATERAL_SPACING_KEYS, PORT_KEYS, PORT_NAMES, PROFILE_TERMS, activated_profiles, validate_outer_edge,
 )
@@ -227,6 +227,10 @@ _DEVICE_TREE: dict[str, Any] = {
     },
     "parameter": dict.fromkeys(("name", "value")),
     "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
+    "electrode_rc": dict.fromkeys((
+        "segments", "y_um", "implant_resistance_ohm_per_cm", "bias_end", "readout_end",
+        "grid", "sheet_resistance", "contact", "opening_radius_um",
+    )),
     "resistive_layer": {
         **dict.fromkeys(("contact", "sheet_resistance", "implanted", "thickness", "anneal",
                          "grounded", "strips", "pads")),
@@ -268,7 +272,7 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
         for key, item in content.items():
             child = schema.get(key) if isinstance(schema, dict) else None
             item = read(item, child, f"{path}.{key}" if path else key)
-            if item != {}:
+            if item != {} or key == "electrode_rc":
                 result[key] = item
         return result
 
@@ -776,6 +780,9 @@ class Detector:
             self.p_x = self.device_dict["p_x"]
             self.p_y = self.device_dict["p_y"]
 
+        if "electrode_rc" in self.device_dict:
+            validate_electrode_rc(self)
+
     @property
     def is_strip(self):
         return self.electrodes == 'strip'
@@ -785,6 +792,9 @@ class Detector:
         return self.electrodes == 'pixel'
 
     def _readout_area_um2(self):
+        if self.is_strip and "electrode_rc" in self.device_dict:
+            low, high = self.electrode_rc["y_um"][0]
+            return self.p_x * (high - low)
         if self.is_strip or self.is_pixel:
             return float(self.p_x) * float(self.p_y)
         return float(self.l_x) * float(self.l_y)

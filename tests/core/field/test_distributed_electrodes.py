@@ -1,12 +1,17 @@
 """Electrical checks on independent grids and on the metal surrounding a window."""
 
+import re
+
 import numpy as np
 import pytest
 from scipy.sparse.linalg import eigsh
 from scipy.special import jn_zeros
 
+from raser.core.device.build_device import Detector
+from raser.core.device.geometry import channel_names, current_channels
+from raser.core.field.circuit_parameters import device_circuit, part_of_row
 from raser.core.field.device_circuit import side_by_side
-from raser.core.field.resistive_layer import electrode_grid, outside_opening
+from raser.core.field.resistive_layer import electrode_grid, outside_opening, shares
 from raser.core.readout.linear_mna import assemble
 
 
@@ -62,3 +67,165 @@ def test_opening_must_fit_and_have_a_contact():
         outside_opening((9, 9), (200, 100), 51)
     with pytest.raises(ValueError, match="resolve"):
         outside_opening((2, 2), (100, 100), 50)
+
+
+# Synthetic dimensions and circuit values for electrical checks only.
+STRIP = {
+    "segments": 4,
+    "y_um": [[500, 10500]],
+    "bias_end": "low",
+    "readout_end": "high",
+    "implant_resistance_ohm_per_cm": 4000,
+}
+ROW = {
+    "unit": "F/cm",
+    "total": 2e-12,
+    "to": {"neighbour1": 1e-12},
+    "neighbours_coupled": 1,
+    "metal": {
+        "coupling": 10e-12,
+        "to": {"neighbour1": 0.1e-12, "bot": 0.02e-12},
+        "to_implants": {"neighbour1": 0.2e-12},
+    },
+}
+
+
+def _strips(rc=STRIP, **settings):
+    data = {
+        **Detector("ITk-Si-strip").device_dict,
+        "l_y": 11000,
+        "read_ele_num": 5,
+        "metal_resistance_ohm_per_cm": 20,
+        "bias_resistance_ohm": 1e6,
+        **settings,
+    }
+    if rc is not None:
+        data["electrode_rc"] = rc
+    return Detector("ITk-Si-strip", data)
+
+
+def _pad(rc, **settings):
+    return Detector(
+        "NJU-PiN", {**Detector("NJU-PiN").device_dict, "electrode_rc": rc, **settings}
+    )
+
+
+def test_each_segment_keeps_both_layers_and_the_undepleted_back():
+    device = _strips()
+    names = channel_names(device)
+    whole, values = device_circuit(
+        device, names, row=ROW, solved_undepleted=(100, 1e-12)
+    )
+    assert list(whole.sources) == current_channels(device)
+    assert list(whole.outputs) == names
+    assert whole.outputs["top3"] == "top3_rc4_port"
+    assert {a for a, _ in whole.sources.values()} == {"undepleted"}
+    assert values["metal_resistance"] is None
+    assert values["coupling_capacitance"]["from"] == "field"
+    assert values["junction_capacitance"]["farad"]["top3"] == 2e-12
+    lines = [line.split() for line in whole.lines]
+    assert [item[1] for item in lines if item[0].endswith("_bias")] == [
+        f"{e}_rc0_pad" for e in names
+    ]
+    for rail, resistance in (("pad", 1000), ("port", 5)):
+        assert [
+            float(item[3]) for item in lines if item[0].endswith(f"_{rail}_line")
+        ] == [resistance] * 20
+    # Compare every capacitor to the unsplit row of the same active length.
+    ref, _ = device_circuit(
+        _strips(None, l_y=10000, metal_resistance_ohm_per_cm=None),
+        names,
+        row=ROW,
+        solved_undepleted=(100, 1e-12),
+    )
+
+    def caps(lines):
+        totals = {}
+        for line in lines:
+            if line.startswith("C"):
+                name, a, b, value = line.split()
+                steps = re.findall(r"_rc(\d+)", name)
+                assert len(set(steps)) <= 1
+                pair = tuple(re.sub(r"_rc\d+", "", node) for node in (a, b))
+                totals[pair] = totals.get(pair, 0) + float(value)
+        return totals
+
+    assert caps(whole.lines) == pytest.approx(caps(ref.lines), abs=1e-24)
+    assert [
+        float(item[3])
+        for item in lines
+        if item[0].startswith("Ctop3_") and item[0].endswith("_coupling")
+    ] == pytest.approx([1.25e-12, 2.5e-12, 2.5e-12, 2.5e-12, 1.25e-12], abs=1e-24)
+    local = part_of_row(
+        device, names, ["top3_rc2"], 1, row=ROW, solved_undepleted=(100, 1e-12)
+    )
+    assert list(local.outputs) == names[1:4]
+    assert list(local.sources) == current_channels(device)[5:20]
+    assert any("_left_out" in item for item in local.lines)
+    assert sum(item.startswith("C_undepleted_rest ") for item in local.lines) == 1
+
+
+def test_positions_resolve_within_one_conductor():
+    strip = _strips()
+    assert shares(strip, (strip.l_x / 2, 500)) == {10: 1.0}
+    assert shares(strip, (strip.l_x / 2, 10500)) == {14: 1.0}
+    assert shares(strip, (strip.l_x / 2, 2375)) == {10: 0.25, 11: 0.75}
+    with pytest.raises(ValueError, match="No strip"):
+        shares(strip, (strip.l_x / 2, 200))
+    grid = _pad(
+        {"grid": [5, 5], "contact": [0, 0, 0, 4], "sheet_resistance": 1000},
+        electrodes="pixel",
+        x_ele_num=2,
+        y_ele_num=1,
+        p_x=2500,
+        p_y=5000,
+    )
+    assert shares(grid, (500, 1000)) == {0: 0.25, 1: 0.25, 5: 0.25, 6: 0.25}
+    assert shares(grid, (1000, 1000)) == {5: 0.25, 6: 0.25, 10: 0.25, 11: 0.25}
+    assert shares(grid, (5000, 5000)) == {49: 1.0}
+    circuit, _ = device_circuit(grid, channel_names(grid), 2e-12)
+    assert list(circuit.sources) == current_channels(grid)
+    assert list(circuit.outputs) == channel_names(grid)
+    assert len(circuit.sources) == 50 and len(circuit.outputs) == 2
+    disk = _pad({"grid": [5, 5], "opening_radius_um": 2200, "sheet_resistance": 1000})
+    single, _ = device_circuit(disk, channel_names(disk), 2e-12)
+    assert len(single.sources) == 25 and len(single.outputs) == 1
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"segments": True},
+        {"segments": 0},
+        {"bias_end": "left"},
+        {"readout_end": None},
+        {"y_um": [[1, 2], [4, 5]]},
+        {"y_um": [[4, 3]]},
+        {"y_um": [[0, 11001]]},
+        {"implant_resistance_ohm_per_cm": float("inf")},
+        {"contact": [0, 1, 1, 2]},
+    ],
+)
+def test_bad_strip_parameters(over):
+    with pytest.raises(ValueError, match="electrode_rc"):
+        _strips({**STRIP, **over})
+
+
+def test_missing_coupling_and_mixed_definitions_are_errors():
+    strips = _strips()
+    with pytest.raises(ValueError, match="coupling_capacitance"):
+        device_circuit(strips, channel_names(strips), 1e-12)
+    with pytest.raises(ValueError, match="metal_resistance"):
+        _strips(metal_resistance_ohm_per_cm=None)
+    with pytest.raises(ValueError, match="resistive_layer"):
+        _strips(resistive_layer={"contact": "top"})
+    rc = {"grid": [5, 5], "sheet_resistance": 1000, "contact": [0, 0, 0, 4]}
+    for bad in (
+        {},
+        {**rc, "opening_radius_um": 200},
+        {**rc, "sheet_resistance": 0},
+        {**rc, "grid": [2.0, 4]},
+        {**rc, "contact": [0, 0, 0, 5]},
+    ):
+        with pytest.raises(ValueError, match="electrode_rc"):
+            _pad(bad)

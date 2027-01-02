@@ -276,6 +276,91 @@ def channel_names(my_d) -> list[str]:
     return electrode_names(my_d.read_out_contact, my_d.read_ele_num)
 
 
+def validate_electrode_rc(device):
+    """Check independent conductor extents and connections in device units."""
+    data = device.device_dict
+    rc = data["electrode_rc"]
+    if not isinstance(rc, dict) or not rc or "resistive_layer" in data or device.direct_edep:
+        raise ValueError("electrode_rc requires independent signal electrodes without resistive_layer")
+
+    def positive(block, key):
+        x = block.get(key)
+        if type(x) not in (int, float) or not math.isfinite(x) or x <= 0:
+            raise ValueError(f"electrode_rc requires a finite positive {key}")
+
+    if "capacitance_pF" in data:
+        positive(data, "capacitance_pF")
+    for pitch in (device.p_x, device.p_y):
+        if type(pitch) not in (int, float) or not math.isfinite(pitch) or pitch <= 0:
+            raise ValueError("electrode_rc needs finite positive cell dimensions")
+    if device.is_strip:
+        if set(rc) - {"segments", "y_um", "implant_resistance_ohm_per_cm", "bias_end", "readout_end"}:
+            raise ValueError("electrode_rc: strips take segments along y, not a sheet grid")
+        if type(rc.get("segments")) is not int or rc["segments"] < 1:
+            raise ValueError("electrode_rc.segments must be a positive integer")
+        for key in ("bias_end", "readout_end"):
+            if rc.get(key) not in ("low", "high"):
+                raise ValueError(f"electrode_rc.{key} must be low or high")
+        positive(rc, "implant_resistance_ohm_per_cm")
+        positive(data, "metal_resistance_ohm_per_cm")
+        positive(data, "bias_resistance_ohm")
+        if data.get("coupling_capacitance_pF") is not None:
+            positive(data, "coupling_capacitance_pF")
+        bounds = [row.y_um for row in layout_rows(device)] or [(0, device.l_y)]
+        spans = rc.get("y_um")
+        if not isinstance(spans, list) or len(spans) != len(bounds):
+            raise ValueError("electrode_rc.y_um needs one [low, high] interval per row")
+        previous = -math.inf
+        for span, (low, high) in zip(spans, bounds, strict=True):
+            if (not isinstance(span, list) or len(span) != 2
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in span)
+                    or not low <= span[0] < span[1] <= high or span[0] <= previous
+                    or not math.isclose(span[1] - span[0], spans[0][1] - spans[0][0])):
+                raise ValueError("electrode_rc.y_um needs disjoint equal lengths inside the rows")
+            previous = span[1]
+        return
+
+    if set(rc) - {"grid", "sheet_resistance", "contact", "opening_radius_um"} or any(
+        data.get(k) is not None for k in ("metal_resistance_ohm_per_cm", "bias_resistance_ohm", "coupling_capacitance_pF")
+    ):
+        raise ValueError("electrode_rc: a directly read grid cannot use strip parameters")
+    positive(rc, "sheet_resistance")
+    grid = rc.get("grid")
+    if not isinstance(grid, list) or len(grid) != 2 or any(type(n) is not int or n < 1 for n in grid):
+        raise ValueError("electrode_rc.grid needs two positive integers")
+    if ("contact" in rc) == ("opening_radius_um" in rc):
+        raise ValueError("electrode_rc needs exactly one of contact and opening_radius_um")
+    if "contact" in rc:
+        span = rc["contact"]
+        if (not isinstance(span, list) or len(span) != 4 or any(type(i) is not int for i in span)
+                or not (0 <= span[0] <= span[1] < grid[0] and 0 <= span[2] <= span[3] < grid[1])):
+            raise ValueError("electrode_rc.contact needs [x_first, x_last, y_first, y_last] inside grid")
+    else:
+        positive(rc, "opening_radius_um")
+        if 2 * rc["opening_radius_um"] > min(device.p_x, device.p_y):
+            raise ValueError("electrode_rc.opening_radius_um exceeds the cell")
+
+
+def sites_per_electrode(device):
+    rc = getattr(device, "electrode_rc", None)
+    if rc is None:
+        return 1
+    return rc["segments"] + 1 if device.is_strip else math.prod(rc["grid"])
+
+
+def source_names(electrode, count):
+    """One current input per site, including those on a common contact."""
+    return [f"{electrode}_rc{k}" for k in range(count)]
+
+
+def current_channels(device):
+    names = channel_names(device)
+    if getattr(device, "electrode_rc", None) is None:
+        return names
+    count = sites_per_electrode(device)
+    return [source for name in names for source in source_names(name, count)]
+
+
 def channel_index(x_index: int, y_index: int, my_d) -> int:
     """Index into the currents array for electrode cell `(x_index, y_index)`."""
     if layout_rows(my_d):
@@ -534,6 +619,7 @@ def section_solve_device(
     old_name = str(device_dict["det_name"])
     canonical = copy.deepcopy(dict(device_dict))
     canonical.pop("layout", None)
+    canonical.pop("electrode_rc", None)
     canonical.pop("comment", None)
     canonical["det_name"] = section_name
     canonical["l_x"] = float(canonical["p_x"])
