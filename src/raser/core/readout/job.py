@@ -10,7 +10,8 @@ from threading import Lock
 import h5py
 import numpy as np
 
-from raser.core.current.currents import read_currents
+from raser.core.current.currents import EventCurrents, read_currents
+from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.supports import process
 from raser.supports.steps import ceil_step
 
@@ -22,6 +23,7 @@ from .spectral_noise import (
     noise_from_bin_power,
     power_spectrum,
     prepare_noise_plan,
+    total_noise,
 )
 from .spice import output_noise_spectrum
 from .spice import solve
@@ -29,6 +31,7 @@ from .waveforms import EventWaveforms
 from .waveforms import _append_waveforms_to_file
 from .waveforms import _create_waveforms_in_file
 from .waveforms import _validated_traces
+from .waveforms import _write_enc_to_file
 from .waveforms import _write_noise_spectra_to_file
 from .window import PROBE_CHARGE_C
 
@@ -206,6 +209,16 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
         yield list(zip(batch, solved, strict=True))
 
 
+def _analysed(circuit):
+    """For every output of the circuit the output that stands for it: the
+    middle one of its group of circuit.alike, or itself."""
+    taken = {output: output for output in circuit.outputs}
+    for group in circuit.alike:
+        for output in group:
+            taken[output] = group[len(group) // 2]
+    return taken
+
+
 def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     """Noise spectrum of every output of the circuit, as
     spice.output_noise_spectrum gives it, shape (outputs, frequencies) in
@@ -214,10 +227,7 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     group, the others their own. Each spectrum analysed takes the whole
     circuit."""
     outputs = list(circuit.outputs)
-    taken = {output: output for output in outputs}
-    for group in circuit.alike:
-        for output in group:
-            taken[output] = group[len(group) // 2]
+    taken = _analysed(circuit)
     analysed = list(dict.fromkeys(taken[output] for output in outputs))
     frequencies, densities = output_noise_spectrum(
         chain, circuit, lowest_hz, highest_hz, analysed
@@ -225,6 +235,35 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     return frequencies, np.array(
         [densities[analysed.index(taken[output])] for output in outputs]
     )
+
+
+def _enc(charge_c, noise_v, peak_v):
+    """Equivalent noise charge [electrons]; NaN where the charge moves nothing."""
+    return charge_c * noise_v / peak_v / ELEMENTARY_CHARGE_C if peak_v > 0 else math.nan
+
+
+def _injected(chain, currents, circuit, part_of, cable, name, before, count):
+    """The rest [V] of an output and its largest deviation from it [V] for
+    PROBE_CHARGE_C put on its electrode within one bin, on the record of the
+    events: where their currents begin, and as long."""
+    if count <= before:
+        return math.nan, 0.0
+    start = max(before, 1)
+    current = np.zeros((len(currents.electrodes), count))
+    # A one-bin event still needs the resting voltage for its own ENC.
+    if start < count:
+        current[currents.electrodes.index(name), start] = PROBE_CHARGE_C / currents.dt
+    event = EventCurrents(0, 0.0, current, np.zeros(len(current)), 0.0)
+    if part_of is None:
+        voltage = _solve(chain, currents, event, circuit, cable)[name]
+    else:
+        voltage = _solve_part(chain, currents, event, part_of, [name], cable)[name]
+    rest = voltage[0]
+    if cable is not None:
+        voltage = through_cable(
+            cable.component, cable.length_m[name], voltage, currents.dt
+        )
+    return rest, np.abs(voltage - rest).max()
 
 
 def write_waveforms(
@@ -293,6 +332,10 @@ def write_waveforms(
     PART_EDGE of the largest of the event are stored, each with its noise:
     those the event hit, its charge or the crosstalk of it. An event without
     current stores none, and no noise.
+
+    With noise, and where every output has the name of an electrode of the
+    currents, the file has the equivalent noise charge too, as
+    waveforms.read_enc gives it.
     """
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
@@ -374,6 +417,42 @@ def write_waveforms(
                     plans[key] = prepare_noise_plan(in_band, count)
                 return plans[key]
 
+    # an output that is not that of one electrode has no charge of its own
+    with_enc = noise_seed is not None and set(outputs) <= set(currents.electrodes)
+    if with_enc:
+        noise_v = {
+            name: total_noise(frequencies, spectra[place[name]]) for name in outputs
+        }
+        # an output has the answer of the one its noise is taken from, unless
+        # their cables differ
+        stands = {
+            name: other
+            if cable is None or cable.length_m[other] == cable.length_m[name]
+            else name
+            for name, other in _analysed(circuit).items()
+        }
+        answers = {
+            name: _injected(
+                chain, currents, circuit, part_of, cable, name, before, count
+            )
+            for name in dict.fromkeys(stands.values())
+        }
+        injected = {name: answers[stands[name]] for name in outputs}
+        enc_injection = [
+            _enc(PROBE_CHARGE_C, noise_v[name], injected[name][1]) for name in outputs
+        ]
+
+    def event_enc(event, names, voltage):
+        """The ENC [electrons] of the electrode with the most net charge, for
+        the currents of the event, and its place among the outputs; NaN and
+        -1 without net charge or when that electrode has no stored output."""
+        charges = np.abs(event.current.sum(axis=1)) * currents.dt
+        name = currents.electrodes[int(charges.argmax())]
+        if name not in names or charges.max() == 0:
+            return math.nan, -1
+        peak = np.abs(voltage[names.index(name)] - injected[name][0]).max()
+        return _enc(charges.max(), noise_v[name], peak), place[name]
+
     def calculate(event):
         bins = event.current.shape[1]
         hit = _hit(currents.electrodes, event)
@@ -410,6 +489,7 @@ def write_waveforms(
                     for name, trace in zip(names, voltage)
                 ]
             ).reshape(len(names), count)
+        enc = event_enc(event, names, voltage) if with_enc else None
         if noise_seed is not None and names:
             voltage = voltage + np.array(
                 [
@@ -421,9 +501,10 @@ def write_waveforms(
                     for name in names
                 ]
             )
-        return EventWaveforms(
+        record = EventWaveforms(
             event.event, event.t0 - before * currents.dt, voltage, names
         )
+        return record, enc
 
     def records():
         if not small_signal:
@@ -442,10 +523,14 @@ def write_waveforms(
         _create_waveforms_in_file(
             file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
         )
-        for record in records():
+        encs = []
+        for record, enc in records():
+            encs.append(enc)
             traces = _validated_traces(outputs, record, pulse_edge)
             _append_waveforms_to_file(
                 file, outputs, currents.dt, pre_window, record, traces
             )
         if noise_seed is not None:
             _write_noise_spectra_to_file(file, frequencies, spectra)
+        if with_enc:
+            _write_enc_to_file(file, encs, enc_injection)

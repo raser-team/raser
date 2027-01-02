@@ -12,7 +12,7 @@
 
 `readout.small_signal` 是选填布尔值。省略或设为 `false` 时，程序逐事例求解瞬态。设为 `true` 时，程序在静态工作点计算冲激响应，再对事例分批卷积。两种模式都根据电路选择求解器。对于线性时不变电路，卷积在数学上精确。`SantaCruz` 含 BJT 和 ESD 二极管，程序使用 `ngspice` 求解瞬态或探针响应。它的卷积仅适用于小信号，大脉冲可能出现非线性偏差，程序不会自动切换模式。计算方法见[电子学读出](../core/readout.md)。
 
-省略该键时，`readout` 节点的设置中不包含它。显式写入的值进入每个 `readout` 切片的节点指纹。省略、`false` 和 `true` 三种配置共用上游电流，各自复用版本 `6` 的读出节点及其下游结果。
+省略该键时，`readout` 节点的设置中不包含它。显式写入的值进入每个 `readout` 切片的节点指纹。省略、`false` 和 `true` 三种配置共用上游电流，各自复用版本 `8` 的读出节点及其下游结果。
 
 本环节把各电极的感应电流送进器件等效电路和 `amplifier` 指定的前端放大器链，算出每个事例各输出通道的电压波形、器件电路参数记录及脉冲方向（`"rising"` 或 `"falling"`），写进波形文件。`readout` 有自己的种子，在确定性参数树上由主种子、作业号、走到本环节为止实际读过的扫描参数和环节名经 `numpy.random.SeedSequence` 派生（明文记入 `run.json` 的 `job_seeds` 与 `node.json` 的 `inputs.seed`、`job.seed`，见[实验、扫描点与种子](../lifecycle/experiments.md#种子)），控制热噪声抽样，和 `deposit`、`current` 的种子一样进本环节节点的指纹；只有带种子的运行为每个被存储的通道独立抽样叠加时域热噪声。每个事例只存最大绝对电压摆幅不小于该事例最大通道摆幅 `1e-3` 倍的输出通道；没有非零感应电流的事例存 `0` 个通道。读出阶段沿用沉积事例的相对时间；准直源重放保留同一次衰变中各粒子的时间差，源出射概率只用于计数率换算，不改变单条波形的幅度。
 
@@ -320,7 +320,9 @@ FileNotFoundError: no field of <det_name> ready for this run: solve it with `ras
   | 数据集（`datasets`） | `voltage` | `(sum(stored * count),)`，`float64`（`gzip` 压缩） | $\text{V}$ | 按事例和存储通道依次展开的时间箱中心输出电压，每通道占所属事例的 `count` 个点 |
   | 数据集（`datasets`） | `noise_frequency` | `(frequencies,)`，`float64` | $\text{Hz}$ | 噪声谱的频率点 |
   | 数据集（`datasets`） | `noise_density` | `(outputs, frequencies)`，`float64` | $\text{V}/\sqrt{\text{Hz}}$ | 各输出的噪声幅度谱密度，含电缆，即给存了的波形加噪声所用的谱；`digitizer` 从它抽未命中事例的纯噪声窗 |
-  `readout` 采用节点版本 `6`，冲激响应图和阻性网络节点的输入包含 `version: 1`。这样可以避免复用旧求解器生成的波形、噪声谱和曲线。版本 `5` 开始，每个作业在同一位置共用标准记录窗长。版本 `4` 中，事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
+  | 数据集（`datasets`） | `enc`、`enc_index` | `(events,)`，`float64`、`int64` | $e$、无 | 各事例的等效噪声电荷和对应电极的下标；加噪声且各输出与电极同名时才有，见[等效噪声电荷](../core/readout.md#等效噪声电荷) |
+  | 数据集（`datasets`） | `enc_injection` | `(outputs,)`，`float64` | $e$ | 各输出对瞬间注入的等效噪声电荷，条件同上 |
+  `readout` 采用节点版本 `8`，冲激响应图和阻性网络节点的输入包含 `version: 1`。这样可以避免复用旧求解器生成的波形、噪声谱和曲线。版本 `8` 多写了等效噪声电荷，波形和噪声谱与版本 `7` 相同。版本 `7` 改变了噪声的合成方法。版本 `5` 开始，每个作业在同一位置共用标准记录窗长。版本 `4` 中，事例电流 PWL 源合并连续零段内的冗余零点，改变 `ngspice` 瞬态自适应步长。版本 `3` 事例电流逐箱写入全部零点，版本 `2` 的节点没写噪声谱，版本 `1` 的按固定温度求噪声，`readout` 及下游重算（见[节点与指纹](../lifecycle/slices.md#节点与指纹)）。
 
 - **写：`nodes/readout/<节点号>/plots/`**。本次实际生效的前端电路图，同一作业内链、`.cir` 摘要、器件与电容相同的槽位只在第一个槽位的节点里留一份：`schematic.png`（与 `.pdf`）、`impulse_response.png`（与 `.pdf`）与 `impulse_response_<安全器件名>.png`（与 `.pdf`，文件名按 `device_figure_stem` 扁平编码并在过长时截断加摘要，图例保留原器件名）；阻性层器件额外含 `network_layout.png`（与 `.pdf`）及未超上限时的 `network_schematic.png`。
 - **写：`./afe/<链名>/nodes/<节点号>/`**（只在 `--draw schematic` 或 `--draw impulse_response` 时；写到一半是持锁写者自己的 `<节点号>.<进程号>_<随机数>.part`）。含 `node.json` 与 `plots/` 下的 `schematic.png`/`.pdf`（`--draw schematic`）或 `impulse_response.png`/`.pdf` 及有器件时的 `impulse_response_<安全器件名>.png`/`.pdf`（`--draw impulse_response`）。

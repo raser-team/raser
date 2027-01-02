@@ -733,7 +733,8 @@ def expand(
                         # 5: one standard record length across events.
                         # 6: SciPy MNA for linear signals and thermal noise.
                         # 7: exact circulant/Chebyshev stationary Gaussian noise synthesis.
-                        version=7,
+                        # 8: the equivalent noise charge in the file.
+                        version=8,
                     )
                 )
                 # What the digitizer draws, its clock phase and its jitter, is of
