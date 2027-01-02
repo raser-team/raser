@@ -1282,6 +1282,8 @@ def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
     active = workflow.of_run(wf, parsed["set"])
     idle = workflow._idle(active)
     assert workflow._is_idle("readout.ref1.amplifier.cable.name", idle)
+    assert not workflow._is_idle("readout.dut1.amplifier.cable.name", idle)
+    assert not workflow._is_idle("readout.ref10.amplifier.cable.name", idle)
     assert (
         workflow.slices.owners(
             active.slices,
@@ -1300,6 +1302,15 @@ def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
         )
         == set()
     )
+    assert (
+        workflow.slices.owners(
+            active.slices,
+            "readout.ref10.amplifier.cable.name",
+            idle,
+            options=parsed["set"],
+        )
+        == {0, 1}
+    )
     options, files = workflow._point(active, {"det_name": "TAICHU3"}, parsed["set"])
     assert "afe__dut1" in files
     assert "afe__ref1" not in files
@@ -1309,6 +1320,47 @@ def test_idle_per_position_amplifier_object_overrides_are_ignored_in_telescope(
         assert "readout.ref1.amplifier.cable.name" not in slice_view["options"]
     for validator in active.stage_validate:
         validator(options, files, set())
+
+    # Full dry_run against the real TAICHU3 telescope template config.
+    monkeypatch.undo()
+    from raser.supports.paths import project_root_context
+
+    telescope_mod = importlib.import_module("raser_bench.telescope")
+    real_tpl = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "raser"
+        / "templates"
+        / "telescope"
+        / "TAICHU3"
+        / "config.json"
+    )
+    real_proj = tmp_path / "real_taichu3"
+    real_exp = real_proj / "telescope"
+    real_exp.mkdir(parents=True)
+    real_cfg = json.loads(real_tpl.read_text(encoding="utf-8"))
+    real_cfg["reconstruction"]["hits"] = "deposit"
+    real_cfg["reconstruction"]["dut1.hits"] = "signal"
+    real_cfg["readout"]["amplifier"] = None
+    real_cfg["readout"]["dut1.amplifier"] = "Termination50"
+    real_cfg["readout"]["ref1.amplifier"] = {
+        "name": "cable+Termination50",
+        "cable": {"name": "Belden8259", "length_m": 1.0},
+    }
+    (real_exp / "config.json").write_text(json.dumps(real_cfg), encoding="utf-8")
+    with project_root_context(real_proj, telescope_mod.Telescope.components):
+        workflow.execute(
+            TELESCOPE,
+            {
+                "folder": str(real_proj),
+                "det_name": "TAICHU3",
+                "dry_run": True,
+                "jobs": 1,
+                "seed": 1,
+                "batch": False,
+                "mem": None,
+            },
+        )
 
 
 # Deliberate change: calling read_afe() inside _afe_node_snapshot() reads .cir

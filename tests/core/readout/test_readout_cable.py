@@ -1376,6 +1376,8 @@ def test_network_impulse_response_extends_bins_for_long_inline_cable():
 # channel of a two-channel nonlinear SantaCruz circuit has zero excitation.
 @pytest.mark.ngspice
 def test_inline_lossy_two_channel_single_excited_with_santacruz_converges():
+    import warnings
+
     from raser.core.current.currents import Currents, EventCurrents
     from raser.core.field.device_circuit import planar_circuit
     from raser.core.readout.job import _small_signals
@@ -1387,11 +1389,23 @@ def test_inline_lossy_two_channel_single_excited_with_santacruz_converges():
         outputs={"top1": "top1", "top2": "top2"},
         alike=(("top1", "top2"),),
     )
+    coupled_ch = DeviceCircuit(
+        lines=(
+            f"C1 top1 0 {c_f:.17g}",
+            f"C2 top2 0 {c_f:.17g}",
+            "Cm top1 top2 1e-14",
+        ),
+        sources={"top1": ("0", "top1"), "top2": ("0", "top2")},
+        outputs={"top1": "top1", "top2": "top2"},
+        alike=(("top1", "top2"),),
+    )
     one_ch = planar_circuit("top1", c_f)
     dt = 5e-12
     bins = 2000
     currents_2 = np.zeros((2, bins), dtype=np.float64)
     currents_2[0, 256] = 1e-15 / dt
+    currents_2_swapped = np.zeros((2, bins), dtype=np.float64)
+    currents_2_swapped[1, 256] = 1e-15 / dt
     currents_1 = currents_2[:1]
 
     chain_2 = named_chain(
@@ -1408,42 +1422,6 @@ def test_inline_lossy_two_channel_single_excited_with_santacruz_converges():
         },
         outputs=["top1"],
     )
-
-    out_2 = solve(
-        chain_2, ["top1", "top2"], dt, currents_2, two_ch, compress_zeros=True
-    )
-    out_1 = solve(chain_1, ["top1"], dt, currents_1, one_ch, compress_zeros=True)
-    dc_2 = spice.dc_outputs(chain_2, ["top1", "top2"], two_ch)
-    peak = float(np.max(np.abs(out_1[0] - dc_2[0])))
-    assert peak > 1e-3
-    assert float(np.max(np.abs(out_2[0] - out_1[0]))) / peak < 1e-4
-    assert float(np.max(np.abs(out_2[1] - dc_2[1]))) < 1e-12
-
-    ev_cur = np.zeros((2, 500), dtype=np.float64)
-    ev_cur[0, 10] = 1e-15 / dt
-    cur_obj = Currents(
-        electrodes=["top1", "top2"],
-        dt=dt,
-        events=[
-            EventCurrents(
-                event=1,
-                t0=0.0,
-                current=ev_cur,
-                charge=np.array([1e-15, 0.0], dtype=np.float64),
-                pairs=6241.5,
-            )
-        ],
-    )
-    batches = list(
-        _small_signals(chain_2, cur_obj, two_ch, None, None, 256, 500, bins)
-    )
-    assert len(batches) == 1 and len(batches[0]) == 1
-    _, solved_ss = batches[0][0]
-    assert set(solved_ss) == {"top1", "top2"}
-    assert float(np.max(np.abs(solved_ss["top1"] - dc_2[0]))) > 1e-3
-    assert float(np.max(np.abs(solved_ss["top2"] - dc_2[1]))) < 1e-12
-
-    # Mixed 0 m (excited) and 0.1 m (unexcited) cuts must also converge cleanly.
     chain_mixed = named_chain(
         {
             "name": "cable+SantaCruz+Gali52+Termination50",
@@ -1451,9 +1429,78 @@ def test_inline_lossy_two_channel_single_excited_with_santacruz_converges():
         },
         outputs=["top1", "top2"],
     )
-    out_mixed = solve(
-        chain_mixed, ["top1", "top2"], dt, currents_2, two_ch, compress_zeros=True
-    )
-    dc_mixed = spice.dc_outputs(chain_mixed, ["top1", "top2"], two_ch)
-    assert float(np.max(np.abs(out_mixed[0] - dc_mixed[0]))) > 1e-3
-    assert float(np.max(np.abs(out_mixed[1] - dc_mixed[1]))) < 1e-9
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+
+        out_2 = solve(
+            chain_2, ["top1", "top2"], dt, currents_2, two_ch, compress_zeros=True
+        )
+        out_1 = solve(chain_1, ["top1"], dt, currents_1, one_ch, compress_zeros=True)
+        dc_2 = spice.dc_outputs(chain_2, ["top1", "top2"], two_ch)
+        peak = float(np.max(np.abs(out_1[0] - dc_2[0])))
+        assert peak > 1e-3
+        assert float(np.max(np.abs(out_2[0] - out_1[0]))) / peak < 1e-4
+        assert float(np.max(np.abs(out_2[1] - dc_2[1]))) < 1e-12
+
+        ev_cur = np.zeros((2, 500), dtype=np.float64)
+        ev_cur[0, 10] = 1e-15 / dt
+        cur_obj = Currents(
+            electrodes=["top1", "top2"],
+            dt=dt,
+            events=[
+                EventCurrents(
+                    event=1,
+                    t0=0.0,
+                    current=ev_cur,
+                    charge=np.array([1e-15, 0.0], dtype=np.float64),
+                    pairs=6241.5,
+                )
+            ],
+        )
+        batches = list(
+            _small_signals(chain_2, cur_obj, two_ch, None, None, 256, 500, bins)
+        )
+        assert len(batches) == 1 and len(batches[0]) == 1
+        _, solved_ss = batches[0][0]
+        assert set(solved_ss) == {"top1", "top2"}
+        assert float(np.max(np.abs(solved_ss["top1"] - dc_2[0]))) > 1e-3
+        assert float(np.max(np.abs(solved_ss["top2"] - dc_2[1]))) < 1e-12
+
+        # Mixed 0 m (excited) and 0.1 m (unexcited) cuts must also converge cleanly.
+        out_mixed = solve(
+            chain_mixed, ["top1", "top2"], dt, currents_2, two_ch, compress_zeros=True
+        )
+        dc_mixed = spice.dc_outputs(chain_mixed, ["top1", "top2"], two_ch)
+        assert float(np.max(np.abs(out_mixed[0] - dc_mixed[0]))) > 1e-3
+        assert float(np.max(np.abs(out_mixed[1] - dc_mixed[1]))) < 1e-9
+
+        # Weakly coupled (10 fF) equal-length and mixed-length channels must
+        # converge cleanly without RuntimeWarning and preserve swap symmetry.
+        out_c1 = solve(
+            chain_2, ["top1", "top2"], dt, currents_2, coupled_ch, compress_zeros=True
+        )
+        out_c2 = solve(
+            chain_2,
+            ["top1", "top2"],
+            dt,
+            currents_2_swapped,
+            coupled_ch,
+            compress_zeros=True,
+        )
+        dc_c = spice.dc_outputs(chain_2, ["top1", "top2"], coupled_ch)
+        xtalk = float(np.max(np.abs(out_c1[1] - dc_c[1])))
+        assert xtalk > 1e-5
+        assert float(np.max(np.abs(out_c1[0] - out_c2[1]))) < 1e-12
+        assert float(np.max(np.abs(out_c1[1] - out_c2[0]))) < 1e-12
+
+        out_cm = solve(
+            chain_mixed,
+            ["top1", "top2"],
+            dt,
+            currents_2,
+            coupled_ch,
+            compress_zeros=True,
+        )
+        dc_cm = spice.dc_outputs(chain_mixed, ["top1", "top2"], coupled_ch)
+        assert float(np.max(np.abs(out_cm[1] - dc_cm[1]))) > 1e-5
