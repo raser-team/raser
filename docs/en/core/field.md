@@ -275,7 +275,7 @@ In a row of strip electrodes (a device that repeats one read-out electrode and h
 
 In a strip row read out from its metals, $C_k$ is split in three by Eq. (17a): $\tfrac12C^{\text{ii}}_kL$ between the implants, $\tfrac12C^{\text{mm}}_kL$ between the metals, and $\tfrac12C^{\text{mi}}_kL$ from the metal of each strip to the implant of the other. The capacitance of a metal to `undepleted` (`C<strip>_port_depleted`) is the sum of its capacitances in the second solve other than the coupling capacitance, less its part to the other strips of the row; that of the implant is the capacitance of the whole strip less that of the metal. Strips outside the section are at virtual ground here too (`C<strip>_port_left_out`). The coupling capacitance is `coupling_capacitance_pF`, or $C_{\text{c}}L$ when it is not given.
 
-The circuit record of a strip row also gives the capacitance between the read-outs, `between_ports`, as an LCR meter measures it: an AC voltage of $1\ \text{V}$ at $100\ \text{kHz}$ on the read-out electrode of a strip in the middle, those of its two neighbours grounded with their currents measured, the other read-out electrodes floating, and every implant grounded through its bias resistor,
+The circuit record of a strip row also gives the capacitance between the read-outs, `between_ports`, as an LCR meter measures it: an AC voltage of $1\ \text{V}$ at $100\ \text{kHz}$ on the read-out electrode of a strip in the middle, those of its two neighbours grounded with their currents measured, and the other read-out electrodes floating. If the device has bias resistors, each implant is grounded through its bias resistor.
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 

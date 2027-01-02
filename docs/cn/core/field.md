@@ -275,11 +275,11 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 读出极是金属的条形行，$C_k$ 按式 (17a) 拆成三类：注入条之间接 $\tfrac12C^{\text{ii}}_kL$，金属之间接 $\tfrac12C^{\text{mm}}_kL$，每根条的金属到对方的注入条接 $\tfrac12C^{\text{mi}}_kL$。金属接到 `undepleted` 的电容（`C<条>_port_depleted`）是第二个解里金属除耦合电容以外的电容之和，减去它到行内其他条的部分；注入条的这份电容是整条的那一份再减去金属的。段外的条同样在虚地上（`C<条>_port_left_out`）。耦合电容取 `coupling_capacitance_pF`，没有写时取 $C_{\text{c}}L$。
 
-条形行的电路记录另给出读出端之间的电容 `between_ports`，与 LCR 表的测法相同：中间一条的读出极加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，左右相邻两条的读出极接地并量电流，其余读出极悬空，各注入条经偏置电阻接地，
+条形行的电路记录另给出读出端之间的电容 `between_ports`，与 LCR 表的测法相同：中间一条的读出极加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，左右相邻两条的读出极接地并量电流，其余读出极悬空。器件有偏置电阻时，各注入条分别通过偏置电阻接地。
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
-其中 $I_{\pm1}$ 为两条相邻读出极流入器件的电流，$\text{A}$；$C_{\text{port}}$ 的单位为 $\text{F/cm}$。程序按长条阵列中部的条计算，将全耗尽器件的 `undepleted` 视为地，忽略金属条电阻。即使实际阵列很短，计算 `between_ports` 时也要计入两侧所有参与耦合的近邻。扣除条间互容和金属对背面的电容后，如果注入条对背面的电容不大于零，程序抛出 `ValueError`。
+其中 $I_{\pm1}$ 为两条相邻读出极流入器件的电流，$\text{A}$；$C_{\text{port}}$ 的单位为 $\text{F/cm}$。程序按长条阵列中部的条计算，采用全耗尽近似，将 `undepleted` 视为地，忽略金属条电阻。即使实际阵列很短，计算 `between_ports` 时也要计入两侧所有参与耦合的近邻。扣除条间互容和金属对背面的电容后，如果注入条对背面的电容不大于零，程序抛出 `ValueError`。
 
 阻性电荷共享层（`resistive_layer`）把层切成宽为间距的 RC 格点，每个 RC 格点是一个节点，经耗尽层电容接到 `undepleted`；相邻 RC 格点之间接层电阻：
 
