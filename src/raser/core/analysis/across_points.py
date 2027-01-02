@@ -13,6 +13,9 @@ from .signals import event_energies
 from .signals import mean_current
 
 KEV_PER_MEV = 1.0e3
+# electrodes whose equivalent noise charge differs by no more than this
+# fraction at every point share one line of its figure
+ENC_ALIKE = 1.0e-3
 
 _SCAN_LABELS: dict[str, tuple[str, str | None]] = {
     "field.voltage": ("Reverse bias", "V"),
@@ -59,11 +62,14 @@ def write_points(points, results, folder, *, position=None):
     and its error, the number of selected events and for every time its
     sigma68, sigma and sigma_error [s]; and `energy_resolution`: of the charge
     and of the amplitude that have one, the FWHM / mean of all values
-    (`resolution`) and of their core (`core_resolution`). A point without a time resolution has
+    (`resolution`) and of their core (`core_resolution`); and the
+    `equivalent_noise_charge` [electrons] and `strip_capacitance_pF` [pF]
+    wherever available. A point without a time resolution has
     no times in its row, one without an efficiency None for it and its error.
 
     With one scanned option that is a number, also plots/trend.png and plots/trend.pdf: the
-    efficiency and the sigma of each CFD fraction against it.
+    efficiency and the sigma of each CFD fraction against it; energy_resolution
+    and, when a point has one, equivalent_noise_charge likewise.
 
     points  : (folder name, options) of each point
     results : the content of result.json of each point
@@ -91,6 +97,9 @@ def write_points(points, results, folder, *, position=None):
             for name, entry in result["energy_resolution"].items()
             if "error" not in entry
         }
+        for field in ("equivalent_noise_charge", "strip_capacitance_pF"):
+            if field in result:
+                row[field] = result[field]
         for time, width in result["timing"].get("times", {}).items():
             row[time] = {key: width[key] for key in ("sigma68", "sigma", "sigma_error")}
         rows.append(row)
@@ -189,6 +198,38 @@ def write_points(points, results, folder, *, position=None):
         axis.set_ylim(bottom=0)
         axis.legend()
     figures.save(figure, pictures, "energy_resolution")
+
+    noisy = [row for row in rows if "equivalent_noise_charge" in row]
+    if noisy:
+        _draw_enc([row[key] for row in noisy], [row["equivalent_noise_charge"] for row in noisy], axis_label, pictures)
+
+
+def _draw_enc(xs, charges, axis_label, pictures):
+    """Draw equivalent_noise_charge: one line per group of electrodes that are
+    alike (`ENC_ALIKE`) at every point, with the values of its first. More
+    groups than there are colours have no legend: it would not tell them apart.
+
+    charges : electrode -> electrons, or None, at each of `xs`
+    """
+    groups: list[tuple[np.ndarray, list[str]]] = []
+    for name in dict.fromkeys(name for charge in charges for name in charge):
+        curve = np.array([charge.get(name) for charge in charges], dtype=float)
+        for first, names in groups:
+            if np.allclose(curve, first, rtol=ENC_ALIKE, atol=0.0, equal_nan=True):
+                names.append(name)
+                break
+        else:
+            groups.append((curve, [name]))
+    figure, axis = figures.new()
+    for (curve, names), color in zip(groups, figures.series(len(groups), False)):
+        text = ", ".join(names) if len(names) <= 3 else f"{names[0]} and {len(names) - 1} alike"
+        axis.plot(xs, curve, "o-", color=color, label=text)
+    axis.set_xlabel(axis_label)
+    axis.set_ylabel("Equivalent noise charge [electrons]")
+    axis.set_ylim(bottom=0)
+    if len(groups) <= len(figures.OKABE_ITO):
+        axis.legend()
+    figures.save(figure, pictures, "equivalent_noise_charge")
 
 
 def write_signals(points, point_files, folder, position=None):

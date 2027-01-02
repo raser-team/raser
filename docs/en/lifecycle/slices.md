@@ -17,7 +17,7 @@ There are eight stages in the chain, with equal standing. Each stage reads resul
 | `digitizer` | `readout` |
 | `trigger` | `digitizer` |
 | `reconstruction` | `trigger` |
-| `analysis` | `deposit`, `current`, `reconstruction` |
+| `analysis` | `deposit`, `current`, `readout`, `reconstruction` |
 
 `field` and `deposit` are independent of each other and form the two roots of the chain. A device's field is an asset of that device, stored in `./<device>/field/` and shared across all experiments on that device.
 

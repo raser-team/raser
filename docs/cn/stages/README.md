@@ -31,7 +31,7 @@ flowchart LR
 | `digitizer` | `raser digitizer`（`digi`） | `readout` | 按示波器或数字化板的采样和量化把波形变成数字波形 |
 | `trigger` | `raser trigger`（`trig`） | `digitizer` | 按真实触发设备的条件决定记录哪些事例 |
 | `reconstruction` | `raser reconstruction`（`reco`） | `trigger` | 从波形里取击中时间和幅度，束流测试里做径迹拟合 |
-| `analysis` | `raser analysis`（`ana`） | `deposit`、`current`、`reconstruction` | 统计效率、时间分辨，在 `<实验>/analysis/` 下出趋势图 |
+| `analysis` | `raser analysis`（`ana`） | `deposit`、`current`、`readout`、`reconstruction` | 统计效率和时间分辨，将读出电路的条电容和等效噪声电荷写入单点结果和跨点统计表，在 `<实验>/analysis/` 下绘制趋势图 |
 
 `readout` 从 `field` 取器件的等效电路。`analysis` 对整个实验的结果负责：每个扫描点有自己的结果，跨点的统计和趋势图直接放在 `<实验>/analysis/` 下。其余每个环节的图放在这个环节自己的节点里。
 

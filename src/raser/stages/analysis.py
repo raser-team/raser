@@ -107,7 +107,10 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 #     (including jobs without a reconstruction table), require recorded trigger files, and
 #     write `drift_losses` even when no event triggered.
 # 14: each position of an edge trigger draws `trigger_amplitude` over all jobs of the point.
-# POSITIONS_FORM (= RESULT_FORM + 1 = 15): multi-position points written by `write_point`
+# 15: `equivalent_noise_charge` of a point with noise; every other key keeps its value of 14.
+# 16 was the multi-position form paired with 15.
+# 17: strip capacitances from the readout circuit, also for points without noise.
+# POSITIONS_FORM (= RESULT_FORM + 1 = 18): multi-position points written by `write_point`
 #     additionally sum each position's own deposited energy and index `trigger_stages.trigger.level_V`
 #     by job (invalidating both historical form 12 and form 13 multi-position nodes).
 #     Lazily pre-screened timeres runs keep the same form because their upstream current/readout/digitizer
@@ -117,7 +120,7 @@ def components_of(jobs, name: str) -> dict[str, Any]:
 #     `timing.event_rates.positions.<slot>`, with `null` for unmeasured single-channel fields
 #     (`false_hits.<other>.candidates` / `expected` plus upper bounds, and
 #     `event_rates.positions.<slot>.S_hz` / `noise_share`).
-RESULT_FORM = 14
+RESULT_FORM = 17
 POSITIONS_FORM = RESULT_FORM + 1
 COINCIDENCE_FIT = 2  # Starting with 2, the point also writes pair_events.csv.
 
@@ -516,6 +519,60 @@ def write_pixel_position(result, tables, pictures, position=None):
             return
     device = _resolve_device(tables, position)
     _core_write_pixel_position(result, _strip_entries(tables), device, pictures, position=position)
+
+
+def _strip_capacitance(file):
+    """Capacitances [pF] used in the readout circuit of a row of strips."""
+    if "device_circuit" not in file.attrs:
+        return None
+    circuit = json.loads(file.attrs["device_circuit"])
+    between = circuit.get("between_electrodes")
+    if between is None:
+        return None
+    total = circuit["junction_capacitance"]["farad"]
+    # Each entry already refers to one neighbour at that distance.
+    neighbours = between["farad"]
+    coupling = circuit["coupling_capacitance"]
+    return {
+        "total": {name: farad * 1e12 for name, farad in total.items()},
+        "nearest_neighbour": neighbours[0] * 1e12 if neighbours else None,
+        "ac_coupling": coupling["farad"] * 1e12 if coupling is not None else None,
+    }
+
+
+def write_enc(result, jobs, position=None):
+    """Add `equivalent_noise_charge` [electrons] to `result`: by electrode,
+    that of a charge put on it within one time bin. The jobs of a point
+    differ only in the length of their record, and one too short for the
+    pulse to peak gives too large a value: the smallest is taken, None where
+    the charge moves the output in no job. Without noise or behind a
+    resistive layer the files have no ENC. A strip row also contributes its
+    capacitances [pF], which must agree across jobs at this position."""
+    name = slice_name("readout", position)
+    smallest: dict[str, float] = {}
+    capacitance = None
+    for experiment, job_nodes in jobs:
+        path = job_file(experiment, job_nodes, name) if name in job_nodes else None
+        if path is None:
+            continue
+        with h5py.File(path, "r") as file:
+            values = _strip_capacitance(file)
+            if values is not None:
+                if capacitance is not None and values != capacitance:
+                    raise ValueError(
+                        f"{path}: strip capacitances differ between jobs of the point"
+                    )
+                capacitance = values
+            if "enc_injection" not in file:
+                continue
+            for electrode, value in zip(file.attrs["electrodes"].tolist(), file["enc_injection"][()]):
+                smallest[electrode] = float(np.fmin(smallest.get(electrode, math.nan), value))
+    if capacitance is not None:
+        result["strip_capacitance_pF"] = capacitance
+    if smallest:
+        result["equivalent_noise_charge"] = {
+            electrode: None if math.isnan(value) else value for electrode, value in smallest.items()
+        }
 
 
 # bins of depth of the loss figure, over the thickness of the device
@@ -1078,6 +1135,7 @@ def _point_result(jobs, tables, position, events_path, pictures, summaries, *, p
     result["energy_resolution"] = {"charge": energy_resolution(charges)}
     energies = np.array([energy for summary in summaries for energy in summary.energies[position]], dtype="float64")
     result["deposited_energy"] = energy_spread(energies)
+    write_enc(result, jobs, position)
     write_drift_losses(result, tables, pictures, position)
     if position is not None:
         draw_trigger_amplitudes(tables, position, pictures)
@@ -1613,6 +1671,10 @@ def write_point(jobs, folder):
                     recorded events deposited in the sensitive layers, or
                     `events` and `error` in place of the last two for fewer
                     than 2 events
+        strip_capacitance_pF  total by electrode, one nearest neighbour and
+                    AC coupling [pF] when the readout circuit is a strip row
+        equivalent_noise_charge  of a point with noise, what `write_enc`
+                    writes: by electrode, in electrons
         timing      events, selected, polarity, times (as `point_resolution`
                     gives them [s]), and `binned_times` (binned Gaussian fits);
                     or `error` in place of `times` when the selected events give

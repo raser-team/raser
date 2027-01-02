@@ -31,7 +31,7 @@ flowchart LR
 | `digitizer` | `raser digitizer` (`digi`) | `readout` | Converts waveforms into digital waveforms via oscilloscope or digitizer-board sampling and quantization |
 | `trigger` | `raser trigger` (`trig`) | `digitizer` | Decides which events are recorded according to real trigger-device conditions |
 | `reconstruction` | `raser reconstruction` (`reco`) | `trigger` | Extracts hit times and amplitudes from waveforms, and performs track fitting in beam tests |
-| `analysis` | `raser analysis` (`ana`) | `deposit`, `current`, `reconstruction` | Aggregates efficiency and time resolution, and produces trend plots under `<experiment>/analysis/` |
+| `analysis` | `raser analysis` (`ana`) | `deposit`, `current`, `readout`, `reconstruction` | Aggregates efficiency and time resolution, includes strip capacitances and equivalent noise charge from the readout in point results and the scan table, and plots trends under `<experiment>/analysis/` |
 
 `readout` obtains the device equivalent circuit from `field`. `analysis` is responsible for the results of the entire experiment: each scan point has its own result, and cross-point statistics and trend plots are placed directly under `<experiment>/analysis/`. Plots from every other stage are placed in that stage's own node.
 
