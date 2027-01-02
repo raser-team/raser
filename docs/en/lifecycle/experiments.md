@@ -97,6 +97,8 @@ warning: <lock_file_path> cannot be locked here (Operation not supported): nothi
 
 When this warning appears, avoid launching concurrent write commands against the same experiment manually.
 
+When changing electrode resistance or its metal contact in a device file, the same seed, field boundaries and other inputs allow the deposit and position currents to be reused. Changing the grid or conductor intervals requires new currents and readout. See [slices](slices.md) for what each stage retains.
+
 ### Seeds
 
 A run has one master seed, given by `--seed <integer>` within the inclusive range $[0, 2^{63}-1]$ (`0` through `9223372036854775807`, matching `MAX_SEED` / `seeding.MAX_INT64` for signed 64-bit downstream compatibility and capping `seed_<seed>` at `24` bytes); negative numbers, non-integers, and values above $2^{63}-1$ are rejected at CLI parsing (and `execute`) with an error stating the valid range. When omitted, the run directory is named after the launch timestamp, the master seed is chosen randomly via `secrets.randbits(31)` (in $[0, 2^{31}-1]$), and that seed is printed on one line, to be passed back as `--seed <it>` for the same measurement. A seeded run forms a deterministic parameter tree: each stage slice's seed depends only on:

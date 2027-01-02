@@ -407,6 +407,21 @@ def device_file(device_name, *, experiments=True):
     return component_file_path("device", str(device_name))
 
 
+def device_inputs(device: dict, stage: str) -> dict:
+    """Device-file contribution to a node key. Execution uses the full run record."""
+    if "electrode_rc" not in device or stage not in ("deposit", "current"):
+        return device
+    inputs = device.copy()
+    rc = inputs.pop("electrode_rc")
+    for key in ("metal_resistance_ohm_per_cm", "bias_resistance_ohm", "coupling_capacitance_pF"):
+        inputs.pop(key, None)
+    if stage == "current":
+        if not isinstance(rc, dict):
+            raise ValueError("electrode_rc must be a device configuration object")
+        inputs["electrode_rc"] = {key: rc[key] for key in ("grid", "segments", "y_um") if key in rc}
+    return inputs
+
+
 def constant_generation(settings, material):
     """Return the field input G and the recombination expression U in cm^-3 s^-1."""
     rate = settings.get("G_const", {})

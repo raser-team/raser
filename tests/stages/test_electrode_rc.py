@@ -13,7 +13,38 @@ from raser.core.device.geometry import Placement
 from raser.core.field.simple import AnalyticPlanarField
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.waveforms import read_waveforms
+from raser.lifecycle import workflow
+from raser.lifecycle.slices import Slice
 from raser.stages import current, readout
+
+
+def test_edits_to_the_circuit_reuse_only_compatible_currents():
+    pieces = tuple(
+        Slice(name, run=lambda **kw: None) for name in ("deposit", "current", "readout")
+    )
+    flow = workflow.Workflow(name="signal", slices=pieces)
+    base = Detector("NJU-PiN").device_dict
+    rc = {"grid": [5, 7], "opening_radius_um": 2200, "sheet_resistance": 1000}
+
+    def nodes(**over):
+        data = dict(base, electrode_rc={**rc, **over})
+        kw = {"det_name": "NJU-PiN", "overlay": {"files": {"device": data}}}
+        reads = {
+            piece.name: {**workflow._read_by(flow, kw, {}, i), "axes": {}}
+            for i, piece in enumerate(pieces)
+        }
+        assert reads["readout"]["files"]["device"] == data
+        record = {"seed": 17, "slices": reads}
+        return [v[1] for v in workflow.job_nodes(flow, record, 0).values()]
+
+    original = nodes()
+    for new in (nodes(sheet_resistance=900), nodes(opening_radius_um=1800)):
+        assert new[:2] == original[:2]
+        assert new[2] != original[2]
+    rotated = nodes(grid=[7, 5])
+    assert rotated[0] == original[0]
+    assert rotated[1] != original[1]
+    assert rotated[2] != original[2]
 
 
 def test_scan_along_a_strip_through_the_network_command(tmp_path, monkeypatch):
