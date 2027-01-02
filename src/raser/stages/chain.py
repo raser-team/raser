@@ -16,8 +16,10 @@ from raser.core.deposit.gdml import read_gdml
 from raser.core.deposit.source_pose import source_of
 from raser.core.readout.cable import read_cable_snapshot
 from raser.core.readout.circuit import afe_element_value
+from raser.core.readout.circuit import afe_has_inline_cable
 from raser.core.readout.circuit import read_afe
 from raser.core.readout.circuit import set_afe_element_value
+from raser.core.readout.circuit import validate_afe_cables
 from raser.lifecycle.experiment import ONE
 from raser.lifecycle.experiment import Experiment
 from raser.lifecycle.slices import Shared
@@ -78,6 +80,10 @@ RECORD_STEPS = "current.record_steps"
 _DIGITIZER_RESERVED_SLOT_NAMES = {
     "digitizer",
     *(key.split(".")[1] for key in KEYS if key.startswith("digitizer.")),
+}
+_READOUT_RESERVED_POSITION_NAMES = {
+    "readout",
+    *(key.split(".")[1] for key in KEYS if key.startswith("readout.")),
 }
 # kind of file -> the setting naming it; a setting that is null names no file
 COMPONENTS = {
@@ -147,9 +153,16 @@ def _setup_snapshot(g4setup: dict) -> dict:
 
 DERIVED = {"g4setup": ("g4setup", _setup_snapshot), "source": ("g4setup", source_of)}
 OPEN_BLOCKS = ("g4setup.source", "trigger.level_V", "device.srh_lifetime")
-# The slope and level of each slot of a trigger device, given as an object
-# whole, its nulls (set from the waveforms of the slot) kept.
-WHOLE_KEYS = ("trigger.device.slope", "trigger.device.level_V")
+# Optional keys inside component files that may be absent from the component
+# file itself and written by config.json without widening open_blocks prefixes.
+OPEN_KEYS = ("trigger.cable_delay_ns",)
+# The slope, level and trigger cable delay of each slot of a trigger device,
+# given as an object whole, its nulls kept.
+WHOLE_KEYS = (
+    "trigger.device.slope",
+    "trigger.device.level_V",
+    "trigger.device.cable_delay_ns",
+)
 
 
 def analyse(root, generation):
@@ -270,8 +283,18 @@ def _waveforms(
 ):
     from . import readout
 
+    amp, afe, amp_address = resolve_readout_amplifier(kwargs, position)
+    scoped = _of(kwargs, device, name)
+    scoped["amplifier"] = amp
+    scoped["_amplifier_address"] = amp_address
+    files = dict(scoped.get("_files", {}))
+    if afe is not None:
+        files["afe"] = afe
+    else:
+        files.pop("afe", None)
+    scoped["_files"] = files
     return readout.waveforms(
-        _of(kwargs, device, name), position, pre_screened_window=pre_screened_window
+        scoped, position, pre_screened_window=pre_screened_window
     )
 
 
@@ -473,6 +496,159 @@ def digitizer_offset_keys(devices, direct_edep=()) -> tuple:
     return _digitizer_slot_keys(devices, direct_edep, "offset_V")
 
 
+def readout_amplifier_keys(devices, direct_edep=()) -> tuple:
+    """Optional readout.<position>.amplifier keys of a multi-position run."""
+    positions = _signal_positions(devices or {}, direct_edep)
+    if len(positions) < 2:
+        return ()
+    for pos in positions:
+        if pos in _READOUT_RESERVED_POSITION_NAMES:
+            raise ValueError(
+                f"readout.{pos}: position {pos!r} conflicts with a reserved readout name"
+            )
+    return tuple(f"readout.{pos}.amplifier" for pos in positions)
+
+
+def readout_amplifier_slots(devices, direct_edep=()) -> dict[str, str]:
+    """Slot map ``readout.<position>.amplifier -> afe__<position>`` for multi-position runs."""
+    positions = _signal_positions(devices or {}, direct_edep)
+    if len(positions) < 2:
+        return {}
+    readout_amplifier_keys(devices, direct_edep)
+    return {f"readout.{pos}.amplifier": f"afe__{pos}" for pos in positions}
+
+
+def readout_amplifier_components(devices, direct_edep=()) -> dict[str, str]:
+    """Component map ``afe__<position> -> readout.<position>.amplifier``."""
+    return {kind: key for key, kind in readout_amplifier_slots(devices, direct_edep).items()}
+
+
+def readout_amplifier_readers(devices, direct_edep=()) -> dict[str, Callable]:
+    """Reader map ``afe__<position> -> read_afe``."""
+    return {
+        kind: read_afe for kind in readout_amplifier_components(devices, direct_edep)
+    }
+
+
+def readout_amplifier_accessors(devices, direct_edep=()) -> dict[str, tuple[Callable, Callable]]:
+    """Accessor map ``afe__<position> -> (afe_element_value, set_afe_element_value)``."""
+    return {
+        kind: (afe_element_value, set_afe_element_value)
+        for kind in readout_amplifier_components(devices, direct_edep)
+    }
+
+
+def resolve_readout_amplifier(kwargs: Mapping, position: str | None) -> tuple[object, object, str]:
+    """Resolve ``(amplifier_setting, afe_snapshot, address)`` for ``position``,
+    preferring ``readout.<position>.amplifier`` over common ``readout.amplifier``."""
+    files = kwargs.get("_files", {})
+    if position is not None:
+        own_key = f"{position}.amplifier"
+        if kwargs.get(own_key) is not None:
+            return kwargs[own_key], files.get(f"afe__{position}"), f"readout.{position}.amplifier"
+    if kwargs.get("amplifier") is not None:
+        return kwargs["amplifier"], files.get("afe"), "readout.amplifier"
+    if position is not None:
+        raise ValueError(
+            f"readout.{position}.amplifier is missing: give an amplifier chain "
+            f"for position {position} or common readout.amplifier"
+        )
+    raise ValueError("config.json has no readout.amplifier: it names the afe of the experiment")
+
+
+def _device_outputs_for_validation(device_dict) -> tuple[list[str] | None, str | None]:
+    """Extract output channel names from a device dict when complete enough for
+    pre-job inline cable validation; returns ``(None, det_name)`` on minimal test mocks."""
+    if not isinstance(device_dict, Mapping):
+        return None, None
+    det_name = device_dict.get("det_name")
+    layer = device_dict.get("resistive_layer")
+    if isinstance(layer, Mapping):
+        strips = layer.get("strips")
+        if isinstance(strips, Mapping):
+            return [str(name) for name in strips], det_name
+        pads = layer.get("pads")
+        if isinstance(pads, Mapping):
+            return [str(name) for name in pads], det_name
+    if "read_out_contact" not in device_dict:
+        return None, det_name
+    from raser.core.device.geometry import channel_names, electrode_names, layout_rows
+
+    if "default_dimension" in device_dict or "field_dimension" in device_dict:
+        from raser.core.device import build_device as bdv
+
+        my_d = bdv.Detector(str(det_name or "device"), dict(device_dict))
+        if layout_rows(my_d):
+            return list(channel_names(my_d)), my_d.det_name
+        return list(electrode_names(my_d.read_out_contact, my_d.read_ele_num)), my_d.det_name
+    return list(
+        electrode_names(
+            device_dict["read_out_contact"], int(device_dict.get("read_ele_num", 1))
+        )
+    ), det_name
+
+
+def validate_readout_amplifiers(devices, direct_edep, options, files, left_out) -> None:
+    """Pre-job validation for per-position amplifiers and inline cable stages:
+    ensures every active signal position resolves an amplifier (reporting the
+    missing position name), refuses combining non-null ``readout.cable`` with
+    inline ``cable`` stages on the same circuit, and validates inline cable
+    components and lengths before any job starts."""
+    if devices:
+        sig_positions = _signal_positions(devices, direct_edep)
+        slot_to_dev = _slot_to_device(devices)
+        several_positions = len(sig_positions) >= 2
+    else:
+        sig_positions = (None,)
+        slot_to_dev = {}
+        several_positions = False
+    if not sig_positions:
+        return
+    if "reconstruction.hits" in options:
+        default_tier = options.get("reconstruction.hits")
+        active_positions = []
+        for pos in sig_positions:
+            own_tier = options.get(f"reconstruction.{pos}.hits") if several_positions else None
+            if (default_tier if own_tier is None else own_tier) == "signal":
+                active_positions.append(pos)
+    else:
+        active_positions = list(sig_positions)
+
+    terminal_cable = options.get("readout.cable")
+    for pos in active_positions:
+        own_key = f"readout.{pos}.amplifier" if several_positions and pos is not None else None
+        if own_key is not None and options.get(own_key) is not None:
+            amp_address = own_key
+            afe = files.get(f"afe__{pos}")
+        elif options.get("readout.amplifier") is not None:
+            amp_address = "readout.amplifier"
+            afe = files.get("afe")
+        else:
+            if own_key is not None:
+                if own_key in left_out or "readout.amplifier" in left_out:
+                    continue
+                raise ValueError(
+                    f"{own_key} is missing: give an amplifier chain for position "
+                    f"{pos} or common readout.amplifier"
+                )
+            if "readout.amplifier" in left_out:
+                continue
+            raise ValueError(
+                "config.json has no readout.amplifier: it names the afe of the experiment"
+            )
+        if afe is None or not afe_has_inline_cable(afe):
+            continue
+        if terminal_cable is not None:
+            raise ValueError(
+                f"Cannot combine terminal readout.cable with inline cable stages in {amp_address}"
+            )
+        dev_slot = slot_to_dev.get(pos)
+        dev_entry = files.get(dev_slot) if dev_slot is not None else None
+        device_dict = dev_entry["device"] if isinstance(dev_entry, Mapping) and "device" in dev_entry else files.get("device")
+        outputs, det_name = _device_outputs_for_validation(device_dict)
+        validate_afe_cables(afe, outputs, address=amp_address, det_name=det_name)
+
+
 def digitizer_slot_keys(devices, direct_edep=()) -> tuple:
     """Every optional digitizer.<slot>.* override of a multi-position run."""
     return (
@@ -511,11 +687,15 @@ def nullable_of(devices, direct_edep=(), hits=False) -> tuple:
     bounds = _slot_bounds(devices)
     full_scales = digitizer_slot_keys(devices, direct_edep)
     thresholds = _slot_reconstruction_thresholds(devices, direct_edep)
+    amp_keys = readout_amplifier_keys(devices, direct_edep)
+    common_amp = ("readout.amplifier",) if amp_keys else ()
     if len(devices) < 2:
-        return (*NULLABLE, RECORD_STEPS, *bounds, *full_scales, *thresholds, *declared)
+        return (*NULLABLE, *common_amp, *amp_keys, RECORD_STEPS, *bounds, *full_scales, *thresholds, *declared)
     own = ("voltage", "irradiation_flux")
     return (
         *NULLABLE,
+        *common_amp,
+        *amp_keys,
         RECORD_STEPS,
         *(f"field.{device}.{key}" for device in _signal(devices, direct_edep) for key in own),
         *bounds,
@@ -713,12 +893,14 @@ def expand(
                 # The electronics works on what was measured: its points read the same
                 # currents. It takes the circuit of the device from its field too.
                 readout = f"readout.{at}" if at else "readout"
+                own_amp_key = f"readout.{at}.amplifier" if at is not None and len(_signal_positions(devices, direct_edep)) >= 2 else None
                 pieces.append(
                     Slice(
                         readout,
                         at_of(_waveforms),
                         keys=(
                             "readout.amplifier",
+                            *((own_amp_key,) if own_amp_key is not None else ()),
                             SMALL_SIGNAL,
                             AMPLIFIER_TEMPERATURE,
                             "readout.sheet_resistance",
@@ -726,7 +908,16 @@ def expand(
                             "readout.max_post_window_ns",
                             "readout.cable",
                         ),
-                        kinds=("readout.amplifier", "readout.cable"),
+                        kinds=(
+                            "readout.amplifier",
+                            *((own_amp_key,) if own_amp_key is not None else ()),
+                            "readout.cable",
+                        ),
+                        fallbacks=(
+                            ((own_amp_key, "readout.amplifier"),)
+                            if own_amp_key is not None
+                            else ()
+                        ),
                         new_events=False,
                         needs=(current, name),
                         # 2: noise with the temperature of the device resistors; 3: the
@@ -888,13 +1079,15 @@ def keys_of(devices, direct_edep=()) -> tuple:
     bounds = _slot_bounds(devices)
     full_scales = digitizer_slot_keys(devices, direct_edep)
     thresholds = _slot_reconstruction_thresholds(devices, direct_edep)
+    amp_keys = readout_amplifier_keys(devices, direct_edep)
     if devices and not signal:
         return (*DEPOSIT_KEYS, *bounds)
     if len(devices) < 2:
-        return (*KEYS, RECORD_STEPS, *bounds, *full_scales, *thresholds)
+        return (*KEYS, *amp_keys, RECORD_STEPS, *bounds, *full_scales, *thresholds)
     own = ("field.voltage", "field.irradiation_flux")
     return (
         *(key for key in KEYS if key not in own),
+        *amp_keys,
         RECORD_STEPS,
         *(f"field.{device}.{key.split('.', 1)[1]}" for device in signal for key in own),
         *bounds,
@@ -1073,6 +1266,16 @@ class Chain(Experiment):
         else:
             pieces = SLICES
         stages = {piece.name.split(".", 1)[0] for piece in pieces}
+        amp_keys = readout_amplifier_keys(devices, direct_edep)
+        amp_slots = readout_amplifier_slots(devices, direct_edep) if "readout" in stages else {}
+        amp_components = readout_amplifier_components(devices, direct_edep) if "readout" in stages else {}
+        amp_readers = readout_amplifier_readers(devices, direct_edep) if "readout" in stages else {}
+        amp_accessors = readout_amplifier_accessors(devices, direct_edep) if "readout" in stages else {}
+        readout_validator = (
+            partial(validate_readout_amplifiers, devices, direct_edep)
+            if "readout" in stages
+            else None
+        )
         flow = Workflow(
             name=cls.name,
             keys=(
@@ -1082,22 +1285,28 @@ class Chain(Experiment):
             ),
             sections=SECTIONS,
             scanned=SCANNED,
-            slots=SLOTS,
+            slots={**SLOTS, **amp_slots} if amp_slots else SLOTS,
             # the files the slices of the experiment read: none of the digitizer without one
-            components={kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
+            components={
+                **{kind: key for kind, key in COMPONENTS.items() if key.split(".", 1)[0] in stages},
+                **amp_components,
+            },
             nullable=nullable_of(devices, direct_edep, hits=declared),
             optional=(
                 RECORD_STEPS,
                 SMALL_SIGNAL,
                 AMPLIFIER_TEMPERATURE,
+                *(("readout.amplifier",) if amp_keys else ()),
+                *amp_keys,
                 *_slot_bounds(devices),
                 *digitizer_slot_keys(devices, direct_edep),
                 *_slot_reconstruction_thresholds(devices, direct_edep),
             ),
-            readers=READERS,
-            accessors=ACCESSORS,
+            readers={**READERS, **amp_readers} if amp_readers else READERS,
+            accessors={**ACCESSORS, **amp_accessors} if amp_accessors else ACCESSORS,
             derived=DERIVED,
             open_blocks=OPEN_BLOCKS,
+            open_keys=OPEN_KEYS,
             whole_keys=WHOLE_KEYS,
             in_file=in_file_of(devices, direct_edep),
             device=bool(cls.tested()),
@@ -1117,5 +1326,6 @@ class Chain(Experiment):
             devices=devices,
             direct_edep=direct_edep,
             validate=cls.validate,
+            stage_validate=(readout_validator,) if readout_validator is not None else (),
         )
         return _with_mesh(flow) if any(piece.name == "field" for piece in pieces) else flow

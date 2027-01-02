@@ -15,7 +15,7 @@ from raser.core.model.constants import ELEMENTARY_CHARGE_C
 from raser.supports import process
 from raser.supports.steps import ceil_step
 
-from .cable import through_cable
+from .cable import inline_cables, max_inline_delay_s, subset_chain, through_cable
 from .spectral_noise import (
     NoisePlan,
     band_power,
@@ -25,6 +25,7 @@ from .spectral_noise import (
     prepare_noise_plan,
     total_noise,
 )
+from .spice import dc_outputs
 from .spice import output_noise_spectrum
 from .spice import solve
 from .waveforms import EventWaveforms
@@ -88,24 +89,32 @@ def _solve(chain, currents, event, circuit, cable=None):
     return dict(zip(circuit.outputs, solved, strict=True))
 
 
-def _solve_part(chain, currents, event, part_of, hit, cable=None):
+def _solve_part_with_circuit(chain, currents, event, part_of, hit, cable=None):
     """The voltages of the outputs of the part of the circuit around the
-    electrodes `hit` that is wide enough, by their names: the part with a
-    margin of one is widened, its margin doubled each time, until widening
-    it moves no output that is stored by PART_EDGE of the largest one, a
-    new one counting as moved from zero, or it grows no more."""
+    electrodes `hit` that is wide enough, by their names, together with the
+    widened circuit part that produced them: the part with a margin of one is
+    widened, its margin doubled each time, until widening it moves no output
+    that is stored by PART_EDGE of the largest one, a new one counting as moved
+    from zero, or it grows no more."""
     margin = 1
     part = part_of(hit, margin)
-    before = _solve(chain, currents, event, part, cable)
+    before = _solve(subset_chain(chain, part.outputs), currents, event, part, cable)
     while True:
         margin *= 2
         wider = part_of(hit, margin)
         if list(wider.outputs) == list(part.outputs):
-            return before
-        after = _solve(chain, currents, event, wider, cable)
+            return before, part
+        after = _solve(
+            subset_chain(chain, wider.outputs), currents, event, wider, cable
+        )
         if _converged(before, after):
-            return after
+            return after, wider
         part, before = wider, after
+
+
+def _solve_part(chain, currents, event, part_of, hit, cable=None):
+    """The voltages of the outputs of the widened circuit part around `hit`."""
+    return _solve_part_with_circuit(chain, currents, event, part_of, hit, cable)[0]
 
 
 def _converged(before, after):
@@ -134,14 +143,21 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
     dt = currents.dt
     # The response covers the common record after its zero-current pre-window.
     bins = count - before
-    nfft = 1 << (longest + bins - 1).bit_length()
+    has_inline = bool(inline_cables(chain))
+    # Lossy inline cables have a short non-causal fractional-delay/dielectric
+    # precursor; place the probe impulse after a lead buffer so negative lags
+    # are captured cleanly in the convolution kernel without truncating them.
+    lead = 256 if has_inline else 1
+    nfft = 1 << (longest + bins + (lead if has_inline else 0) - 1).bit_length()
     probe_a = PROBE_CHARGE_C / dt
     row_of = {name: k for k, name in enumerate(currents.electrodes)}
     responses: OrderedDict[tuple, tuple] = OrderedDict()
 
     def convolve(part, events, key):
         # Sum the sources in frequency space, then restore the DC level once.
-        spectrum = np.zeros((len(events), len(part.outputs), nfft // 2 + 1), dtype=complex)
+        spectrum = np.zeros(
+            (len(events), len(part.outputs), nfft // 2 + 1), dtype=complex
+        )
         for k, name in enumerate(part.sources):
             traces = [event.current[row_of[name]] for event in events]
             if not any(trace.any() for trace in traces):
@@ -150,14 +166,31 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
             if source not in responses:
                 if part_of is not None and len(responses) == PART_RESPONSES:
                     responses.popitem(last=False)
-                probe = np.zeros((len(part.sources), bins + 1))
-                probe[k, 1] = probe_a
+                probe = np.zeros((len(part.sources), bins + lead))
+                probe[k, lead] = probe_a
+                sub_chain = subset_chain(chain, part.outputs)
                 voltage = solve(
-                    chain, list(part.sources), dt, probe, part, cable, compress_zeros=True
+                    sub_chain,
+                    list(part.sources),
+                    dt,
+                    probe,
+                    part,
+                    cable,
+                    compress_zeros=True,
                 )
-                rest = voltage[:, :1]
-                response = (voltage[:, 1:] - rest) / probe_a
-                responses[source] = rest.copy(), np.fft.rfft(response, nfft)
+                if has_inline:
+                    rest = dc_outputs(sub_chain, list(part.sources), part, cable)[
+                        :, None
+                    ]
+                    kernel = np.zeros((len(part.outputs), nfft), dtype=np.float64)
+                    kernel[:, :bins] = (voltage[:, lead:] - rest) / probe_a
+                    kernel[:, -lead:] = (voltage[:, :lead] - rest) / probe_a
+                    transfer = np.fft.rfft(kernel, nfft)
+                else:
+                    rest = voltage[:, :1]
+                    response = (voltage[:, 1:] - rest) / probe_a
+                    transfer = np.fft.rfft(response, nfft)
+                responses[source] = rest.copy(), transfer
             elif part_of is not None:
                 responses.move_to_end(source)
             rest, transfer = responses[source]
@@ -165,14 +198,21 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
             for row, trace in zip(inputs, traces, strict=True):
                 row[: len(trace)] = trace
             spectrum += np.fft.rfft(inputs, nfft)[:, None, :] * transfer
-        # A zero-current pre-window is at rest. No need to transform it.
+        # A zero-current pre-window is at rest (plus any tiny inline-cable
+        # precursor immediately before the current window).
         voltage = np.empty((len(events), len(part.outputs), count))
         voltage[:, :, :before] = rest
-        voltage[:, :, before:] = np.fft.irfft(spectrum, nfft)[:, :, :bins] + rest
+        conv = np.fft.irfft(spectrum, nfft)
+        if has_inline and before > 0:
+            keep = min(before, lead)
+            voltage[:, :, before - keep : before] = conv[:, :, nfft - keep :] + rest
+        voltage[:, :, before:] = conv[:, :, :bins] + rest
         return voltage
 
     # Bound the spectrum to 32 MiB per batch where one event fits.
-    spectrum_bytes = (nfft // 2 + 1) * np.dtype(complex).itemsize * max(1, len(circuit.outputs))
+    spectrum_bytes = (
+        (nfft // 2 + 1) * np.dtype(complex).itemsize * max(1, len(circuit.outputs))
+    )
     batch_size = max(1, min(32, (32 * 1024**2) // spectrum_bytes))
     for start in range(0, len(currents.events), batch_size):
         batch = currents.events[start : start + batch_size]
@@ -191,7 +231,11 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
                     raise ValueError(f"No readout current source for {sorted(missing)}")
                 if list(part.outputs) == list(solved[i]):
                     continue
-                key = part.lines, tuple(part.sources.items()), tuple(part.outputs.items())
+                key = (
+                    part.lines,
+                    tuple(part.sources.items()),
+                    tuple(part.outputs.items()),
+                )
                 groups.setdefault(key, (part, []))[1].append(i)
             wider = {}
             for key, (part, indices) in groups.items():
@@ -224,10 +268,14 @@ def noise_spectra(chain, circuit, lowest_hz, highest_hz):
     spice.output_noise_spectrum gives it, shape (outputs, frequencies) in
     the order of circuit.outputs, with the frequencies: the outputs of one
     group of circuit.alike take the spectrum of the middle one of the
-    group, the others their own. Each spectrum analysed takes the whole
-    circuit."""
+    group, the others their own. Inline cables can break this symmetry,
+    so each output gets its own spectrum then. Each analysis uses the whole circuit."""
     outputs = list(circuit.outputs)
-    taken = _analysed(circuit)
+    taken = (
+        {output: output for output in outputs}
+        if inline_cables(chain)
+        else _analysed(circuit)
+    )
     analysed = list(dict.fromkeys(taken[output] for output in outputs))
     frequencies, densities = output_noise_spectrum(
         chain, circuit, lowest_hz, highest_hz, analysed
@@ -256,9 +304,29 @@ def _injected(chain, currents, circuit, part_of, cable, name, before, count):
     event = EventCurrents(0, 0.0, current, np.zeros(len(current)), 0.0)
     if part_of is None:
         voltage = _solve(chain, currents, event, circuit, cable)[name]
+        rest = (
+            float(
+                dc_outputs(chain, list(circuit.sources), circuit, cable)[
+                    list(circuit.outputs).index(name)
+                ]
+            )
+            if inline_cables(chain)
+            else voltage[0]
+        )
     else:
-        voltage = _solve_part(chain, currents, event, part_of, [name], cable)[name]
-    rest = voltage[0]
+        solved_part, part = _solve_part_with_circuit(
+            chain, currents, event, part_of, [name], cable
+        )
+        voltage = solved_part[name]
+        if inline_cables(chain):
+            sub_chain = subset_chain(chain, part.outputs)
+            rest = float(
+                dc_outputs(sub_chain, list(part.sources), part, cable)[
+                    list(part.outputs).index(name)
+                ]
+            )
+        else:
+            rest = voltage[0]
     if cable is not None:
         voltage = through_cable(
             cable.component, cable.length_m[name], voltage, currents.dt
@@ -337,6 +405,10 @@ def write_waveforms(
     currents, the file has the equivalent noise charge too, as
     waveforms.read_enc gives it.
     """
+    if cable is not None and inline_cables(chain):
+        raise ValueError(
+            "Cannot combine terminal readout.cable with inline cable stages in readout.amplifier"
+        )
     if not isinstance(small_signal, bool):
         raise ValueError("readout.small_signal must be a boolean")
     for name, duration in (
@@ -346,23 +418,24 @@ def write_waveforms(
     ):
         if not math.isfinite(duration) or duration < 0:
             raise ValueError(f"{name} must be finite and nonnegative, got {duration} s")
-    currents = read_currents(currents_path)
-    if noise_seed is not None:
-        frequencies, densities = noise_spectra(
-            chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
-        )
     outputs = list(circuit.outputs)
     if cable is not None:
         unknown = [name for name in outputs if name not in cable.length_m]
         if unknown:
             raise ValueError(f"The cable has no length for the outputs {unknown}")
+    inline_delay_s = max_inline_delay_s(chain, outputs)
+    currents = read_currents(currents_path)
+    if noise_seed is not None:
+        frequencies, densities = noise_spectra(
+            chain, circuit, LOWEST_NOISE_HZ, 0.5 / currents.dt
+        )
     place = {name: k for k, name in enumerate(outputs)}
     before = math.ceil(round(pre_window_s / currents.dt, 9))
     after = math.ceil(round(post_window_s / currents.dt, 9))
 
     longest = max((event.current.shape[1] for event in currents.events), default=0)
     delay = (
-        0.0
+        inline_delay_s
         if cable is None
         else max((cable.delay_s(name) for name in outputs), default=0.0)
     )
@@ -411,9 +484,7 @@ def write_waveforms(
             with key_lock:
                 if key not in plans:
                     grid, psd = power_spectrum(frequencies, density)
-                    in_band = band_power(
-                        grid, psd, fft_bin_edges(count, currents.dt)
-                    )
+                    in_band = band_power(grid, psd, fft_bin_edges(count, currents.dt))
                     plans[key] = prepare_noise_plan(in_band, count)
                 return plans[key]
 
@@ -424,10 +495,15 @@ def write_waveforms(
             name: total_noise(frequencies, spectra[place[name]]) for name in outputs
         }
         # an output has the answer of the one its noise is taken from, unless
-        # their cables differ
+        # terminal cables differ or non-uniform inline cables break symmetry
+        inline = inline_cables(chain)
+        uniform_inline = all(
+            len(set(stage.length_m.values())) <= 1 for _, stage in inline
+        )
         stands = {
             name: other
-            if cable is None or cable.length_m[other] == cable.length_m[name]
+            if uniform_inline
+            and (cable is None or cable.length_m[other] == cable.length_m[name])
             else name
             for name, other in _analysed(circuit).items()
         }

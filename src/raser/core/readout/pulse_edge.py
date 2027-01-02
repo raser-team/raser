@@ -1,10 +1,13 @@
 """Which way the pulse of each output goes, as the device and the chain make it."""
 
+import math
+
 import numpy as np
 
 from raser.core.field.device_circuit import planar_circuit
 
-from .spice import solve
+from .cable import inline_cables, max_inline_delay_s, probe_chain
+from .spice import dc_outputs, solve
 
 
 def collected_charge_sign(my_d, electrode):
@@ -36,11 +39,18 @@ def chain_sign(chain):
     is downwards: the chain inverts. Found by solving the chain on 1 pF for
     1 fC; a chain that does not answer is an error."""
     dt = 10e-12
-    current = np.zeros((1, 2000))
+    probed = probe_chain(chain, "probe")
+    delay_bins = math.ceil(max_inline_delay_s(probed, ["probe"]) / dt)
+    current = np.zeros((1, 2000 + delay_bins))
     current[0, 5] = 1e-15 / dt
-    voltage = solve(chain, ["probe"], dt, current, planar_circuit("probe", 1e-12))[0]
-    # the first bin is before the charge: the output at rest
-    swing = voltage - voltage[0]
+    circuit = planar_circuit("probe", 1e-12)
+    voltage = solve(probed, ["probe"], dt, current, circuit)[0]
+    rest = (
+        float(dc_outputs(probed, ["probe"], circuit)[0])
+        if inline_cables(probed)
+        else float(voltage[0])
+    )
+    swing = voltage - rest
     largest = swing[np.argmax(np.abs(swing))]
     if abs(largest) < NO_ANSWER_V:
         raise ValueError(

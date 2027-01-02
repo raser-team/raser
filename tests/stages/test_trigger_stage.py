@@ -813,3 +813,101 @@ def test_together_shared_edge_via_real_workflow_job_cache(
     for p in pads:
         with h5py.File(sa_root / f"trigger.{p}" / f"trigger.{p}.h5", "r") as f:
             assert float(f.attrs["level_V"]) == pytest.approx(preset_level_V)
+
+
+# Deliberate changes: applying trigger cable_delay_ns to digitized waveforms or
+# reconstructed timestamps, or ignoring cable_delay_ns in coincident().
+def test_coincident_cable_delay_ns_recovers_window_without_shifting_reconstruction(
+    tmp_path: Path,
+) -> None:
+    from raser.core.reconstruction.event_table import read_event_table
+    from raser.stages import reconstruction
+
+    # ref pulse begins at 2.5 ns (bin 50); dut pulse is delayed by +5.0 ns to 7.5 ns (bin 150)
+    # to represent an analog cable before digitization on dut.
+    def _write_shifted_readout(path: Path, edge_bin: int) -> None:
+        volts = np.zeros((1, BINS))
+        volts[0, edge_bin:] = -0.020
+        append_waveforms(
+            path,
+            ["a"],
+            DT_S,
+            10 * DT_S,
+            EventWaveforms(1, 0.0, volts),
+            pulse_edge=["falling"],
+        )
+        write_noise_spectra(path, [0.0, 1e9], [[1e-15, 1e-15]])
+
+    def _run_case(case_dir: Path, **trigger_overrides: object):
+        case_dir.mkdir()
+        kwargs = make_kwargs(
+            case_dir,
+            "readout.ref",
+            "readout.dut",
+            "digitizer.ref",
+            "digitizer.dut",
+            "reconstruction.ref",
+            "reconstruction.dut",
+        )
+        kwargs["_files"]["trigger"] = {
+            **json.loads(
+                (SOURCE / "components/trigger/coincidence.json").read_text(
+                    encoding="utf-8"
+                )
+            ),
+            **trigger_overrides,
+        }
+        _write_shifted_readout(case_dir / "readout.ref" / "readout.ref.h5", 50)
+        _write_shifted_readout(case_dir / "readout.dut" / "readout.dut.h5", 150)
+        digitized(kwargs, "ref")
+        digitized(kwargs, "dut")
+        result = coincident(kwargs, ["ref", "dut"])
+        reco_kw = {
+            **kwargs,
+            "det_name": "dev",
+            "threshold": 5.0,
+            "amplitude_threshold": 5.0,
+            "fractions": [0.5],
+            "edge": None,
+        }
+        reconstruction.run(reco_kw, "ref")
+        reconstruction.run(reco_kw, "dut")
+        return result, case_dir
+
+    # 1) Narrow 2 ns coincidence window without trigger cable delay misses the event.
+    missed, missed_dir = _run_case(
+        tmp_path / "missed", coincidence_window_ns=2.0
+    )
+    assert missed == {"events": 0}
+    assert read_triggered(missed_dir / "trigger" / "trigger.dut.h5").event.size == 0
+
+    # 2) Wide window without trigger cable delay records the event (baseline for reco times).
+    wide, wide_dir = _run_case(
+        tmp_path / "wide", coincidence_window_ns=None
+    )
+    assert wide == {"events": 1}
+
+    # 3) Narrow 2 ns window WITH 5.0 ns trigger cable delay on ref recovers the event,
+    #    shifts trigger_time to the arrival time (~7.5 ns), and leaves reconstructed times unchanged.
+    recovered, rec_dir = _run_case(
+        tmp_path / "recovered",
+        coincidence_window_ns=2.0,
+        cable_delay_ns={"ref": 5.0, "dut": 0.0},
+    )
+    assert recovered == {"events": 1}
+    trig_rec = read_triggered(rec_dir / "trigger" / "trigger.dut.h5")
+    assert trig_rec.event.tolist() == [1]
+    assert trig_rec.trigger_time[0] == pytest.approx(150 * DT_S, abs=DT_S)
+
+    for slot in ("ref", "dut"):
+        wide_tbl = read_event_table(
+            wide_dir / f"reconstruction.{slot}" / f"reconstruction.{slot}.h5"
+        )
+        rec_tbl = read_event_table(
+            rec_dir / f"reconstruction.{slot}" / f"reconstruction.{slot}.h5"
+        )
+        assert rec_tbl.columns["event"].tolist() == [1]
+        for col in ("ToA", "CFD", "amplitude"):
+            assert col in wide_tbl.columns
+            assert np.isfinite(wide_tbl.columns[col]).all()
+            np.testing.assert_array_equal(rec_tbl.columns[col], wide_tbl.columns[col])

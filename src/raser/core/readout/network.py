@@ -13,12 +13,20 @@ import numpy as np
 from raser.core.field.resistive_layer import shares
 
 from . import linear_mna
+from .cable import max_inline_delay_s
 from .spice import _ngspice, solve
 
 # The network of a resistive layer on a point: 1 fC in one bin of 10 ps.
 NETWORK_DT_S = 10e-12
 NETWORK_BINS = 2000
 NETWORK_CHARGE_C = 1e-15
+
+
+def network_bins(chain, outputs, dt=NETWORK_DT_S, base_bins=NETWORK_BINS) -> int:
+    """Number of time bins for resistive-layer network impulse responses,
+    extended by the maximum inline cable propagation delay across ``outputs``."""
+    delay_s = max_inline_delay_s(chain, list(outputs))
+    return int(base_bins) + math.ceil(round(delay_s / dt, 9))
 
 
 def impulse_point(my_d, spec):
@@ -59,7 +67,7 @@ def impulse_response(
     chain,
     points_um,
     dt=NETWORK_DT_S,
-    bins=NETWORK_BINS,
+    bins=None,
     charge=NETWORK_CHARGE_C,
 ):
     """Output voltages [V] of the read-outs of a device with a resistive
@@ -71,7 +79,7 @@ def impulse_response(
     chain : the amplifier chain, as named_chain gives it.
     points_um : the points, each as shares takes it.
     dt : width of a time bin [s].
-    bins : number of time bins.
+    bins : number of time bins; None uses ``network_bins(chain, circuit.outputs, dt)``.
     charge : the charge [C], injected as a rectangular current pulse in the
         first bin, shared among the RC nodes as shares gives it.
     """
@@ -82,6 +90,8 @@ def impulse_response(
             f"The circuit has the currents of {len(rc_nodes)} RC nodes, and "
             f"{my_d.det_name} has {count}"
         )
+    if bins is None:
+        bins = network_bins(chain, list(circuit.outputs), dt=dt)
     voltages = []
     for point_um in points_um:
         currents = np.zeros((count, bins))

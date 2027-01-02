@@ -1,5 +1,4 @@
-"""The cable between the amplifier and the oscilloscope: a lossless line in
-the netlist, and the losses of its data sheet applied to the waveforms after."""
+"""Cable parameters for inline readout solving and the terminal waveform filter."""
 
 import hashlib
 import json
@@ -59,6 +58,34 @@ class Cable:
         """Transfer factor H of the cable of the output, complex, at the
         frequencies [Hz]."""
         return transfer_factor(self.component, self.length_m[output], frequencies_hz)
+
+    def line_parameters(self, output):
+        """Z0 [ohm], flight [s], skin and dielectric exponents per sqrt(Hz) and Hz."""
+        length = self.length_m.get(output)
+        if (
+            isinstance(length, bool)
+            or not isinstance(length, (int, float))
+            or not math.isfinite(length)
+            or length < 0
+        ):
+            raise ValueError(f"Invalid or missing cable length [m] for output {output}")
+        model = self.component
+        if not (
+            0 < model.impedance_ohm < math.inf
+            and 0 < model.velocity <= SPEED_OF_LIGHT
+            and 0 <= model.skin < math.inf
+            and 0 <= model.dielectric < math.inf
+        ):
+            raise ValueError(f"Invalid passive cable parameters for {model.name}")
+        params = (
+            self.impedance_ohm,
+            self.delay_s(output),
+            length * model.skin,
+            length * model.dielectric,
+        )
+        if not all(map(math.isfinite, params)):
+            raise ValueError(f"Nonfinite cable parameters for output {output}")
+        return params
 
 
 def loss_coefficients(attenuation_db_per_m):
@@ -140,17 +167,18 @@ def attenuation_db_per_m(component, frequency_hz):
     )
 
 
+def loss_exponent(skin, dielectric, frequency_hz):
+    """Complex attenuation per length or for a whole section, excluding flight."""
+    return skin * np.sqrt(frequency_hz) * (1 + 1j) + dielectric * frequency_hz
+
+
 def transfer_factor(component, length_m, frequencies_hz):
     """Transfer factor of a cable of that length [m] at the frequencies [Hz],
     complex: exp(-length (a_s sqrt(f) (1 + i) + a_d f)). It is 1 at zero
     frequency and for length zero."""
     frequencies_hz = np.asarray(frequencies_hz, dtype=np.float64)
     return np.exp(
-        -length_m
-        * (
-            component.skin * np.sqrt(frequencies_hz) * (1 + 1j)
-            + component.dielectric * frequencies_hz
-        )
+        -length_m * loss_exponent(component.skin, component.dielectric, frequencies_hz)
     )
 
 
@@ -170,6 +198,96 @@ def through_cable(component, length_m, voltage, dt):
     spectrum = np.fft.rfft(voltage - reference, n=record)
     factor = transfer_factor(component, length_m, np.fft.rfftfreq(record, d=dt))
     return np.fft.irfft(spectrum * factor, n=record)[..., :bins] + reference
+
+
+def propagate_wave(wave, dt, delay_s, skin, dielectric):
+    """Propagate a perturbation traveling wave [V] on `bins` of width `dt` [s]
+    through one trip of a uniform cable:
+        p(f) = exp(-2j * pi * f * delay_s - skin * sqrt(f) * (1 + 1j) - dielectric * f).
+
+    A short smooth cosine taper is appended strictly after the end of the record
+    before zero-padding so slow tails do not ring at the right boundary under
+    zero-phase dielectric attenuation while keeping wrap-around negligible.
+    """
+    wave = np.asarray(wave, dtype=np.float64)
+    bins = wave.shape[-1]
+    if bins == 0 or (delay_s == 0 and skin == 0 and dielectric == 0):
+        return wave.copy()
+    if not wave.any():
+        return np.zeros_like(wave)
+    delay_bins = int(math.ceil(delay_s / dt))
+    taper = min(bins, 128)
+    nfft = 1 << (bins + taper + max(bins, delay_bins)).bit_length()
+    padded = np.zeros((*wave.shape[:-1], nfft), dtype=np.float64)
+    padded[..., :bins] = wave
+    end_val = wave[..., -1:]
+    if np.any(end_val != 0) and taper > 0:
+        ramp = 0.5 * (1.0 + np.cos(np.pi * (np.arange(1, taper + 1) / taper)))
+        padded[..., bins : bins + taper] = end_val * ramp
+    freqs = np.fft.rfftfreq(nfft, d=dt)
+    exponent = 2j * np.pi * freqs * delay_s + loss_exponent(skin, dielectric, freqs)
+    factor = np.exp(-exponent)
+    return np.fft.irfft(np.fft.rfft(padded, n=nfft) * factor, n=nfft)[..., :bins]
+
+
+def inline_cables(chain):
+    """List of ``(stage_name, Cable)`` stages in circuit order."""
+    return [
+        (name, stage)
+        for name, stage in chain.get("stages", {}).items()
+        if isinstance(stage, Cable)
+    ]
+
+
+def max_inline_delay_s(chain, outputs):
+    """Maximum total propagation delay [s] across inline cable stages of ``chain``
+    over ``outputs``."""
+    cables = inline_cables(chain)
+    if not cables or not outputs:
+        return 0.0
+    delays = []
+    for output in outputs:
+        total = 0.0
+        for _, stage in cables:
+            _, flight, _, _ = stage.line_parameters(output)
+            total += flight
+        delays.append(total)
+    return max(delays, default=0.0)
+
+
+def subset_chain(chain, outputs):
+    """Return ``chain`` with every inline ``Cable`` restricted to ``outputs``."""
+    if not inline_cables(chain):
+        return chain
+    selected = list(outputs)
+    stages = {
+        name: (
+            Cable(stage.component, {out: stage.length_m[out] for out in selected})
+            if isinstance(stage, Cable)
+            else stage
+        )
+        for name, stage in chain["stages"].items()
+    }
+    return {**chain, "stages": stages}
+
+
+def probe_chain(chain, output_name="probe"):
+    """Map every inline ``Cable`` stage in ``chain`` onto a single probe output
+    using its maximum channel length (validating all lengths first)."""
+    if not inline_cables(chain):
+        return chain
+    stages = {}
+    for name, stage in chain["stages"].items():
+        if isinstance(stage, Cable):
+            if not stage.length_m:
+                raise ValueError(f"Inline cable {name} has no output lengths")
+            for out in stage.length_m:
+                stage.line_parameters(out)
+            longest = max(float(val) for val in stage.length_m.values())
+            stages[name] = Cable(stage.component, {output_name: longest})
+        else:
+            stages[name] = stage
+    return {**chain, "stages": stages}
 
 
 def cable_of(kwargs, det_name, outputs):

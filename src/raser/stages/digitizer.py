@@ -139,7 +139,9 @@ def _range_together(kwargs, positions, settings):
     return _ranges_together[key]
 
 
-def _readout_kwargs_for_slot(kwargs: dict, slot_name: str, device_name: str | None) -> dict:
+def _readout_kwargs_for_slot(
+    kwargs: dict, slot_name: str, device_name: str | None
+) -> dict:
     """Restore field/readout bare keys from dotted workflow options for ``slot_name``."""
     seen = dict(kwargs)
     for section in ("field", "readout"):
@@ -147,7 +149,17 @@ def _readout_kwargs_for_slot(kwargs: dict, slot_name: str, device_name: str | No
         for key, value in kwargs.items():
             if key.startswith(prefix):
                 seen[key[len(prefix) :]] = value
-    return stages_chain._of(seen, slot_name, device_name)
+    amp, afe, amp_address = stages_chain.resolve_readout_amplifier(seen, slot_name)
+    scoped = stages_chain._of(seen, slot_name, device_name)
+    scoped["amplifier"] = amp
+    scoped["_amplifier_address"] = amp_address
+    files = dict(scoped.get("_files", {}))
+    if afe is not None:
+        files["afe"] = afe
+    else:
+        files.pop("afe", None)
+    scoped["_files"] = files
+    return scoped
 
 
 def _has_noise_spectra(readout_path: str | os.PathLike) -> bool:
@@ -209,7 +221,9 @@ def digitized(
         if donor_windows_of is not None:
             deposit_path = output(kwargs, "deposit")
             for donor_slot, donor_device in donor_windows_of:
-                donor_kwargs = _readout_kwargs_for_slot(kwargs, donor_slot, donor_device)
+                donor_kwargs = _readout_kwargs_for_slot(
+                    kwargs, donor_slot, donor_device
+                )
                 donor = donor_windows_from_deposits(
                     donor_kwargs, donor_slot, deposit_path
                 )
@@ -228,7 +242,8 @@ def digitized(
             eligible_ids: set[int] | None = None
             if deposit_path is not None and os.path.exists(deposit_path):
                 eligible_ids = {
-                    record.event for record in drifted(read_deposits(deposit_path), position)
+                    record.event
+                    for record in drifted(read_deposits(deposit_path), position)
                 }
             had_missed_in_other = False
             period = (
@@ -351,7 +366,11 @@ def digitized_point(job_kwargs_list, position=None, *, slot=None):
             )
     upstream = "readout" if position is None else f"readout.{position}"
     if position is None:
-        missing = [output(job, upstream) for job in jobs if not os.path.exists(output(job, upstream))]
+        missing = [
+            output(job, upstream)
+            for job in jobs
+            if not os.path.exists(output(job, upstream))
+        ]
         if missing:
             raise FileNotFoundError(f"missing upstream readout file: {missing[0]}")
         selected = jobs

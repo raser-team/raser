@@ -677,3 +677,162 @@ def test_a_slot_with_no_trace_leaves_its_level_unset_whatever_its_pre_window(
         assert used[slot]["level_from"] == "none"
         assert np.isnan(used[slot]["level_V"])
         assert read_triggered(outputs[slot]).event.size == 0
+
+
+def test_coincidence_settings_cable_delay_ns_defaults_scalar_and_per_slot():
+    base = {
+        "level_V": -0.002,
+        "slope": "falling",
+        "require": "all",
+        "coincidence_window_ns": 2.0,
+    }
+    omitted = CoincidenceSettings.from_component(base, ["ref", "dut"])
+    assert omitted.cable_delay_s == {"ref": 0.0, "dut": 0.0}
+
+    as_null = CoincidenceSettings.from_component(
+        {**base, "cable_delay_ns": None}, ["ref", "dut"]
+    )
+    assert as_null.cable_delay_s == {"ref": 0.0, "dut": 0.0}
+
+    scalar = CoincidenceSettings.from_component(
+        {**base, "cable_delay_ns": 2.5}, ["ref", "dut"]
+    )
+    assert scalar.cable_delay_s == {
+        "ref": pytest.approx(2.5e-9, rel=1e-12),
+        "dut": pytest.approx(2.5e-9, rel=1e-12),
+    }
+
+    per_slot = CoincidenceSettings.from_component(
+        {**base, "cable_delay_ns": {"ref": 5.05, "dut": None}}, ["ref", "dut"]
+    )
+    assert per_slot.cable_delay_s == {
+        "ref": pytest.approx(5.05e-9, rel=1e-12),
+        "dut": 0.0,
+    }
+
+    direct = CoincidenceSettings(
+        ("ref", "dut"),
+        {"ref": -0.002, "dut": -0.002},
+        {"ref": "falling", "dut": "falling"},
+        parse_require("all", ["ref", "dut"]),
+        2e-9,
+        "all",
+    )
+    assert direct.cable_delay_s == {"ref": 0.0, "dut": 0.0}
+
+    bad_directs: tuple[object, ...] = ({}, False, [], 0, None, {"ref": 0.0})
+    for bad_direct in bad_directs:
+        with pytest.raises(ValueError, match="cable_delay_s"):
+            CoincidenceSettings(
+                ("ref", "dut"),
+                {"ref": -0.002, "dut": -0.002},
+                {"ref": "falling", "dut": "falling"},
+                parse_require("all", ["ref", "dut"]),
+                2e-9,
+                "all",
+                bad_direct,  # type: ignore[arg-type]
+            )
+
+
+@pytest.mark.parametrize(
+    "bad_delay, match",
+    [
+        (-0.1, "cable_delay_ns"),
+        (float("nan"), "cable_delay_ns"),
+        (float("inf"), "cable_delay_ns"),
+        (True, "cable_delay_ns"),
+        ("5", "cable_delay_ns"),
+        ([1.0], "cable_delay_ns"),
+        ({}, "cable_delay_ns"),
+        ({"ref": 5.0}, "cable_delay_ns"),
+        ({"ref": 5.0, "dut": 0.0, "extra": 0.0}, "cable_delay_ns"),
+        ({"ref": -1.0, "dut": 0.0}, r"cable_delay_ns\.ref"),
+        ({"ref": True, "dut": 0.0}, r"cable_delay_ns\.ref"),
+    ],
+)
+def test_coincidence_settings_reject_invalid_cable_delay_ns(bad_delay, match):
+    values = {
+        "level_V": -0.002,
+        "slope": "falling",
+        "require": "all",
+        "coincidence_window_ns": 2.0,
+        "cable_delay_ns": bad_delay,
+    }
+    with pytest.raises(ValueError, match=match):
+        CoincidenceSettings.from_component(values, ["ref", "dut"])
+
+
+# Deliberate changes: dropping cable_delay_s from write_coincidence arrival
+# times, shifting slot_event, or ignoring cable_delay_s in coincidence_event.
+def test_cable_delay_ns_shifts_arrival_times_and_recovers_narrow_coincidence(tmp_path):
+    ref = tmp_path / "ref.h5"
+    dut = tmp_path / "dut.h5"
+    # Event 1: ref crosses at 0.5 ns, dut crosses at 5.5 ns (5.0 ns analog lag).
+    # Event 2: ref crosses at 0.5 ns, dut crosses at 0.5 ns (simultaneous locally).
+    _write_events(ref, ["a"], {1: {"a": (FALL_AT_0, 0.0)}, 2: {"a": (FALL_AT_0, 0.0)}})
+    _write_events(
+        dut, ["b"], {1: {"b": (FALL_AT_0, 5.0 * NS)}, 2: {"b": (FALL_AT_0, 0.0)}}
+    )
+    paths = {"ref": ref, "dut": dut}
+
+    for name in ("no_delay", "shifted", "common", "ref_only"):
+        (tmp_path / name).mkdir()
+
+    no_delay, no_delay_out = _run(tmp_path / "no_delay", paths, coincidence_window_ns=1.0)
+    assert no_delay["dut"].event.tolist() == [2]
+    assert no_delay["dut"].trigger_time[0] == pytest.approx(0.5 * NS, rel=1e-9)
+    assert read_trigger_stages(no_delay_out["ref"]).slot_event.tolist() == [1, 2]
+    assert read_trigger_stages(no_delay_out["dut"]).slot_event.tolist() == [1, 2]
+    assert read_trigger_stages(no_delay_out["ref"]).cable_delay_s == 0.0
+
+    # Compensate ref trigger path by +5.0 ns: event 1 aligns at 5.5 ns,
+    # while event 2 moves 5.0 ns apart and leaves the 1.0 ns window.
+    shifted, shifted_out = _run(
+        tmp_path / "shifted",
+        paths,
+        coincidence_window_ns=1.0,
+        cable_delay_ns={"ref": 5.0, "dut": 0.0},
+    )
+    assert shifted["dut"].event.tolist() == [1]
+    assert shifted["ref"].event.tolist() == [1]
+    assert shifted["dut"].trigger_time[0] == pytest.approx(5.5 * NS, rel=1e-9)
+    assert shifted["ref"].trigger_time[0] == pytest.approx(5.5 * NS, rel=1e-9)
+    ref_stages = read_trigger_stages(shifted_out["ref"])
+    dut_stages = read_trigger_stages(shifted_out["dut"])
+    assert ref_stages.slot_event is not None and ref_stages.slot_event.tolist() == [1, 2]
+    assert dut_stages.slot_event is not None and dut_stages.slot_event.tolist() == [1, 2]
+    assert ref_stages.coincidence_event is not None
+    assert ref_stages.coincidence_event.tolist() == [1]
+    assert ref_stages.cable_delay_s == pytest.approx(5.0 * NS, rel=1e-12)
+    assert dut_stages.cable_delay_s == 0.0
+
+    # Equal delay on both slots preserves selection and shifts trigger_time.
+    common, common_out = _run(
+        tmp_path / "common",
+        paths,
+        coincidence_window_ns=1.0,
+        cable_delay_ns=3.0,
+    )
+    assert common["dut"].event.tolist() == [2]
+    assert common["dut"].trigger_time[0] == pytest.approx(3.5 * NS, rel=1e-9)
+    assert read_trigger_stages(common_out["ref"]).cable_delay_s == pytest.approx(
+        3.0 * NS, rel=1e-12
+    )
+    assert read_trigger_stages(common_out["dut"]).cable_delay_s == pytest.approx(
+        3.0 * NS, rel=1e-12
+    )
+
+    # Single-slot require="ref" still uses arrival times for trigger_time and
+    # all-slot coincidence_event.
+    ref_only, ref_only_out = _run(
+        tmp_path / "ref_only",
+        paths,
+        require="ref",
+        coincidence_window_ns=1.0,
+        cable_delay_ns={"ref": 5.0, "dut": 0.0},
+    )
+    assert ref_only["ref"].event.tolist() == [1, 2]
+    np.testing.assert_allclose(
+        ref_only["ref"].trigger_time, [5.5 * NS, 5.5 * NS], rtol=1e-9
+    )
+    assert read_trigger_stages(ref_only_out["ref"]).coincidence_event.tolist() == [1]

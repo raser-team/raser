@@ -91,10 +91,20 @@ class Slice:
     # (files, master seed, job index, saved slice or None). Omit the job
     # index to obtain just the inputs shared by the whole run.
     extra_inputs: Callable | None = None
+    # Optional (own_key, common_key) pairs: when options[own_key] is not None,
+    # this slice reads own_key (and own_key.*) and ignores common_key
+    # (and common_key.*); otherwise it reads common_key and ignores own_key.
+    fallbacks: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
-        if not isinstance(self.version, int) or isinstance(self.version, bool) or self.version < 0:
-            raise ValueError(f"slice {self.name}: version {self.version!r}; a whole number from 0")
+        if (
+            not isinstance(self.version, int)
+            or isinstance(self.version, bool)
+            or self.version < 0
+        ):
+            raise ValueError(
+                f"slice {self.name}: version {self.version!r}; a whole number from 0"
+            )
 
 
 class Ended(Exception):
@@ -136,31 +146,60 @@ def upstream(slices, k) -> set[int]:
         active.add(j)
         stack.append((j, True))
         piece_needs = slices[j].needs
-        parents = {j - 1} if piece_needs is None and j > 0 else {index[name] for name in piece_needs or ()}
+        parents = (
+            {j - 1}
+            if piece_needs is None and j > 0
+            else {index[name] for name in piece_needs or ()}
+        )
         stack.extend((parent, False) for parent in parents if parent not in found)
     return found
 
 
-def owners(slices, key, idle=(), named_only=False) -> set[int]:
+def _matches_slice(piece: Slice, key: str) -> bool:
+    return key in piece.keys or any(
+        key == kind or key.startswith(kind + ".") for kind in piece.kinds
+    )
+
+
+def _key_matches_target(key: str, target: str) -> bool:
+    return key == target or key.startswith(target + ".")
+
+
+def _bypassed_by_fallback(piece: Slice, key: str, options) -> bool:
+    if options is None or not piece.fallbacks:
+        return False
+    for own, common in piece.fallbacks:
+        if options.get(own) is not None:
+            if _key_matches_target(key, common):
+                return True
+        else:
+            if _key_matches_target(key, own):
+                return True
+    return False
+
+
+def owners(slices, key, idle=(), named_only=False, options=None) -> set[int]:
     """The slices that read the option or the kind of file `key`. One that no
     slice names counts for those that read no other slice: changing it runs
     everything again, unless `named_only`. A key this run left idle, or whose
     section is one it left idle, is read by no slice at all: it is in no node."""
-    named = {
-        k
-        for k, piece in enumerate(slices)
-        if key in piece.keys or any(key == kind or key.startswith(kind + ".") for kind in piece.kinds)
-    }
-    if named or named_only:
-        return named
-    if key in idle or ("." in key and key.split(".", 1)[0] in idle):
+    claimed = {k for k, piece in enumerate(slices) if _matches_slice(piece, key)}
+    if claimed:
+        return {
+            k for k in claimed if not _bypassed_by_fallback(slices[k], key, options)
+        }
+    if named_only:
+        return set()
+    if any(_key_matches_target(key, item) for item in idle):
         return set()
     return {k for k in range(len(slices)) if not upstream(slices, k)}
 
 
-def reads(slices, key, k, idle=()) -> bool:
+def reads(slices, key, k, idle=(), options=None) -> bool:
     """Whether the k-th slice reads `key`, itself or through a slice it reads."""
-    return bool(owners(slices, key, idle) & (upstream(slices, k) | {k}))
+    return bool(
+        owners(slices, key, idle, options=options) & (upstream(slices, k) | {k})
+    )
 
 
 def to_run_again(slices, old, record) -> set[int]:
@@ -172,14 +211,20 @@ def to_run_again(slices, old, record) -> set[int]:
         for k, piece in enumerate(slices)
         if old.get("slices", {}).get(piece.name) != record["slices"][piece.name]
     }
-    return {k for k in range(len(slices)) if k in changed or bool(upstream(slices, k) & changed)}
+    return {
+        k
+        for k in range(len(slices))
+        if k in changed or bool(upstream(slices, k) & changed)
+    }
 
 
 def left(slices, folder, jobs, again) -> dict:
     """Per slice, the jobs it still has to run: every job of the slices in
     `again`, of the others the jobs without its mark."""
     return {
-        piece.name: [i for i in jobs if k in again or not mark(folder, i, piece.name).exists()]
+        piece.name: [
+            i for i in jobs if k in again or not mark(folder, i, piece.name).exists()
+        ]
         for k, piece in enumerate(slices)
     }
 
@@ -217,7 +262,10 @@ def run(
     slice with the options and returns what goes with its mark; it may say
     {"ended": True} where the slice would raise `Ended`."""
     for k, piece in enumerate(slices):
-        if piece.name not in wanted or mark(folders[piece.name], index, piece.name).exists():
+        if (
+            piece.name not in wanted
+            or mark(folders[piece.name], index, piece.name).exists()
+        ):
             continue
         earlier_ones = [slices[j] for j in sorted(upstream(slices, k))]
         for earlier in earlier_ones:
@@ -228,7 +276,10 @@ def run(
                 )
         done = mark(folders[piece.name], index, piece.name)
         left: dict = {}
-        if not any(notes(folders[earlier.name], index, earlier.name).get("ended") for earlier in earlier_ones):
+        if not any(
+            notes(folders[earlier.name], index, earlier.name).get("ended")
+            for earlier in earlier_ones
+        ):
             before(piece)
             try:
                 left = call(piece, options) or {}
@@ -246,4 +297,6 @@ def run(
                 os.replace(part, done)
         finally:
             part.unlink(missing_ok=True)
-    return all(mark(folders[piece.name], index, piece.name).exists() for piece in slices)
+    return all(
+        mark(folders[piece.name], index, piece.name).exists() for piece in slices
+    )

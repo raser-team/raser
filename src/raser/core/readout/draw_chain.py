@@ -2,6 +2,7 @@
 response to an impulse."""
 
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ from raser.supports.paths import component_path
 from raser.supports.paths import refuse_in_templates
 
 from . import schematic as schematic_module
+from .cable import Cable, max_inline_delay_s, probe_chain
 from .circuit import named_chain
 from .draw_network import recover_plots
 from .spice import solve
@@ -52,10 +54,13 @@ def impulse_response(
         falling to 0 at the second bin centre; total area = charge).
     """
     chain = named_chain(chain_name) if chain is None else chain
+    probed = probe_chain(chain, "top")
+    delay_bins = math.ceil(max_inline_delay_s(probed, ["top"]) / dt)
+    total_bins = bins + delay_bins
     circuit = planar_circuit("top", capacitance_pf * 1e-12)
-    currents = np.zeros((1, bins))
+    currents = np.zeros((1, total_bins))
     currents[0, 0] = charge / dt
-    return solve(chain, ["top"], dt, currents, circuit)[0]
+    return solve(probed, ["top"], dt, currents, circuit)[0]
 
 
 MAX_DEVICE_STEM_BYTES = 200
@@ -79,7 +84,11 @@ def device_figure_stem(device: str) -> str:
     if len(stem.encode("utf-8")) > MAX_DEVICE_STEM_BYTES:
         prefix_budget = MAX_DEVICE_STEM_BYTES - len("impulse_response__") - len(digest)
         prefix = token[:prefix_budget].rstrip("._")
-        stem = f"impulse_response_{prefix}_{digest}" if prefix else f"impulse_response_{digest}"
+        stem = (
+            f"impulse_response_{prefix}_{digest}"
+            if prefix
+            else f"impulse_response_{digest}"
+        )
     if Path(stem).parts != (stem,):
         raise ValueError(f"cannot build safe filename stem for device {device!r}")
     return stem
@@ -126,6 +135,9 @@ def schematic(
     )
     components = []
     for part, stage, hints in zip(parts, resolved_stages, resolved_hints, strict=True):
+        if isinstance(stage, Cable):
+            components.append((part, stage, {}))
+            continue
         if stage is None or hints is None:
             path = component_path("afe", f"{part}.cir")
             if stage is None:
@@ -220,9 +232,7 @@ def missing_figures(
     """Expected filenames of ``chain_figures`` missing from ``plots``."""
     plots_dir = Path(plots)
     return [
-        name
-        for name in chain_figures(mode, device)
-        if not (plots_dir / name).is_file()
+        name for name in chain_figures(mode, device) if not (plots_dir / name).is_file()
     ]
 
 
@@ -253,9 +263,7 @@ def draw_chain_figures(
         return (
             impulse_responses(chain_name, out, device, capacitance_pf)
             if chain is None
-            else impulse_responses(
-                chain_name, out, device, capacitance_pf, chain=chain
-            )
+            else impulse_responses(chain_name, out, device, capacitance_pf, chain=chain)
         )
     raise ValueError(
         f"unsupported amplifier draw mode {mode!r}; expected 'schematic' or 'impulse_response'"
