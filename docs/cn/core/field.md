@@ -230,11 +230,11 @@ $$\text{1D:}\quad r = \sum_{k} w_k\,\bar\rho_k, \quad W_{\text{und}} = \sum_k w_
 
 一维的集总模型是精确的。二维、三维中共用节点只保留所有电极同相的那一部分，对所有电极信号之和是精确的，对单个电极在成形时间远大于 $\max(\tau_0, 2\tau_r)$ 时趋于精确，对相邻电极的信号不准（$\tau_r = \varepsilon\rho$，$\tau_0 = \tau_r\,l_z/d_0$，$d_0 = l_z - W_{\text{und}}$ 为耗尽深度）。二维、三维器件有未耗尽层时，组装器件电路的一步打印一条警告，给出偏压、$d_0$、$\tau_r$ 与 $\tau_0$，说明偏压过低、未耗尽层的集总参数对相邻电极不准。
 
-条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长 `l_y`（换成 cm）；每条接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
+条形电极行（一个读出电极重复排布、没有 `resistive_layer` 的器件，`field_circuit` 读 `Capacitance_<V>V.json`）中，相隔 $k$ 个位置的两条之间接电容 $C_k = \tfrac12 C_{\text{neighbour}k}\,L$，$k \le$ `neighbours_coupled`，$L$ 为条长（cm）。启用 `electrode_rc` 时，$L$ 为 `y_um` 中本排的终点与起点之差乘以 $10^{-4}$。未分段的单排使用 `l_y`，多排使用各排的名义条长，换算方法见[读出计算](../stages/readout.md)。每条连接到 `undepleted` 的电容为 $C_{\text{total}}L$（或 `capacitance_pF`）减去它到行内其他条的互容之和，行端的条只算它实有的邻条；行里有一条的这份电容不大于零时抛出 `ValueError`。只为击中条附近的一段条搭电路时（`part_of_row`），每根条仍按它在整行里的位置取这份电容，段外的条在虚地上：段内一根条到段外各条的互容接在这根条与地之间（`C<条>_left_out`），段外各条接到 `undepleted` 的电容之和接在 `undepleted` 与地之间（`C_undepleted_rest`）。
 
 读出极是金属的条形行，$C_k$ 按式 (17a) 拆成三类：注入条之间接 $\tfrac12C^{\text{ii}}_kL$，金属之间接 $\tfrac12C^{\text{mm}}_kL$，每根条的金属到对方的注入条接 $\tfrac12C^{\text{mi}}_kL$。金属接到 `undepleted` 的电容（`C<条>_port_depleted`）是第二个解里金属除耦合电容以外的电容之和，减去它到行内其他条的部分；注入条的这份电容是整条的那一份再减去金属的。段外的条同样在虚地上（`C<条>_port_left_out`）。耦合电容取 `coupling_capacitance_pF`，没有写时取 $C_{\text{c}}L$。
 
-条形行的电路记录另给出读出端之间的电容 `between_ports`，与 LCR 表的测法相同：中间一条的读出极加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，左右相邻两条的读出极接地并量电流，其余读出极悬空，各注入条经偏置电阻接地，
+分段微条的 `between_ports` 为 `null`。未分段的完整条形行另在 `between_ports` 中记录读出端之间的电容。计算时采用 LCR 表的测量方法，在中间一条的读出极施加 $1\ \text{V}$、$100\ \text{kHz}$ 的交流电压，将左右相邻两条的读出极接地并测量电流。其余读出极悬空，各注入条经偏置电阻接地。
 
 $$C_{\text{port}} = -\frac{1}{L}\operatorname{Re}\frac{I_{-1} + I_{+1}}{j\omega V_1} \tag{17b}$$
 
@@ -586,7 +586,7 @@ $$\psi = -V\phi_w + \frac{qN}{\varepsilon_0\varepsilon_r}\,P, \qquad \mathbf{E} 
 | 键 | 默认值 | 单位 | 含义 |
 | --- | --- | --- | --- |
 | `det_name`, `default_dimension`, `field_dimension` | 见 [device.md](device.md) | 无 | 器件名与求解维数（1、2、3） |
-| `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为条长 |
+| `l_x`, `l_y`, `l_z` | 无（必选） | $\mu\text{m}$ | 器件尺寸；`l_z` 用于式 (16)，`l_y` 为器件沿 y 的尺寸，也是未分段单排微条的条长 |
 | `electrodes`, `p_x`, `p_y`, `read_ele_num`, `x_ele_num`, `y_ele_num` | 见 [device.md](device.md) | $\mu\text{m}$ / 个 | 电极布局；`p_x` 为拼接单元宽度 |
 | `area_factor` | `1.0` | 1D $\text{cm}^2$，2D cm，3D 无 | 网格比电流、比电容换成器件值的因子 |
 | `temperature` | 无（必选） | K | 器件温度 |

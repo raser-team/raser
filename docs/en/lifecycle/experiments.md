@@ -97,7 +97,7 @@ warning: <lock_file_path> cannot be locked here (Operation not supported): nothi
 
 When this warning appears, avoid launching concurrent write commands against the same experiment manually.
 
-With `electrode_rc` and the same seed, field boundaries and other inputs, a change to resistance, metal contact or readout end reuses deposits and position currents and recomputes from readout onward. A change to the grid, segment count or conductor intervals reuses deposits and recomputes from current onward. The [shared field](slices.md) still checks the inputs read by the field solve. A different field node requires new currents and downstream results. The readout node and run record retain the full device definition.
+With `electrode_rc` enabled, keep the seed, field boundaries and other inputs fixed. Editing only the resistance, metal contact or readout end in the device file reuses deposits and position currents and recomputes from readout onward. Editing the grid, segment count or conductor intervals in the file reuses deposits and recomputes from current onward. Overrides in `config.json` still count as [options of the stages that read them](slices.md). The [shared field](slices.md) still checks the inputs read by the field solve. A different field node requires new currents and downstream results. The readout node and run record retain the full device definition.
 
 ### Seeds
 
