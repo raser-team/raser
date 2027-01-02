@@ -398,7 +398,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 `noise_seed` 是 `readout` 自己的种子（热噪声），由作业的种子派生（见[实验、扫描点与种子](../lifecycle/experiments.md#种子)）。当 `write_waveforms` 的 `noise_seed` 为整数时，按以下步骤求解噪声谱并抽取各通道时域噪声：
 
 1. **对称通道分组与噪声网表求解（`noise_spectra`、`write_noise_netlist`、`output_noise_spectrum`）**：
-   - 遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。按 `circuit.outputs` 顺序去重得到实际需要分析的通道列表 `analysed`。
+   - 无内联 `cable` 级时，遍历 `circuit.alike` 中的每个对称通道组 `group`，将该组内所有输出通道映射到组内居中通道 `group[len(group) // 2]`；不在任何组内的通道映射到自身。含内联 `cable` 级时，各输出通道均映射到自身以保留每通道线缆与损耗差异。按 `circuit.outputs` 顺序去重得到实际需要分析的通道列表 `analysed`。
    - 线性电路按上述电阻噪声公式直接求解。以下网表与外部命令仅用于需要 `ngspice` 的电路。
    - `write_noise_netlist` 调用 `_chain(chain, circuit)` 写出包含**完整器件电路**与全部通道放大器链的网表。器件电路与放大级的元件行原样写入，网表另加一行 `.temp 27` 定下电路温度。器件电阻的温度已在它自己的行里：`ngspice` 41 的电阻热噪声只认实例参数 `dtemp`（相对电路温度的差，°C）[8, 9]，`temp=` 不改变它的噪声。脚本里直接用 `DeviceCircuit(lines=...)` 给手写元件行时，行照原样进网表；电阻不在电路温度上的，由写的人在行内给 `dtemp=<T - 300.15>`。取 `circuit.sources.values()` 的第一对节点接入小信号参考源 `I1 <source_from> <source_to> dc 0 ac 1`。
    - 在 `.control` 块中先执行 `unset wr_singlescale wr_vecnames`，再对 `analysed` 中的第 $k$ 个待分析通道（从 `1` 起）依次写入：
@@ -419,9 +419,9 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 等效噪声电荷的求解
 
-`write_waveforms` 在过线缆之后、加噪声之前取峰值。事例的峰值取自它已经解出的波形；瞬间注入在进入事例循环之前由 `_injected` 另解。注入的电荷是 `PROBE_CHARGE_C`（$10^{-15}\ \text{C}$），放在事例电流开始的那个时间箱（前段长度为零时放在第二个），记录与事例等长，第一个时间箱的输出作为 $V_{\mathrm{rest}}$。如果记录窗内没有可供注入的时间箱，`enc_injection` 为 NaN。条形行用 `part_of` 给出的局部电路。
+`write_waveforms` 在过线缆之后、加噪声之前取峰值。事例的峰值取自它已经解出的波形；瞬间注入在进入事例循环之前由 `_injected` 另解。注入的电荷是 `PROBE_CHARGE_C`（$10^{-15}\ \text{C}$），放在事例电流开始的那个时间箱（前段长度为零时放在第二个），记录与事例等长；无内联 `cable` 级时取第一个时间箱的输出作为 $V_{\mathrm{rest}}$，含内联 `cable` 级时由 `dc_outputs` 给出该电路的精确直流工作点作为 $V_{\mathrm{rest}}$。如果记录窗内没有可供注入的时间箱，`enc_injection` 为 NaN。条形行用 `part_of` 给出的局部电路。
 
-瞬间注入按输出逐个求解，`small_signal` 为 `true` 时也一样；链中含非线性组件时，这些求解都要运行 `ngspice`。同一对称组（`circuit.alike`）里线缆与中间通道等长的输出不另求解，`enc_injection` 就是中间通道的值；线缆不等长的只共用中间通道的噪声谱，信号各自求解。
+瞬间注入按输出逐个求解，`small_signal` 为 `true` 时也一样；链中含非线性组件时，这些求解都要运行 `ngspice`。无内联 `cable` 级时，同一对称组（`circuit.alike`）里末级线缆与中间通道等长的输出不另求解，直接复用中间通道的瞬间注入响应；末级线缆不等长的只共用中间通道的电路噪声谱，信号各自求解。含内联 `cable` 级时，各输出均使用各自求解的噪声谱；若所有内联 `cable` 级在全部通道上等长，同一对称组内仍复用中间通道的瞬间注入响应；若任一内联 `cable` 级存在通道长度不均，则所有输出的瞬间注入也各自独立求解。
 
 $\sigma_V$ 由 `total_noise` 计算，从 `LOWEST_NOISE_HZ` 积到噪声谱的最后一个频点。
 
