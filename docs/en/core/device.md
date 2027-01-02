@@ -273,7 +273,7 @@ An optional `electrode_rc` block in the device definition leaves existing device
 
 For strips the parallel-plate area is the pitch times the conductor length. Capacitance per unit length from a row uses this same length. An explicit total per strip takes precedence.
 
-With `electrode_rc` the current node keeps `grid` or `segments` and `y_um` from this block. The deposit node omits the block. Both omit the top-level metal resistance, bias resistance and coupling capacitance. Reuse unchanged results when editing the device file by retaining the same `--seed`. The run and readout node retain all settings.
+With `electrode_rc` the current node keeps `grid` or `segments` and `y_um` from this block. The deposit and shared-field slice records omit the block. All three omit the top-level metal resistance, bias resistance and coupling capacitance. The run and readout node retain all settings.
 
 ### Library Components
 

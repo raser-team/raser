@@ -38,7 +38,7 @@ The fingerprint is computed from these inputs, and the fingerprint is the node I
 
 Upstream node IDs are inputs to downstream stages. When a node changes, every stage that reads it directly or indirectly receives a new node ID, while the node IDs of all other stages remain unchanged. For example, changing only one setting in the `readout` section reuses the `field`, `deposit`, and `current` nodes as usual, while `readout` and the downstream `digitizer`, `trigger`, `reconstruction`, and `analysis` stages are computed as new nodes.
 
-For devices with [resistance within electrodes](../core/device.md), the deposit and current nodes record the device parameters they use. Deposition omits the segmentation and circuit parameters. Current retains the site geometry. Readout and the run record retain the full definition. With the same seed, field boundaries and other inputs, a change to resistance, metal contact or readout end affects readout and later stages. Changing site positions requires recomputation from current onward. Field reuse still depends on the device parameters read by the field solve.
+For devices with [resistance within electrodes](../core/device.md), the deposit and current nodes record the device parameters they use. Deposit and shared-field slice records omit `electrode_rc`. Current retains its site geometry. All three records omit the metal line resistance, bias resistance and coupling capacitance. Readout and the run record retain the full definition. With the same seed, field boundaries and other inputs, a change to resistance, metal contact or readout end affects readout and later stages. Changing site positions requires recomputation from current onward. Field reuse still depends on the device parameters read by the field solve.
 
 ### Reuse
 
@@ -181,7 +181,7 @@ Keys of `node.json`:
 | `node` | string | no | Node ID |
 | `fingerprint` | string | no | Full fingerprint, `64` hex digits; checked before reuse, an error if the name matches and the fingerprint does not |
 | `inputs.settings` | object | yes | Keys and values this stage reads from its section of `config.json` |
-| `inputs.components` | object | yes | Slot → component snapshot for this stage. Use the whole-file byte digest for `.cir` and cable JSON and parsed contents for other components. Deposit and current retain the device parameters described above. |
+| `inputs.components` | object | yes | Slot → component snapshot for this stage. Use the whole-file byte digest for `.cir` and cable JSON and parsed contents for other components. Deposit, shared field and current retain the device parameters described above. |
 | `inputs.upstream` | object | yes | Upstream stage read directly → node ID; fields are listed by slot; `analysis` lists the node IDs of the jobs of this point |
 | `inputs.version` | integer | yes | Format version of the stage, present only for stages above `0` |
 | `inputs.seed` | integer | yes | Plaintext parameter-tree seed of this slice (positive 31-bit integer in $[1, 2^{31}-1]$), only for `deposit`, `current`, `readout`, `digitizer` |

@@ -13,20 +13,17 @@ from raser.core.device.geometry import Placement
 from raser.core.field.simple import AnalyticPlanarField
 from raser.core.readout.network import NETWORK_BINS
 from raser.core.readout.waveforms import read_waveforms
-from raser.lifecycle import workflow
-from raser.lifecycle.slices import Slice
-from raser.stages import current, readout
+from raser.lifecycle import slices, workflow
+from raser.stages import chain, current, readout
 
 
 def test_edits_to_the_circuit_reuse_only_compatible_currents():
-    pieces = tuple(
-        Slice(name, run=lambda **kw: None) for name in ("deposit", "current", "readout")
-    )
+    pieces = chain.expand()[:4]
     flow = workflow.Workflow(name="signal", slices=pieces)
     base = Detector("NJU-PiN").device_dict
     rc = {"grid": [5, 7], "opening_radius_um": 2200, "sheet_resistance": 1000}
 
-    def nodes(**over):
+    def run_record(field="fixed", **over):
         data = dict(base, electrode_rc={**rc, **over})
         kw = {"det_name": "NJU-PiN", "overlay": {"files": {"device": data}}}
         reads = {
@@ -35,13 +32,30 @@ def test_edits_to_the_circuit_reuse_only_compatible_currents():
         }
         assert reads["readout"]["files"]["device"] == data
         record = {"seed": 17, "slices": reads}
+        workflow._stamp(flow, record, {}, {}, snapshot={"field": (None, field)})
+        return record
+
+    def nodes(record):
         return [v[1] for v in workflow.job_nodes(flow, record, 0).values()]
 
-    original = nodes()
-    for new in (nodes(sheet_resistance=900), nodes(opening_radius_um=1800)):
+    before = run_record()
+    original = nodes(before)
+
+    def rerun(record):
+        return {pieces[i].name for i in slices.to_run_again(pieces, before, record)}
+
+    for changed in (
+        run_record(sheet_resistance=900),
+        run_record(opening_radius_um=1800),
+    ):
+        assert rerun(changed) == {"readout"}
+        new = nodes(changed)
         assert new[:2] == original[:2]
         assert new[2] != original[2]
-    rotated = nodes(grid=[7, 5])
+    assert rerun(run_record(field="different")) == {"field", "current", "readout"}
+    changed = run_record(grid=[7, 5])
+    assert rerun(changed) == {"current", "readout"}
+    rotated = nodes(changed)
     assert rotated[0] == original[0]
     assert rotated[1] != original[1]
     assert rotated[2] != original[2]

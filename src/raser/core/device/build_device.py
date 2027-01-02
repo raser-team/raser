@@ -409,7 +409,7 @@ def device_file(device_name, *, experiments=True):
 
 def device_inputs(device: dict, stage: str) -> dict:
     """Device-file contribution to a node key. Execution uses the full run record."""
-    if "electrode_rc" not in device or stage not in ("deposit", "current"):
+    if "electrode_rc" not in device or stage not in ("field", "deposit", "current"):
         return device
     inputs = device.copy()
     rc = inputs.pop("electrode_rc")
