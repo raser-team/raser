@@ -1250,3 +1250,122 @@ def test_cable_of_uses_recorded_snapshot_when_present(
 
     assert cable.component.impedance_ohm == 50.0
     assert cable.delay_s("top") == pytest.approx(1.5 / (SPEED_OF_LIGHT * 0.5))
+
+
+# Deliberate change: taking voltage[:, :1] as DC rest in _small_signals
+# instead of exact dc_outputs() contaminates short lossy cable baselines
+# with the probe FFT fractional-delay precursor (~185% error).
+def test_inline_short_lossy_cable_small_signal_matches_direct_solve(tmp_path):
+    dt = 5e-12
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 0.01})}, "load": LOAD}
+    cur = 1e-6 * np.exp(-0.5 * ((np.arange(1000) - 300.0) / 50.0) ** 2)
+    cpath = tmp_path / "cur.h5"
+    append_currents(
+        cpath,
+        ["top"],
+        dt,
+        EventCurrents(1, 0.0, cur.reshape(1, -1), np.array([1.0]), 1.0),
+    )
+    out_nl = tmp_path / "nl.h5"
+    out_ss = tmp_path / "ss.h5"
+    for out, ss in ((out_nl, False), (out_ss, True)):
+        write_waveforms(
+            cpath,
+            out,
+            chain,
+            SOURCE_ON_50_OHM,
+            None,
+            None,
+            pulse_edge=["rising"],
+            pre_window_s=500 * dt,
+            post_window_s=1000 * dt,
+            small_signal=ss,
+        )
+    v_nl = read_waveforms(out_nl).events[0].voltage[0]
+    v_ss = read_waveforms(out_ss).events[0].voltage[0]
+    peak = float(np.max(np.abs(v_nl)))
+    assert peak > 20e-6
+    assert float(np.max(np.abs(v_ss[:200]))) < 1e-12
+    assert float(np.max(np.abs(v_ss[:500] - v_nl[:500]))) / peak < 1e-3
+    assert float(np.max(np.abs(v_ss - v_nl))) / peak < 1e-3
+
+
+# Deliberate change: normalizing upstream cable cut residual by amplified
+# output voltage or stopping on iteration 1 drops mismatched reflections
+# behind high-gain unilateral amplifiers.
+def test_inline_cable_before_high_gain_stages_converges_independently_of_output_gain():
+    import copy
+
+    from raser.core.field.device_circuit import planar_circuit
+    from raser.core.readout.circuit import read_subcircuit
+    from raser.supports.components import component_path
+
+    dt = 5e-12
+    bins = 4000
+    t = np.arange(bins) * dt
+    cur = (1e-9 * np.exp(-0.5 * ((t - 1e-9) / 150e-12) ** 2)).reshape(1, -1)
+    bbc = read_subcircuit(component_path("afe", "BroadBandCividec.cir"))
+    load = read_subcircuit(component_path("afe", "Termination50.cir"))
+    dev = planar_circuit("top", 1e-12)
+
+    scaled = {}
+    for gain in (200.0, 2.0, 0.02):
+        s1 = copy.deepcopy(bbc)
+        s1["elements"]["Rq"]["ohm"] = 180.0
+        s2 = copy.deepcopy(bbc)
+        s3 = copy.deepcopy(bbc)
+        s3["elements"]["E1"]["gain"] = gain
+        chain = {
+            "stages": {
+                "cable": Cable(BELDEN, {"top": 0.5}),
+                "BroadBandCividec": s1,
+                "BroadBandCividec_2": s2,
+                "BroadBandCividec_3": s3,
+            },
+            "load": load,
+        }
+        scaled[gain] = solve(chain, ["top"], dt, cur, dev)[0] * (200.0 / gain)
+
+    peak = float(np.max(np.abs(scaled[2.0])))
+    echo_mask = (t >= 8e-9) & (t <= 12.5e-9)
+    assert float(np.max(np.abs(scaled[200.0][echo_mask]))) > 0.3 * peak
+    assert float(np.max(np.abs(scaled[200.0] - scaled[2.0]))) / peak < 1e-5
+    assert float(np.max(np.abs(scaled[200.0] - scaled[0.02]))) / peak < 1e-5
+
+
+# Deliberate change: declaring post_window settled before a full round-trip
+# (2 * delay_s) misses late mismatched echoes on long cables.
+def test_post_window_captures_round_trip_echo_on_mismatched_long_cable():
+    load_100 = {
+        "ports": {"in": "a"},
+        "elements": {"R1": {"between": ["a", "0"], "ohm": 100.0}},
+    }
+    chain = {"stages": {"cable": Cable(BELDEN, {"probe": 5.0})}, "load": load_100}
+    pw = window.post_window(chain, 1e-12, 5e-12, 200e-9)
+    # 5 m Belden8259 one-way delay is ~25.27 ns; first round-trip echo arrives
+    # ~50.5 ns after the direct pulse and peaks >10% of the main pulse.
+    assert pw > 55e-9
+    assert pw < 200e-9
+
+
+# Deliberate change: keeping network impulse_response fixed at 2000 bins (20 ns)
+# misses pulses delayed by long inline cables.
+def test_network_impulse_response_extends_bins_for_long_inline_cable():
+    from types import SimpleNamespace
+
+    from raser.core.readout import network
+
+    dev = SimpleNamespace(x_ele_num=1, y_ele_num=1, l_x=100.0, l_y=100.0, p_x=100.0, p_y=100.0)
+    circuit = DeviceCircuit(
+        lines=("Clayer_n0 top_pad 0 1e-12",),
+        sources={"n0": ("top_pad", "0")},
+        outputs={"top": "top_pad"},
+    )
+    chain = {"stages": {"cable": Cable(BELDEN, {"top": 10.0})}, "load": LOAD}
+    bins = network.network_bins(chain, ["top"])
+    assert bins > network.NETWORK_BINS + 5000
+    v = network.impulse_response(dev, circuit, chain, np.array([[50.0, 50.0]]))
+    assert v.shape == (1, 1, bins)
+    peak_idx = int(np.argmax(np.abs(v[0, 0])))
+    assert float(np.abs(v[0, 0, peak_idx])) > 1e-4
+    assert peak_idx * network.NETWORK_DT_S > 50e-9

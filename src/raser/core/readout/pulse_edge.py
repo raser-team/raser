@@ -6,8 +6,8 @@ import numpy as np
 
 from raser.core.field.device_circuit import planar_circuit
 
-from .cable import max_inline_delay_s, probe_chain
-from .spice import solve
+from .cable import inline_cables, max_inline_delay_s, probe_chain
+from .spice import dc_outputs, solve
 
 
 def collected_charge_sign(my_d, electrode):
@@ -43,9 +43,14 @@ def chain_sign(chain):
     delay_bins = math.ceil(max_inline_delay_s(probed, ["probe"]) / dt)
     current = np.zeros((1, 2000 + delay_bins))
     current[0, 5] = 1e-15 / dt
-    voltage = solve(probed, ["probe"], dt, current, planar_circuit("probe", 1e-12))[0]
-    # the first bin is before the charge: the output at rest
-    swing = voltage - voltage[0]
+    circuit = planar_circuit("probe", 1e-12)
+    voltage = solve(probed, ["probe"], dt, current, circuit)[0]
+    rest = (
+        float(dc_outputs(probed, ["probe"], circuit)[0])
+        if inline_cables(probed)
+        else float(voltage[0])
+    )
+    swing = voltage - rest
     largest = swing[np.argmax(np.abs(swing))]
     if abs(largest) < NO_ANSWER_V:
         raise ValueError(

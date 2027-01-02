@@ -7,9 +7,9 @@ import numpy as np
 
 from raser.core.field.device_circuit import planar_circuit
 
-from .cable import max_inline_delay_s, probe_chain
+from .cable import inline_cables, max_inline_delay_s, probe_chain
 from .pulse_edge import NO_ANSWER_V
-from .spice import solve
+from .spice import dc_outputs, solve
 
 # charge injected into the probe circuit [C]
 PROBE_CHARGE_C = 1e-15
@@ -30,10 +30,14 @@ def _last_beyond(chain, capacitance_f, dt, window_s, delay_s=0.0):
     total_bins = math.ceil((window_s + delay_s) / dt)
     current = np.zeros((1, total_bins + 1))
     current[0, 1] = PROBE_CHARGE_C / dt
-    voltage = solve(
-        chain, ["probe"], dt, current, planar_circuit("probe", capacitance_f)
-    )[0]
-    deviation = np.abs(voltage[1:] - voltage[0])
+    circuit = planar_circuit("probe", capacitance_f)
+    voltage = solve(chain, ["probe"], dt, current, circuit)[0]
+    rest = (
+        float(dc_outputs(chain, ["probe"], circuit)[0])
+        if inline_cables(chain)
+        else float(voltage[0])
+    )
+    deviation = np.abs(voltage[1:] - rest)
     largest = deviation.max()
     if largest < NO_ANSWER_V:
         raise ValueError(
@@ -51,18 +55,22 @@ def post_window(chain, capacitance_f, dt, max_post_s):
     which readout adds separately), which a probe circuit of capacitance_f [F]
     gives, but at most max_post_s.
 
-    The window solved is 20 ns at first and doubles until the last time the
-    output is beyond SETTLED of its largest deviation is before its end, or
-    it has reached max_post_s. A chain that does not settle by max_post_s has
-    that length, and an INFO line says that it settles in at least the time found.
+    The window solved is 20 ns at first (extended by one full round-trip
+    ``2 * delay_s`` when inline cables are present so late mismatched echoes
+    cannot be missed) and doubles until the output stays within SETTLED of its
+    largest deviation for a full round-trip before the window end, or until it
+    has reached max_post_s. A chain that does not settle by max_post_s has that
+    length, and an INFO line says that it settles in at least the time found.
     """
     probed = probe_chain(chain, "probe")
     delay_s = max_inline_delay_s(probed, ["probe"])
-    window = FIRST_WINDOW_S
+    round_trip_s = 2.0 * delay_s
+    window = FIRST_WINDOW_S + round_trip_s if delay_s > 0 else FIRST_WINDOW_S
     while True:
         window = min(window, max_post_s)
-        last, settled = _last_beyond(probed, capacitance_f, dt, window, delay_s)
-        if settled:
+        last, before_end = _last_beyond(probed, capacitance_f, dt, window, delay_s)
+        quiet_needed = min(max_post_s, last + round_trip_s)
+        if before_end and window >= quiet_needed:
             return min(last, max_post_s)
         if window >= max_post_s:
             print(
@@ -71,4 +79,4 @@ def post_window(chain, capacitance_f, dt, max_post_s):
                 "(readout.max_post_window_ns)"
             )
             return max_post_s
-        window *= 2
+        window = max(window * 2, last + round_trip_s + FIRST_WINDOW_S)

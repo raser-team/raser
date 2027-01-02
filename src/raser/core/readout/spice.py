@@ -590,7 +590,9 @@ class _BlockSolver:
 
 
 def _anderson_mix(
-    x_hist: list[np.ndarray], r_hist: list[np.ndarray]
+    x_hist: list[np.ndarray],
+    r_hist: list[np.ndarray],
+    scale_vec: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """Anderson acceleration step on flat vector history ``(x_k, r_k = F(x_k) - x_k)``."""
     m = len(x_hist) - 1
@@ -598,8 +600,14 @@ def _anderson_mix(
         return None
     dr = np.column_stack([r_hist[k + 1] - r_hist[k] for k in range(m)])
     dx = np.column_stack([x_hist[k + 1] - x_hist[k] for k in range(m)])
+    if scale_vec is not None:
+        dr_solve = dr / scale_vec[:, None]
+        rhs = r_hist[-1] / scale_vec
+    else:
+        dr_solve = dr
+        rhs = r_hist[-1]
     try:
-        gamma, *_ = np.linalg.lstsq(dr, r_hist[-1], rcond=1e-10)
+        gamma, *_ = np.linalg.lstsq(dr_solve, rhs, rcond=1e-10)
     except np.linalg.LinAlgError:
         return None
     if not np.isfinite(gamma).all():
@@ -668,7 +676,8 @@ def _solve_lossy_inline(
             np.full(bins, v_out_b_dc[m], dtype=np.float64) for m in range(n_cuts)
         ]
         out = np.empty((n_out, bins), dtype=np.float64)
-        emitted_swing = 0.0
+        emitted_a = np.zeros(n_cuts, dtype=np.float64)
+        emitted_b = np.zeros(n_cuts, dtype=np.float64)
 
         # Gauss-Seidel sweep in topological order from block 0 downstream.
         for b_id, solver in enumerate(solvers):
@@ -700,14 +709,14 @@ def _solve_lossy_inline(
                 cut = cuts[c]
                 if side == "a":
                     pert = v_out_wave - v_out_a_dc[c]
-                    emitted_swing = max(emitted_swing, float(np.max(np.abs(pert))))
+                    emitted_a[c] = max(emitted_a[c], float(np.max(np.abs(pert))))
                     v_inc_b[c] = (
                         propagate_wave(pert, dt, cut.delay_s, cut.skin, cut.dielectric)
                         + v_out_a_dc[c]
                     )
                 else:
-                    emitted_swing = max(
-                        emitted_swing, float(np.max(np.abs(v_out_wave - v_out_b_dc[c])))
+                    emitted_b[c] = max(
+                        emitted_b[c], float(np.max(np.abs(v_out_wave - v_out_b_dc[c])))
                     )
                     v_out_b_next[c] = v_out_wave
             for out_idx, node in solver.spec.output_targets:
@@ -727,13 +736,27 @@ def _solve_lossy_inline(
             ]
         )
         residual = x_new - x
+        # Normalize each cable cut against its own wave amplitude so high-gain
+        # downstream amplifiers cannot mask an unconverged upstream cut.
+        cut_scales = np.empty(n_cuts, dtype=np.float64)
+        wave_rel = 0.0
+        max_wave_diff = 0.0
+        for m in range(n_cuts):
+            sl = slice(m * bins, (m + 1) * bins)
+            cut_diff = float(np.max(np.abs(residual[sl])))
+            max_wave_diff = max(max_wave_diff, cut_diff)
+            cut_swing = float(np.max(np.abs(x_new[sl] - v_out_b_dc[m])))
+            cut_scale = max(cut_swing, emitted_a[m], emitted_b[m], 1e-15)
+            cut_scales[m] = cut_scale
+            wave_rel = max(wave_rel, cut_diff / cut_scale)
         out_swing = float(np.max(np.abs(out - v_out_dc[:, None])))
-        wave_swing = float(np.max(np.abs(x_new - x_dc)))
-        scale = max(out_swing, wave_swing, emitted_swing, 1e-15)
-        wave_diff = float(np.max(np.abs(residual)))
-        out_diff = 0.0 if prev_out is None else float(np.max(np.abs(out - prev_out)))
-        rel = max(wave_diff, out_diff) / scale
-        if rel <= tol and (prev_out is not None or wave_diff <= tol * scale):
+        out_scale = max(out_swing, 1e-15)
+        if prev_out is None:
+            out_rel = 0.0 if max_wave_diff == 0.0 else math.inf
+        else:
+            out_rel = float(np.max(np.abs(out - prev_out))) / out_scale
+        rel = max(wave_rel, out_rel)
+        if rel <= tol:
             if not np.isfinite(out).all():
                 raise RuntimeError("Nonfinite inline cable transient response")
             return out
@@ -745,7 +768,8 @@ def _solve_lossy_inline(
             x_hist.pop(0)
             r_hist.pop(0)
         if iteration >= 3 and rel > 0.5 * last_rel:
-            mixed = _anderson_mix(x_hist, r_hist)
+            scale_vec = np.repeat(cut_scales, bins)
+            mixed = _anderson_mix(x_hist, r_hist, scale_vec)
             x = x_new if mixed is None else mixed
         else:
             x = x_new
@@ -755,6 +779,29 @@ def _solve_lossy_inline(
         f"Inline cable transient did not converge after {max_iters} iterations "
         f"(relative residual {last_rel:.3g})"
     )
+
+
+def dc_outputs(chain, electrodes, circuit, cable=None):
+    """Exact steady-state DC operating point [V] of each output in
+    ``circuit.outputs`` with all input currents at zero."""
+    if cable is not None and inline_cables(chain):
+        raise ValueError(
+            "An inline cable requires a separate load and cannot be combined "
+            "with a terminal cable"
+        )
+    losses: dict[str, tuple[float, float]] = {}
+    lines, output_nodes = _chain(chain, circuit, cable, line_losses=losses)
+    if losses:
+        header, blocks, cuts = _partition_lossy_inline(chain, circuit)
+        v_out_dc, _, _ = _dc_operating_point(
+            header, blocks, cuts, len(circuit.outputs)
+        )
+        return v_out_dc
+    mna = linear_mna.assemble(lines[1:], output_nodes)
+    if mna is not None:
+        return mna.dc_solution()[mna.out]
+    zeros = np.zeros((len(electrodes), 2), dtype=np.float64)
+    return solve(chain, electrodes, 1e-11, zeros, circuit, cable)[:, 0]
 
 
 def solve(

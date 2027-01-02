@@ -23,6 +23,7 @@ from .spectral_noise import (
     power_spectrum,
     prepare_noise_plan,
 )
+from .spice import dc_outputs
 from .spice import output_noise_spectrum
 from .spice import solve
 from .waveforms import EventWaveforms
@@ -133,7 +134,12 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
     dt = currents.dt
     # The response covers the common record after its zero-current pre-window.
     bins = count - before
-    nfft = 1 << (longest + bins - 1).bit_length()
+    has_inline = bool(inline_cables(chain))
+    # Lossy inline cables have a short non-causal fractional-delay/dielectric
+    # precursor; place the probe impulse after a lead buffer so negative lags
+    # are captured cleanly in the convolution kernel without truncating them.
+    lead = 256 if has_inline else 1
+    nfft = 1 << (longest + bins + (lead if has_inline else 0) - 1).bit_length()
     probe_a = PROBE_CHARGE_C / dt
     row_of = {name: k for k, name in enumerate(currents.electrodes)}
     responses: OrderedDict[tuple, tuple] = OrderedDict()
@@ -151,10 +157,11 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
             if source not in responses:
                 if part_of is not None and len(responses) == PART_RESPONSES:
                     responses.popitem(last=False)
-                probe = np.zeros((len(part.sources), bins + 1))
-                probe[k, 1] = probe_a
+                probe = np.zeros((len(part.sources), bins + lead))
+                probe[k, lead] = probe_a
+                sub_chain = subset_chain(chain, part.outputs)
                 voltage = solve(
-                    subset_chain(chain, part.outputs),
+                    sub_chain,
                     list(part.sources),
                     dt,
                     probe,
@@ -162,9 +169,19 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
                     cable,
                     compress_zeros=True,
                 )
-                rest = voltage[:, :1]
-                response = (voltage[:, 1:] - rest) / probe_a
-                responses[source] = rest.copy(), np.fft.rfft(response, nfft)
+                if has_inline:
+                    rest = dc_outputs(sub_chain, list(part.sources), part, cable)[
+                        :, None
+                    ]
+                    kernel = np.zeros((len(part.outputs), nfft), dtype=np.float64)
+                    kernel[:, :bins] = (voltage[:, lead:] - rest) / probe_a
+                    kernel[:, -lead:] = (voltage[:, :lead] - rest) / probe_a
+                    transfer = np.fft.rfft(kernel, nfft)
+                else:
+                    rest = voltage[:, :1]
+                    response = (voltage[:, 1:] - rest) / probe_a
+                    transfer = np.fft.rfft(response, nfft)
+                responses[source] = rest.copy(), transfer
             elif part_of is not None:
                 responses.move_to_end(source)
             rest, transfer = responses[source]
@@ -172,10 +189,15 @@ def _small_signals(chain, currents, circuit, cable, part_of, before, longest, co
             for row, trace in zip(inputs, traces, strict=True):
                 row[: len(trace)] = trace
             spectrum += np.fft.rfft(inputs, nfft)[:, None, :] * transfer
-        # A zero-current pre-window is at rest. No need to transform it.
+        # A zero-current pre-window is at rest (plus any tiny inline-cable
+        # precursor immediately before the current window).
         voltage = np.empty((len(events), len(part.outputs), count))
         voltage[:, :, :before] = rest
-        voltage[:, :, before:] = np.fft.irfft(spectrum, nfft)[:, :, :bins] + rest
+        conv = np.fft.irfft(spectrum, nfft)
+        if has_inline and before > 0:
+            keep = min(before, lead)
+            voltage[:, :, before - keep : before] = conv[:, :, nfft - keep :] + rest
+        voltage[:, :, before:] = conv[:, :, :bins] + rest
         return voltage
 
     # Bound the spectrum to 32 MiB per batch where one event fits.
