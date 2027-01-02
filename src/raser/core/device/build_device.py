@@ -32,6 +32,7 @@ from ..model.band_structure import (
 from ..model.constants import ELEMENTARY_CHARGE_C, VACUUM_PERMITTIVITY_F_PER_M
 from ..model.hemt_material_params import hemt_region_parameters, resolve_hemt_material_values
 from ..model.material import Material, RELATIVE_PERMITTIVITY
+from ..model.recombination import SRH_LIFETIME
 from raser.supports.paths import component_file_path
 from raser.supports.paths import is_path_input
 from raser.supports.paths import optional_component_path
@@ -127,6 +128,7 @@ SOLVER: dict[str, Any] = {
     "flux_step": {"initial": 0.01, "increase_factor": 2.0, "decrease_factor": 0.5},
     "saved_voltage_interval": 100.0,
     "curve_voltage_interval": 10.0,
+    "current_limit": 1e-4,
     "ac": {"real": 1.0, "imaginary": 0.0, "frequency": 1000.0},
     "weighting_tolerance": 5e-2,
     "crosstalk_tolerance": 5e-2,
@@ -225,6 +227,7 @@ _DEVICE_TREE: dict[str, Any] = {
         "front_passivation": dict.fromkeys(("model", "fixed_interface_charge_cm2")),
         "ports": dict.fromkeys(PORT_NAMES, dict.fromkeys(PORT_KEYS)),
     },
+    "srh_lifetime": dict.fromkeys(("tau_n", "tau_p")),
     "parameter": dict.fromkeys(("name", "value")),
     "read_out_contact": [dict.fromkeys(("name", "x_span", "y_span"))],
     "resistive_layer": {
@@ -284,6 +287,14 @@ def validate_device_keys(device_dict: Any, source: Any) -> dict:
     if doping == _DOPING:
         doping["define"] = None
     device = read(device_dict, {**_DEVICE_TREE, "doping": doping}, "")
+    if "srh_lifetime" in device and (
+        device.get("material") != "Si" or not isinstance(device["srh_lifetime"], dict)
+    ):
+        raise ValueError(f"{source}: srh_lifetime must be an object for silicon")
+    if device.get("material") == "Si" and (
+        "srh_lifetime" in device or "parameter" in device
+    ):
+        silicon_lifetimes(device)
     _validate_defect(device, source)
     return device
 
@@ -410,6 +421,28 @@ def _nonnegative(value: Any, path: str) -> float:
     if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
         raise ValueError(f"{path} must be a finite nonnegative number")
     return float(value)
+
+
+def silicon_lifetimes(device: dict) -> dict[str, float]:
+    """Region lifetimes in seconds, including the single-parameter override."""
+    lifetimes = SRH_LIFETIME["Si"].copy()
+    given = device.get("srh_lifetime", {})
+    parameter = device.get("parameter", {})
+    if not isinstance(parameter, dict):
+        raise ValueError("parameter must be an object with name and value")
+    for carrier, name in (("tau_n", "taun"), ("tau_p", "taup")):
+        if parameter.get("name") == name:
+            if carrier in given:
+                raise ValueError(f"srh_lifetime.{carrier} and parameter {name} set the same lifetime")
+            path, value = f"parameter.value ({name})", parameter.get("value")
+        elif carrier in given:
+            path, value = f"srh_lifetime.{carrier}", given[carrier]
+        else:
+            continue
+        if value is None or type(value) not in (int, float) or not 0 < value <= sys.float_info.max:
+            raise ValueError(f"{path} must be finite and positive in seconds")
+        lifetimes[carrier] = float(value)
+    return lifetimes
 
 
 def _validate_levels(block: dict, gap_ev: float, path: str) -> None:
@@ -699,6 +732,8 @@ class Detector:
             self.avalanche_model = self.device_dict.get('avalanche_model')
         # What a field solve sums the avalanche generation over, equation (7a) of docs/en/core/field.md.
         self.impact_generation = "edge" if self.dimension == 1 else "cell"
+        material = self.device_dict.get("material", "")
+        self.srh_lifetime = silicon_lifetimes(self.device_dict) if material == "Si" else SRH_LIFETIME.get(material)
 
         has_bgn_key = "bandgap_narrowing" in self.device_dict
         raw_bgn = self.device_dict.get("bandgap_narrowing")

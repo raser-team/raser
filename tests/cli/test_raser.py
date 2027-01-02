@@ -198,11 +198,13 @@ def test_global_test_before_a_command_with_jobs_is_its_dry_run(
     assert lines[: 1 + len(slices)] == [f"{folder}: jobs [0, 1]", *slices]
     # what -t adds: the jobs it would submit, their scripts and submit commands,
     # given the slices a submission hands them
-    assert out.count("#!/bin/bash") == 2
-    assert out.count("hep_sub ") == 2
+    assert out.count("#!/bin/bash") == 1
+    assert out.count("hep_sub ") == 1
+    assert " -n 2 -argu '%{ProcId}'" in out
     commands = [line for line in lines if line.startswith("raser ")]
-    assert len(commands) == 2
-    assert all(" --job-slices " in line for line in commands)
+    assert len(commands) == 1
+    assert " --job-slices " in commands[0]
+    assert ' --job-index "$raser_job_index"' in commands[0]
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
 
 
@@ -243,9 +245,30 @@ def test_a_test_run_after_the_command_with_its_own_batch_previews_the_submission
     assert main(["-t", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1", "-b"]) == 0
 
     out = capsys.readouterr().out
-    assert out.count("#!/bin/bash") == 2
-    assert out.count("hep_sub ") == 2
+    assert out.count("#!/bin/bash") == 1
+    assert out.count("hep_sub ") == 1
+    assert " -n 2 -argu '%{ProcId}'" in out
     assert sorted(path.name for path in experiment.iterdir()) == ["config.json"]
+
+
+@pytest.mark.parametrize("mem", ["0", "-1"])
+@pytest.mark.parametrize("override", [None, "4000"])
+def test_global_batch_still_rejects_non_positive_mem_even_with_memory_override(
+    work_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    signal_config,
+    mem: str,
+    override: str | None,
+) -> None:
+    if override is None:
+        monkeypatch.delenv("RASER_CLUSTER_MEMORY_MB", raising=False)
+    else:
+        monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", override)
+    experiment = work_root / "HPK-Si-PiN" / "signal"
+    signal_config(experiment, "HPK-Si-PiN")
+
+    with pytest.raises(ValueError, match="Indexed job memory level must be positive"):
+        main(["-t", "-bb", "signal", "HPK-Si-PiN", "-s", "2", "--seed", "1", "-mem", mem])
 
 
 @pytest.mark.parametrize(

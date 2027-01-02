@@ -251,7 +251,7 @@ def _read_of(kwargs):
         Detector(kwargs["target"], kwargs["_files"]["device"], kwargs["_mesh_files"])
     )
     reading.device_dict.get("field")
-    reading.mobility_model, reading.bandgap_narrowing
+    reading.mobility_model, reading.bandgap_narrowing, reading.srh_lifetime
     reading.file(reading.device_dict["mesh"]["gmsh_mesh"]["file"])
     return {"read": json.loads(json.dumps(reading.read))}
 

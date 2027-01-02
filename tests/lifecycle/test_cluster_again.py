@@ -45,6 +45,9 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         )
     submitted: list[str] = []
     field_job: dict[str, Any] = {}
+    live_clusters: set[str] = set()
+    live_procs: set[str] = set()
+    next_cluster = [100]
 
     def main(destination, command, mem, is_test=False):
         submitted.append(command[-1])
@@ -54,10 +57,39 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 run_id=command[command.index("--run-id") + 1],
                 job_index=int(command[-1]),
             )
-        return SimpleNamespace(job_id=str(100 + int(command[-1])))
+        job_id = str(next_cluster[0])
+        next_cluster[0] += 1
+        live_clusters.add(job_id)
+        return SimpleNamespace(job_id=job_id)
+
+    def main_batch(destination, shared_command, indices, mem, is_test=False):
+        cluster_id = str(next_cluster[0])
+        next_cluster[0] += 1
+        live_clusters.add(cluster_id)
+        job_ids: dict[int, str] = {}
+        for pos, idx in enumerate(indices):
+            submitted.append(str(idx))
+            proc_id = f"{cluster_id}.{pos}"
+            live_procs.add(proc_id)
+            job_ids[idx] = proc_id
+        return SimpleNamespace(job_ids=job_ids)
+
+    def live() -> scheduler.LiveJobs:
+        return scheduler.LiveJobs(
+            clusters=frozenset(live_clusters),
+            procs=frozenset(live_procs),
+        )
 
     monkeypatch.setattr(scheduler, "main", main)
-    return {"submitted": submitted, "folder": tmp_path / "toy" / "runs" / "default" / "seed_1", "field_job": field_job}
+    monkeypatch.setattr(scheduler, "main_batch", main_batch)
+    return {
+        "submitted": submitted,
+        "folder": tmp_path / "toy" / "runs" / "default" / "seed_1",
+        "field_job": field_job,
+        "live": live,
+        "live_clusters": live_clusters,
+        "live_procs": live_procs,
+    }
 
 
 def _kwargs(**given: Any) -> dict[str, Any]:
@@ -90,7 +122,7 @@ def test_a_job_submitted_is_recorded_for_each_of_its_slices_with_its_name_on_the
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     assert cluster["submitted"] == ["0", "1"]
     rec1 = json.loads((batch / f"first_1.{generation}.submitted").read_text())
-    assert rec1["job"] == "101"
+    assert rec1["job"] == "100.1"
     assert rec1["slices"] == ["first", "second"]
     assert sorted(path.name for path in batch.glob("*.submitted")) == [
         f"first_{index}.{generation}.submitted" for index in (0, 1)
@@ -112,7 +144,14 @@ def test_disjoint_partial_submissions_keep_separate_records_and_cover_each_slice
         f"first_0.{generation}.submitted",
         f"second_0.{generation}.submitted",
     ]
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(
+            clusters=frozenset(cluster["live_clusters"] | {"200"}),
+            procs=frozenset(cluster["live_procs"]),
+        ),
+    )
     assert status._on_cluster(folder, 0, "first", generation, {}) == "submitted"
     assert status._on_cluster(folder, 0, "second", generation, {}) == "submitted"
     assert workflow._not_submitted(folder, [0], ["second"], generation) == []
@@ -125,7 +164,19 @@ def test_a_job_submitted_already_is_submitted_again_only_when_the_cluster_no_mor
     execute(TOY, _kwargs())
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
     cluster["submitted"].clear()
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: alive)
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: (
+            cluster["live"]()
+            if alive is True
+            else (
+                scheduler.LiveJobs(clusters=frozenset(), procs=frozenset())
+                if alive is False
+                else None
+            )
+        ),
+    )
 
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))  # the command again in its generation
 
@@ -141,7 +192,7 @@ def test_on_the_cluster_a_command_started_again_submits_only_what_was_never_subm
     workflow._submitted(cluster["folder"], 1, "first", generation).unlink()
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
+    monkeypatch.setattr(scheduler, "alive_jobs", lambda: pytest.fail("asked the scheduler"))
 
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))  # as a job starts it again
 
@@ -252,7 +303,13 @@ def test_through_the_queue_of_the_host_nothing_is_recorded_and_the_command_says_
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("RASER_SUBMIT_QUEUE", "queue.txt")
-    monkeypatch.setattr(scheduler, "main", lambda *a, **k: SimpleNamespace(job_id=None))
+    monkeypatch.setattr(
+        scheduler,
+        "main_batch",
+        lambda destination, shared_command, indices, mem, is_test=False: SimpleNamespace(
+            job_ids={idx: None for idx in indices}
+        ),
+    )
 
     execute(TOY, _kwargs())
 
@@ -323,7 +380,7 @@ def _field_kwargs(**given: Any) -> dict[str, Any]:
 def test_the_commands_that_wait_for_a_shared_job_are_listed_once_each_in_its_run_json(
     cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
     other = {**WAITER, "seed_folder": "seed_3"}
     for waiting in (WAITER, WAITER, other):
         execute(FIELD, _field_kwargs(_waiting=waiting))
@@ -367,6 +424,23 @@ def test_status_names_the_commands_that_wait_for_a_shared_job(cluster: dict[str,
     lines = status._folder_lines(FIELD, tmp_path / "shared" / "runs" / "default", record, lambda run: (None, None))
 
     assert "  waited for by: (in /work) raser -b signal D -s 2 " + " ".join(GOING_ON) in lines
+
+
+def test_status_says_why_a_shared_slice_that_is_waited_for_cannot_be_made(cluster: dict[str, Any], tmp_path: Path) -> None:
+    from raser.lifecycle import status
+
+    shared = Shared(
+        ready=lambda options, files: None,
+        start=lambda kwargs, options, files: None,
+        refused=lambda options, files: "it stopped at 48 V",
+    )
+    waits = replace(TOY, slices=(Slice("first", lambda options: None, shared=shared), TOY.slices[1]))
+    execute(TOY, _kwargs(jobs=1))
+    root = tmp_path / "toy"
+
+    lines = status._lines(waits, root, {})
+
+    assert [line.split("; ")[-1] for line in lines if line.startswith("  first")] == ["waiting [0]: it stopped at 48 V"]
 
 
 def test_a_seed_folder_whose_jobs_all_wait_records_the_command_that_goes_on_in_it(
@@ -490,18 +564,20 @@ def test_two_jobs_on_the_cluster_that_end_together_publish_the_run_once_both_are
 
 
 def test_a_job_is_submitted_for_the_generation_of_its_run(cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    commands: list[list[str]] = []
+    batches: list[tuple[list[str], list[int]]] = []
 
-    def main(destination: Any, command: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
-        commands.append(list(command))
-        return SimpleNamespace(job_id="100")
+    def main_batch(destination: Any, shared_command: Any, indices: Any, mem: Any, is_test: bool = False) -> SimpleNamespace:
+        batches.append((list(shared_command), list(indices)))
+        return SimpleNamespace(job_ids={idx: f"100.{pos}" for pos, idx in enumerate(indices)})
 
-    monkeypatch.setattr(scheduler, "main", main)
+    monkeypatch.setattr(scheduler, "main_batch", main_batch)
     execute(TOY, _kwargs())
     generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
 
-    assert len(commands) == 2
-    assert all(command[command.index("--generation") + 1] == generation for command in commands)
+    assert len(batches) == 1
+    shared_command, indices = batches[0]
+    assert indices == [0, 1]
+    assert shared_command[shared_command.index("--generation") + 1] == generation
 
 
 @pytest.mark.parametrize("jobs", [1, 2])
@@ -619,7 +695,7 @@ def test_a_submission_is_recorded_with_its_generation_and_the_same_generation_do
     generation = json.loads((folder / "run.json").read_text())["generation"]
     assert {record["generation"] for record in _records(folder).values()} == {generation}
     cluster["submitted"].clear()
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
 
     # the command started again in its generation, the jobs still queued
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
@@ -632,7 +708,7 @@ def test_the_same_command_again_submits_the_jobs_of_its_new_generation_that_fini
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     folder, points = cluster["folder"], tmp_path / "toy" / ".views"
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)  # the jobs of the first still wait in the queue
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])  # the jobs of the first still wait in the queue
     execute(TOY, _kwargs())
     older = json.loads((folder / "run.json").read_text())["generation"]
     cluster["submitted"].clear()
@@ -654,7 +730,7 @@ def test_a_job_of_the_older_generation_that_ends_after_the_newer_submitted_leave
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = cluster["folder"]
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
     execute(TOY, _kwargs())
     older = json.loads((folder / "run.json").read_text())["generation"]
     newer: dict[str, Any] = {}
@@ -682,7 +758,7 @@ def test_a_submission_record_without_a_generation_is_of_no_generation_and_the_jo
         path.rename(path.with_name(path.name.replace(f".{generation}", "")))
         path.with_name(path.name.replace(f".{generation}", "")).write_text(json.dumps({"job": "100", "time": "2026-11-22 04:30:00"}) + "\n")
     cluster["submitted"].clear()
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
 
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
 
@@ -703,7 +779,7 @@ def test_on_the_cluster_a_record_of_another_generation_goes_and_the_job_is_submi
         path.with_name(path.name.replace(generation, other)).write_text(json.dumps({**record, "generation": other}) + "\n")
     cluster["submitted"].clear()
     monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: pytest.fail("asked the scheduler"))
+    monkeypatch.setattr(scheduler, "alive_jobs", lambda: pytest.fail("asked the scheduler"))
 
     execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
 
@@ -792,7 +868,7 @@ def test_a_newer_generation_submitted_between_the_check_and_the_removal_of_an_ol
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = cluster["folder"]
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
     execute(TOY, _kwargs(until="first"))  # its jobs run the first slice only
     older = json.loads((folder / "run.json").read_text())["generation"]
     newer: dict[str, Any] = {}
@@ -869,7 +945,7 @@ def test_a_resumed_run_that_cannot_lock_its_folder_stops_when_a_newer_generation
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     folder = cluster["folder"]
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
     execute(TOY, _kwargs())
     older = json.loads((folder / "run.json").read_text())["generation"]
     real_lock, real_filter = workflow._lock, workflow._not_submitted
@@ -916,7 +992,7 @@ def test_unlocked_run_keeps_other_generations_records_while_locked_switch_clears
     cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = cluster["folder"]
-    monkeypatch.setattr(scheduler, "job_alive", lambda job: True)
+    monkeypatch.setattr(scheduler, "alive_jobs", cluster["live"])
     execute(TOY, _kwargs())
     older = json.loads((folder / "run.json").read_text())["generation"]
     cluster["submitted"].clear()
@@ -1275,3 +1351,256 @@ def test_a_job_on_its_own_takes_a_relative_path_of_the_experiment_in_the_experim
     workflow._run_job(flow, {"job_dir": str(cluster["folder"]), "job_index": 0, "job_slices": "first,second", "generation": generation})
 
     assert taken == [(tmp_path / "toy" / "geom" / "pcb.gdml").absolute()]
+
+
+def test_partial_batch_proc_failure_resubmits_only_the_dead_job_with_one_alive_query(
+    cluster: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    execute(TOY, _kwargs())
+    generation = json.loads((cluster["folder"] / "run.json").read_text())["generation"]
+    assert _records(cluster["folder"])[f"first_0.{generation}.submitted"]["job"] == "100.0"
+    assert _records(cluster["folder"])[f"first_1.{generation}.submitted"]["job"] == "100.1"
+
+    # Proc 100.0 is still alive on the cluster, while proc 100.1 has died.
+    calls = 0
+
+    def alive_once() -> scheduler.LiveJobs:
+        nonlocal calls
+        calls += 1
+        return scheduler.LiveJobs(clusters=frozenset({"100"}), procs=frozenset({"100.0"}))
+
+    cluster["submitted"].clear()
+    monkeypatch.setattr(scheduler, "alive_jobs", alive_once)
+    execute(TOY, _kwargs(seed_folder="seed_1", generation=generation))
+
+    assert calls == 1
+    assert cluster["submitted"] == ["1"]
+    recs = _records(cluster["folder"])
+    assert recs[f"first_0.{generation}.submitted"]["job"] == "100.0"
+    assert recs[f"first_1.{generation}.submitted"]["job"] == "101"
+
+
+def test_unlocked_not_submitted_refreshes_cross_point_and_preserves_mid_query_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    first = tmp_path / "a"
+    second = tmp_path / "b"
+    for p in (first, second):
+        (p / "batch").mkdir(parents=True)
+    workflow._note_submitted(first, 0, ["first"], "300", None, "r")
+    workflow._note_submitted(second, 0, ["first"], "301", None, "r")
+
+    alive_ids = {"300"}
+    queries = 0
+
+    def fake_alive() -> scheduler.LiveJobs:
+        nonlocal queries
+        queries += 1
+        return scheduler.LiveJobs(clusters=frozenset(alive_ids), procs=frozenset())
+
+    monkeypatch.setattr(scheduler, "alive_jobs", fake_alive)
+    shared_cache: dict[str, scheduler.LiveJobs | None] = {}
+    assert workflow._not_submitted(first, [0], ["first"], "r", False, live_cache=shared_cache) == []
+    # Concurrent writer replaces second's record with a live job after first queried.
+    workflow._note_submitted(second, 0, ["first"], "302", None, "r")
+    alive_ids.add("302")
+    assert workflow._not_submitted(second, [0], ["first"], "r", False, live_cache=shared_cache) == []
+    assert queries == 2
+    assert json.loads((second / "batch" / "first_0.r.submitted").read_text())["job"] == "302"
+
+    # Replacement written while alive_jobs() runs under locked=False must not be unlinked.
+    same = tmp_path / "c"
+    (same / "batch").mkdir(parents=True)
+    workflow._note_submitted(same, 0, ["first"], "500.0", None, "r")
+
+    def replace_during_query() -> scheduler.LiveJobs:
+        workflow._note_submitted(same, 0, ["first"], "501.1", None, "r")
+        return scheduler.LiveJobs(clusters=frozenset(), procs=frozenset())
+
+    monkeypatch.setattr(scheduler, "alive_jobs", replace_during_query)
+    assert workflow._not_submitted(same, [0], ["first"], "r", False) == []
+    assert json.loads((same / "batch" / "first_0.r.submitted").read_text())["job"] == "501.1"
+    assert "folder is not locked; left as it is" in capsys.readouterr().out
+
+    # Even without concurrent replacement, locked=False refuses to unlink or auto-resubmit dead records.
+    dead_unlocked = tmp_path / "d_unlocked"
+    (dead_unlocked / "batch").mkdir(parents=True)
+    workflow._note_submitted(dead_unlocked, 0, ["first"], "600.0", None, "r")
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset(), procs=frozenset()),
+    )
+    assert workflow._not_submitted(dead_unlocked, [0], ["first"], "r", False) == []
+    assert json.loads((dead_unlocked / "batch" / "first_0.r.submitted").read_text())["job"] == "600.0"
+
+    # _start does not read run.json when caller supplies both _generation and _run_id.
+    corrupt = tmp_path / "corrupt_start"
+    corrupt.mkdir()
+    (corrupt / "run.json").write_text("{", encoding="utf-8")
+    called_jobs: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        workflow.jobs,
+        "run_indexed_jobs",
+        lambda *args, **kwargs: called_jobs.append(args),
+    )
+    workflow._start(
+        TOY,
+        {
+            "_generation": "g1",
+            "_run_id": None,
+            "_entry_command_prefix": ("toy",),
+            "jobs": 1,
+            "batch": True,
+            "mem": 1,
+        },
+        corrupt,
+        [0],
+        True,
+    )
+    assert len(called_jobs) == 1
+
+
+def test_cross_point_run_points_shares_one_alive_query_in_steady_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    for var in ("RASER_CLUSTER_JOB", "RASER_RESUBMIT_DEPTH", "RASER_SUBMIT_QUEUE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow, "_commit", lambda: "abc")
+
+    root = tmp_path / "flat"
+    root.mkdir()
+    (root / "config.json").write_text(json.dumps({"workflow": "flat", "set": {}, "scan": {"x": [1, 2]}}))
+    flow = Workflow(name="flat", keys=("x",), job=print, seeds=False, device=False)
+    cfg = {
+        "jobs": 1,
+        "batch": True,
+        "mem": 1,
+        "seed": None,
+        "dry_run": False,
+        "_entry_command_prefix": ("flat",),
+        "_argv": ["-b", "flat"],
+    }
+    live_ids: set[str] = set()
+    queries = 0
+
+    def fake_main(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        cid = str(400 + len(live_ids))
+        live_ids.add(cid)
+        return SimpleNamespace(job_id=cid)
+
+    def fake_alive() -> scheduler.LiveJobs:
+        nonlocal queries
+        queries += 1
+        return scheduler.LiveJobs(clusters=frozenset(live_ids), procs=frozenset())
+
+    monkeypatch.setattr(scheduler, "main", fake_main)
+    monkeypatch.setattr(scheduler, "alive_jobs", fake_alive)
+
+    execute(flow, dict(cfg))
+    assert len(live_ids) == 2
+    queries = 0
+    execute(flow, dict(cfg))
+    assert queries == 1
+    assert len(live_ids) == 2
+
+
+def test_disappear_before_is_file_and_multi_covering_records_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("RASER_CLUSTER_JOB", raising=False)
+    folder = tmp_path / "d"
+    (folder / "batch").mkdir(parents=True)
+    workflow._note_submitted(folder, 0, ["job"], "100", None, "r")
+    rec_path = workflow._submitted(folder, 0, "job", "r")
+    real_index = workflow._submitted_index
+
+    def vanish_after_list(*args: Any, **kwargs: Any):
+        out = real_index(*args, **kwargs)
+        rec_path.unlink()
+        return out
+
+    monkeypatch.setattr(workflow, "_submitted_index", vanish_after_list)
+    assert workflow._not_submitted(folder, [0], ["job"], "r") == []
+    assert "its record went while it was read; not submitted this time" in capsys.readouterr().out
+    monkeypatch.setattr(workflow, "_submitted_index", real_index)
+
+    both = tmp_path / "both"
+    (both / "batch").mkdir(parents=True)
+    workflow._note_submitted(both, 0, ["first"], "600.1", None, "r")
+    workflow._note_submitted(both, 0, ["second"], "700", None, "r")
+    monkeypatch.setattr(
+        scheduler,
+        "alive_jobs",
+        lambda: scheduler.LiveJobs(clusters=frozenset({"600", "700"}), procs=frozenset({"600.0", "700.0"})),
+    )
+    assert workflow._not_submitted(both, [0], ["first", "second"], "r") == []
+    out = capsys.readouterr().out
+    assert "removing stale record" in out
+    assert "it failed and is submitted again" not in out
+    assert sorted(p.name for p in (both / "batch").glob("*.submitted")) == ["second_0.r.submitted"]
+
+
+def test_waiting_command_restores_its_own_non_cern_scheduler_env(
+    cluster: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    waiting_records: list[dict[str, Any]] = []
+    unready = Shared(
+        ready=lambda options, files: None,
+        start=lambda kwargs, options, files: waiting_records.append(kwargs["_waiting"]),
+    )
+    waiter_flow = Workflow(
+        name="waiter",
+        slices=(Slice("field", lambda options: None, shared=unready), Slice("current", lambda options: None)),
+        device=False,
+    )
+    (exp / "config.json").write_text(json.dumps({"workflow": "waiter", "set": {}, "scan": {}}))
+
+    monkeypatch.chdir(exp)
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(exp))
+    monkeypatch.setenv("RASER_SCHEDULER", "condor")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "2")
+    monkeypatch.setenv("RASER_CLUSTER_MEMORY_MB", "4000")
+    monkeypatch.setenv("RASER_CLUSTER_WALLTIME", "10m")
+    monkeypatch.setenv("RASER_CONDOR_JOB_FLAVOUR", "")
+    monkeypatch.setenv("RASER_CONDOR_EXTRA", "+MaxRuntime = 600\ngetenv = False")
+    monkeypatch.setenv("RASER_EMISSION_CACHE", "rel_cache")
+    execute(waiter_flow, _kwargs(jobs=1, seed=1, _argv=["-b", "current", str(exp), "--seed", "1"]))
+
+    assert len(waiting_records) == 1
+    entry = waiting_records[0]
+
+    # Shared field job runs later under completely different scheduler settings.
+    monkeypatch.setenv("RASER_PROJECT_PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    execute(FIELD, _field_kwargs(_waiting=entry))
+    monkeypatch.setenv("RASER_CLUSTER_JOB", "1")
+    monkeypatch.setenv("RASER_SCHEDULER", "hep_sub")
+    monkeypatch.setenv("RASER_CLUSTER_CPUS", "16")
+    monkeypatch.delenv("RASER_CONDOR_JOB_FLAVOUR", raising=False)
+    monkeypatch.delenv("RASER_CONDOR_EXTRA", raising=False)
+    monkeypatch.delenv("RASER_EMISSION_CACHE", raising=False)
+
+    restarted_envs: list[dict[str, str]] = []
+
+    def fake_run(words, **kwargs):
+        restarted_envs.append(dict(kwargs["env"]))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_run)
+    workflow._run_job(FIELD, cluster["field_job"])
+
+    assert len(restarted_envs) == 1
+    env = restarted_envs[0]
+    assert env["RASER_SCHEDULER"] == "condor"
+    assert env["RASER_CLUSTER_CPUS"] == "2"
+    assert env["RASER_CLUSTER_MEMORY_MB"] == "4000"
+    assert env["RASER_CLUSTER_WALLTIME"] == "10m"
+    assert env["RASER_CONDOR_JOB_FLAVOUR"] == ""
+    assert env["RASER_CONDOR_EXTRA"] == "+MaxRuntime = 600\ngetenv = False"
+    assert env["RASER_EMISSION_CACHE"] == str((exp / "rel_cache").absolute())

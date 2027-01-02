@@ -3,21 +3,30 @@
 import math
 import struct
 import tempfile
+import threading
+from collections import deque
 from collections.abc import Callable, Generator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, replace
 from typing import IO
 
 import h5py
 import numpy as np
 
-from raser.core.readout.waveforms import EventWaveforms, read_noise_spectra, read_waveforms, read_windows
+from raser.core.readout.waveforms import (
+    EventWaveforms,
+    read_noise_spectra,
+    read_waveforms,
+    read_windows,
+)
+from raser.supports import process
 
 from .bandwidth import bandlimited_interpolate, filter_waveform
 from .digital_waveforms import (
+    DigitizedWriter,
     DigitizerFileSettings,
     EventDigitized,
-    append_digitized,
-    create_digitized,
 )
 from .draw import RecordWindow, draw_adc_code, draw_samples
 from .noise_only import (
@@ -30,6 +39,32 @@ from .quantize import quantize, to_volts
 from .range_from_waveforms import range_from_waveforms
 from .sampling import device_of, sample, sample_count
 from .settings import DigitizerSettings
+
+
+def _workers(events):
+    # Interpolation can hold two complex arrays of 5M entries (~153 MiB)
+    # plus the waveform buffers and the queued results.
+    return process.worker_budget(len(events) // 16, mem_per_worker_bytes=192 * 2**20)
+
+
+def _in_order(items, fn, workers):
+    """Bound outstanding work and surface exceptions in input order."""
+    if workers <= 1:
+        for item in items:
+            yield fn(item)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending: deque[Future] = deque()
+        try:
+            for item in items:
+                if len(pending) == 2 * workers:
+                    yield pending.popleft().result()
+                pending.append(pool.submit(fn, item))
+            while pending:
+                yield pending.popleft().result()
+        finally:
+            for future in pending:
+                future.cancel()
 
 
 def _check_count(event, dt, period):
@@ -82,28 +117,30 @@ class _NoisePowerCache:
     """Cache folded noise-power integrators per electrode, sharing equal spectra."""
 
     def __init__(self, spectra, settings: DigitizerSettings):
+        self._lock = threading.Lock()
         self._spectra = spectra
         self._settings = settings
         self._by_place: dict[int, _SampledPower] = {}
         self._by_density: dict[bytes, _SampledPower] = {}
 
     def for_place(self, place: int) -> _SampledPower:
-        cached = self._by_place.get(place)
-        if cached is None:
-            frequencies, densities = self._spectra
-            density = densities[place]
-            key = np.asarray(density, dtype=np.float64).tobytes()
-            cached = self._by_density.get(key)
+        with self._lock:
+            cached = self._by_place.get(place)
             if cached is None:
-                cached = prepare_sampled_power(
-                    frequencies,
-                    density,
-                    self._settings.response,
-                    self._settings.bandwidth_hz,
-                )
-                self._by_density[key] = cached
-            self._by_place[place] = cached
-        return cached
+                frequencies, densities = self._spectra
+                density = densities[place]
+                key = np.asarray(density, dtype=np.float64).tobytes()
+                cached = self._by_density.get(key)
+                if cached is None:
+                    cached = prepare_sampled_power(
+                        frequencies,
+                        density,
+                        self._settings.response,
+                        self._settings.bandwidth_hz,
+                    )
+                    self._by_density[key] = cached
+                self._by_place[place] = cached
+            return cached
 
 
 def _write_spool_row(
@@ -132,7 +169,9 @@ def _read_spool_array(
     return np.frombuffer(raw, dtype=dt).reshape(shape).copy()
 
 
-def _consume_spool(stream: IO[bytes], n_electrodes: int) -> Generator[_SpoolRow, None, None]:
+def _consume_spool(
+    stream: IO[bytes], n_electrodes: int
+) -> Generator[_SpoolRow, None, None]:
     """Yield stored (event, starts, noise_flags, values) rows, closing on exit."""
     try:
         while True:
@@ -205,6 +244,18 @@ def _sample_event_all(event, dt, readout, settings, seed, spectra, sampled_cache
     return places, starts, noise_flags, values
 
 
+def _read_inputs(readout_path, others, force_noise_stats=False):
+    readout = read_waveforms(readout_path)
+    events = _events(readout, [_read_donor_windows(path) for path in others])
+    drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
+    spectra = (
+        read_noise_spectra(readout_path)
+        if (drawn or (force_noise_stats and bool(events)))
+        else None
+    )
+    return readout, events, spectra
+
+
 def range_from_readout_files(
     readout_paths,
     settings: DigitizerSettings,
@@ -242,17 +293,22 @@ def range_from_readout_files(
         others_list = [tuple(item) for item in others_per_file]
         if len(others_list) != len(readout_paths):
             raise ValueError("each readout file needs one others list")
-    extrema: dict[int, tuple[float, float]] = {}
-    try:
+
+    def inputs():
         for readout_path, seed, pos_others in zip(
             readout_paths, seeds, others_list, strict=True
         ):
-            readout = read_waveforms(readout_path)
-            events = _events(readout, [_read_donor_windows(path) for path in pos_others])
-            drawn = any(
-                len(event.electrodes) < len(readout.electrodes) for event, _ in events
-            )
-            spectra = read_noise_spectra(readout_path) if drawn else None
+            readout, events, spectra = _read_inputs(readout_path, pos_others)
+            yield readout_path, seed, readout, events, spectra
+
+    return _range_from_inputs(inputs(), settings, same_job, spool)
+
+
+def _range_from_inputs(inputs, settings, same_job, spool):
+    """Sample each prepared readout once, optionally keeping its samples on disk."""
+    extrema: dict[int, tuple[float, float]] = {}
+    try:
+        for readout_path, seed, readout, events, spectra in inputs:
             sampled_cache = _NoisePowerCache(spectra, settings)
             spool_key = str(readout_path)
             stream: IO[bytes] | None = None
@@ -261,27 +317,33 @@ def range_from_readout_files(
                     raise ValueError(f"{spool_key}: already spooled")
                 stream = tempfile.TemporaryFile()
                 spool[spool_key] = stream
-            for event, dt in events:
+
+            def sample_range(item):
+                event, dt = item
                 try:
                     _, starts, noise_flags, values = _sample_event_all(
                         event, dt, readout, settings, seed, spectra, sampled_cache
                     )
                 except ValueError as error:
                     raise ValueError(f"{readout_path}: {error}") from error
-                if not values.size:
-                    continue
                 if not np.all(np.isfinite(values)):
                     raise ValueError(
                         f"{readout_path}: event {event.event} has a sample that is not finite"
                     )
-                key = event.event if same_job else len(extrema)
-                high, low = extrema.get(key, (-np.inf, np.inf))
-                extrema[key] = (
-                    max(high, float(values.max())),
-                    min(low, float(values.min())),
-                )
-                if stream is not None:
-                    _write_spool_row(stream, event.event, starts, noise_flags, values)
+                return event.event, starts, noise_flags, values
+
+            with closing(_in_order(events, sample_range, _workers(events))) as results:
+                for number, starts, noise_flags, values in results:
+                    if not values.size:
+                        continue
+                    key = number if same_job else len(extrema)
+                    high, low = extrema.get(key, (-np.inf, np.inf))
+                    extrema[key] = (
+                        max(high, float(values.max())),
+                        min(low, float(values.min())),
+                    )
+                    if stream is not None:
+                        _write_spool_row(stream, number, starts, noise_flags, values)
             if stream is not None:
                 stream.flush()
                 stream.seek(0)
@@ -331,11 +393,12 @@ def _write_ideal(
         0,
         sampling_period=period,
     )
-    create_digitized(digitizer_path, readout.electrodes, attributes, readout.pulse_edge)
     window = RecordWindow(readout.dt)
     drawn: list[_SamplePlot] = []
     sampled_cache = _NoisePowerCache(spectra, settings)
-    for event, dt in events:
+
+    def sample_ideal(item):
+        event, dt = item
         places = [readout.electrodes.index(name) for name in event.electrodes]
         count = _check_count(event, dt, period)
         if not places:
@@ -355,7 +418,9 @@ def _write_ideal(
         stored_clipped = [0] * len(stored_places)
         stored_t0 = [start] * len(stored_places)
         stored_noise = [False] * len(stored_places)
-        requested = [place for place in range(len(readout.electrodes)) if place not in places]
+        requested = [
+            place for place in range(len(readout.electrodes)) if place not in places
+        ]
         for place in requested:
             generator = np.random.default_rng([seed, event.event, 2, place])
             values = noise_volts(
@@ -387,32 +452,41 @@ def _write_ideal(
             starts = np.empty(0, dtype=np.float64)
             noise_flags = np.empty(0, dtype=bool)
             names = []
-        append_digitized(
-            digitizer_path,
-            readout.electrodes,
-            attributes,
-            EventDigitized(
-                event.event, None, clipped, starts, names, noise_flags, voltage
-            ),
-            readout.pulse_edge,
+        row = EventDigitized(
+            event.event, None, clipped, starts, names, noise_flags, voltage
         )
-        if plots > 0 and places:
-            window.add(event.t0, event.voltage.shape[1])
-        if len(drawn) < plots and places:
-            rows = [row for row in range(len(names)) if not noise_flags[row]]
-            bin_times = (
-                event.t0 + (np.arange(event.voltage.shape[1]) + 0.5) * readout.dt
-            )
-            drawn.append(
-                (
-                    event.event,
-                    bin_times,
-                    event.voltage[[places.index(stored_places[row]) for row in rows]],
-                    starts[rows, None] + np.arange(count)[None, :] * period,
-                    voltage[rows],
-                    [names[row] for row in rows],
+        return event, places, stored_places, row
+
+    with (
+        DigitizedWriter(
+            digitizer_path, readout.electrodes, attributes, readout.pulse_edge
+        ) as writer,
+        closing(_in_order(events, sample_ideal, _workers(events))) as results,
+    ):
+        writer.create(overwrite=True)
+        for event, places, stored_places, record in results:
+            writer.append(record)
+            if plots > 0 and places:
+                window.add(event.t0, event.voltage.shape[1])
+            if len(drawn) < plots and places:
+                rows = np.flatnonzero(~record.noise_only)
+                voltage = record.voltage
+                count = voltage.shape[1]
+                bin_times = (
+                    event.t0 + (np.arange(event.voltage.shape[1]) + 0.5) * readout.dt
                 )
-            )
+                drawn.append(
+                    (
+                        event.event,
+                        bin_times,
+                        event.voltage[
+                            [places.index(stored_places[row]) for row in rows]
+                        ],
+                        record.t0[rows, None] + np.arange(count)[None, :] * period,
+                        voltage[rows],
+                        [record.electrodes[row] for row in rows],
+                    )
+                )
     # one time window for the figures of the node, known after its last event
     limits = window.limits()
     for figure in drawn:
@@ -460,10 +534,7 @@ def write_digitized(
     """
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
-    readout = read_waveforms(readout_path)
-    events = _events(readout, [_read_donor_windows(path) for path in others])
-    drawn = any(len(event.electrodes) < len(readout.electrodes) for event, _ in events)
-    spectra = read_noise_spectra(readout_path) if (drawn or (force_noise_stats and bool(events))) else None
+    readout, events, spectra = _read_inputs(readout_path, others, force_noise_stats)
     _write(
         readout_path,
         readout,
@@ -476,12 +547,15 @@ def write_digitized(
         plot_path,
         spectra,
         resolved_range,
-        others=others,
         spool=_spool,
     )
     if spectra is None:
         return
-    period = readout.dt if settings.ideal and settings.sampling_rate_GSps is None else settings.period_s
+    period = (
+        readout.dt
+        if settings.ideal and settings.sampling_rate_GSps is None
+        else settings.period_s
+    )
     with h5py.File(digitizer_path, "a") as file:
         counts = np.unique(file["count"][()])
         if extra_noise_counts:
@@ -490,7 +564,9 @@ def write_digitized(
                     [counts, np.asarray(tuple(extra_noise_counts), dtype=np.int64)]
                 )
             )
-        sigma, correlation = noise_statistics(spectra[0], spectra[1], settings, period, counts)
+        sigma, correlation = noise_statistics(
+            spectra[0], spectra[1], settings, period, counts
+        )
         file.attrs["noise_rms_V"] = sigma
         file.attrs["noise_count"] = counts
         file.attrs["noise_correlation"] = correlation
@@ -529,7 +605,6 @@ def _write(
     spectra,
     resolved_range,
     *,
-    others=(),
     spool: dict[str, IO[bytes]] | None = None,
 ):
     """write_digitized for the events of ``readout``."""
@@ -554,23 +629,17 @@ def _write(
     if resolved_range is None and settings.full_scale_V is None:
         local_spool = {}
         try:
-            found = range_from_readout_files(
-                [readout_path],
+            resolved_range = _range_from_inputs(
+                [(readout_path, seed, readout, events, spectra)],
                 settings,
-                [seed],
-                others_per_file=[list(others)],
+                same_job=False,
                 spool=local_spool,
             )
         except ValueError as error:
-            _close_spool(local_spool)
             prefix = f"{readout_path}: "
             if str(error).startswith(prefix):
                 raise
             raise ValueError(f"{prefix}{error}") from error
-        except BaseException:
-            _close_spool(local_spool)
-            raise
-        resolved_range = found
         spool = local_spool
     try:
         if local_spool is not None and resolved_range is not None:
@@ -595,9 +664,6 @@ def _write(
         attributes = DigitizerFileSettings.from_settings(
             settings, device_name, readout.pre_window, range_from, range_beyond
         )
-        create_digitized(
-            digitizer_path, readout.electrodes, attributes, readout.pulse_edge
-        )
         window = RecordWindow(readout.dt)
         drawn: list[_SamplePlot] = []
         all_codes = []
@@ -612,87 +678,100 @@ def _write(
         spooled_iter = (
             _consume_spool(stream, n_electrodes) if stream is not None else None
         )
-        try:
-            for event, dt in events:
-                places = [readout.electrodes.index(name) for name in event.electrodes]
-                requested = [
-                    place for place in range(n_electrodes) if place not in places
-                ]
-                if requested and range_from == "none":
-                    raise ValueError(
-                        "noise-only electrodes need a range; give digitizer.full_scale_V "
-                        "and digitizer.offset_V"
-                    )
-                if spooled_iter is not None:
-                    try:
-                        ev_num, starts, noise_flags, values = next(spooled_iter)
-                    except StopIteration as error:
-                        raise ValueError(
-                            f"{readout_path}: spooled rows ended before event {event.event}"
-                        ) from error
-                    if ev_num != event.event:
-                        raise ValueError(
-                            f"{readout_path}: spooled event {ev_num} does not match {event.event}"
-                        )
-                else:
-                    _, starts, noise_flags, values = _sample_event_all(
-                        event, dt, readout, settings, seed, spectra, sampled_cache
-                    )
-                if n_electrodes:
-                    codes, clipped = quantize(values, settings)
-                    names = list(readout.electrodes)
-                else:
-                    count = _check_count(event, dt, settings.period_s)
-                    codes = np.empty((0, count), dtype=np.int16)
-                    clipped = np.empty(0, dtype=np.int64)
-                    starts = np.empty(0, dtype=np.float64)
-                    noise_flags = np.empty(0, dtype=bool)
-                    names = []
-                append_digitized(
-                    digitizer_path,
-                    readout.electrodes,
-                    attributes,
-                    EventDigitized(
-                        event.event, codes, clipped, starts, names, noise_flags
-                    ),
-                    readout.pulse_edge,
+
+        def digitize(item):
+            event, dt = item
+            places = [readout.electrodes.index(name) for name in event.electrodes]
+            if range_from == "none" and len(places) < n_electrodes:
+                raise ValueError(
+                    "noise-only electrodes need a range; give digitizer.full_scale_V "
+                    "and digitizer.offset_V"
                 )
-                if plots > 0:
-                    all_codes.append(codes)
-                    if places:
-                        window.add(event.t0, event.voltage.shape[1])
-                if len(drawn) < plots and places:
-                    filtered = filter_waveform(
-                        event.voltage,
-                        readout.dt,
-                        settings.response,
-                        settings.bandwidth_hz,
+            if spooled_iter is not None:
+                try:
+                    ev_num, starts, noise_flags, values = next(spooled_iter)
+                except StopIteration as error:
+                    raise ValueError(
+                        f"{readout_path}: spooled rows ended before event {event.event}"
+                    ) from error
+                if ev_num != event.event:
+                    raise ValueError(
+                        f"{readout_path}: spooled event {ev_num} does not match {event.event}"
                     )
-                    rows = [row for row in range(len(names)) if not noise_flags[row]]
-                    bin_times = (
-                        event.t0 + (np.arange(filtered.shape[1]) + 0.5) * readout.dt
-                    )
-                    drawn.append(
-                        (
-                            event.event,
-                            bin_times,
-                            filtered[[places.index(row) for row in rows]],
-                            starts[rows, None]
-                            + np.arange(codes.shape[1])[None, :] * settings.period_s,
-                            to_volts(
-                                codes[rows],
-                                settings.bits,
-                                settings.lsb_V,
-                                settings.offset_V,
-                            ),
-                            [names[row] for row in rows],
+            else:
+                _, starts, noise_flags, values = _sample_event_all(
+                    event, dt, readout, settings, seed, spectra, sampled_cache
+                )
+            if n_electrodes:
+                codes, clipped = quantize(values, settings)
+                names = list(readout.electrodes)
+            else:
+                count = _check_count(event, dt, settings.period_s)
+                codes = np.empty((0, count), dtype=np.int16)
+                clipped = np.empty(0, dtype=np.int64)
+                starts = np.empty(0, dtype=np.float64)
+                noise_flags = np.empty(0, dtype=bool)
+                names = []
+            return (
+                event,
+                places,
+                EventDigitized(event.event, codes, clipped, starts, names, noise_flags),
+            )
+
+        workers = 1 if spooled_iter is not None else _workers(events)
+        try:
+            with (
+                DigitizedWriter(
+                    digitizer_path, readout.electrodes, attributes, readout.pulse_edge
+                ) as writer,
+                closing(_in_order(events, digitize, workers)) as results,
+            ):
+                writer.create(overwrite=True)
+                for event, places, record in results:
+                    writer.append(record)
+                    codes = record.code
+                    if plots > 0:
+                        all_codes.append(codes)
+                        if places:
+                            window.add(event.t0, event.voltage.shape[1])
+                    if len(drawn) < plots and places:
+                        filtered = filter_waveform(
+                            event.voltage,
+                            readout.dt,
+                            settings.response,
+                            settings.bandwidth_hz,
                         )
+                        rows = np.flatnonzero(~record.noise_only)
+                        bin_times = (
+                            event.t0 + (np.arange(filtered.shape[1]) + 0.5) * readout.dt
+                        )
+                        drawn.append(
+                            (
+                                event.event,
+                                bin_times,
+                                filtered[[places.index(row) for row in rows]],
+                                record.t0[rows, None]
+                                + np.arange(codes.shape[1])[None, :]
+                                * settings.period_s,
+                                to_volts(
+                                    codes[rows],
+                                    settings.bits,
+                                    settings.lsb_V,
+                                    settings.offset_V,
+                                ),
+                                [record.electrodes[row] for row in rows],
+                            )
+                        )
+                if spooled_iter is not None and next(spooled_iter, None) is not None:
+                    raise ValueError(
+                        f"{readout_path}: spooled rows exceed readout events"
                     )
-            if spooled_iter is not None and next(spooled_iter, None) is not None:
-                raise ValueError(f"{readout_path}: spooled rows exceed readout events")
         finally:
             if spooled_iter is not None:
                 spooled_iter.close()
+            # A generator closed before its first next() never runs its finally.
+            if stream is not None and not stream.closed:
+                stream.close()
         # one time window for the figures of the node, known after its last event
         limits = window.limits()
         for figure in drawn:
@@ -701,7 +780,9 @@ def _write(
             draw_adc_code(
                 plot_path,
                 [
-                    np.concatenate([codes[place] for codes in all_codes] or [np.empty(0)])
+                    np.concatenate(
+                        [codes[place] for codes in all_codes] or [np.empty(0)]
+                    )
                     for place in range(n_electrodes)
                 ],
                 [f"CH{place + 1}" for place in range(n_electrodes)],

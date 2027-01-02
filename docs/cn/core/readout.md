@@ -381,7 +381,7 @@ INFO: readout: the amplifier chain settles in at least <T_settle> ns; the post-w
 
 ### 等效噪声电荷的求解
 
-`write_waveforms` 在过线缆之后、加噪声之前取峰值。事例的峰值取自它已经解出的波形；瞬间注入在进入事例循环之前由 `_injected` 另解。注入的电荷是 `PROBE_CHARGE_C`（$10^{-15}\ \text{C}$），放在事例电流开始的那个时间箱（前段长度为零时放在第二个），记录与事例等长，第一个时间箱的输出作为 $V_{\mathrm{rest}}$。条形行用 `part_of` 给出的局部电路。
+`write_waveforms` 在过线缆之后、加噪声之前取峰值。事例的峰值取自它已经解出的波形；瞬间注入在进入事例循环之前由 `_injected` 另解。注入的电荷是 `PROBE_CHARGE_C`（$10^{-15}\ \text{C}$），放在事例电流开始的那个时间箱（前段长度为零时放在第二个），记录与事例等长，第一个时间箱的输出作为 $V_{\mathrm{rest}}$。如果记录窗内没有可供注入的时间箱，`enc_injection` 为 NaN。条形行用 `part_of` 给出的局部电路。
 
 瞬间注入按输出逐个求解，`small_signal` 为 `true` 时也一样；链中含非线性组件时，这些求解都要运行 `ngspice`。同一对称组（`circuit.alike`）里线缆与中间通道等长的输出不另求解，`enc_injection` 就是中间通道的值；线缆不等长的只共用中间通道的噪声谱，信号各自求解。
 
@@ -527,7 +527,11 @@ Cremat CR-110-R2.2 电荷灵敏前放，空载增益 `1.4 V/pC`，衰减时间 `
 
 `write_waveforms` 通过 [current.md](current.md) 的 `read_currents(currents_path)` 读取上游 `current.h5` 的属性 `electrodes`（字符串数组）、`dt`（`float64`，$\text{s}$）以及各事例的 `event`（`int64`）、`t0`（`float64`，$\text{s}$）和还原为全电极形状 `(len(electrodes), count)` 的时域感应电流 `current`（`float64`，$\text{A}$）。
 
-输出文件 `readout.h5` 按四步产生：带噪声种子时先计算各输出的噪声谱（含线缆传递函数的幅值）和对瞬间注入的响应，此时不写入；再写入文件头，然后按输入顺序为每个事例追加一行。事例有输入（任一电极有非零感应电流）才求解电路，解出的各输出中最大电压摆幅大于零时，只存摆幅不小于这一最大摆幅 `PART_EDGE = 1e-3` 倍的输出通道（按过线缆、加噪声前的波形判断），存下的通道再过线缆、加噪声，无输入或解全为零的事例也追加一行但 `stored = 0`；最后，带噪声种子时把噪声谱和三个 `enc` 数据集写入文件（电流文件不含事例时也写）；`read_waveforms` 读出时按各事例实际保存的通道列表还原为 `EventWaveforms`。直接用 h5py 读取时，第 $e$ 个事例的通道下标是 `index[a:a + stored[e]]`，其中 $a$ 为前 $e$ 个事例 `stored` 之和；其中第 $j$ 条通道的波形是 `voltage[b + j*count[e] : b + (j+1)*count[e]]`，其中 $b$ 为前 $e$ 个事例 `stored * count` 之和；某通道下标不在该事例的 `index` 段里，即该事例未存这条通道。
+输出文件 `readout.h5` 按四步产生：带噪声种子时先计算各输出的噪声谱（含线缆传递函数的幅值）。仅当每个输出在电流文件中都有同名电极时，才计算瞬间注入响应和 ENC。程序随后写入文件头，然后按输入顺序为每个事例追加一行。事例有输入（任一电极有非零感应电流）才求解电路，解出的各输出中最大电压摆幅大于零时，只存摆幅不小于这一最大摆幅 `PART_EDGE = 1e-3` 倍的输出通道（按过线缆、加噪声前的波形判断），存下的通道再过线缆、加噪声，无输入或解全为零的事例也追加一行但 `stored = 0`；最后，程序写入已计算的噪声谱和适用的三个 `enc` 数据集，即使电流文件中没有事例也会写入。`read_waveforms` 读出时按各事例实际保存的通道列表还原为 `EventWaveforms`。直接用 h5py 读取时，第 $e$ 个事例的通道下标是 `index[a:a + stored[e]]`，其中 $a$ 为前 $e$ 个事例 `stored` 之和；其中第 $j$ 条通道的波形是 `voltage[b + j*count[e] : b + (j+1)*count[e]]`，其中 $b$ 为前 $e$ 个事例 `stored * count` 之和；某通道下标不在该事例的 `index` 段里，即该事例未存这条通道。
+
+新建 `readout.h5` 和 `network.h5` 时，程序使用 `track_order=True`，使 HDF5 可以在对象头外存储超过 64 KiB 的属性，例如 `electrodes` 和波形文件的 `pulse_edge`。h5py 按创建顺序列出新文件的根属性和数据集。现有格式的旧文件可以直接读取，`append_waveforms` 向旧波形文件追加事例时保留原文件头。
+
+通道顺序由 `electrodes` 数组指定。波形文件中，`noise_density[k, :]` 对应第 `k` 个通道在 `noise_frequency` 各频点的噪声谱。重新绘制网络响应时，程序从 `network.h5` 读取注入位置 `point`（µm）和电压 `voltage`（V）。`voltage[i, k, :]` 是在 `point[i]` 注入时第 `k` 个通道的波形。
 
 **`readout.h5` 文件属性（Attributes）**
 

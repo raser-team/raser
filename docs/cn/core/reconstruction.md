@@ -332,6 +332,8 @@ $$(x_p, y_p) = \bigl(x_0+(i_x+0.5)\,p_x,\ y_0+(i_y+0.5)\,p_y\bigr), \qquad (\bar
 
 文件写在 `nodes/reconstruction/<节点号>/reconstruction.h5`（多位置实验为同节点下的 `reconstruction.<位置>.h5`），由 `write_event_table(path, table)` 一次性写出，由 `read_event_table(path)` 读回为 `EventTable` 对象。
 
+程序新建文件时使用 `track_order=True`，让 HDF5 能够单独存储超过 64 KiB 的 `electrodes` 和 `edge` 属性。h5py 按创建顺序枚举新文件的根属性和数据集。电极顺序仍由 `electrodes` 数组指定，已有文件可以直接读取。
+
 **文件属性（Attributes）**
 
 | 属性名 | 类型 | 单位 | 含义 |

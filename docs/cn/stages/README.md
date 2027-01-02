@@ -73,7 +73,7 @@ raser readout HPK-Si-PiN/signal
 
 运行只包含目标环节和它直接、间接读到的上游环节。上游节点指纹相同就复用，不管它是在哪个点、哪次运行里算出来的；缺的按链的顺序先算，所需的场在作业开始前补算。多位置实验上，环节命令跑完这一环节的全部位置：例如在 `cflm` 上运行 `raser current`，会跑完 `deposit`、`field` 和全部 `24` 个位置的 `current`。实验类里没有这个环节时，命令报错退出，并列出这个实验有哪些环节。
 
-`field` 没有上游，`raser field [路径]` 就是只算这个实验各器件、各扫描点要用的场。`raser <环节> --draw <对象>` 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画器件的网格和网格节点上的掺杂。
+`field` 没有上游，`raser field [路径]` 就是只算这个实验各器件、各扫描点要用的场。`analysis` 本身按扫描点跨全部种子汇总、没有随机种子：不传 `-s`、`--seed`、`-b`、`-mem` 时，若当前 `config.json` 各点已有完整上游（不论此前是否指定种子，也不论是否只跑到 `reconstruction`），`raser analysis [路径]` 直接只执行第 8 环节；若已有历史运行但上游尚未完成或不匹配当前配置，则报错而不静默新抽种子；空目录或显式传入 `-s`/`--seed`/`-b`/`-mem` 时照常补算上游。`raser <环节> --draw <对象>` 画本环节的对象，例如 `readout` 画原理图和冲击响应，`field` 画器件的网格和网格节点上的掺杂。
 
 ### 节点、视图与复用
 
@@ -115,7 +115,7 @@ raser readout HPK-Si-PiN/signal
 跑整条链的测试或应用继承 `chain.Chain`，类里除了环节和器件（槽位，见[实验、扫描点与种子](../lifecycle/experiments.md#核心数据结构)的 `Slot`），还可以写两样：
 
 - **`analysis`**：实验的最后一环，写成 `analysis = staticmethod(<函数>)`。所有扫描点的作业跑完后调用一次，传入实验文件夹（`Path`）；不写时用 [`analysis`](analysis.md) 环节的跨点汇总。
-- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进任何节点，改它们不重跑已有的节点。
+- **`own_keys`**：只有这个实验有的设置，写成八段之一的“段.键”地址的元组，例如 `telescope` 的 `("reconstruction.hits", "analysis.plots")`。它们和链的设置一样要写在 `config.json` 里，缺了报错。`analysis` 段的设置只给最后的 `analysis`，不进前七个环节的节点指纹，改它们只重算 `analysis` 节点而不重跑已有的上游节点。
 
 只跑 `field` 一个环节的应用以 `chain.field_only(keys, own)` 作唯一的片：`keys` 是它的设置，`own` 是其中只有它有的 `field.` 段设置。这些设置以去掉 `field.` 的键名进场节点的设置值和 `field/points/<点名>`，取值不同就是不同的场节点（见[场环节](field.md#节点指纹复用过期提示与下游联动)）。场只求到偏压并带 IV（`raser field <器件> -iv`），就绪只看这个偏压的电势，不要权重场。器件的求解不读这些设置时，场求解报错。
 

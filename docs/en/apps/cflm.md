@@ -94,7 +94,7 @@ The built-in constants in `cflm` are listed below:
 | Constant or Fixed Item | Value | Unit | Definition Location and Meaning |
 | --- | --- | --- | --- |
 | `PADS` | `24` positions (`I_-3_0` through `II_2_1`) | count | `src/raser_app/cflm/__init__.py` and `analysis.py`, tuple of pad positions across 2 sides (`I`, `II`) $\times$ `6` rows (`i = -3..2`) $\times$ `2` columns (`j = 0..1`) |
-| `RESULT_FORM` | `4` | none | CFLM analysis version in `src/raser_app/cflm/analysis.py`, included in the node fingerprint. Form 3 introduced single rounding of decimal thresholds. Form 4 rechecks missing reconstruction tables to avoid reusing incorrect zero counts from form 3. Earlier nodes and generation directories remain in place |
+| `RESULT_FORM` | `4` | none | CFLM analysis version in `src/raser_app/cflm/analysis.py`, included in the node fingerprint. Form 3 introduced single rounding of decimal thresholds. Form 4 rechecks missing reconstruction tables to avoid reusing incorrect zero counts from form 3. Earlier nodes remain in place |
 | Fixed deposition-step time `t` | `0.0` | $\text{s}$ | `src/raser_app/cflm/deposits.py`, fixed timestamp written to `deposit.h5` because `geant4` deposition steps carry no timestamps |
 
 ## Stages and Components Used
@@ -121,10 +121,10 @@ Run the `cflm` application, or rerun the 8th `analysis` stage standalone (see [C
 
 ```bash
 raser cflm -s 8 --seed 1
-raser analysis ./cflm -s 8 --seed 1
+raser analysis ./cflm
 ```
 
-`-s` is the number of jobs per scan point and `--seed` the master seed. Rerunning `raser analysis` with the same `-s` and `--seed` as the original run reuses every node of the first seven stages and computes only `analysis`; without `--seed` the master seed is drawn at random, a new set of jobs runs, and `analysis` counts it together with the existing jobs. Rerunning after changing only the `analysis` thresholds also reuses the nodes of the first seven stages, and `analysis` makes a new node for the new settings. `settings_of` checks the `analysis` section when the 8th stage starts; an invalid value raises `ValueError` naming the `config.json` path and the key.
+`-s` is the number of jobs per scan point and `--seed` the master seed. Once the first seven stages are finished, running `raser analysis ./cflm` without `-s` or `--seed` executes only stage 8 across all finished jobs without drawing a new seed; changing only the `analysis` thresholds and running `raser analysis ./cflm` reuses every node of the first seven stages and writes a new `analysis` node with atomic view refresh, and reverting the thresholds back reuses the original node (once it passes reuse checks) and switches the view back. Pass `-s` and `--seed` (e.g., `raser analysis ./cflm -s 8 --seed 2`) only when adding jobs with a new seed. `settings_of` checks the `analysis` section when the 8th stage starts; an invalid value raises `ValueError` naming the `config.json` path and the key.
 
 The shared scan sections are `field`, `deposit`, `current` and `readout` (`chain.SCANNED`), and the scan axes are the keys written as lists in them. The `cflm` `deposit` section has no user-settable keys: it must be omitted or written as an empty object `{}`, and any key in it raises `cflm has no settings for deposit`; so only `field`, `current` and `readout` have scannable keys in this application. The top-level `device` names one device, used by all pads.
 

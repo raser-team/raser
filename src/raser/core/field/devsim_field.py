@@ -34,7 +34,7 @@ from ..device.geometry import inter_row_regions
 from ..device.geometry import layout_rows
 from ..device.geometry import section_solve_device
 from ..model.material import Material
-from .reading import changed
+from .reading import changed, models_recorded
 from .assets import field_pickle_path
 from .gradient import gradient
 from .interpolation import SimplexField
@@ -1327,7 +1327,10 @@ class AssembledField:
         flux = my_d.irradiation_flux if irradiation_flux is None else irradiation_flux
         inputs = load_json_record(Path(field_directory) / "node.json")["inputs"]
         expected = section_solve_device(my_d.device_dict, voltage=bias, irradiation_flux=flux)
-        differences = changed(inputs["read"], Detector(my_d.definition_path, expected))
+        solved = Detector(my_d.definition_path, expected)
+        differences = changed(inputs["read"], solved)
+        if inputs["settings"].get("imported") is None and not models_recorded(inputs["read"], solved):
+            differences.append("models or lifetimes not recorded")
         for key, value in (("voltage", bias), ("irradiation_flux", flux)):
             if inputs["settings"][key] != value:
                 differences.append(key)

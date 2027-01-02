@@ -332,6 +332,8 @@ Users can configure only the 4 settings listed in the table below, written in th
 
 The file is written to `nodes/reconstruction/<node>/reconstruction.h5` (`reconstruction.<position>.h5` in the same node for multi-position experiments) in one shot by `write_event_table(path, table)` and read back as an `EventTable` object by `read_event_table(path)`.
 
+New files use `track_order=True` so HDF5 can store `electrodes` and `edge` attributes larger than 64 KiB outside the object header. h5py enumerates root attributes and datasets in creation order in new files. The `electrodes` array still determines electrode order. Existing files remain readable.
+
 **File Attributes**
 
 | Attribute | Type | Unit | Meaning |

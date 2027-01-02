@@ -246,9 +246,13 @@ def _injected(chain, currents, circuit, part_of, cable, name, before, count):
     """The rest [V] of an output and its largest deviation from it [V] for
     PROBE_CHARGE_C put on its electrode within one bin, on the record of the
     events: where their currents begin, and as long."""
+    if count <= before:
+        return math.nan, 0.0
     start = max(before, 1)
-    current = np.zeros((len(currents.electrodes), max(count, start + 1)))
-    current[currents.electrodes.index(name), start] = PROBE_CHARGE_C / currents.dt
+    current = np.zeros((len(currents.electrodes), count))
+    # A one-bin event still needs the resting voltage for its own ENC.
+    if start < count:
+        current[currents.electrodes.index(name), start] = PROBE_CHARGE_C / currents.dt
     event = EventCurrents(0, 0.0, current, np.zeros(len(current)), 0.0)
     if part_of is None:
         voltage = _solve(chain, currents, event, circuit, cable)[name]
@@ -515,7 +519,7 @@ def write_waveforms(
 
     # Keep the output locked throughout the job, including while ngspice starts.
     pre_window = before * currents.dt
-    with h5py.File(str(waveforms_path), "w") as file:
+    with h5py.File(str(waveforms_path), "w", track_order=True) as file:
         _create_waveforms_in_file(
             file, outputs, currents.dt, pre_window, circuit_values, pulse_edge
         )
